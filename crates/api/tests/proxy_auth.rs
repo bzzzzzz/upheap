@@ -530,7 +530,7 @@ async fn the_provider_answer_says_the_proxy_signs_people_in() -> Result<()> {
     let h = harness().await?;
     let with_logout = h
         .base
-        .with_proxy(proxy(&h.provider)?.with_logout_url(" https://sso.example.test/logout "));
+        .with_proxy(proxy(&h.provider)?.with_logout_url("https://sso.example.test/logout"));
 
     let plain = get(&h.app, "/api/v1/auth/oidc", None).await?;
     let logout = get(&with_logout, "/api/v1/auth/oidc", None).await?;
@@ -568,5 +568,72 @@ async fn an_account_is_reached_by_the_previous_subject_after_the_claim_changes()
     )?;
     let again = get(&by_oid, "/api/v1/me", Some(&other_sub)).await?;
     expect_that!(again.body["user"]["id"], eq(&registered.body["user"]["id"]));
+    Ok(())
+}
+
+const SCIM_TOKEN: &str = "scim-test-token-0123456789abcdef-0123456789";
+
+/// The harness with SCIM on, and a push of Sam's SCIM user, active or not, which names him by his token's subject.
+async fn push_sam(app: &TestApp, active: bool) -> Result<TestResponse> {
+    let body = json!({
+        "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+        "userName": "sam@example.test",
+        "externalId": "sam-sub",
+        "active": active,
+    });
+    let authorization = format!("Bearer {SCIM_TOKEN}");
+    let pushed = app
+        .send_with(
+            Method::POST,
+            "/scim/v2/Users",
+            None,
+            Some(body),
+            &[("authorization", authorization.as_str())],
+        )
+        .await?;
+    assert_eq!(pushed.status, StatusCode::CREATED, "{}", pushed.body);
+    Ok(pushed)
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_person_scim_deactivated_before_registering_is_not_registered() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy_scim(proxy(&h.provider)?, SCIM_TOKEN);
+    let token = token(&h, sam())?;
+    push_sam(&app, false).await?;
+
+    let registered = call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/oidc/register",
+        Some(&token),
+        Some(json!({ "username": "sam" })),
+    )
+    .await?;
+
+    expect_that!(registered.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(registered.body["code"], eq(&json!("account_deactivated")));
+    // Nothing was made: the person still has no account.
+    let pending = get(&app, "/api/v1/auth/oidc/pending", Some(&token)).await?;
+    expect_that!(pending.status, eq(StatusCode::OK));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_person_scim_deactivated_after_registering_is_refused_with_the_same_token() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy_scim(proxy(&h.provider)?, SCIM_TOKEN);
+    let token = token(&h, sam())?;
+    register(&app, &token).await?;
+    let before = get(&app, "/api/v1/me", Some(&token)).await?;
+
+    push_sam(&app, false).await?;
+    let after = get(&app, "/api/v1/me", Some(&token)).await?;
+
+    expect_that!(before.status, eq(StatusCode::OK));
+    expect_that!(after.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(after.body["code"], eq(&json!("account_deactivated")));
     Ok(())
 }

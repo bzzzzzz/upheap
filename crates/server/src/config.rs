@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use service::oidc::OidcSettings;
 use service::proxy_auth::ProxyAuth;
 use service::scim::ScimSettings;
@@ -147,8 +147,17 @@ impl Config {
                 "UPHEAP_PASSWORD_SIGN_IN=false needs an OpenID Connect provider or a sign-on proxy: set the UPHEAP_OIDC_* or UPHEAP_PROXY_AUTH_* variables, or nobody can sign in"
             );
         }
-        let logout_url = lookup("UPHEAP_PROXY_AUTH_LOGOUT_URL").map(|url| url.trim().to_owned());
-        let proxy_auth = match (proxy_auth, logout_url.filter(|url| !url.is_empty())) {
+        let logout_url = lookup("UPHEAP_PROXY_AUTH_LOGOUT_URL")
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty());
+        if let Some(url) = &logout_url {
+            let absolute = url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"));
+            ensure!(
+                absolute,
+                "UPHEAP_PROXY_AUTH_LOGOUT_URL must be an absolute http or https URL, not {url:?}"
+            );
+        }
+        let proxy_auth = match (proxy_auth, logout_url) {
             (Some(proxy), Some(url)) => Some(proxy.with_logout_url(&url)),
             (None, Some(_)) => bail!(
                 "UPHEAP_PROXY_AUTH_LOGOUT_URL is set, but there is no sign-on proxy: it needs UPHEAP_PROXY_AUTH_HEADER"
@@ -761,6 +770,22 @@ mod tests {
         ]);
         let message = format!("{:#}", without_proxy.expect_err("no proxy"));
         assert!(message.contains("needs UPHEAP_PROXY_AUTH_HEADER"), "{message}");
+
+        for bad in [
+            "/logout",
+            "sso.example.com/logout",
+            "javascript:alert(1)",
+            "ftp://sso.example.com/",
+        ] {
+            let message = format!(
+                "{:#}",
+                with_proxy(&[("UPHEAP_PROXY_AUTH_LOGOUT_URL", bad)]).expect_err("a bad URL")
+            );
+            assert!(
+                message.contains("UPHEAP_PROXY_AUTH_LOGOUT_URL must be an absolute"),
+                "{bad}: {message}"
+            );
+        }
         Ok(())
     }
 

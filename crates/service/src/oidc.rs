@@ -196,6 +196,20 @@ pub enum OidcRefusal {
     AccountDeactivated,
 }
 
+/// What [`Services::new_identity`] found.
+pub(crate) enum NewIdentity {
+    Verified(VerifiedIdentity),
+    Refused(IdentityRefusal),
+}
+
+/// Why no account can be made for a person: the reason to show, the text for the log, and the email of the
+/// existing account for [`OidcRefusal::EmailTaken`].
+pub(crate) struct IdentityRefusal {
+    pub reason: OidcRefusal,
+    pub log: &'static str,
+    pub login: Option<String>,
+}
+
 impl OidcRefusal {
     /// The `sign_in_error` the sign-in page is sent with.
     pub fn code(self) -> &'static str {
@@ -468,23 +482,41 @@ impl Services {
             });
         }
 
-        let Some(email) = claims.verified_email() else {
-            return refuse(OidcRefusal::EmailUnverified, "no verified email", None).await;
-        };
-        if store::users::find_user_by_email(&self.db, &email).await?.is_some() {
-            return refuse(
-                OidcRefusal::EmailTaken,
-                "an account has this email",
-                Some(email.as_str().to_owned()),
-            )
-            .await;
-        }
-        let Some(display_name) = choose_display_name(claims.name.as_deref(), email.as_str()) else {
-            return refuse(OidcRefusal::ProviderRefused, "no usable display name", None).await;
+        let identity = match self.new_identity(claims, id_token_to_keep).await? {
+            NewIdentity::Verified(identity) => identity,
+            NewIdentity::Refused(IdentityRefusal { reason, log, login }) => return refuse(reason, log, login).await,
         };
         let ends_at =
             pending_sign_in_ends_at(now).ok_or(ServiceError::Invalid(domain::ValidationError::TimestampOutOfRange))?;
-        let identity = VerifiedIdentity {
+        if !store::oidc_sign_ins::set_oidc_sign_in_verified(&self.db, state_hash, &identity, ends_at).await? {
+            return refuse(OidcRefusal::SignInExpired, "the sign-in ended meanwhile", None).await;
+        }
+        tracing::info!("provider sign-in verified, waiting for a username");
+        Ok(OidcCallback::NeedsUsername)
+    }
+
+    /// What a person with no account needs to get one: a verified email no account has, and a display name. The
+    /// first check that fails is the refusal.
+    pub(crate) async fn new_identity(
+        &self,
+        claims: IdentityClaims,
+        id_token: Option<String>,
+    ) -> Result<NewIdentity, ServiceError> {
+        let refused = |reason, log, login| Ok(NewIdentity::Refused(IdentityRefusal { reason, log, login }));
+        let Some(email) = claims.verified_email() else {
+            return refused(OidcRefusal::EmailUnverified, "no verified email", None);
+        };
+        if store::users::find_user_by_email(&self.db, &email).await?.is_some() {
+            return refused(
+                OidcRefusal::EmailTaken,
+                "an account has this email",
+                Some(email.as_str().to_owned()),
+            );
+        }
+        let Some(display_name) = choose_display_name(claims.name.as_deref(), email.as_str()) else {
+            return refused(OidcRefusal::ProviderRefused, "no usable display name", None);
+        };
+        Ok(NewIdentity::Verified(VerifiedIdentity {
             subject: claims.subject,
             email,
             display_name,
@@ -492,13 +524,8 @@ impl Services {
                 Some(Groups::Known(groups)) => Some(groups.into_iter().collect()),
                 Some(Groups::Unknown(_)) | None => None,
             },
-            id_token: id_token_to_keep,
-        };
-        if !store::oidc_sign_ins::set_oidc_sign_in_verified(&self.db, state_hash, &identity, ends_at).await? {
-            return refuse(OidcRefusal::SignInExpired, "the sign-in ended meanwhile", None).await;
-        }
-        tracing::info!("provider sign-in verified, waiting for a username");
-        Ok(OidcCallback::NeedsUsername)
+            id_token,
+        }))
     }
 
     /// The name and email the username step shows. [`ServiceError::NotFound`] when there is no provider, no such

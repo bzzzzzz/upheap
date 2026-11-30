@@ -26,7 +26,6 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError, RwLock};
 use chrono::{DateTime, Utc};
 use domain::UserId;
 use domain::handle::Handle;
-use domain::oidc::choose_display_name;
 use domain::text::Name;
 use domain::user::User;
 use domain::validation::Field;
@@ -41,7 +40,7 @@ use tracing::Instrument;
 
 use crate::auth::sha256_hex;
 use crate::group_teams::{Groups, token_payload};
-use crate::oidc::{IdentityClaims, OidcPending, OidcRefusal, discovery_kind, http_client};
+use crate::oidc::{IdentityClaims, IdentityRefusal, NewIdentity, OidcPending, discovery_kind, http_client};
 use crate::{Principal, ServiceError, Services};
 
 /// The claim the provider's groups are read from when the operator names none.
@@ -168,11 +167,10 @@ impl ProxyAuth {
         self
     }
 
-    /// Where Sign out sends the browser, as given. Blank means none.
+    /// Where Sign out sends the browser, as given.
     #[must_use]
     pub fn with_logout_url(mut self, url: &str) -> Self {
-        let url = url.trim();
-        self.logout_url = (!url.is_empty()).then(|| url.to_owned());
+        self.logout_url = Some(url.to_owned());
         self
     }
 
@@ -395,6 +393,8 @@ impl Services {
         let made = self
             .insert_identity_user(&txn, proxy.issuer(), &verified, username, team_name, now)
             .await?;
+        // As `open_session` does in `register_oidc_user`: a person SCIM deactivated is not registered.
+        self.refuse_deactivated(&txn, made.user.id).await?;
         store::users::touch_last_sign_in(&txn, made.user.id, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -462,7 +462,7 @@ impl Services {
             .await?;
         match self.refuse_deactivated(&txn, user_id).await {
             Ok(()) => {}
-            Err(error @ (ServiceError::AccountDeactivated | ServiceError::AccountTurnedOff)) => {
+            Err(error @ ServiceError::AccountDeactivated) => {
                 if moved_from.is_some() {
                     // The move is kept, as at the provider's sign-in: rolling it back would leave the identity out of
                     // reach of SCIM.
@@ -490,28 +490,12 @@ impl Services {
         if self.find_proxy_account(proxy, &claims).await?.is_some() {
             return Err(ServiceError::NotFound);
         }
-        let refuse = |reason: OidcRefusal, log: &str| {
-            tracing::info!(reason = reason.code(), "proxy sign-in refused: {log}");
-            ServiceError::ProxySignInRefused(reason)
-        };
-        let email = claims
-            .verified_email()
-            .ok_or_else(|| refuse(OidcRefusal::EmailUnverified, "no verified email"))?;
-        if store::users::find_user_by_email(&self.db, &email).await?.is_some() {
-            return Err(refuse(OidcRefusal::EmailTaken, "an account has this email"));
+        match self.new_identity(claims, None).await? {
+            NewIdentity::Verified(identity) => Ok((proxy, identity)),
+            NewIdentity::Refused(IdentityRefusal { reason, log, .. }) => {
+                tracing::info!(reason = reason.code(), "proxy sign-in refused: {log}");
+                Err(ServiceError::ProxySignInRefused(reason))
+            }
         }
-        let display_name = choose_display_name(claims.name.as_deref(), email.as_str())
-            .ok_or_else(|| refuse(OidcRefusal::ProviderRefused, "no usable display name"))?;
-        let identity = VerifiedIdentity {
-            subject: claims.subject,
-            email,
-            display_name,
-            groups: match claims.groups {
-                Some(Groups::Known(groups)) => Some(groups.into_iter().collect()),
-                Some(Groups::Unknown(_)) | None => None,
-            },
-            id_token: None,
-        };
-        Ok((proxy, identity))
     }
 }

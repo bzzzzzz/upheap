@@ -200,6 +200,16 @@ impl TestApp {
         }))
     }
 
+    /// [`TestApp::with_proxy`], with the provider's SCIM client let in by `scim_token`.
+    pub fn with_proxy_scim(&self, proxy: service::proxy_auth::ProxyAuth, scim_token: &str) -> TestApp {
+        self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            scim: Some(service::scim::ScimSettings::new(scim_token, oidc::APP_URL)),
+            ..test_settings(false)
+        })
+    }
+
     /// [`TestApp::with_oidc`], with each team slug of `mapping` managed by the provider groups beside it. The teams
     /// must exist.
     pub async fn with_oidc_groups(
