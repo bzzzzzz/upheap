@@ -113,11 +113,12 @@ impl Services {
     ///
     /// The caller's `session` is checked again in the transaction that inserts the code, after the personal team is
     /// locked as a sign-in locks it, so a code can't be made with a session that a SCIM deactivation has ended. Fails
-    /// with [`ServiceError::Unauthenticated`] when the session is gone.
+    /// with [`ServiceError::Unauthenticated`] when the session is gone. Behind a sign-on proxy there is no session
+    /// (`None`), and the account is checked for deactivation instead.
     pub async fn approve_authorization(
         &self,
         principal: Principal,
-        session: &SessionToken,
+        session: Option<&SessionToken>,
         params: AuthorizationParams<'_>,
     ) -> Result<Approval, ServiceError> {
         let request = AuthorizationRequest::check(params)?;
@@ -130,11 +131,16 @@ impl Services {
         store::teams::lock_team(&txn, personal_team).await?;
         // After the lock: a deactivation that held it has ended the session by now.
         let now = self.now();
-        if store::sessions::find_session_user(&txn, &session.to_hash(), now)
-            .await?
-            .is_none()
-        {
-            return Err(ServiceError::Unauthenticated);
+        match session {
+            Some(session) => {
+                if store::sessions::find_session_user(&txn, &session.to_hash(), now)
+                    .await?
+                    .is_none()
+                {
+                    return Err(ServiceError::Unauthenticated);
+                }
+            }
+            None => self.refuse_deactivated(&txn, principal.user_id).await?,
         }
         store::oauth::insert_auth_code(
             &txn,

@@ -398,23 +398,56 @@ async fn groups_sync_once_per_new_token() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn a_bearer_token_works_without_the_header() -> Result<()> {
-    // A personal token and the consent step both need a session, which proxy mode doesn't open, so the token is
-    // made on the server without the proxy and used on one with it (passwords on, which the configuration refuses,
-    // so the local account it belongs to is let in).
+async fn a_personal_token_is_made_with_the_header_and_then_works_without_it() -> Result<()> {
     let h = harness().await?;
-    let (session, _) = h.base.register_as("ana@example.test", "Ana").await?;
-    let made = h.base.make_personal_token(&session, "ci", None).await?;
-    let secret = made.body["secret"].as_str().context("no secret")?.to_owned();
-    let app = h.base.with_settings(service::Settings {
-        proxy_auth: Some(proxy(&h.provider)?),
-        ..service::Settings::default()
-    });
+    let token = token(&h, sam())?;
+    register(&h.app, &token).await?;
 
-    let me = app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
+    let made = call(
+        &h.app,
+        Method::POST,
+        "/api/v1/me/personal-tokens",
+        Some(&token),
+        Some(json!({ "name": "ci" })),
+    )
+    .await?;
+    expect_that!(made.status, eq(StatusCode::CREATED));
+    let secret = made.body["secret"].as_str().context("no secret")?.to_owned();
+    let me = h.app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
 
     expect_that!(me.status, eq(StatusCode::OK));
-    expect_that!(me.body["user"]["username"], eq(&json!("ana")));
+    expect_that!(me.body["user"]["username"], eq(&json!("sam")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_cli_is_signed_in_with_the_header() -> Result<()> {
+    let h = harness().await?;
+    let token = token(&h, sam())?;
+    register(&h.app, &token).await?;
+
+    let approved = call(
+        &h.app,
+        Method::POST,
+        "/api/v1/oauth/authorize",
+        Some(&token),
+        Some(common::cli_authorization()),
+    )
+    .await?;
+    expect_that!(approved.status, eq(StatusCode::OK));
+    let redirect = approved.body["redirect_to"].as_str().context("no redirect_to")?;
+    let code = redirect
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("code="))
+        .context("no code in redirect_to")?;
+    let exchanged = h.app.exchange_code(code).await?;
+    expect_that!(exchanged.status, eq(StatusCode::OK));
+    let access = exchanged.body["access_token"].as_str().context("no access token")?;
+    let me = h.app.send_bearer(Method::GET, "/api/v1/me", access, None).await?;
+
+    expect_that!(me.status, eq(StatusCode::OK));
+    expect_that!(me.body["user"]["username"], eq(&json!("sam")));
     Ok(())
 }
 

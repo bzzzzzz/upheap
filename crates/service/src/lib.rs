@@ -230,7 +230,7 @@ impl Services {
             .oidc
             .as_ref()
             .map(|oidc| oidc.label().to_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| "single sign-on".to_owned());
         Err(ServiceError::PasswordSignInOff { label })
     }
 

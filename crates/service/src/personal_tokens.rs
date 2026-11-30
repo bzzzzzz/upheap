@@ -48,11 +48,12 @@ impl Services {
     /// Makes a personal token for the caller, good for `expiry` from now. The caller's `session` is checked again
     /// in the transaction that inserts the token, after the personal team is locked as a password change locks it,
     /// so a token can't be made with a session that change has ended. Fails with
-    /// [`ServiceError::Unauthenticated`] when the session is gone.
+    /// [`ServiceError::Unauthenticated`] when the session is gone. Behind a sign-on proxy there is no session
+    /// (`None`), and the account is checked for deactivation instead.
     pub async fn make_personal_token(
         &self,
         principal: Principal,
-        session: &SessionToken,
+        session: Option<&SessionToken>,
         name: &DeviceName,
         expiry: TokenExpiry,
     ) -> Result<MadePersonalToken, ServiceError> {
@@ -72,11 +73,16 @@ impl Services {
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         store::teams::lock_team(&txn, personal_team).await?;
-        if store::sessions::find_session_user(&txn, &session.to_hash(), now)
-            .await?
-            .is_none()
-        {
-            return Err(ServiceError::Unauthenticated);
+        match session {
+            Some(session) => {
+                if store::sessions::find_session_user(&txn, &session.to_hash(), now)
+                    .await?
+                    .is_none()
+                {
+                    return Err(ServiceError::Unauthenticated);
+                }
+            }
+            None => self.refuse_deactivated(&txn, principal.user_id).await?,
         }
         store::personal_tokens::insert_personal_token(
             &txn,
