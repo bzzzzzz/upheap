@@ -550,6 +550,35 @@ async fn the_provider_answer_says_the_proxy_signs_people_in() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn sign_out_goes_to_the_proxys_logout_url_when_there_is_one() -> Result<()> {
+    let h = harness().await?;
+    let with_logout = h
+        .base
+        .with_proxy(proxy(&h.provider)?.with_logout_url("https://sso.example.test/logout"));
+    let token = token(&h, sam())?;
+    register(&h.app, &token).await?;
+
+    let out = call(&with_logout, Method::POST, "/api/v1/auth/logout", Some(&token), None).await?;
+    let me = get(&with_logout, "/api/v1/me", Some(&token)).await?;
+    let plain_out = call(&h.app, Method::POST, "/api/v1/auth/logout", Some(&token), None).await?;
+    let plain_me = get(&h.app, "/api/v1/me", Some(&token)).await?;
+
+    expect_that!(out.status, eq(StatusCode::OK));
+    expect_that!(
+        out.body,
+        eq(&json!({ "provider_logout_url": "https://sso.example.test/logout" }))
+    );
+    expect_that!(me.body["allowed_actions"].to_string(), contains_substring("sign_out"));
+    expect_that!(plain_out.status, eq(StatusCode::NO_CONTENT));
+    expect_that!(
+        plain_me.body["allowed_actions"].to_string(),
+        not(contains_substring("sign_out"))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_account_is_reached_by_the_previous_subject_after_the_claim_changes() -> Result<()> {
     let h = harness().await?;
     let by_sub = token(&h, sam())?;

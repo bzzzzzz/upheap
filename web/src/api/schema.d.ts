@@ -73,6 +73,9 @@ export interface paths {
          *     When the server is set to sign people out at their OpenID Connect provider too, the session came from the
          *     provider and the provider supports it, the answer is `200` with the URL to send the browser to. The session is
          *     ended either way, and a provider that can't be reached gives `204`.
+         *
+         *     Behind a sign-on proxy there is no session to end: with a logout URL set, the answer is `200` with that URL, and
+         *     without one `204`.
          */
         post: operations["sign_out"];
         delete?: never;
@@ -5962,7 +5965,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed out; the browser goes on to the provider to end its session there */
+            /** @description Signed out; the browser goes on to the provider, or behind a sign-on proxy the proxy's sign-out, to end its session there */
             200: {
                 headers: {
                     [name: string]: unknown;
