@@ -70,7 +70,7 @@ async fn an_expired_token_passes_only_within_the_leeway() -> Result<()> {
     let long_ago = proxy.verify(&long_ago, now()?).await;
     let just_now = proxy.verify(&just_now, now()?).await;
 
-    expect_that!(long_ago, err(pat!(ProxyAuthError::Invalid(_))));
+    expect_that!(long_ago, err(pat!(ProxyAuthError::Invalid(eq(&"expired")))));
     expect_that!(just_now, ok(anything()));
     Ok(())
 }
@@ -114,9 +114,10 @@ async fn refuses_a_token_for_someone_else_or_signed_with_another_key() -> Result
         proxy.verify(&wrong_key, now()?).await,
     ];
 
-    for result in results {
-        expect_that!(result, err(pat!(ProxyAuthError::Invalid(_))));
-    }
+    let [audience, issuer, key] = results;
+    expect_that!(audience, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
+    expect_that!(issuer, err(pat!(ProxyAuthError::Invalid(eq(&"wrong issuer")))));
+    expect_that!(key, err(pat!(ProxyAuthError::Invalid(eq(&"bad signature")))));
     Ok(())
 }
 
