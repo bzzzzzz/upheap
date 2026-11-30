@@ -15,7 +15,7 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 
-import { isNotFound, isUnauthenticated } from "./api/client";
+import { isAccountNeeded, isNotFound, isUnauthenticated } from "./api/client";
 import type { OAuthAuthorizationRequest } from "./api/schema";
 import { useAuthorizationCheck, useSignOut } from "./api/queries/auth";
 import { useHeap } from "./api/queries/heaps";
@@ -82,6 +82,11 @@ export function pageHref(href: string): string {
 /** Whether `pathname` is sign-in's, by the router's matching, so `/LOGIN` counts too. */
 export function isSignInPath(router: ReturnType<typeof useRouter>, pathname: string): boolean {
   return router.matchRoutes(pathname, {}).some((match) => match.routeId === loginRoute.id);
+}
+
+/** Whether `pathname` is the username step's, by the router's matching. */
+export function isProviderStepPath(router: ReturnType<typeof useRouter>, pathname: string): boolean {
+  return router.matchRoutes(pathname, {}).some((match) => match.routeId === providerStepRoute.id);
 }
 
 /**
@@ -205,15 +210,23 @@ const loginRoute = createRoute({
 });
 
 /**
- * The username step of a first sign-in through the provider, outside the app's shell like sign-in. It has no guard:
- * the browser holds no session yet, and the page makes no request that a `401` could answer.
+ * The username step of a first sign-in through the provider, or behind a sign-on proxy of a first visit, outside the
+ * app's shell like sign-in. It has no guard: the browser holds no session yet, and the page makes no request that a
+ * `401` could answer. Behind the proxy the response names no page, so the `redirect` search says where the person
+ * was going.
  */
 const providerStepRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login/provider",
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+    ...(typeof search.redirect === "string" && { redirect: search.redirect }),
+  }),
   component: function ProviderStepRoute() {
     const router = useRouter();
-    return <ProviderStepPage onSignedIn={(redirect) => goAfterSignIn(router, toAppPage(router, redirect))} />;
+    const { redirect } = providerStepRoute.useSearch();
+    return (
+      <ProviderStepPage redirect={redirect} onSignedIn={(page) => goAfterSignIn(router, toAppPage(router, page))} />
+    );
   },
 });
 
@@ -277,6 +290,9 @@ const authorizeRoute = createRoute({
       await context.queryClient.ensureQueryData(meQuery);
     } catch (error) {
       if (isUnauthenticated(error)) throw redirect({ to: "/login", search: signInSearch(pageHref(location.href)) });
+      if (isAccountNeeded(error)) {
+        throw redirect({ to: "/login/provider", search: signInSearch(pageHref(location.href)) });
+      }
       throw error;
     }
   },
@@ -315,6 +331,9 @@ const appRoute = createRoute({
       if (isUnauthenticated(error)) {
         // `href` is the router's, without the base path, as `redirect` wants it.
         throw redirect({ to: "/login", search: signInSearch(location.href) });
+      }
+      if (isAccountNeeded(error)) {
+        throw redirect({ to: "/login/provider", search: signInSearch(location.href) });
       }
       throw error;
     }

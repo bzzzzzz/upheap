@@ -107,7 +107,7 @@ Breakpoints are Tailwind's `sm` and `lg`.
 | Wide   | Sidebar: Waiting for me with its count, a heap button that opens the heap switcher, then the heap's views with Open's count, and Agents, the heap's team, Teams and Account at the bottom | Middle column                                            | Pane beside the list while an item is selected        |
 
 **More** on a phone holds Closed, Settings, Activity, Data, Team, Teams and Account, as a card above the tabs.
-Account is the last entry there and in the sidebar, and Sign out is on the Account page, under its cards. The **+**
+Account is the last entry there and in the sidebar, and Sign out is on the Account page, under its cards (behind a sign-on proxy it links to the proxy's sign-out, and is absent when the operator set none). The **+**
 in the middle of the tabs opens the Add dialog from any of the heap's pages, under the thumb, so the Add button
 beside the heap name shows only from a tablet up.
 
@@ -1070,6 +1070,12 @@ button. When the step has ended (it lasts minutes, or it was used) the page says
 Success goes where the sign-in began; the invite page, where a sign-in that began there comes back, shows the signed-in
 Join step.
 
+Behind a sign-on proxy the card holds a line saying the organisation's single sign-on didn't sign the person in, the
+operator's contact line and a full-width **Try again** button, with no forms, switch or provider button. Try again
+goes on to the page the person came from, or the start page. A missing or bad header on any page lands here, the invite
+page included. A person the proxy signed in who has no account yet goes to the username step and, once it is done,
+back to where they were going.
+
 A signed-out link says where it leads and opens it after sign-in; an expired session returns the same way.
 
 A group-managed team (its members come from the identity provider's groups) takes nobody by hand. Under the Members
@@ -1095,7 +1101,7 @@ only shows it:
 - **Ended or revoked:** says which, who the link was for and from, and to ask the team for a new one.
 - **Removed:** the link can't add them back; ask one of the team's admins.
 - **Signed in:** asks to join, who invited them, and who they're signed in as, with Join and a way to sign out, which
-  reloads the same page signed out.
+  reloads the same page signed out (behind a sign-on proxy it goes to the proxy's sign-out, and is absent when there is none).
 - **Signed out:** the team and who invited them, over the provider button (when the server has one; it returns to this
   page signed in) and the sign-in switch with Create account first
   ([Sign in and create account](#sign-in-and-create-account)). Create account and join makes the account and joins in

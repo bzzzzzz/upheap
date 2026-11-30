@@ -5,10 +5,10 @@ import { StrictMode } from "react";
 import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 import { createRoot } from "react-dom/client";
 
-import { ApiProblem, isUnauthenticated } from "./api/client";
+import { ApiProblem, isAccountNeeded, isUnauthenticated } from "./api/client";
 import { historyKeys, removeUserQueries } from "./api/queries/keys";
 import { followThemeAcrossTabs } from "./components/theme";
-import { createAppRouter, handlesOwnSignIn, isSignInPath, pageHref, signInSearch } from "./routes";
+import { createAppRouter, handlesOwnSignIn, isProviderStepPath, isSignInPath, pageHref, signInSearch } from "./routes";
 import "./index.css";
 
 /**
@@ -22,13 +22,26 @@ import "./index.css";
  *
  * An invite link's page handles its own sign-in, so a `401` there (the session ended while its confirm was open)
  * leaves the user on it and the cache as it is: the page reads the invitation again and shows it signed out. A reset
- * link's page does too: holding the link is the permission, and setting the password signs the visitor in.
+ * link's page does too: holding the link is the permission, and setting the password signs the visitor in. Behind a
+ * sign-on proxy signed out isn't a state those pages can serve, so a missing or bad ID token (`proxy_auth_missing`,
+ * `proxy_auth_invalid`) sends the user to sign-in from them too.
+ *
+ * A person the sign-on proxy signed in who has no account yet (`proxy_account_needed`) goes to the username step
+ * instead, from any page, an invite link's included, and comes back to the page after it.
  */
 function onUnauthenticated(error: Error) {
-  if (!isUnauthenticated(error)) return;
+  const accountNeeded = isAccountNeeded(error);
+  if (!accountNeeded && !isUnauthenticated(error)) return;
   const { location } = router.state;
-  if (handlesOwnSignIn(router, location.pathname)) return;
+  if (error instanceof ApiProblem && error.code === "unauthenticated" && handlesOwnSignIn(router, location.pathname)) {
+    return;
+  }
   removeUserQueries(queryClient);
+  if (accountNeeded) {
+    if (isProviderStepPath(router, location.pathname)) return;
+    void router.navigate({ to: "/login/provider", search: signInSearch(pageHref(location.href)), replace: true });
+    return;
+  }
   if (isSignInPath(router, location.pathname)) return;
   void router.navigate({ to: "/login", search: signInSearch(pageHref(location.href)), replace: true });
 }
