@@ -167,7 +167,7 @@ impl ProxyAuth {
         self
     }
 
-    /// Where Sign out sends the browser, as given.
+    /// Where Sign out sends the browser, as given: the caller passes a checked absolute URL (configuration does).
     #[must_use]
     pub fn with_logout_url(mut self, url: &str) -> Self {
         self.logout_url = Some(url.to_owned());

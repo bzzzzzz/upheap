@@ -391,15 +391,16 @@ Every secret the server hands out (a session, an OAuth code or token, a personal
 confirmation link) is a random 256-bit value of which the database stores only the SHA-256, so a leaked database
 can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, sign-ins in flight) are
 authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration and reset opens its
-session in one place, which is where a turned-off account is refused (behind the sign-on proxy, on every request).
+session in one place, which is where a turned-off account is refused; behind the sign-on proxy, it is refused at
+registration and on every request.
 
 1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
    included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a
    CORS preflight, so the header and `SameSite=Lax` block cross-site request forgery without a per-session token.
 2. **Non-web clients:** the OAuth 2.0 authorization code flow with PKCE against the server's own endpoints.
    - The client opens the web app's consent page and listens on a loopback redirect. The page checks the request with
-     the API before it shows anything, and Allow approves it with the session cookie (or the proxy's header), never a bearer token: a client
-     can't approve more access for itself.
+     the API before it shows anything, and Allow approves it with the session cookie (or the proxy's header), never
+     a bearer token: a client can't approve more access for itself.
    - Only registered first-party public clients are allowed, and the registry is a constant, so adding one is
      reviewed code. Redirect URIs are loopback only (RFC 8252), on any port, with no query or fragment, so the
      redirect with the code always goes to the URI that was approved.
@@ -489,8 +490,8 @@ session in one place, which is where a turned-off account is refused (behind the
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
      exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
      of its accounts. Turning an account off keeps everything it owns and ends its sign-ins in one transaction.
-6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and the service layer
-   enforces access ([Access control](#access-control)).
+6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and
+   the service layer enforces access ([Access control](#access-control)).
 
 ## Access control
 
@@ -565,8 +566,8 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
 2. It never rotates, which is the point: the copy on the machine stays good until it expires or is revoked. The
    person picks the expiry, and "never" is allowed.
 3. Revoked and expired tokens are kept, so a request that presents one can be told which it was.
-4. Tokens are made, listed and revoked with the session cookie (or the proxy's header) only, so a token can't make another, and a copy that
-   leaks can't be used to keep access after it is revoked.
+4. Tokens are made, listed and revoked with the session cookie (or the proxy's header) only, so a token can't make
+   another, and a copy that leaks can't be used to keep access after it is revoked.
 5. A token has all the permissions of its person, as a command-line sign-in has. A scope that narrowed it would be
    added the way [Non-web client tokens](#non-web-client-tokens) point 1 says.
 6. A password change or reset revokes every live personal token, as it ends the web sessions and the command-line
