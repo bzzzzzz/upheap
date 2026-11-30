@@ -212,11 +212,11 @@
         "tags": [
           "auth"
         ],
-        "summary": "The provider people may sign in through on this server.",
+        "summary": "The provider people may sign in through on this server, or the sign-on proxy that signs them in.",
         "operationId": "provider",
         "responses": {
           "200": {
-            "description": "The label of the provider's sign-in button",
+            "description": "The label of the provider's sign-in button; `proxy` is set instead when the server signs people in from a sign-on proxy's header",
             "content": {
               "application/json": {
                 "schema": {
@@ -226,7 +226,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the server has no provider",
+            "description": "`not_found`: the server has no provider and no sign-on proxy",
             "content": {
               "application/json": {
                 "schema": {
@@ -313,7 +313,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Who the provider vouched for, for the username step.",
+        "summary": "Who the provider vouched for, for the username step. Behind a sign-on proxy, who its ID token names.",
         "operationId": "pending",
         "responses": {
           "200": {
@@ -326,8 +326,28 @@
               }
             }
           },
+          "401": {
+            "description": "Behind a sign-on proxy: `proxy_auth_missing` or `proxy_auth_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Behind a sign-on proxy: `email_unverified`, `email_taken` or `provider_refused`, so no account can be made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "`not_found`: no provider, or no verified sign-in in this browser, or it ended",
+            "description": "`not_found`: no provider, or no verified sign-in in this browser, or it ended; behind a sign-on proxy, the person has an account already",
             "content": {
               "application/json": {
                 "schema": {
@@ -345,7 +365,7 @@
           "auth"
         ],
         "summary": "Finishes a first sign-in through the provider: makes the user with the username they picked, with a personal\nteam and heap, and signs in. Works while registration is closed.",
-        "description": "Fails like registering when the username is invalid or taken, and leaves the sign-in to try again.",
+        "description": "Fails like registering when the username is invalid or taken, and leaves the sign-in to try again.\n\nBehind a sign-on proxy, makes the user of the person the proxy's ID token names, sets no cookie and has no\n`redirect`: the next request is signed in by the header.",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -359,11 +379,31 @@
         },
         "responses": {
           "201": {
-            "description": "Registered and signed in; sets the session cookie",
+            "description": "Registered and signed in; sets the session cookie, except behind a sign-on proxy",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OidcRegistered"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Behind a sign-on proxy: `proxy_auth_missing` or `proxy_auth_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Behind a sign-on proxy: `email_unverified`, `email_taken` or `provider_refused`, so no account can be made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -15865,6 +15905,17 @@
           "password_sign_in": {
             "type": "boolean",
             "description": "Whether local accounts may sign in with a password. `false` makes the provider the only way in."
+          },
+          "proxy": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProxyMode",
+                "description": "Set when the server signs people in from a sign-on proxy's header; the web app then shows no sign-in form."
+              }
+            ]
           }
         }
       },
@@ -16718,6 +16769,19 @@
           "title": {
             "type": "string",
             "description": "Short human-readable summary. May change; don't match on it."
+          }
+        }
+      },
+      "ProxyMode": {
+        "type": "object",
+        "description": "How the server signs people in from a sign-on proxy's header.",
+        "properties": {
+          "logout_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where Sign out sends the browser, when the operator set it."
           }
         }
       },

@@ -451,7 +451,16 @@ session in one place, which is where a turned-off account is refused.
      be sent back as a hint; it can't sign anyone in to Upheap. Sign-out ends the Upheap session first, and never
      fails because of the provider.
    - An invite passes its page through the round trip, so the provider flow has no invite logic.
-4. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
+4. **Sign-on proxy:** behind a proxy that signs every internal app in (such as one doing Okta OIDC), the signed ID
+   token it forwards in a header is the only credential of a request without a bearer token.
+   - Each request's token is checked by the `openidconnect` crate against the issuer's keys, fetched through
+     discovery and fetched again for an unknown key at most once a minute. Verified claims are kept by the token's
+     hash until it expires, so the person's groups sync once per new token.
+   - There is no web session, and a session cookie is never read. The account and the deactivation check run on
+     every request.
+   - The CSRF rule still applies: a browser's proxy adds the header to forged requests too.
+   - Accounts match as for the provider, by `(issuer, subject)`, so the same issuer reaches the same accounts.
+5. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
    - **Attempts are limited per account**, keyed by its address whichever was typed, and per unknown address alike,
      so a refusal doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the
      database, so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
@@ -480,7 +489,7 @@ session in one place, which is where a turned-off account is refused.
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
      exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
      of its accounts. Turning an account off keeps everything it owns and ends its sign-ins in one transaction.
-5. **Authorization:** the API resolves a cookie or a bearer token into one `Principal`, and the service layer
+6. **Authorization:** the API resolves a cookie or a bearer token into one `Principal`, and the service layer
    enforces access ([Access control](#access-control)).
 
 ## Access control

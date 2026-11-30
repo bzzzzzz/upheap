@@ -5,13 +5,17 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode, header};
 use chrono::{Duration as ChronoDuration, Utc};
 use common::oidc::{CLIENT_ID, Claims, FakeProvider};
+use common::{CSRF, TestApp, TestResponse};
 use domain::{Duration, Timestamp};
 use googletest::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
+use service::Clock;
 use service::group_teams::Groups;
+use service::operators::Operator;
 use service::proxy_auth::{ProxyAuth, ProxyAuthError};
 
 fn proxy(provider: &FakeProvider) -> Result<ProxyAuth> {
@@ -40,7 +44,7 @@ async fn accepts_a_valid_token_and_reads_what_it_says() -> Result<()> {
 
     let claims = proxy.verify(&token, now()?).await;
 
-    let claims = claims.map_err(anyhow::Error::from)?;
+    let claims = claims.map_err(anyhow::Error::from)?.claims;
     expect_that!(claims.subject, eq("ana-sub"));
     expect_that!(claims.previous_subject, none());
     expect_that!(claims.email, some(eq("ana@example.test")));
@@ -214,5 +218,322 @@ async fn a_remembered_token_is_checked_again_once_it_has_expired() -> Result<()>
 
     expect_that!(first, ok(anything()));
     expect_that!(again, err(pat!(ProxyAuthError::Invalid(_))));
+    Ok(())
+}
+
+// Through HTTP, behind the proxy.
+
+const HEADER: &str = "x-authn-id-token";
+
+struct Harness {
+    provider: FakeProvider,
+    /// The server without the proxy, for what is set up before switching to it.
+    base: TestApp,
+    app: TestApp,
+}
+
+async fn harness() -> Result<Harness> {
+    let provider = FakeProvider::start().await?;
+    let base = TestApp::start().await?;
+    let app = base.with_proxy(proxy(&provider)?);
+    Ok(Harness { provider, base, app })
+}
+
+/// A token for `claims` that is valid by the test server's clock, which is not the real one the fake signs with.
+fn token(h: &Harness, mut claims: Claims) -> Result<String> {
+    let skew = h.base.clock.now().as_millis() - Utc::now().timestamp_millis();
+    let lifetime = claims.fault.expires_in.unwrap_or(ChronoDuration::hours(1));
+    claims.fault.expires_in = Some(ChronoDuration::milliseconds(skew) + lifetime);
+    h.provider.id_token(claims)
+}
+
+async fn call(
+    app: &TestApp,
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> Result<TestResponse> {
+    let mut headers = vec![CSRF];
+    if let Some(token) = token {
+        headers.push((HEADER, token));
+    }
+    app.send_with(method, path, None, body, &headers).await
+}
+
+async fn get(app: &TestApp, path: &str, token: Option<&str>) -> Result<TestResponse> {
+    call(app, Method::GET, path, token, None).await
+}
+
+fn sam() -> Claims {
+    Claims::verified("sam-sub", "sam@example.test", "Sam Doe").with_claim("groups", json!(["sre"]))
+}
+
+/// Sam's first request through the username step with `token`. Returns the response of the registration.
+async fn register(app: &TestApp, token: &str) -> Result<TestResponse> {
+    let pending = get(app, "/api/v1/auth/oidc/pending", Some(token)).await?;
+    assert_eq!(pending.status, StatusCode::OK, "{}", pending.body);
+    let registered = call(
+        app,
+        Method::POST,
+        "/api/v1/auth/oidc/register",
+        Some(token),
+        Some(json!({ "username": "sam" })),
+    )
+    .await?;
+    assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
+    Ok(registered)
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_new_person_picks_a_username_without_a_session_and_is_then_signed_in_by_the_header() -> Result<()> {
+    let h = harness().await?;
+    let token = token(&h, sam())?;
+
+    let unknown = get(&h.app, "/api/v1/me", Some(&token)).await?;
+    let pending = get(&h.app, "/api/v1/auth/oidc/pending", Some(&token)).await?;
+    let registered = register(&h.app, &token).await?;
+    let me = get(&h.app, "/api/v1/me", Some(&token)).await?;
+
+    expect_that!(unknown.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(unknown.body["code"], eq(&json!("proxy_account_needed")));
+    expect_that!(
+        pending.body,
+        eq(&json!({ "display_name": "Sam Doe", "email": "sam@example.test" }))
+    );
+    expect_that!(registered.headers.get(header::SET_COOKIE), none());
+    expect_that!(registered.body["redirect"], eq(&Value::Null));
+    expect_that!(me.status, eq(StatusCode::OK));
+    expect_that!(me.body["user"]["username"], eq(&json!("sam")));
+    expect_that!(registered.body["user"]["id"], eq(&me.body["user"]["id"]));
+    // The person has an account now, so nothing is pending.
+    let again = get(&h.app, "/api/v1/auth/oidc/pending", Some(&token)).await?;
+    expect_that!(again.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_request_without_a_good_token_is_refused() -> Result<()> {
+    let h = harness().await?;
+    // A good token first, so the keys are fetched.
+    get(&h.app, "/api/v1/me", Some(&token(&h, sam())?)).await?;
+    let expired = token(&h, {
+        let mut claims = sam();
+        claims.fault.expires_in = Some(-ChronoDuration::minutes(5));
+        claims
+    })?;
+    let wrong_audience = token(&h, {
+        let mut claims = sam();
+        claims.fault.audience = Some("someone-else".to_owned());
+        claims
+    })?;
+    h.provider.rotate_key();
+    let unknown_key = token(&h, sam())?;
+
+    let missing = get(&h.app, "/api/v1/me", None).await?;
+    let refused = [
+        get(&h.app, "/api/v1/me", Some(&expired)).await?,
+        get(&h.app, "/api/v1/me", Some(&wrong_audience)).await?,
+        get(&h.app, "/api/v1/me", Some(&unknown_key)).await?,
+    ];
+
+    expect_that!(missing.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(missing.body["code"], eq(&json!("proxy_auth_missing")));
+    for response in refused {
+        expect_that!(response.status, eq(StatusCode::UNAUTHORIZED));
+        expect_that!(response.body["code"], eq(&json!("proxy_auth_invalid")));
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn groups_sync_once_per_new_token() -> Result<()> {
+    // Arrange: Ops is managed by the group `sre`.
+    let h = harness().await?;
+    let (ana, _) = h.base.register_as("ana@example.test", "Ana").await?;
+    let created = h
+        .base
+        .send(
+            Method::POST,
+            "/api/v1/teams",
+            Some(&ana),
+            Some(json!({ "name": "Ops" })),
+        )
+        .await?;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let app = h
+        .base
+        .with_proxy_groups(proxy(&h.provider)?, &[("ops", &["sre"])])
+        .await?;
+    let in_ops = |me: &TestResponse| {
+        me.body["teams"]
+            .as_array()
+            .is_some_and(|teams| teams.iter().any(|team| team["slug"] == "ops"))
+    };
+    let with_group = token(&h, sam())?;
+    let without_group = token(&h, sam().with_claim("groups", json!([])))?;
+
+    // Act
+    register(&app, &with_group).await?;
+    let joined = get(&app, "/api/v1/me", Some(&with_group)).await?;
+    let left = get(&app, "/api/v1/me", Some(&without_group)).await?;
+    // The first token was synced already, so it doesn't put the person back.
+    let first_again = get(&app, "/api/v1/me", Some(&with_group)).await?;
+
+    // Assert
+    expect_that!(in_ops(&joined), eq(true));
+    expect_that!(in_ops(&left), eq(false));
+    expect_that!(in_ops(&first_again), eq(false));
+    let entries = app
+        .audit_entries(left.body["user"]["id"].as_str().context("no user id")?)
+        .await?;
+    let actions: Vec<_> = entries.iter().map(|(action, _)| action.as_str()).collect();
+    expect_that!(actions.iter().filter(|a| **a == "group_member_added").count(), eq(1));
+    expect_that!(actions.iter().filter(|a| **a == "group_member_removed").count(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_bearer_token_works_without_the_header() -> Result<()> {
+    // A personal token and the consent step both need a session, which proxy mode doesn't open, so the token is
+    // made on the server without the proxy and used on one with it (passwords on, which the configuration refuses,
+    // so the local account it belongs to is let in).
+    let h = harness().await?;
+    let (session, _) = h.base.register_as("ana@example.test", "Ana").await?;
+    let made = h.base.make_personal_token(&session, "ci", None).await?;
+    let secret = made.body["secret"].as_str().context("no secret")?.to_owned();
+    let app = h.base.with_settings(service::Settings {
+        proxy_auth: Some(proxy(&h.provider)?),
+        ..service::Settings::default()
+    });
+
+    let me = app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
+
+    expect_that!(me.status, eq(StatusCode::OK));
+    expect_that!(me.body["user"]["username"], eq(&json!("ana")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_session_cookie_signs_nobody_in() -> Result<()> {
+    let h = harness().await?;
+    let (session, _) = h.base.register_as("ana@example.test", "Ana").await?;
+
+    let me = h.app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+
+    expect_that!(me.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(me.body["code"], eq(&json!("proxy_auth_missing")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_header_does_not_replace_the_csrf_header() -> Result<()> {
+    let h = harness().await?;
+    let token = token(&h, sam())?;
+    register(&h.app, &token).await?;
+    let body = Some(json!({ "name": "Ops" }));
+
+    let without = h
+        .app
+        .send_with(Method::POST, "/api/v1/teams", None, body.clone(), &[(HEADER, &token)])
+        .await?;
+    let with = h
+        .app
+        .send_with(Method::POST, "/api/v1/teams", None, body, &[(HEADER, &token), CSRF])
+        .await?;
+
+    expect_that!(without.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(without.body["code"], eq(&json!("csrf_header_missing")));
+    expect_that!(with.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_turned_off_is_refused_on_the_next_request_with_the_same_token() -> Result<()> {
+    let h = harness().await?;
+    let token = token(&h, sam())?;
+    let registered = register(&h.app, &token).await?;
+    let before = get(&h.app, "/api/v1/me", Some(&token)).await?;
+    let user_id = registered.body["user"]["id"].as_str().context("no user id")?;
+
+    // On the server without the proxy, which doesn't own the account's state.
+    h.base
+        .services
+        .deactivate_account(Operator::Server, domain::UserId::from_uuid(user_id.parse()?))
+        .await?;
+    let after = get(&h.app, "/api/v1/me", Some(&token)).await?;
+
+    expect_that!(before.status, eq(StatusCode::OK));
+    expect_that!(after.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(after.body["code"], eq(&json!("account_turned_off")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_username_step_refuses_an_unverified_email() -> Result<()> {
+    let h = harness().await?;
+    let mut claims = sam();
+    claims.email_verified = Some(false);
+    let token = token(&h, claims)?;
+
+    let pending = get(&h.app, "/api/v1/auth/oidc/pending", Some(&token)).await?;
+
+    expect_that!(pending.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(pending.body["code"], eq(&json!("email_unverified")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_provider_answer_says_the_proxy_signs_people_in() -> Result<()> {
+    let h = harness().await?;
+    let with_logout = h
+        .base
+        .with_proxy(proxy(&h.provider)?.with_logout_url(" https://sso.example.test/logout "));
+
+    let plain = get(&h.app, "/api/v1/auth/oidc", None).await?;
+    let logout = get(&with_logout, "/api/v1/auth/oidc", None).await?;
+    let none = get(&h.base, "/api/v1/auth/oidc", None).await?;
+
+    expect_that!(
+        plain.body,
+        eq(&json!({ "label": "Single sign-on", "password_sign_in": false, "proxy": { "logout_url": null } }))
+    );
+    expect_that!(
+        logout.body["proxy"]["logout_url"],
+        eq(&json!("https://sso.example.test/logout"))
+    );
+    expect_that!(none.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_is_reached_by_the_previous_subject_after_the_claim_changes() -> Result<()> {
+    let h = harness().await?;
+    let by_sub = token(&h, sam())?;
+    let registered = register(&h.app, &by_sub).await?;
+    let by_oid = h.base.with_proxy(proxy(&h.provider)?.with_subject_claim("oid"));
+    let moved = token(&h, sam().with_claim("oid", json!("sam-oid")))?;
+
+    let me = get(&by_oid, "/api/v1/me", Some(&moved)).await?;
+
+    expect_that!(me.status, eq(StatusCode::OK));
+    expect_that!(me.body["user"]["id"], eq(&registered.body["user"]["id"]));
+    // The identity moved, so a token with another `sub` and the same `oid` is the same person.
+    let other_sub = token(
+        &h,
+        Claims::verified("sam-new-sub", "sam@example.test", "Sam Doe").with_claim("oid", json!("sam-oid")),
+    )?;
+    let again = get(&by_oid, "/api/v1/me", Some(&other_sub)).await?;
+    expect_that!(again.body["user"]["id"], eq(&registered.body["user"]["id"]));
     Ok(())
 }

@@ -133,8 +133,8 @@ impl Services {
     /// isn't paged; the provider's pushes are read in one query.
     pub async fn list_accounts(&self, by: Operator) -> Result<Vec<Account>, ServiceError> {
         self.authorize_operator(by).await?;
-        let identities = match &self.settings.oidc {
-            Some(oidc) => store::identities::list_identity_subjects(&self.db, oidc.issuer()).await?,
+        let identities = match self.identity_issuer() {
+            Some(issuer) => store::identities::list_identity_subjects(&self.db, issuer).await?,
             None => Default::default(),
         };
         let provider_inactive = if self.settings.scim.is_some() {
@@ -348,10 +348,10 @@ impl Services {
     /// Fails with [`ServiceError::AccountProviderManaged`] for an account with an identity at the configured
     /// provider.
     async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
-        let Some(oidc) = &self.settings.oidc else {
+        let Some(issuer) = self.identity_issuer() else {
             return Ok(());
         };
-        if store::identities::find_identity_subject(&self.db, oidc.issuer(), user_id)
+        if store::identities::find_identity_subject(&self.db, issuer, user_id)
             .await?
             .is_some()
         {

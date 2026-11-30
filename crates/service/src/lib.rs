@@ -79,9 +79,11 @@ pub struct Settings {
     pub sign_in_limit: SignInLimit,
     /// The OpenID Connect provider people may sign in through, if the operator set one.
     pub oidc: Option<oidc::OidcSettings>,
+    /// The sign-on proxy whose header signs people in, if the operator set one. Excludes [`Settings::oidc`].
+    pub proxy_auth: Option<proxy_auth::ProxyAuth>,
     /// The teams whose members come from the provider's groups. Empty when none is mapped.
     pub group_teams: group_teams::GroupTeams,
-    /// The provider's SCIM access, if the operator set a token. Needs [`Settings::oidc`].
+    /// The provider's SCIM access, if the operator set a token. Needs [`Settings::oidc`] or [`Settings::proxy_auth`].
     pub scim: Option<scim::ScimSettings>,
     /// Who to ask, shown where the web app or a mail says to ask whoever runs the server.
     pub operator_contact: Option<String>,
@@ -91,7 +93,7 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// Registration closed, 30-day sessions, the default sign-in limit, no provider, no group-managed team, no SCIM and
+    /// Registration closed, 30-day sessions, the default sign-in limit, no provider or proxy, no group-managed team, no SCIM and
     /// `http://localhost:8080` as the base URL.
     fn default() -> Self {
         Self {
@@ -100,6 +102,7 @@ impl Default for Settings {
             session_ttl: Duration::from_days(30),
             sign_in_limit: SignInLimit::DEFAULT,
             oidc: None,
+            proxy_auth: None,
             group_teams: group_teams::GroupTeams::default(),
             scim: None,
             operator_contact: None,
@@ -206,6 +209,15 @@ impl Services {
     /// The address links the server shows start with: `BASE_URL`, without a trailing slash.
     pub fn base_url(&self) -> &str {
         &self.settings.base_url
+    }
+
+    /// The issuer accounts are keyed by: the OpenID Connect provider's, else the sign-on proxy's. The configuration
+    /// allows only one of them.
+    pub fn identity_issuer(&self) -> Option<&str> {
+        match (&self.settings.oidc, &self.settings.proxy_auth) {
+            (Some(oidc), _) => Some(oidc.issuer()),
+            (None, proxy) => proxy.as_ref().map(proxy_auth::ProxyAuth::issuer),
+        }
     }
 
     /// Refuses with [`ServiceError::PasswordSignInOff`] when the provider is the only way in.

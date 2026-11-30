@@ -88,7 +88,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The provider people may sign in through on this server. */
+        /** The provider people may sign in through on this server, or the sign-on proxy that signs them in. */
         get: operations["provider"];
         put?: never;
         post?: never;
@@ -128,7 +128,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who the provider vouched for, for the username step. */
+        /** Who the provider vouched for, for the username step. Behind a sign-on proxy, who its ID token names. */
         get: operations["pending"];
         put?: never;
         post?: never;
@@ -151,6 +151,9 @@ export interface paths {
          * Finishes a first sign-in through the provider: makes the user with the username they picked, with a personal
          *     team and heap, and signs in. Works while registration is closed.
          * @description Fails like registering when the username is invalid or taken, and leaves the sign-in to try again.
+         *
+         *     Behind a sign-on proxy, makes the user of the person the proxy's ID token names, sets no cookie and has no
+         *     `redirect`: the next request is signed in by the header.
          */
         post: operations["register"];
         delete?: never;
@@ -4096,6 +4099,7 @@ export interface components {
             label: string;
             /** @description Whether local accounts may sign in with a password. `false` makes the provider the only way in. */
             password_sign_in: boolean;
+            proxy?: null | components["schemas"]["ProxyMode"];
         };
         /** @description The username a person picks to finish a first sign-in through the provider. */
         OidcRegisterRequest: {
@@ -4452,6 +4456,11 @@ export interface components {
             status: number;
             /** @description Short human-readable summary. May change; don't match on it. */
             title: string;
+        };
+        /** @description How the server signs people in from a sign-on proxy's header. */
+        ProxyMode: {
+            /** @description Where Sign out sends the browser, when the operator set it. */
+            logout_url?: string | null;
         };
         /** @description One question, request, review or done proposal on an item. */
         Question: {
@@ -5720,6 +5729,7 @@ export type PersonalTokenMake = components['schemas']['PersonalTokenMake'];
 export type PlaceSide = components['schemas']['PlaceSide'];
 export type Placement = components['schemas']['Placement'];
 export type Problem = components['schemas']['Problem'];
+export type ProxyMode = components['schemas']['ProxyMode'];
 export type Question = components['schemas']['Question'];
 export type QuestionAction = components['schemas']['QuestionAction'];
 export type QuestionKind = components['schemas']['QuestionKind'];
@@ -5979,7 +5989,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The label of the provider's sign-in button */
+            /** @description The label of the provider's sign-in button; `proxy` is set instead when the server signs people in from a sign-on proxy's header */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5988,7 +5998,7 @@ export interface operations {
                     "application/json": components["schemas"]["OidcProvider"];
                 };
             };
-            /** @description `not_found`: the server has no provider */
+            /** @description `not_found`: the server has no provider and no sign-on proxy */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6052,7 +6062,25 @@ export interface operations {
                     "application/json": components["schemas"]["OidcPending"];
                 };
             };
-            /** @description `not_found`: no provider, or no verified sign-in in this browser, or it ended */
+            /** @description Behind a sign-on proxy: `proxy_auth_missing` or `proxy_auth_invalid` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Behind a sign-on proxy: `email_unverified`, `email_taken` or `provider_refused`, so no account can be made */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no provider, or no verified sign-in in this browser, or it ended; behind a sign-on proxy, the person has an account already */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6076,13 +6104,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Registered and signed in; sets the session cookie */
+            /** @description Registered and signed in; sets the session cookie, except behind a sign-on proxy */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["OidcRegistered"];
+                };
+            };
+            /** @description Behind a sign-on proxy: `proxy_auth_missing` or `proxy_auth_invalid` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Behind a sign-on proxy: `email_unverified`, `email_taken` or `provider_refused`, so no account can be made */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: no provider, or no verified sign-in in this browser, or it ended */

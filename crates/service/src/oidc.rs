@@ -16,6 +16,7 @@
 use std::str::FromStr;
 use std::time::Duration as StdDuration;
 
+use domain::Timestamp;
 use domain::handle::Handle;
 use domain::oidc::{choose_display_name, is_app_path, pending_sign_in_ends_at};
 use domain::text::Name;
@@ -29,10 +30,11 @@ use openidconnect::{
 };
 use serde_json::Value;
 use store::oidc_sign_ins::{NewOidcSignIn, OidcSignIn, VerifiedIdentity};
-use store::{StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::auth::{SessionGrant, random_token, sha256_hex};
 use crate::group_teams::{Groups, read_groups, token_payload};
+use crate::personal::PersonalUser;
 use crate::{ServiceError, Services};
 
 /// The path the provider sends the person back to, after `BASE_URL`.
@@ -521,22 +523,8 @@ impl Services {
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        self.lock_group_teams(&txn).await?;
-        // A SCIM write to the person's records finds no account until this commits, so it couldn't end the session
-        // opened below. Locking the records, and the subject for a record being created with it or moved onto it,
-        // puts the two in turn: the session is refused after a deactivation, or ended by one that comes after it.
-        store::scim::lock_users_by_external_id(&txn, &verified.subject).await?;
-        store::scim::lock_external_id(&txn, &verified.subject).await?;
         let made = self
-            .insert_personal_user(&txn, verified.email, username, verified.display_name, team_name, now)
-            .await?;
-        store::identities::insert_identity(&txn, made.user.id, oidc.issuer(), &verified.subject, now).await?;
-        // The provider's pushes decide the teams they have pushed, instead of the token's groups. A sign-in that
-        // didn't know the groups, or came before they were kept, changes no other membership.
-        let token_groups = verified
-            .groups
-            .map(|groups| Groups::Known(groups.into_iter().collect()));
-        self.sync_sign_in_groups(&txn, made.user.id, &verified.subject, token_groups, now)
+            .insert_identity_user(&txn, oidc.issuer(), &verified, username, team_name, now)
             .await?;
         let grant = self
             .open_session(&txn, made.user, now, verified.id_token.as_deref())
@@ -549,6 +537,46 @@ impl Services {
             grant,
             redirect: row.redirect,
         })
+    }
+
+    /// In the caller's transaction, makes the user of `verified` with the username they picked: the locks, the user,
+    /// their personal team and first heap, the identity under `issuer` and the sync of their groups. The caller then
+    /// signs them in as its path does.
+    pub(crate) async fn insert_identity_user(
+        &self,
+        txn: &impl ConnectionTrait,
+        issuer: &str,
+        verified: &VerifiedIdentity,
+        username: Handle,
+        team_name: Name,
+        now: Timestamp,
+    ) -> Result<PersonalUser, ServiceError> {
+        self.lock_group_teams(txn).await?;
+        // A SCIM write to the person's records finds no account until this commits, so it couldn't end the session
+        // opened after it. Locking the records, and the subject for a record being created with it or moved onto it,
+        // puts the two in turn: the session is refused after a deactivation, or ended by one that comes after it.
+        store::scim::lock_users_by_external_id(txn, &verified.subject).await?;
+        store::scim::lock_external_id(txn, &verified.subject).await?;
+        let made = self
+            .insert_personal_user(
+                txn,
+                verified.email.clone(),
+                username,
+                verified.display_name.clone(),
+                team_name,
+                now,
+            )
+            .await?;
+        store::identities::insert_identity(txn, made.user.id, issuer, &verified.subject, now).await?;
+        // The provider's pushes decide the teams they have pushed, instead of the token's groups. A sign-in that
+        // didn't know the groups, or came before they were kept, changes no other membership.
+        let token_groups = verified
+            .groups
+            .clone()
+            .map(|groups| Groups::Known(groups.into_iter().collect()));
+        self.sync_sign_in_groups(txn, made.user.id, &verified.subject, token_groups, now)
+            .await?;
+        Ok(made)
     }
 
     /// The sign-in `state` names, when the provider has verified the person and it hasn't ended.
@@ -661,7 +689,7 @@ impl IdentityClaims {
     }
 
     /// The email, only when the provider says it is verified and it is an address.
-    fn verified_email(&self) -> Option<Email> {
+    pub(crate) fn verified_email(&self) -> Option<Email> {
         self.email
             .as_deref()
             .filter(|_| self.email_verified == Some(true))
