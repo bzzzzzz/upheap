@@ -58,7 +58,7 @@ test("without the header the sign-in page says so and offers only Try again", as
       "This server signs you in through your organisation's single sign-on, which didn't sign you in. Try again, or ask whoever runs this server.",
     ),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Sign in with/ })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Create account" })).toHaveCount(0);
@@ -77,9 +77,12 @@ test("Try again goes back to the page once the header is there", async ({ browse
 
   await context.setExtraHTTPHeaders({});
   await page.goto("/login?redirect=/teams");
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
   await signInAs(context, proxyServer, person);
-  await page.getByRole("button", { name: "Try again" }).click();
+  // A page load, which is what sends a real proxy through its sign-in, not a move inside the app.
+  const loaded = page.waitForRequest((request) => request.isNavigationRequest() && request.url().endsWith("/teams"));
+  await page.getByRole("link", { name: "Try again" }).click();
+  await loaded;
 
   await expect(page).toHaveURL(/\/teams$/);
   await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();

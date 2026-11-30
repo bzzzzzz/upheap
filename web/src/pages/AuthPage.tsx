@@ -99,9 +99,9 @@ export type RegisterRequest = {
  * setting is loading, it holds the header and the notice only.
  *
  * When the server signs people in from a sign-on proxy's header (`proxy`), the card holds the header, the notice, a
- * line saying the single sign-on didn't sign the person in, the operator's contact and Try again, which is
- * `onSignedIn`: it goes on to the page the person came from, and a request that still lacks the header sends them
- * back here. There is no form, switch or provider button.
+ * line saying the single sign-on didn't sign the person in, the operator's contact and Try again, a link that loads
+ * `providerRedirect` (or the start page) afresh, so the proxy signs the person in on the way; a request that still
+ * lacks the header sends them back here. There is no form, switch or provider button.
  *
  * When the server has registration closed, the sign-in page (the one without a `register` request of its own) has no
  * switch and no Create account: the Sign in form shows alone, and without a provider (whose first sign-in makes an
@@ -264,9 +264,10 @@ export function AuthPage({
           ask whoever runs this server.
         </p>
         <OperatorContact className="text-sm text-ink-soft" />
-        <button type="button" onClick={onSignedIn} className={authButtonClass}>
+        {/* A page load, not a move inside the app: only a load sends the proxy through its own sign-in again. */}
+        <a href={`${BASE}${providerRedirect ?? "/"}`} className={authButtonClass}>
           Try again
-        </button>
+        </a>
       </AuthCard>
     );
   }

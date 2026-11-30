@@ -179,8 +179,13 @@ function toProblem(error: unknown, response: Response): ApiProblem {
 export function isUnauthenticated(error: unknown): boolean {
   return (
     error instanceof ApiProblem &&
-    (error.code === "unauthenticated" || error.code === "proxy_auth_missing" || error.code === "proxy_auth_invalid")
+    (isSessionEnded(error) || error.code === "proxy_auth_missing" || error.code === "proxy_auth_invalid")
   );
+}
+
+/** Whether the request's session ended or was never there (`unauthenticated`), not counting the sign-on proxy's codes. */
+export function isSessionEnded(error: unknown): boolean {
+  return error instanceof ApiProblem && error.code === "unauthenticated";
 }
 
 /** Whether the request came through the sign-on proxy from a person who has no account yet (`proxy_account_needed`). */

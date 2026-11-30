@@ -5,7 +5,7 @@ import { StrictMode } from "react";
 import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 import { createRoot } from "react-dom/client";
 
-import { ApiProblem, isAccountNeeded, isUnauthenticated } from "./api/client";
+import { ApiProblem, isAccountNeeded, isSessionEnded, isUnauthenticated } from "./api/client";
 import { historyKeys, removeUserQueries } from "./api/queries/keys";
 import { followThemeAcrossTabs } from "./components/theme";
 import { createAppRouter, handlesOwnSignIn, isProviderStepPath, isSignInPath, pageHref, signInSearch } from "./routes";
@@ -33,9 +33,7 @@ function onUnauthenticated(error: Error) {
   const accountNeeded = isAccountNeeded(error);
   if (!accountNeeded && !isUnauthenticated(error)) return;
   const { location } = router.state;
-  if (error instanceof ApiProblem && error.code === "unauthenticated" && handlesOwnSignIn(router, location.pathname)) {
-    return;
-  }
+  if (isSessionEnded(error) && handlesOwnSignIn(router, location.pathname)) return;
   removeUserQueries(queryClient);
   if (accountNeeded) {
     if (isProviderStepPath(router, location.pathname)) return;
