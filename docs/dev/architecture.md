@@ -594,8 +594,9 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
    [configuration.md](../operator/configuration.md). No session secret is needed, because session tokens are random
    and stored hashed rather than signed.
 2. On startup the server runs pending migrations, then serves the API and the web app on one port. On Postgres the
-   run holds a transaction-scoped advisory lock, so instances starting together apply each migration once; MySQL and
-   SQLite aren't run with several instances.
+   run holds a transaction-scoped advisory lock, and on MySQL a named lock, so instances starting together apply
+   each migration once. SQLite takes no lock and isn't run with
+   several instances.
 3. **Default deployment:** the Docker image with SQLite on a mounted volume.
 4. **Production:** `DATABASE_URL` points at Postgres or MySQL. TLS terminates at a reverse proxy, or at Cloud Run in
    front of a Neon database ([operations.md](../operator/operations.md)), or, where the proxy needs TLS to the
