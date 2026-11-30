@@ -30,6 +30,9 @@ anyhow = "1"
 argon2 = "0.5"
 # Without `tokio` and `http1`: `server` and the CLI's tests add them, to serve with `axum::serve`.
 axum = { version = "0.8", default-features = false, features = ["form", "json", "macros", "matched-path", "original-uri", "query", "tower-log", "tracing"] }
+# The server's HTTPS listener, with certificate reload. rustls with ring, as the rest of the tree uses, so no
+# aws-lc-rs and no C toolchain.
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-ring"] }
 base64 = "0.22"
 # The OIDC tests sign ID tokens, whose times openidconnect takes as chrono dates; already in the tree through it.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -57,6 +60,8 @@ mimalloc = "0.1"
 owo-colors = "4"
 proptest = "1"
 rand = "0.9"
+# The server's TLS tests make self-signed certificates. ring, as the rest of the tree uses.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # The CLI's HTTP client. rustls with ring, which sea-orm's driver already uses, and both the bundled and the system's
 # root certificates, so a self-hosted server with a private CA works.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots"] }

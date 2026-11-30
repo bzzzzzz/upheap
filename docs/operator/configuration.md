@@ -12,6 +12,8 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | `DATABASE_CONNECT_DEADLINE_SECS` | `45` | How long startup keeps retrying the database, with backoff from 1 s to 8 s, before the server exits with the last error. `0` tries once. The last try can start just before the deadline and take 10 s, so keep it that much and the migrations' time under the startup probe's limit |
 | `BASE_URL` | required | Public URL. Cookies are `Secure` unless it starts with `http://` |
 | `BIND_ADDR` | `0.0.0.0:8080` | Listen address |
+| `TLS_CERT_FILE` | none | The PEM certificate chain file. With `TLS_KEY_FILE` the server serves HTTPS on `BIND_ADDR`. Set both or neither. See [Serving HTTPS](#serving-https) |
+| `TLS_KEY_FILE` | none | The PEM private key file, unencrypted |
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to close sign-ups; a team admin's invite link still lets a new person create an account |
 | `UPHEAP_PASSWORD_SIGN_IN` | `true` | Set to `false` to make the provider the only way to sign in. Needs the `UPHEAP_OIDC_*` provider, or the server stops. See [Provider only](sign-in.md#provider-only) |
 | `SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
@@ -30,3 +32,15 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | `UPHEAP_SCIM_TOKEN` | none | The bearer token the provider's SCIM client sends, at least 32 characters; make one with `openssl rand -hex 32`. Needs the provider. Unset, there are no SCIM endpoints. See [Provisioning over SCIM](sign-in.md#provisioning-over-scim) |
 | `UPHEAP_OPERATOR_CONTACT` | none | One line of plain text, at most 200 characters, shown on the sign-in, reset and team pages wherever they say to ask whoever runs the server, and in the mail that tells the old address it was changed: who that is and how to reach them, such as `Ask Sam in #it`. Public: anyone who opens the sign-in page sees it |
 
+## Serving HTTPS
+
+Set `TLS_CERT_FILE` and `TLS_KEY_FILE` when the server has to speak TLS itself: a proxy that refuses to forward to a
+plain HTTP backend, or a platform that mounts a certificate and key into each instance. Without them the server
+speaks plain HTTP, and TLS ends at a proxy or at Cloud Run as usual.
+
+- The files are read at startup. If one is missing, isn't PEM, or the key doesn't match the certificate, the server
+  stops and names both paths.
+- Replaced files are picked up within a minute, without a restart. A pair that fails to load is logged as a warning
+  with both paths, every minute while it stays broken, and the old pair keeps serving.
+- `/healthz` and `/readyz` are on the same listener, so probes must use HTTPS.
+- `BASE_URL` stays the public URL people open, which is not always this address.

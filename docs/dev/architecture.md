@@ -598,7 +598,8 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
    SQLite aren't run with several instances.
 3. **Default deployment:** the Docker image with SQLite on a mounted volume.
 4. **Production:** `DATABASE_URL` points at Postgres or MySQL. TLS terminates at a reverse proxy, or at Cloud Run in
-   front of a Neon database ([operations.md](../operator/operations.md)).
+   front of a Neon database ([operations.md](../operator/operations.md)), or, where the proxy needs TLS to the
+   backend, at the server itself ([Serving HTTPS](../operator/configuration.md#serving-https)).
 5. **Health checks:** `/healthz` answers while the process is up, and `/readyz` only once migrations have finished
    and the database answers, so orchestrators route traffic only to ready instances. Neither needs authentication,
    and neither reveals versions or configuration.
