@@ -142,6 +142,29 @@ async fn fetches_the_keys_again_for_an_unknown_key_only_after_a_minute() -> Resu
 
 #[gtest]
 #[tokio::test]
+async fn a_fetch_whose_request_went_away_still_brings_the_keys() -> Result<()> {
+    let provider = FakeProvider::start().await?;
+    let proxy = proxy(&provider)?;
+    let t0 = now()?;
+    let first = proxy.verify(&provider.id_token(ana())?, t0).await;
+    provider.rotate_key();
+    let rotated = provider.id_token(ana())?;
+
+    // Polled once, which starts the fetch for the unknown key, then dropped, as when the client hangs up.
+    let mut request = Box::pin(proxy.verify(&rotated, t0.checked_add(seconds(61)).unwrap_or(t0)));
+    let pending = std::future::poll_fn(|cx| std::task::Poll::Ready(request.as_mut().poll(cx).is_pending())).await;
+    drop(request);
+    let after = proxy.verify(&rotated, t0.checked_add(seconds(62)).unwrap_or(t0)).await;
+
+    expect_that!(first, ok(anything()));
+    expect_that!(pending, eq(true));
+    // Within the minute of the dropped fetch, so these are its keys, not a new fetch's.
+    expect_that!(after, ok(anything()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_failed_fetch_keeps_the_keys_it_had() -> Result<()> {
     let provider = FakeProvider::start().await?;
     let proxy = proxy(&provider)?;

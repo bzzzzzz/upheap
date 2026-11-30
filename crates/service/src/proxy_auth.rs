@@ -24,6 +24,7 @@ use openidconnect::core::{CoreIdToken, CoreIdTokenVerifier, CoreJsonWebKeySet, C
 use openidconnect::{ClaimsVerificationError, ClientId, IssuerUrl, Nonce, SignatureVerificationError};
 use reqwest::header::HeaderName;
 use tokio::sync::Mutex;
+use tracing::Instrument;
 
 use crate::auth::sha256_hex;
 use crate::group_teams::token_payload;
@@ -210,27 +211,30 @@ impl ProxyAuth {
         // its outcome is always kept and counted, and neither leaves the next minute without keys nor lets the next
         // forged key ID fetch again at once.
         let (issuer, http, keys) = (self.issuer.clone(), self.http.clone(), Arc::clone(&self.keys));
-        let fetch = tokio::spawn(async move {
-            let _fetching = fetching;
-            let fetched = CoreProviderMetadata::discover_async(issuer, &http)
-                .await
-                .map(|metadata| Arc::new(metadata.jwks().clone()));
-            let mut keys = keys.write().unwrap_or_else(PoisonError::into_inner);
-            keys.fetched_at = Some(now);
-            if let Ok(jwks) = &fetched {
-                keys.jwks = Some(Arc::clone(jwks));
+        let fetch = tokio::spawn(
+            async move {
+                let _fetching = fetching;
+                let fetched = CoreProviderMetadata::discover_async(issuer, &http)
+                    .await
+                    .map(|metadata| Arc::new(metadata.jwks().clone()))
+                    .map_err(|error| {
+                        let kind = discovery_kind(&error);
+                        tracing::warn!(kind, "proxy sign-in keys not fetched: discovery failed");
+                        ProxyAuthError::IssuerUnavailable(kind)
+                    });
+                let mut keys = keys.write().unwrap_or_else(PoisonError::into_inner);
+                keys.fetched_at = Some(now);
+                if let Ok(jwks) = &fetched {
+                    keys.jwks = Some(Arc::clone(jwks));
+                }
+                fetched
             }
-            fetched
-        });
-        match fetch.await {
-            Ok(Ok(jwks)) => Ok(jwks),
-            Ok(Err(error)) => {
-                let kind = discovery_kind(&error);
-                tracing::warn!(kind, "proxy sign-in keys not fetched: discovery failed");
-                Err(ProxyAuthError::IssuerUnavailable(kind))
-            }
-            Err(_) => Err(ProxyAuthError::IssuerUnavailable("the fetch stopped")),
-        }
+            .in_current_span(),
+        );
+        fetch.await.unwrap_or_else(|error| {
+            tracing::error!(panicked = error.is_panic(), "proxy sign-in key fetch stopped");
+            Err(ProxyAuthError::IssuerUnavailable("the fetch stopped"))
+        })
     }
 
     fn read_keys(&self) -> Keys {
