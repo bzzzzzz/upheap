@@ -48,6 +48,8 @@ pub enum ApiError {
     CsrfHeaderMissing,
     /// The `Authorization` header holds no bearer token, or one that is unknown, expired or revoked.
     BearerRejected,
+    /// Behind a sign-on proxy, the request has no header with the person's ID token, or one that isn't text.
+    ProxyAuthMissing,
     NoSuchRoute,
     /// A state the code should never reach, such as a value it built that a header can't carry. Answers `internal`;
     /// the reason is logged, not sent.
@@ -152,6 +154,12 @@ fn classify(err: &ApiError) -> Classified {
             "The access token is invalid, expired or revoked",
             Category::Permission,
         ),
+        ApiError::ProxyAuthMissing => simple(
+            StatusCode::UNAUTHORIZED,
+            "proxy_auth_missing",
+            "The sign-on proxy sent no ID token",
+            Category::Permission,
+        ),
         ApiError::NoSuchRoute => simple(StatusCode::NOT_FOUND, "not_found", "Not found", Category::Permission),
         ApiError::Internal(_) => unexpected(),
         ApiError::Service(err) => classify_service(err),
@@ -192,6 +200,16 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::CONFLICT, "account_provider_managed", Category::Conflict)
         }
         ServiceError::OwnAccount => simple(StatusCode::CONFLICT, "own_account", Category::Conflict),
+        ServiceError::ProxyAuthInvalid => simple(StatusCode::UNAUTHORIZED, "proxy_auth_invalid", Category::Permission),
+        ServiceError::ProxyAccountNeeded => {
+            simple(StatusCode::UNAUTHORIZED, "proxy_account_needed", Category::Permission)
+        }
+        ServiceError::ProxyIssuerUnavailable => simple(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "proxy_issuer_unavailable",
+            Category::Dependency,
+        ),
+        ServiceError::ProxySignInRefused(reason) => simple(StatusCode::FORBIDDEN, reason.code(), Category::Permission),
         ServiceError::EmailNotConfirmed => simple(StatusCode::FORBIDDEN, "email_not_confirmed", Category::Permission),
         ServiceError::InvalidCredentials => {
             simple(StatusCode::UNAUTHORIZED, "invalid_credentials", Category::Permission)

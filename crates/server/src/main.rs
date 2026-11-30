@@ -72,6 +72,7 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
             session_ttl: domain::Duration::from_days(i64::from(config.session_ttl_days)),
             sign_in_limit: domain::sign_in::SignInLimit::DEFAULT,
             oidc: config.oidc.clone(),
+            proxy_auth: config.proxy_auth.clone(),
             group_teams,
             scim: config.scim.clone(),
             operator_contact: config.operator_contact.clone(),
@@ -118,6 +119,12 @@ async fn run(config: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("can't listen on {}", config.bind_addr))?;
     let mail = config.mail.as_ref().map_or("off", |mailer| mailer.describe());
+    if config.proxy_auth.is_some() && !config::is_private_bind(&config.bind_addr) {
+        tracing::warn!(
+            addr = %config.bind_addr,
+            "the sign-on proxy's header can be trusted only when every request comes through the proxy"
+        );
+    }
     tracing::info!(addr = %config.bind_addr, base_url = %config.base_url, tls = tls.is_some(), mail, "listening");
     match tls {
         Some((tls_config, files)) => {

@@ -137,16 +137,20 @@ async fn change_confirmation_address(
 /// When the server is set to sign people out at their OpenID Connect provider too, the session came from the
 /// provider and the provider supports it, the answer is `200` with the URL to send the browser to. The session is
 /// ended either way, and a provider that can't be reached gives `204`.
+///
+/// Behind a sign-on proxy there is no session to end: with a logout URL set, the answer is `200` with that URL, and
+/// without one `204`.
 #[utoipa::path(post, path = "/auth/logout", tag = "auth",
     responses(
         (status = 204, description = "Signed out"),
-        (status = 200, description = "Signed out; the browser goes on to the provider to end its session there", body = SignedOut),
+        (status = 200, description = "Signed out; the browser goes on to the provider, or behind a sign-on proxy the proxy's sign-out, to end its session there", body = SignedOut),
     ))]
 async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let cookies = &state.cookies;
-    let provider_logout_url = match session_token(&headers) {
-        Some(token) => state.services.sign_out(&token).await?,
-        None => None,
+    let provider_logout_url = match (state.services.proxy_auth(), session_token(&headers)) {
+        (Some(proxy), _) => proxy.logout_url().map(str::to_owned),
+        (None, Some(token)) => state.services.sign_out(&token).await?,
+        (None, None) => None,
     };
     let cleared = [(header::SET_COOKIE, clear_session_cookie(cookies))];
     Ok(match provider_logout_url {

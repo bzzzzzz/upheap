@@ -116,6 +116,7 @@ fn test_settings(allow_registration: bool) -> Settings {
         session_ttl: Duration::from_days(30),
         sign_in_limit: SignInLimit::DEFAULT,
         oidc: None,
+        proxy_auth: None,
         group_teams: GroupTeams::default(),
         scim: None,
         operator_contact: None,
@@ -166,6 +167,45 @@ impl TestApp {
     pub fn with_oidc(&self, oidc: service::oidc::OidcSettings) -> TestApp {
         self.with_settings(Settings {
             oidc: Some(oidc),
+            ..test_settings(false)
+        })
+    }
+
+    /// The same server with registration closed, passwords off and `proxy` as the sign-on proxy: a second router over
+    /// the same database and clock.
+    pub fn with_proxy(&self, proxy: service::proxy_auth::ProxyAuth) -> TestApp {
+        self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            ..test_settings(false)
+        })
+    }
+
+    /// [`TestApp::with_proxy`], with each team slug of `mapping` managed by the groups beside it. The teams must exist.
+    pub async fn with_proxy_groups(
+        &self,
+        proxy: service::proxy_auth::ProxyAuth,
+        mapping: &[(&str, &[&str])],
+    ) -> Result<TestApp> {
+        let configured: Vec<(String, Vec<String>)> = mapping
+            .iter()
+            .map(|(slug, groups)| ((*slug).to_owned(), groups.iter().map(|g| (*g).to_owned()).collect()))
+            .collect();
+        let group_teams = service::group_teams::resolve_group_teams(&self.db, &configured).await?;
+        Ok(self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            group_teams,
+            ..test_settings(false)
+        }))
+    }
+
+    /// [`TestApp::with_proxy`], with the provider's SCIM client let in by `scim_token`.
+    pub fn with_proxy_scim(&self, proxy: service::proxy_auth::ProxyAuth, scim_token: &str) -> TestApp {
+        self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            scim: Some(service::scim::ScimSettings::new(scim_token, oidc::APP_URL)),
             ..test_settings(false)
         })
     }

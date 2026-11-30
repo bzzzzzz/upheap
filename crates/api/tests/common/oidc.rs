@@ -38,6 +38,10 @@ const TEST_SIGNING_KEY: &str = include_str!("../fixtures/oidc-test-signing-key.p
 /// A second test key that the provider doesn't publish, to sign tokens that must be rejected.
 const WRONG_SIGNING_KEY: &str = include_str!("../fixtures/oidc-test-wrong-signing-key.pem");
 const KEY_ID: &str = "test-key";
+/// The ID of the key the provider moves to with [`FakeProvider::rotate_key`].
+const ROTATED_KEY_ID: &str = "rotated-key";
+/// The nonce of a token signed with [`FakeProvider::id_token`]: real proxy tokens carry one.
+const PROXY_NONCE: &str = "proxy-nonce";
 
 /// Claims the ID token carries besides the standard ones, whatever their names.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -117,6 +121,9 @@ struct Shared {
     issuer: String,
     key: CoreRsaPrivateSigningKey,
     wrong_key: CoreRsaPrivateSigningKey,
+    /// The key the provider publishes and signs with after [`FakeProvider::rotate_key`].
+    rotated_key: CoreRsaPrivateSigningKey,
+    rotated: AtomicBool,
     grants: Mutex<HashMap<String, Grant>>,
     /// Whether discovery names an end session endpoint. Off by default.
     end_session: AtomicBool,
@@ -124,6 +131,17 @@ struct Shared {
     discovery_fails: AtomicBool,
     /// The ID token the token endpoint answered with last.
     last_id_token: Mutex<Option<String>>,
+}
+
+impl Shared {
+    /// The key the provider publishes and signs with.
+    fn active_key(&self) -> &CoreRsaPrivateSigningKey {
+        if self.rotated.load(Ordering::SeqCst) {
+            &self.rotated_key
+        } else {
+            &self.key
+        }
+    }
 }
 
 pub struct FakeProvider {
@@ -141,10 +159,15 @@ impl FakeProvider {
         let wrong_key =
             CoreRsaPrivateSigningKey::from_pem(WRONG_SIGNING_KEY, Some(JsonWebKeyId::new(KEY_ID.to_owned())))
                 .map_err(anyhow::Error::msg)?;
+        let rotated_key =
+            CoreRsaPrivateSigningKey::from_pem(WRONG_SIGNING_KEY, Some(JsonWebKeyId::new(ROTATED_KEY_ID.to_owned())))
+                .map_err(anyhow::Error::msg)?;
         let shared = Arc::new(Shared {
             issuer: issuer.clone(),
             key,
             wrong_key,
+            rotated_key,
+            rotated: AtomicBool::new(false),
             grants: Mutex::new(HashMap::new()),
             end_session: AtomicBool::new(false),
             discovery_fails: AtomicBool::new(false),
@@ -174,6 +197,22 @@ impl FakeProvider {
     /// Makes discovery answer with an error from now on, as a provider that is down does.
     pub fn fail_discovery(&self) {
         self.shared.discovery_fails.store(true, Ordering::SeqCst);
+    }
+
+    /// From now on the provider publishes and signs with a second key, under the key ID `rotated-key`.
+    pub fn rotate_key(&self) {
+        self.shared.rotated.store(true, Ordering::SeqCst);
+    }
+
+    /// An ID token for `claims`, signed directly as a proxy in front of the provider would forward it, with a fixed
+    /// nonce.
+    pub fn id_token(&self, claims: Claims) -> Result<String> {
+        let grant = Grant {
+            claims,
+            nonce: PROXY_NONCE.to_owned(),
+            code_challenge: String::new(),
+        };
+        id_token(&self.shared, &grant).context("can't sign the ID token")
     }
 
     pub fn end_session_endpoint(&self) -> String {
@@ -257,7 +296,7 @@ async fn discovery(State(shared): State<Arc<Shared>>) -> axum::response::Respons
 }
 
 async fn keys(State(shared): State<Arc<Shared>>) -> Json<Value> {
-    let key = shared.key.as_verification_key();
+    let key = shared.active_key().as_verification_key();
     Json(json!({ "keys": [key] }))
 }
 
@@ -348,7 +387,7 @@ fn id_token(shared: &Shared, grant: &Grant) -> Option<String> {
     let key = if fault.wrong_key {
         &shared.wrong_key
     } else {
-        &shared.key
+        shared.active_key()
     };
     TestIdToken::new(claims, key, CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256, None, None)
         .ok()

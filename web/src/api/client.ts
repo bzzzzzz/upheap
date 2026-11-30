@@ -172,11 +172,25 @@ function toProblem(error: unknown, response: Response): ApiProblem {
 }
 
 /**
- * Whether the request had no live session. By `code`: a wrong password at sign-in is a `401` too
+ * Whether the request had no live session: an ended one, or, behind a sign-on proxy, a request without the proxy's
+ * ID token or with one that doesn't verify. By `code`: a wrong password at sign-in is a `401` too
  * (`invalid_credentials`), and isn't this.
  */
 export function isUnauthenticated(error: unknown): boolean {
+  return (
+    error instanceof ApiProblem &&
+    (isSessionEnded(error) || error.code === "proxy_auth_missing" || error.code === "proxy_auth_invalid")
+  );
+}
+
+/** Whether the request's session ended or was never there (`unauthenticated`), not counting the sign-on proxy's codes. */
+export function isSessionEnded(error: unknown): boolean {
   return error instanceof ApiProblem && error.code === "unauthenticated";
+}
+
+/** Whether the request came through the sign-on proxy from a person who has no account yet (`proxy_account_needed`). */
+export function isAccountNeeded(error: unknown): boolean {
+  return error instanceof ApiProblem && error.code === "proxy_account_needed";
 }
 
 /** Whether the server answered `404`: the team, heap or item isn't there, or isn't the user's. */

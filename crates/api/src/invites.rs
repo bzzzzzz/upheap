@@ -104,7 +104,7 @@ async fn open_invite(
     ))]
 async fn join_by_invite(
     State(state): State<AppState>,
-    SessionUser(principal): SessionUser,
+    SessionUser(principal, _): SessionUser,
     path: ApiPath<InviteTokenParams>,
 ) -> Result<(StatusCode, Json<TeamDto>), ApiError> {
     let token = parse_token(path.0)?;

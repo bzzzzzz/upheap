@@ -108,7 +108,8 @@ pub(crate) struct ApiQuery<T>(pub T);
 #[from_request(via(axum::extract::Path), rejection(ApiError))]
 pub(crate) struct ApiPath<T>(pub T);
 
-/// The caller, from a bearer token or the session cookie. Records `user_id` on the request span.
+/// The caller, from a bearer token, the sign-on proxy's header or the session cookie. Records `user_id` on the request
+/// span. Behind a sign-on proxy the header is the only credential besides a bearer token, and the cookie is never read.
 ///
 /// A request whose `Authorization` header uses the `Bearer` scheme is authenticated by it alone, and any cookie is
 /// ignored, even when the token is malformed or empty. That is what lets such requests skip the CSRF check
@@ -138,6 +139,8 @@ impl FromRequestParts<AppState> for CurrentUser {
                 ServiceError::Unauthenticated => ApiError::BearerRejected,
                 other => ApiError::Service(other),
             })?
+        } else if let Some(header) = state.services.proxy_header() {
+            proxy_principal(parts, state, header).await?
         } else {
             session_principal(parts, state).await?
         };
@@ -149,8 +152,9 @@ impl FromRequestParts<AppState> for CurrentUser {
 
 /// The caller from the session cookie alone, for what only the user in their browser may do: approving a client's
 /// access. A request with a bearer token is refused, so a client holding a token can't approve more access for
-/// itself, and so the request can't have skipped the CSRF check.
-pub(crate) struct SessionUser(pub Principal);
+/// itself, and so the request can't have skipped the CSRF check. Behind a sign-on proxy it is the proxy's header
+/// that signs the person in, and the cookie is never read: the session is then `None`.
+pub(crate) struct SessionUser(pub Principal, pub Option<SessionToken>);
 
 impl FromRequestParts<AppState> for SessionUser {
     type Rejection = ApiError;
@@ -159,9 +163,12 @@ impl FromRequestParts<AppState> for SessionUser {
         if has_bearer_scheme(&parts.headers) {
             return Err(ServiceError::Unauthenticated.into());
         }
-        let principal = session_principal(parts, state).await?;
+        let (principal, session) = match state.services.proxy_header() {
+            Some(header) => (proxy_principal(parts, state, header).await?, None),
+            None => (session_principal(parts, state).await?, session_token(&parts.headers)),
+        };
         tracing::Span::current().record("user_id", tracing::field::display(principal.user_id));
-        Ok(Self(principal))
+        Ok(Self(principal, session))
     }
 }
 
@@ -171,6 +178,8 @@ impl FromRequestParts<AppState> for SessionUser {
 /// A bearer token is authenticated exactly as for [`CurrentUser`], and a rejected one is `401`: a client that sends
 /// one expects it to count. Otherwise a session cookie is used, and one that is unknown or expired counts as signed
 /// out, not as `401`, because the page behind the link works signed out too and the person can't act on the error.
+/// Behind a sign-on proxy the header signs the person in instead, and its errors are passed on: an unknown subject
+/// gets `proxy_account_needed`, which sends the web app to the username step.
 pub(crate) struct MaybeUser(pub Option<Principal>);
 
 impl FromRequestParts<AppState> for MaybeUser {
@@ -180,6 +189,8 @@ impl FromRequestParts<AppState> for MaybeUser {
         let principal = if has_bearer_scheme(&parts.headers) {
             let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
             Some(principal)
+        } else if let Some(header) = state.services.proxy_header() {
+            Some(proxy_principal(parts, state, header).await?)
         } else {
             match session_principal(parts, state).await {
                 Ok(principal) => Some(principal),
@@ -194,6 +205,25 @@ impl FromRequestParts<AppState> for MaybeUser {
 async fn session_principal(parts: &Parts, state: &AppState) -> Result<Principal, ApiError> {
     let token = session_token(&parts.headers).ok_or(ServiceError::Unauthenticated)?;
     Ok(state.services.authenticate_session(&token).await?)
+}
+
+/// The caller the sign-on proxy's ID token in `header` signs in. Without the header, or with a value that isn't
+/// text, the request has no credential.
+pub(crate) async fn proxy_principal(
+    parts: &Parts,
+    state: &AppState,
+    header: &header::HeaderName,
+) -> Result<Principal, ApiError> {
+    let token = proxy_token(&parts.headers, header)?;
+    Ok(state.services.authenticate_proxy(token).await?)
+}
+
+/// The ID token the sign-on proxy forwarded in `header`.
+pub(crate) fn proxy_token<'a>(headers: &'a HeaderMap, header: &header::HeaderName) -> Result<&'a str, ApiError> {
+    headers
+        .get(header)
+        .and_then(|value| value.to_str().ok())
+        .ok_or(ApiError::ProxyAuthMissing)
 }
 
 /// Whether the `Authorization` header uses the `Bearer` scheme (RFC 6750 §2.1), compared ignoring case, whatever
@@ -318,7 +348,8 @@ impl<S: Send + Sync> FromRequestParts<S> for IfMatch {
 ///
 /// Requests with a bearer token don't need it: they are authenticated by the token and never by a cookie
 /// ([`CurrentUser`]), and a cross-site page can't set that header either. CSRF is a cookie problem. Other
-/// `Authorization` schemes don't exempt a request, as a browser may add them to cross-site requests itself.
+/// `Authorization` schemes don't exempt a request, as a browser may add them to cross-site requests itself, and
+/// neither does a sign-on proxy's header, which a browser's proxy adds to forged requests too.
 pub(crate) async fn require_csrf_header(request: Request, next: Next) -> Response {
     let safe = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let exempt = safe || has_bearer_scheme(request.headers());

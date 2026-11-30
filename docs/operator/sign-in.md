@@ -1,8 +1,9 @@
 # Signing in through a provider
 
-Letting people sign in through an OpenID Connect provider (Okta, Microsoft Entra ID, Google Workspace, Keycloak),
-making it the only way in, filling teams from the provider's groups, and having the provider push changes over
-SCIM. The variables named here are listed with their defaults in [configuration.md](configuration.md).
+Letting people sign in through an OpenID Connect provider (Okta, Microsoft Entra ID, Google Workspace, Keycloak), or
+behind a sign-on proxy that signs them in for you, making it the only way in, filling teams from the provider's
+groups, and having the provider push changes over SCIM. The variables named here are listed with their defaults in
+[configuration.md](configuration.md).
 
 ## Setting up the provider
 
@@ -31,8 +32,10 @@ sign the person out of Upheap. The CLI's sign-out is unchanged.
 ## Provider only
 
 Set `UPHEAP_PASSWORD_SIGN_IN=false` and the provider is the only way in: the sign-in and invite pages show just its
-button. The server refuses password sign-in, sign-up (also through an invite link, and whatever `ALLOW_REGISTRATION`
-says), asking for a password reset, setting a password with a reset link, and `upheap-server user reset-link`. Joining
+button. A [sign-on proxy](#behind-a-sign-on-proxy) needs the setting too; its pages show no provider button, only
+Try again. The server refuses password sign-in, sign-up (also through an invite link, and whatever
+`ALLOW_REGISTRATION` says), asking for a password reset, setting a password with a reset link, and `upheap-server user
+reset-link`. Joining
 a team by invite link as a provider user keeps working.
 
 At every startup with the setting off, the server ends the sign-ins of every local account (one with no provider
@@ -44,6 +47,46 @@ If the provider is down nobody can sign in, and people already signed in through
 accounts in again, set the variable back to `true` (or unset it) and restart. They sign in with their passwords, and
 make tokens again, since their old sign-ins and tokens ended. People who only have the provider have no password and
 wait for it.
+
+## Behind a sign-on proxy
+
+If your organisation already puts a single sign-on proxy in front of its apps (oauth2-proxy, Pomerium, an ingress with
+OpenID Connect), Upheap can take the person from it instead of running its own sign-in. Set `UPHEAP_PROXY_AUTH_HEADER`,
+`UPHEAP_PROXY_AUTH_ISSUER` and `UPHEAP_PROXY_AUTH_AUDIENCE` (all three or none), and `UPHEAP_PASSWORD_SIGN_IN=false`.
+The server stops at startup, naming what is wrong, when only some of the three are set, when passwords are still on,
+or when the `UPHEAP_OIDC_*` provider is set as well: it is one or the other.
+
+**Every request must come through the proxy, and the server's port must not be reachable any other way.** Upheap trusts
+the header. A forged token fails the signature check, but anyone who reaches the port directly skips the proxy's own
+rules (who may use the app, multi-factor, session length), and can replay any ID token from that issuer for that
+audience that leaked, until it expires. Bind the server to a private address, or firewall it so only the proxy can
+connect. The proxy should replace the header on every request and never pass on one the browser sent. The server logs a
+warning at startup when `BIND_ADDR` isn't loopback or a private address.
+
+What the proxy forwards: the person's signed OpenID Connect ID token (RS256, as the common providers sign), in the
+configured header, on every request. The issuer's discovery document must be reachable from the server, which fetches
+the signing keys through it when it first needs them. Upheap checks the signature against those keys, the issuer, the
+audience and the expiry. A request without a token that passes is refused, and the web app shows its sign-in page with a
+Try again button. An issuer that is down matters only when keys have to be fetched: requests then fail with `503` until
+it is back.
+
+The first time a person comes through, the web app asks for a username and makes the account, also when
+`ALLOW_REGISTRATION` is `false`. The ID token needs a verified email (`email_verified: true`), and no local account may
+have that email: the person is refused, not linked. Accounts are matched on the issuer and the subject
+(`UPHEAP_OIDC_SUBJECT_CLAIM`, `sub` by default), so an issuer you used before with `UPHEAP_OIDC_ISSUER` reaches the same
+accounts. People have no password in Upheap.
+
+Groups and teams work as in [Teams from groups](#teams-from-groups), from the groups claim of the ID token
+(`UPHEAP_OIDC_GROUPS_CLAIM`): they sync once for each new token, and a proxy mints one at each sign-in or refresh, not
+on every request. [SCIM](#provisioning-over-scim) works as it does with the provider.
+
+The CLI signs in with bearer tokens, which skip the header. The proxy must let `/api` requests that carry an
+`Authorization: Bearer` header through without its own sign-in, or the CLI can't work. `upheap auth login` opens its
+consent page in the browser, through the proxy like any page.
+
+Upheap holds no session in this mode, so it has nothing to end. With `UPHEAP_PROXY_AUTH_LOGOUT_URL` set, Sign out in the
+web app (Account, and "Not you?" and "Use another account" on the invite and consent pages) sends the browser there, to
+the proxy's sign-out. Without it, the web app has no Sign out.
 
 ## Teams from groups
 
@@ -75,7 +118,7 @@ admin out, the team shows that it has no admin; see [Making a team admin](accoun
 
 Groups arrive at sign-in, so a person taken out of a group, or out of the organisation, keeps their teams until they
 sign in again. With SCIM the provider pushes its users, groups and deactivations to Upheap as they change. Set
-`UPHEAP_SCIM_TOKEN` (the server stops at startup if it is shorter than 32 characters, or the provider isn't set up) and
+`UPHEAP_SCIM_TOKEN` (the server stops at startup if it is shorter than 32 characters, or neither the provider nor the sign-on proxy is set up) and
 give the provider:
 
 - the base URL `{BASE_URL}/scim/v2`, and

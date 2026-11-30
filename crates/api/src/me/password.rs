@@ -2,7 +2,7 @@
 
 use api_types::me::{ChangePasswordRequestDto, PasswordChangedDto};
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use service::ServiceError;
 use utoipa_axum::router::OpenApiRouter;
@@ -10,7 +10,7 @@ use utoipa_axum::routes;
 
 use crate::auth::signed_in_with;
 use crate::error::Problem;
-use crate::extract::{ApiJson, SessionUser, session_token};
+use crate::extract::{ApiJson, SessionUser};
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -41,13 +41,12 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
     ))]
 async fn change_password(
     State(state): State<AppState>,
-    SessionUser(principal): SessionUser,
-    headers: HeaderMap,
+    SessionUser(principal, session): SessionUser,
     ApiJson(body): ApiJson<ChangePasswordRequestDto>,
 ) -> Result<Response, ApiError> {
     let cookies = &state.cookies;
-    // `SessionUser` found this cookie valid, so a missing one only means the session ended in between.
-    let session = session_token(&headers).ok_or(ServiceError::Unauthenticated)?;
+    // Passwords are off behind a sign-on proxy, where there is no session.
+    let session = session.ok_or(ServiceError::Unauthenticated)?;
     let changed = state
         .services
         .change_password(principal, &session, &body.current_password, &body.password)

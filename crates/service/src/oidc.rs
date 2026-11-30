@@ -16,12 +16,13 @@
 use std::str::FromStr;
 use std::time::Duration as StdDuration;
 
+use domain::Timestamp;
 use domain::handle::Handle;
 use domain::oidc::{choose_display_name, is_app_path, pending_sign_in_ends_at};
 use domain::text::Name;
 use domain::user::{DisplayName, Email};
 use domain::validation::Field;
-use openidconnect::core::{CoreClient, CoreIdToken, CoreResponseType};
+use openidconnect::core::{CoreClient, CoreIdToken, CoreIdTokenClaims, CoreResponseType};
 use openidconnect::{
     AuthenticationFlow, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
     EndpointSet, IssuerUrl, LogoutRequest, Nonce, PkceCodeChallenge, PkceCodeVerifier, PostLogoutRedirectUrl,
@@ -29,10 +30,11 @@ use openidconnect::{
 };
 use serde_json::Value;
 use store::oidc_sign_ins::{NewOidcSignIn, OidcSignIn, VerifiedIdentity};
-use store::{StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::auth::{SessionGrant, random_token, sha256_hex};
 use crate::group_teams::{Groups, read_groups, token_payload};
+use crate::personal::PersonalUser;
 use crate::{ServiceError, Services};
 
 /// The path the provider sends the person back to, after `BASE_URL`.
@@ -76,6 +78,14 @@ pub struct OidcSettings {
     http: reqwest::Client,
 }
 
+/// The client for the provider's answers: no redirects, which would open the server to SSRF, and [`HTTP_TIMEOUT`].
+pub(crate) fn http_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(HTTP_TIMEOUT)
+        .build()
+}
+
 /// Why the provider's configuration can't be used.
 #[derive(Debug, thiserror::Error)]
 pub enum OidcSettingsError {
@@ -104,11 +114,7 @@ impl OidcSettings {
         if label.is_empty() {
             return Err(OidcSettingsError::EmptyLabel);
         }
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(HTTP_TIMEOUT)
-            .build()
-            .map_err(OidcSettingsError::HttpClient)?;
+        let http = http_client().map_err(OidcSettingsError::HttpClient)?;
         Ok(Self {
             issuer: IssuerUrl::new(issuer.to_owned()).map_err(OidcSettingsError::Issuer)?,
             client_id: ClientId::new(client_id.to_owned()),
@@ -188,6 +194,20 @@ pub enum OidcRefusal {
     ProviderUnreachable,
     /// The provider deactivated the person over SCIM, but its sign-in still let them through.
     AccountDeactivated,
+}
+
+/// What [`Services::new_identity`] found.
+pub(crate) enum NewIdentity {
+    Verified(VerifiedIdentity),
+    Refused(IdentityRefusal),
+}
+
+/// Why no account can be made for a person: the reason to show, the text for the log, and the email of the
+/// existing account for [`OidcRefusal::EmailTaken`].
+pub(crate) struct IdentityRefusal {
+    pub reason: OidcRefusal,
+    pub log: &'static str,
+    pub login: Option<String>,
 }
 
 impl OidcRefusal {
@@ -462,23 +482,41 @@ impl Services {
             });
         }
 
-        let Some(email) = claims.verified_email() else {
-            return refuse(OidcRefusal::EmailUnverified, "no verified email", None).await;
-        };
-        if store::users::find_user_by_email(&self.db, &email).await?.is_some() {
-            return refuse(
-                OidcRefusal::EmailTaken,
-                "an account has this email",
-                Some(email.as_str().to_owned()),
-            )
-            .await;
-        }
-        let Some(display_name) = choose_display_name(claims.name.as_deref(), email.as_str()) else {
-            return refuse(OidcRefusal::ProviderRefused, "no usable display name", None).await;
+        let identity = match self.new_identity(claims, id_token_to_keep).await? {
+            NewIdentity::Verified(identity) => identity,
+            NewIdentity::Refused(IdentityRefusal { reason, log, login }) => return refuse(reason, log, login).await,
         };
         let ends_at =
             pending_sign_in_ends_at(now).ok_or(ServiceError::Invalid(domain::ValidationError::TimestampOutOfRange))?;
-        let identity = VerifiedIdentity {
+        if !store::oidc_sign_ins::set_oidc_sign_in_verified(&self.db, state_hash, &identity, ends_at).await? {
+            return refuse(OidcRefusal::SignInExpired, "the sign-in ended meanwhile", None).await;
+        }
+        tracing::info!("provider sign-in verified, waiting for a username");
+        Ok(OidcCallback::NeedsUsername)
+    }
+
+    /// What a person with no account needs to get one: a verified email no account has, and a display name. The
+    /// first check that fails is the refusal.
+    pub(crate) async fn new_identity(
+        &self,
+        claims: IdentityClaims,
+        id_token: Option<String>,
+    ) -> Result<NewIdentity, ServiceError> {
+        let refused = |reason, log, login| Ok(NewIdentity::Refused(IdentityRefusal { reason, log, login }));
+        let Some(email) = claims.verified_email() else {
+            return refused(OidcRefusal::EmailUnverified, "no verified email", None);
+        };
+        if store::users::find_user_by_email(&self.db, &email).await?.is_some() {
+            return refused(
+                OidcRefusal::EmailTaken,
+                "an account has this email",
+                Some(email.as_str().to_owned()),
+            );
+        }
+        let Some(display_name) = choose_display_name(claims.name.as_deref(), email.as_str()) else {
+            return refused(OidcRefusal::ProviderRefused, "no usable display name", None);
+        };
+        Ok(NewIdentity::Verified(VerifiedIdentity {
             subject: claims.subject,
             email,
             display_name,
@@ -486,13 +524,8 @@ impl Services {
                 Some(Groups::Known(groups)) => Some(groups.into_iter().collect()),
                 Some(Groups::Unknown(_)) | None => None,
             },
-            id_token: id_token_to_keep,
-        };
-        if !store::oidc_sign_ins::set_oidc_sign_in_verified(&self.db, state_hash, &identity, ends_at).await? {
-            return refuse(OidcRefusal::SignInExpired, "the sign-in ended meanwhile", None).await;
-        }
-        tracing::info!("provider sign-in verified, waiting for a username");
-        Ok(OidcCallback::NeedsUsername)
+            id_token,
+        }))
     }
 
     /// The name and email the username step shows. [`ServiceError::NotFound`] when there is no provider, no such
@@ -517,22 +550,8 @@ impl Services {
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        self.lock_group_teams(&txn).await?;
-        // A SCIM write to the person's records finds no account until this commits, so it couldn't end the session
-        // opened below. Locking the records, and the subject for a record being created with it or moved onto it,
-        // puts the two in turn: the session is refused after a deactivation, or ended by one that comes after it.
-        store::scim::lock_users_by_external_id(&txn, &verified.subject).await?;
-        store::scim::lock_external_id(&txn, &verified.subject).await?;
         let made = self
-            .insert_personal_user(&txn, verified.email, username, verified.display_name, team_name, now)
-            .await?;
-        store::identities::insert_identity(&txn, made.user.id, oidc.issuer(), &verified.subject, now).await?;
-        // The provider's pushes decide the teams they have pushed, instead of the token's groups. A sign-in that
-        // didn't know the groups, or came before they were kept, changes no other membership.
-        let token_groups = verified
-            .groups
-            .map(|groups| Groups::Known(groups.into_iter().collect()));
-        self.sync_sign_in_groups(&txn, made.user.id, &verified.subject, token_groups, now)
+            .insert_identity_user(&txn, oidc.issuer(), &verified, username, team_name, now)
             .await?;
         let grant = self
             .open_session(&txn, made.user, now, verified.id_token.as_deref())
@@ -545,6 +564,46 @@ impl Services {
             grant,
             redirect: row.redirect,
         })
+    }
+
+    /// In the caller's transaction, makes the user of `verified` with the username they picked: the locks, the user,
+    /// their personal team and first heap, the identity under `issuer` and the sync of their groups. The caller then
+    /// signs them in as its path does.
+    pub(crate) async fn insert_identity_user(
+        &self,
+        txn: &impl ConnectionTrait,
+        issuer: &str,
+        verified: &VerifiedIdentity,
+        username: Handle,
+        team_name: Name,
+        now: Timestamp,
+    ) -> Result<PersonalUser, ServiceError> {
+        self.lock_group_teams(txn).await?;
+        // A SCIM write to the person's records finds no account until this commits, so it couldn't end the session
+        // opened after it. Locking the records, and the subject for a record being created with it or moved onto it,
+        // puts the two in turn: the session is refused after a deactivation, or ended by one that comes after it.
+        store::scim::lock_users_by_external_id(txn, &verified.subject).await?;
+        store::scim::lock_external_id(txn, &verified.subject).await?;
+        let made = self
+            .insert_personal_user(
+                txn,
+                verified.email.clone(),
+                username,
+                verified.display_name.clone(),
+                team_name,
+                now,
+            )
+            .await?;
+        store::identities::insert_identity(txn, made.user.id, issuer, &verified.subject, now).await?;
+        // The provider's pushes decide the teams they have pushed, instead of the token's groups. A sign-in that
+        // didn't know the groups, or came before they were kept, changes no other membership.
+        let token_groups = verified
+            .groups
+            .clone()
+            .map(|groups| Groups::Known(groups.into_iter().collect()));
+        self.sync_sign_in_groups(txn, made.user.id, &verified.subject, token_groups, now)
+            .await?;
+        Ok(made)
     }
 
     /// The sign-in `state` names, when the provider has verified the person and it hasn't ended.
@@ -598,7 +657,7 @@ pub(crate) async fn provider_logout_url(oidc: &OidcSettings, id_token: &str) -> 
     Some(url.to_string())
 }
 
-fn discovery_kind(error: &DiscoveryFailure) -> &'static str {
+pub(crate) fn discovery_kind(error: &DiscoveryFailure) -> &'static str {
     match error {
         openidconnect::DiscoveryError::Request(_) => "request failed",
         openidconnect::DiscoveryError::Response(..) => "bad status",
@@ -610,24 +669,54 @@ fn discovery_kind(error: &DiscoveryFailure) -> &'static str {
 }
 
 /// What the ID token said, once checked.
-struct IdentityClaims {
+#[derive(Clone, Debug)]
+pub struct IdentityClaims {
     /// The value of the configured subject claim.
-    subject: String,
+    pub subject: String,
     /// The token's `sub`, under which an identity made before the setting may still be keyed. `None` when it is the
     /// subject.
-    previous_subject: Option<String>,
-    email: Option<String>,
-    email_verified: Option<bool>,
-    name: Option<String>,
+    pub previous_subject: Option<String>,
+    pub email: Option<String>,
+    pub email_verified: Option<bool>,
+    pub name: Option<String>,
     /// The ID token as the provider sent it, which was verified.
-    id_token: String,
+    pub id_token: String,
     /// `None` when the groups weren't asked for.
-    groups: Option<Groups>,
+    pub groups: Option<Groups>,
 }
 
 impl IdentityClaims {
+    /// What the ID token `compact` says, once its signature and claims were checked into `claims`: the subject from
+    /// the claim `subject_claim`, and the groups from `groups_claim` when it is given. `None` when the subject claim
+    /// isn't a non-empty string.
+    pub(crate) fn read(
+        claims: &CoreIdTokenClaims,
+        compact: String,
+        subject_claim: &str,
+        groups_claim: Option<&str>,
+    ) -> Option<Self> {
+        // The signature was checked, so the payload can be read as it is.
+        let subject = token_payload(&compact).and_then(|payload| match payload.get(subject_claim) {
+            Some(Value::String(subject)) if !subject.is_empty() => Some(subject.clone()),
+            _ => None,
+        })?;
+        let sub = claims.subject().as_str();
+        Some(Self {
+            previous_subject: (sub != subject).then(|| sub.to_owned()),
+            subject,
+            email: claims.email().map(|email| email.as_str().to_owned()),
+            email_verified: claims.email_verified(),
+            name: claims
+                .name()
+                .and_then(|name| name.get(None))
+                .map(|name| name.as_str().trim().to_owned()),
+            groups: groups_claim.map(|claim| read_groups(&compact, claim)),
+            id_token: compact,
+        })
+    }
+
     /// The email, only when the provider says it is verified and it is an address.
-    fn verified_email(&self) -> Option<Email> {
+    pub(crate) fn verified_email(&self) -> Option<Email> {
         self.email
             .as_deref()
             .filter(|_| self.email_verified == Some(true))
@@ -686,25 +775,6 @@ async fn verify_code(
     let claims = id_token
         .claims(&client.id_token_verifier(), &Nonce::new(sign_in.nonce.clone()))
         .map_err(|_| VerifyFailure::Refused("ID token not valid"))?;
-    // The signature was checked above, so the payload can be read as it is.
-    let compact = id_token.to_string();
-    let subject = token_payload(&compact)
-        .and_then(|payload| match payload.get(oidc.subject_claim()) {
-            Some(Value::String(subject)) if !subject.is_empty() => Some(subject.clone()),
-            _ => None,
-        })
-        .ok_or(VerifyFailure::Refused("the ID token has no usable subject claim"))?;
-    let sub = claims.subject().as_str();
-    Ok(IdentityClaims {
-        previous_subject: (sub != subject).then(|| sub.to_owned()),
-        subject,
-        email: claims.email().map(|email| email.as_str().to_owned()),
-        email_verified: claims.email_verified(),
-        name: claims
-            .name()
-            .and_then(|name| name.get(None))
-            .map(|name| name.as_str().trim().to_owned()),
-        groups: groups_claim.map(|claim| read_groups(&compact, claim)),
-        id_token: compact,
-    })
+    IdentityClaims::read(claims, id_token.to_string(), oidc.subject_claim(), groups_claim)
+        .ok_or(VerifyFailure::Refused("the ID token has no usable subject claim"))
 }

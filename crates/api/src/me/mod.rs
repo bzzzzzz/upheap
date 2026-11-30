@@ -59,12 +59,13 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// What `GET /me` answers for `me`.
-fn to_me_dto(me: MeView) -> MeDto {
-    let mut allowed_actions = vec![
-        MeActionDto::SignOut,
-        MeActionDto::CreateTeam,
-        MeActionDto::ManageSignIns,
-    ];
+///
+/// `can_sign_out` is whether Sign out does anything: not behind a sign-on proxy that has no sign-out URL.
+fn to_me_dto(me: MeView, can_sign_out: bool) -> MeDto {
+    let mut allowed_actions = vec![MeActionDto::CreateTeam, MeActionDto::ManageSignIns];
+    if can_sign_out {
+        allowed_actions.insert(0, MeActionDto::SignOut);
+    }
     if me.has_password {
         allowed_actions.push(MeActionDto::ChangePassword);
     }
@@ -101,7 +102,11 @@ fn to_heap_overview_dto(overview: &HeapOverview) -> HeapOverviewDto {
 #[utoipa::path(get, path = "/me", tag = "me", security(("session" = [])),
     responses((status = 200, body = MeDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
 async fn get_me(State(state): State<AppState>, CurrentUser(principal): CurrentUser) -> Result<Json<MeDto>, ApiError> {
-    Ok(Json(to_me_dto(state.services.load_me(principal).await?)))
+    let can_sign_out = state
+        .services
+        .proxy_auth()
+        .is_none_or(|proxy| proxy.logout_url().is_some());
+    Ok(Json(to_me_dto(state.services.load_me(principal).await?, can_sign_out)))
 }
 
 /// Changes the signed-in user's display name. Send the user's `version` in `If-Match`.
