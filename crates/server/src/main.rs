@@ -112,6 +112,12 @@ async fn run(config: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("can't listen on {}", config.bind_addr))?;
     let mail = config.mail.as_ref().map_or("off", |mailer| mailer.describe());
+    if config.proxy_auth.is_some() && !config::is_private_bind(&config.bind_addr) {
+        tracing::warn!(
+            addr = %config.bind_addr,
+            "the sign-on proxy's header can be trusted only when every request comes through the proxy"
+        );
+    }
     tracing::info!(addr = %config.bind_addr, base_url = %config.base_url, mail, "listening");
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

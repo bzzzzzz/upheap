@@ -1,11 +1,12 @@
 //! Configuration, read once from environment variables at startup and validated before anything else runs.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use service::oidc::OidcSettings;
+use service::proxy_auth::ProxyAuth;
 use service::scim::ScimSettings;
 
 /// Every option the server reads. Documented in configuration.md; validated by [`Config::from_env`].
@@ -39,6 +40,12 @@ pub struct Config {
     /// may sign in through, and `UPHEAP_OIDC_PROVIDER_LOGOUT`, default `false`: whether signing out of the web app
     /// also signs out at the provider. No request is made to it at startup.
     pub oidc: Option<OidcSettings>,
+    /// `UPHEAP_PROXY_AUTH_HEADER`, `UPHEAP_PROXY_AUTH_ISSUER` and `UPHEAP_PROXY_AUTH_AUDIENCE`, all or none: the header
+    /// an SSO proxy in front of the server puts the person's signed ID token in, who issued it and who it is for. `None`
+    /// when none is set. The subject and groups claims are `UPHEAP_OIDC_SUBJECT_CLAIM` and `UPHEAP_OIDC_GROUPS_CLAIM`.
+    /// Excludes the `UPHEAP_OIDC_*` provider, and needs `UPHEAP_PASSWORD_SIGN_IN=false`. No request is made to the
+    /// issuer at startup.
+    pub proxy_auth: Option<ProxyAuth>,
     /// `UPHEAP_OIDC_GROUP_TEAMS`: a JSON object from team slug to the provider groups whose members the team has.
     /// Empty when unset. The slugs are checked against the teams once the database is up, not here.
     pub group_teams: Vec<(String, Vec<String>)>,
@@ -123,9 +130,20 @@ impl Config {
             Some(other) => bail!("LOG_FORMAT must be json or pretty, not {other:?}"),
         };
         let oidc = oidc_settings(&lookup, &base_url)?;
-        if !password_sign_in && oidc.is_none() {
+        let proxy_auth = proxy_auth_settings(&lookup)?;
+        if proxy_auth.is_some() {
+            if oidc.is_some() {
+                bail!("set either the UPHEAP_OIDC_* provider or UPHEAP_PROXY_AUTH_*, not both");
+            }
+            if password_sign_in {
+                bail!(
+                    "UPHEAP_PROXY_AUTH_* needs UPHEAP_PASSWORD_SIGN_IN=false: behind the proxy every browser request is signed in from the header"
+                );
+            }
+        }
+        if !password_sign_in && oidc.is_none() && proxy_auth.is_none() {
             bail!(
-                "UPHEAP_PASSWORD_SIGN_IN=false needs an OpenID Connect provider: set the UPHEAP_OIDC_* variables, or nobody can sign in"
+                "UPHEAP_PASSWORD_SIGN_IN=false needs an OpenID Connect provider or a sign-on proxy: set the UPHEAP_OIDC_* or UPHEAP_PROXY_AUTH_* variables, or nobody can sign in"
             );
         }
         let provider_logout = provider_logout(&lookup, oidc.is_some())?;
@@ -159,6 +177,7 @@ impl Config {
             session_ttl_days,
             log_format,
             oidc,
+            proxy_auth,
             group_teams,
             scim,
             operator_contact,
@@ -201,6 +220,45 @@ fn oidc_settings(lookup: &impl Fn(&str) -> Option<String>, base_url: &str) -> an
         .with_groups_claim(&lookup("UPHEAP_OIDC_GROUPS_CLAIM").unwrap_or_default())
         .with_subject_claim(&lookup("UPHEAP_OIDC_SUBJECT_CLAIM").unwrap_or_default());
     Ok(Some(settings))
+}
+
+/// The sign-on proxy: none when `UPHEAP_PROXY_AUTH_HEADER` is unset or blank, and an error naming each of the three
+/// variables that is missing when only some are set.
+fn proxy_auth_settings(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<ProxyAuth>> {
+    const REQUIRED: [&str; 3] = [
+        "UPHEAP_PROXY_AUTH_HEADER",
+        "UPHEAP_PROXY_AUTH_ISSUER",
+        "UPHEAP_PROXY_AUTH_AUDIENCE",
+    ];
+    let values = REQUIRED.map(|name| lookup(name).filter(|value| !value.trim().is_empty()));
+    let [Some(header), Some(issuer), Some(audience)] = &values else {
+        if values.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let set = REQUIRED[values.iter().position(Option::is_some).unwrap_or_default()];
+        let missing: Vec<_> = REQUIRED
+            .iter()
+            .zip(&values)
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| format!("{name} is required when {set} is set"))
+            .collect();
+        bail!("{}", missing.join("; "));
+    };
+    // The issuer is kept as given: the ID token's `iss` must equal it byte for byte.
+    let settings = ProxyAuth::new(header, issuer, audience)
+        .context("UPHEAP_PROXY_AUTH_HEADER or UPHEAP_PROXY_AUTH_ISSUER is not usable")?
+        .with_groups_claim(&lookup("UPHEAP_OIDC_GROUPS_CLAIM").unwrap_or_default())
+        .with_subject_claim(&lookup("UPHEAP_OIDC_SUBJECT_CLAIM").unwrap_or_default());
+    Ok(Some(settings))
+}
+
+/// Whether requests may come only from inside a private network: `addr` is loopback or private (10/8, 172.16/12,
+/// 192.168/16, or an IPv6 unique local address). The unspecified address, which listens everywhere, is not.
+pub fn is_private_bind(addr: &SocketAddr) -> bool {
+    match addr.ip() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    }
 }
 
 /// Whether `UPHEAP_OIDC_PROVIDER_LOGOUT` is on: off when unset or blank, and an error when it is neither `true` nor
@@ -563,6 +621,118 @@ mod tests {
             let vars: Vec<_> = BASE.iter().chain(&OIDC).copied().filter(|(n, _)| *n != name).collect();
             let vars: Vec<_> = vars.into_iter().chain([(name, value)]).collect();
             assert!(config(&vars).is_err(), "{name}");
+        }
+    }
+
+    const PROXY: [(&str, &str); 4] = [
+        ("UPHEAP_PROXY_AUTH_HEADER", "X-AUTHN-ID-TOKEN"),
+        ("UPHEAP_PROXY_AUTH_ISSUER", "https://idp.example.com/oauth2/"),
+        ("UPHEAP_PROXY_AUTH_AUDIENCE", "upheap"),
+        ("UPHEAP_PASSWORD_SIGN_IN", "false"),
+    ];
+
+    fn with_proxy(extra: &[(&'static str, &'static str)]) -> anyhow::Result<Config> {
+        let vars: Vec<_> = BASE.iter().chain(&PROXY).chain(extra).copied().collect();
+        config(&vars)
+    }
+
+    #[test]
+    fn proxy_mode_is_off_by_default() -> anyhow::Result<()> {
+        assert!(config(&BASE)?.proxy_auth.is_none());
+        assert!(
+            config(&[BASE[0], BASE[1], ("UPHEAP_PROXY_AUTH_HEADER", "  ")])?
+                .proxy_auth
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reads_the_proxy() -> anyhow::Result<()> {
+        let proxy = with_proxy(&[])?.proxy_auth.context("a proxy")?;
+        assert_eq!(proxy.header().as_str(), "x-authn-id-token");
+        assert_eq!(proxy.issuer(), "https://idp.example.com/oauth2/");
+        assert_eq!(proxy.subject_claim(), "sub");
+        assert_eq!(proxy.groups_claim(), "groups");
+        let proxy = with_proxy(&[
+            ("UPHEAP_OIDC_SUBJECT_CLAIM", " oid "),
+            ("UPHEAP_OIDC_GROUPS_CLAIM", " roles "),
+        ])?
+        .proxy_auth
+        .context("a proxy")?;
+        assert_eq!(proxy.subject_claim(), "oid");
+        assert_eq!(proxy.groups_claim(), "roles");
+        Ok(())
+    }
+
+    #[test]
+    fn names_each_missing_proxy_variable() {
+        for set in 0..3 {
+            let vars: Vec<_> = BASE
+                .iter()
+                .chain(&PROXY[set..=set])
+                .chain(&PROXY[3..])
+                .copied()
+                .collect();
+            let message = format!("{:#}", config(&vars).expect_err("an error"));
+            for (i, (name, _)) in PROXY[..3].iter().enumerate() {
+                assert_eq!(message.contains(&format!("{name} is required")), i != set, "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_bad_proxy_header_or_issuer() {
+        for (name, value) in [
+            ("UPHEAP_PROXY_AUTH_HEADER", "not a header"),
+            ("UPHEAP_PROXY_AUTH_ISSUER", "not a url"),
+        ] {
+            let vars: Vec<_> = BASE
+                .iter()
+                .chain(&PROXY)
+                .copied()
+                .filter(|(n, _)| *n != name)
+                .chain([(name, value)])
+                .collect();
+            assert!(config(&vars).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn proxy_and_provider_exclude_each_other() {
+        let vars: Vec<_> = BASE.iter().chain(&PROXY).chain(&OIDC).copied().collect();
+        let message = format!("{:#}", config(&vars).expect_err("both"));
+        assert!(message.contains("not both"), "{message}");
+    }
+
+    #[test]
+    fn proxy_needs_passwords_off() {
+        for value in [None, Some("true")] {
+            let vars: Vec<_> = BASE
+                .iter()
+                .chain(&PROXY[..3])
+                .copied()
+                .chain(value.map(|v| ("UPHEAP_PASSWORD_SIGN_IN", v)))
+                .collect();
+            let message = format!("{:#}", config(&vars).expect_err("passwords on"));
+            assert!(message.contains("UPHEAP_PASSWORD_SIGN_IN=false"), "{message}");
+        }
+    }
+
+    #[test]
+    fn private_binds() {
+        let private = |addr: &str| is_private_bind(&addr.parse().expect("an address"));
+        for addr in [
+            "127.0.0.1:8080",
+            "10.1.2.3:80",
+            "192.168.0.1:80",
+            "[::1]:80",
+            "[fd00::1]:80",
+        ] {
+            assert!(private(addr), "{addr}");
+        }
+        for addr in ["0.0.0.0:8080", "[::]:8080", "8.8.8.8:80"] {
+            assert!(!private(addr), "{addr}");
         }
     }
 

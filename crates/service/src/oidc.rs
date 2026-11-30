@@ -76,6 +76,14 @@ pub struct OidcSettings {
     http: reqwest::Client,
 }
 
+/// The client for the provider's answers: no redirects, which would open the server to SSRF, and [`HTTP_TIMEOUT`].
+pub(crate) fn http_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(HTTP_TIMEOUT)
+        .build()
+}
+
 /// Why the provider's configuration can't be used.
 #[derive(Debug, thiserror::Error)]
 pub enum OidcSettingsError {
@@ -104,11 +112,7 @@ impl OidcSettings {
         if label.is_empty() {
             return Err(OidcSettingsError::EmptyLabel);
         }
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(HTTP_TIMEOUT)
-            .build()
-            .map_err(OidcSettingsError::HttpClient)?;
+        let http = http_client().map_err(OidcSettingsError::HttpClient)?;
         Ok(Self {
             issuer: IssuerUrl::new(issuer.to_owned()).map_err(OidcSettingsError::Issuer)?,
             client_id: ClientId::new(client_id.to_owned()),
@@ -598,7 +602,7 @@ pub(crate) async fn provider_logout_url(oidc: &OidcSettings, id_token: &str) -> 
     Some(url.to_string())
 }
 
-fn discovery_kind(error: &DiscoveryFailure) -> &'static str {
+pub(crate) fn discovery_kind(error: &DiscoveryFailure) -> &'static str {
     match error {
         openidconnect::DiscoveryError::Request(_) => "request failed",
         openidconnect::DiscoveryError::Response(..) => "bad status",
@@ -610,19 +614,20 @@ fn discovery_kind(error: &DiscoveryFailure) -> &'static str {
 }
 
 /// What the ID token said, once checked.
-struct IdentityClaims {
+#[derive(Clone, Debug)]
+pub struct IdentityClaims {
     /// The value of the configured subject claim.
-    subject: String,
+    pub subject: String,
     /// The token's `sub`, under which an identity made before the setting may still be keyed. `None` when it is the
     /// subject.
-    previous_subject: Option<String>,
-    email: Option<String>,
-    email_verified: Option<bool>,
-    name: Option<String>,
+    pub previous_subject: Option<String>,
+    pub email: Option<String>,
+    pub email_verified: Option<bool>,
+    pub name: Option<String>,
     /// The ID token as the provider sent it, which was verified.
-    id_token: String,
+    pub id_token: String,
     /// `None` when the groups weren't asked for.
-    groups: Option<Groups>,
+    pub groups: Option<Groups>,
 }
 
 impl IdentityClaims {
@@ -633,6 +638,15 @@ impl IdentityClaims {
             .filter(|_| self.email_verified == Some(true))
             .and_then(|email| Email::parse(email).ok())
     }
+}
+
+/// The value of the claim `claim` in the payload of a verified ID token given as its compact form, when it is a
+/// non-empty string.
+pub(crate) fn read_subject(id_token: &str, claim: &str) -> Option<String> {
+    token_payload(id_token).and_then(|payload| match payload.get(claim) {
+        Some(Value::String(subject)) if !subject.is_empty() => Some(subject.clone()),
+        _ => None,
+    })
 }
 
 /// Why a code couldn't be turned into checked claims.
@@ -688,11 +702,7 @@ async fn verify_code(
         .map_err(|_| VerifyFailure::Refused("ID token not valid"))?;
     // The signature was checked above, so the payload can be read as it is.
     let compact = id_token.to_string();
-    let subject = token_payload(&compact)
-        .and_then(|payload| match payload.get(oidc.subject_claim()) {
-            Some(Value::String(subject)) if !subject.is_empty() => Some(subject.clone()),
-            _ => None,
-        })
+    let subject = read_subject(&compact, oidc.subject_claim())
         .ok_or(VerifyFailure::Refused("the ID token has no usable subject claim"))?;
     let sub = claims.subject().as_str();
     Ok(IdentityClaims {

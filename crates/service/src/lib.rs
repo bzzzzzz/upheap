@@ -30,6 +30,7 @@ pub mod password_reset;
 mod personal;
 pub mod personal_tokens;
 mod placing;
+pub mod proxy_auth;
 pub mod questions;
 mod random;
 pub mod saved_views;
