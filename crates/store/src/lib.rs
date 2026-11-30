@@ -122,7 +122,7 @@ const MIGRATION_LOCK_KEY: i64 = 0x7570_6865_6170;
 /// The MySQL named lock that serialises migration runs. Lock names are global to the MySQL server, so the name
 /// carries a hash of the database's name: two Upheap databases on one server don't wait for each other. The hash
 /// keeps it under MySQL's 64-character limit whatever the database is called.
-const MYSQL_MIGRATION_LOCK: &str = "CONCAT('upheap_migrations_', MD5(DATABASE()))";
+const MYSQL_MIGRATION_LOCK: &str = "CONCAT('upheap_migrations_', LEFT(SHA2(DATABASE(), 256), 40))";
 
 /// How long a server waits for another one's migrations on MySQL before it gives up and exits. Migrations take
 /// seconds; a wait past the ~60 s an orchestrator's startup probe allows would be cut short anyway, and the
@@ -133,8 +133,10 @@ const MYSQL_MIGRATION_LOCK_WAIT_SECS: u32 = 30;
 /// each migration once: the others wait, then find nothing pending.
 ///
 /// A named lock belongs to the session that took it, so the lock, the migrations and the release all run on one
-/// connection. A transaction is the way to keep one connection from the pool; it isn't atomic here, as each DDL
-/// statement commits. A server that dies holding the lock loses its connection, and MySQL frees the lock with it.
+/// connection. A transaction is the way to keep one connection from the pool, and no more: the first statement
+/// after the lock creates the migrations table if it's missing, and DDL ends the transaction, so every write of the
+/// run commits as it goes and is in before the lock is released. The commit only hands the connection back. A
+/// server that dies holding the lock loses its connection, and MySQL frees the lock with it.
 async fn run_migrations_mysql(db: &DatabaseConnection) -> Result<usize, StoreError> {
     let txn = db.begin().await?;
     tracing::info!("waiting for the migration lock");
