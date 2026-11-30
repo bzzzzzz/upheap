@@ -198,7 +198,7 @@ impl ProxyAuth {
         if !refetch && let Some(jwks) = self.read_keys().jwks {
             return Ok(jwks);
         }
-        let _fetching = self.fetching.lock().await;
+        let fetching = Arc::clone(&self.fetching).lock_owned().await;
         // Read again: a fetch that held the lock before may have brought what is needed.
         let Keys { jwks, fetched_at } = self.read_keys();
         let due = fetched_at.is_none_or(|at| now.since(at) >= LEEWAY);
@@ -206,23 +206,30 @@ impl ProxyAuth {
         if !(due && wanted) {
             return jwks.ok_or(ProxyAuthError::IssuerUnavailable("keys not fetched lately"));
         }
-        // The time of the fetch is kept only once it has an outcome: a request that goes away mid-fetch drops this
-        // future, and must not leave the next minute without keys.
-        let fetched = CoreProviderMetadata::discover_async(self.issuer.clone(), &self.http).await;
-        let mut keys = self.write_keys();
-        keys.fetched_at = Some(now);
-        match fetched {
-            Ok(metadata) => {
-                let jwks = Arc::new(metadata.jwks().clone());
-                keys.jwks = Some(Arc::clone(&jwks));
-                Ok(jwks)
+        // The fetch runs in its own task, holding the lock, so a request that goes away mid-fetch can't cancel it:
+        // its outcome is always kept and counted, and neither leaves the next minute without keys nor lets the next
+        // forged key ID fetch again at once.
+        let (issuer, http, keys) = (self.issuer.clone(), self.http.clone(), Arc::clone(&self.keys));
+        let fetch = tokio::spawn(async move {
+            let _fetching = fetching;
+            let fetched = CoreProviderMetadata::discover_async(issuer, &http)
+                .await
+                .map(|metadata| Arc::new(metadata.jwks().clone()));
+            let mut keys = keys.write().unwrap_or_else(PoisonError::into_inner);
+            keys.fetched_at = Some(now);
+            if let Ok(jwks) = &fetched {
+                keys.jwks = Some(Arc::clone(jwks));
             }
-            Err(error) => {
-                drop(keys);
+            fetched
+        });
+        match fetch.await {
+            Ok(Ok(jwks)) => Ok(jwks),
+            Ok(Err(error)) => {
                 let kind = discovery_kind(&error);
                 tracing::warn!(kind, "proxy sign-in keys not fetched: discovery failed");
                 Err(ProxyAuthError::IssuerUnavailable(kind))
             }
+            Err(_) => Err(ProxyAuthError::IssuerUnavailable("the fetch stopped")),
         }
     }
 
@@ -232,10 +239,6 @@ impl ProxyAuth {
             jwks: keys.jwks.clone(),
             fetched_at: keys.fetched_at,
         }
-    }
-
-    fn write_keys(&self) -> std::sync::RwLockWriteGuard<'_, Keys> {
-        self.keys.write().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
