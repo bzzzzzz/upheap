@@ -55,10 +55,13 @@ first heap.
 ## 3. Put it in production
 
 1. **TLS.** Put a TLS-terminating reverse proxy in front and set `BASE_URL` to its `https://` address. Cookies are
-   `Secure` unless `BASE_URL` starts with `http://`.
+   `Secure` unless `BASE_URL` starts with `http://`. If the proxy must reach Upheap over TLS too, have the server
+   serve HTTPS itself: [Serving HTTPS](configuration.md#serving-https).
 2. **The database.** SQLite is enough for a small team. For more, point `DATABASE_URL` at Postgres
    (`postgres://user:pass@host/db`) or MySQL (`mysql://user:pass@host/db`). MySQL needs row-based or mixed binary
-   logging (`binlog_format`, ROW by default), because SCIM user writes run at READ COMMITTED.
+   logging (`binlog_format`, ROW by default), because SCIM user writes run at READ COMMITTED. On Postgres and
+   MySQL you can run several servers against one database: servers starting together take turns applying the
+   migrations. Run one server on SQLite.
 3. **Sign-ups.** Registration is open by default. Set `ALLOW_REGISTRATION=false` once your people are in; a team
    admin's invite link still lets a new person create an account.
 

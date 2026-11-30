@@ -12,6 +12,7 @@ mod database;
 mod mail_command;
 mod team_command;
 mod terminal;
+mod tls;
 mod user_command;
 
 use std::process::ExitCode;
@@ -85,6 +86,11 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
 }
 
 async fn run(config: Config) -> anyhow::Result<()> {
+    // Before the database, so a bad certificate or key fails fast.
+    let tls = match config.tls.clone() {
+        Some(files) => Some((tls::load(&files).await?, files)),
+        None => None,
+    };
     let db = database::connect(
         &config.database_url,
         config.database_max_connections,
@@ -119,11 +125,21 @@ async fn run(config: Config) -> anyhow::Result<()> {
             "the sign-on proxy's header can be trusted only when every request comes through the proxy"
         );
     }
-    tracing::info!(addr = %config.bind_addr, base_url = %config.base_url, mail, "listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server failed")?;
+    tracing::info!(addr = %config.bind_addr, base_url = %config.base_url, tls = tls.is_some(), mail, "listening");
+    match tls {
+        Some((tls_config, files)) => {
+            tls::spawn_reload(tls_config.clone(), files);
+            tls::serve(listener.into_std()?, tls_config, app, shutdown_signal())
+                .await
+                .context("server failed")?;
+        }
+        None => {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+                .context("server failed")?;
+        }
+    }
     tracing::info!("shut down cleanly");
     Ok(())
 }

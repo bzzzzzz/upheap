@@ -167,19 +167,19 @@ case-insensitive uniqueness a lowercased key column, not a collation.
 small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model). Full-text
 search, if ever needed, is the one place a per-database path is planned.
 
-## 13. Migrations run at startup, with an advisory lock on Postgres
+## 13. Migrations run at startup, with a lock on Postgres and MySQL
 
 **Context.** The server is one binary, and on Cloud Run several instances may start at once.
 
 **Decision.** The server runs pending migrations before it listens, and `/readyz` answers only after they finish.
-On Postgres the run holds a transaction-scoped advisory lock, so instances starting together apply each migration
-once.
+On Postgres the run holds a transaction-scoped advisory lock, and on MySQL a named lock, so instances starting
+together apply each migration once.
 
 **Instead of.** A separate migrate step in the deploy, or an init container.
 
 **Consequences.** Deploying is one image and one command. The lock is transaction-scoped because Neon's pooler
-runs in transaction mode, where a session lock could be taken and released on different connections. MySQL and
-SQLite have no such lock and aren't run with several instances.
+runs in transaction mode, where a session lock could be taken and released on different connections. SQLite has no
+lock and isn't run with several instances.
 
 ## 15. Every handle follows a fixed word in the URL, and short links are expanded by the client
 
