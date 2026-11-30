@@ -73,7 +73,7 @@ export function AuthorizePage({
       <p className="text-sm text-ink-soft">
         Signed in as {me.user.display_name} · @{me.user.username}
       </p>
-      {!answered && (
+      {!answered && me.allowed_actions.includes("sign_out") && (
         <button
           type="button"
           onClick={onUseAnotherAccount}

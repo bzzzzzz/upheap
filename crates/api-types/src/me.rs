@@ -70,7 +70,7 @@ pub struct HeapOverviewDto {
 #[serde(rename_all = "snake_case")]
 #[schema(as = MeAction)]
 pub enum MeActionDto {
-    /// End the session.
+    /// End the session or, behind a sign-on proxy, go to its sign-out.
     SignOut,
     /// Start a new team.
     CreateTeam,

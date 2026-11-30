@@ -14,9 +14,17 @@ import { Saving } from "../components/Saving";
  * The step after a first sign-in through the provider (ux.md, Sign in and create account): who the provider vouched
  * for, and the username to pick for the account that makes. Outside the app's shell like sign-in, with no guard: the
  * browser holds no session yet. The server decides whether the step is still open; this only shows it.
- * `onSignedIn` gets the app path the sign-in started from, if there was one.
+ * `onSignedIn` gets the app path the sign-in started from, if there was one: the response's, or `redirect`, the one the
+ * page was opened with, which is how a first visit behind a sign-on proxy, whose response names none, gets back to
+ * where it was going.
  */
-export function ProviderStepPage({ onSignedIn }: { onSignedIn: (redirect: string | undefined) => void }) {
+export function ProviderStepPage({
+  redirect,
+  onSignedIn,
+}: {
+  redirect?: string | undefined;
+  onSignedIn: (redirect: string | undefined) => void;
+}) {
   const pending = useOidcPending();
   const provider = useOidcProvider();
   const register = useRegisterOidc();
@@ -63,7 +71,7 @@ export function ProviderStepPage({ onSignedIn }: { onSignedIn: (redirect: string
         email={data.email}
         label={provider.data?.label}
         register={register}
-        onSignedIn={onSignedIn}
+        onSignedIn={(registered) => onSignedIn(registered ?? redirect)}
         moveFocus={moveFocus}
       />
     </AuthCard>
