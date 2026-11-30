@@ -96,10 +96,15 @@ async fn connect_in_memory() -> Result<DatabaseConnection, StoreError> {
 /// the migrations once: the others wait for the lock, then find nothing pending. The lock is transaction-scoped
 /// rather than session-scoped because a pooler in transaction mode (Neon's PgBouncer) may hand each statement
 /// outside a transaction to a different server connection. Postgres runs DDL inside transactions, so a failed
-/// run leaves the schema as it was. MySQL and SQLite run each migration on its own, as before.
+/// run leaves the schema as it was.
+///
+/// MySQL serialises runs the same way with a named lock ([`run_migrations_mysql`]), but its DDL commits as it goes,
+/// so a failed run keeps the migrations before the one that failed. SQLite takes no lock: it runs one instance.
 pub async fn run_migrations(db: &DatabaseConnection) -> Result<usize, StoreError> {
-    if db.get_database_backend() != DbBackend::Postgres {
-        return apply_pending_migrations(db).await;
+    match db.get_database_backend() {
+        DbBackend::Postgres => {}
+        DbBackend::MySql => return run_migrations_mysql(db).await,
+        _ => return apply_pending_migrations(db).await,
     }
     let txn = db.begin().await?;
     tracing::info!("waiting for the migration lock");
@@ -113,6 +118,60 @@ pub async fn run_migrations(db: &DatabaseConnection) -> Result<usize, StoreError
 /// The Postgres advisory lock key that serialises migration runs. Any fixed number works, as long as nothing else
 /// in the database uses it; this one is "upheap" in ASCII.
 const MIGRATION_LOCK_KEY: i64 = 0x7570_6865_6170;
+
+/// The MySQL named lock that serialises migration runs. Lock names are global to the MySQL server, so the name
+/// carries a hash of the database's name: two Upheap databases on one server don't wait for each other. The hash
+/// keeps it under MySQL's 64-character limit whatever the database is called.
+const MYSQL_MIGRATION_LOCK: &str = "CONCAT('upheap_migrations_', MD5(DATABASE()))";
+
+/// How long a server waits for another one's migrations on MySQL before it gives up and exits. Migrations take
+/// seconds; a wait past the ~60 s an orchestrator's startup probe allows would be cut short anyway, and the
+/// connect deadline spends that time only when the database didn't answer.
+const MYSQL_MIGRATION_LOCK_WAIT_SECS: u32 = 30;
+
+/// Applies pending migrations on MySQL while holding a named lock (`GET_LOCK`), so servers starting together apply
+/// each migration once: the others wait, then find nothing pending.
+///
+/// A named lock belongs to the session that took it, so the lock, the migrations and the release all run on one
+/// connection. A transaction is the way to keep one connection from the pool; it isn't atomic here, as each DDL
+/// statement commits. A server that dies holding the lock loses its connection, and MySQL frees the lock with it.
+async fn run_migrations_mysql(db: &DatabaseConnection) -> Result<usize, StoreError> {
+    let txn = db.begin().await?;
+    tracing::info!("waiting for the migration lock");
+    let got = txn
+        .query_one_raw(Statement::from_string(
+            DbBackend::MySql,
+            format!("SELECT GET_LOCK({MYSQL_MIGRATION_LOCK}, {MYSQL_MIGRATION_LOCK_WAIT_SECS})"),
+        ))
+        .await?
+        .map(|row| row.try_get_by_index::<Option<i64>>(0))
+        .transpose()?
+        .flatten();
+    match got {
+        Some(1) => {}
+        Some(_) => {
+            return Err(sea_orm::DbErr::Custom(format!(
+                "waited {MYSQL_MIGRATION_LOCK_WAIT_SECS} s for the MySQL migration lock, which another server \
+                 holds while it migrates the same database"
+            ))
+            .into());
+        }
+        None => {
+            return Err(
+                sea_orm::DbErr::Custom("MySQL refused the migration lock (GET_LOCK returned NULL)".into()).into(),
+            );
+        }
+    }
+    // Released on failure too: the connection goes back to the pool, and would keep the lock from other servers.
+    let applied = apply_pending_migrations(&txn).await;
+    let released = txn
+        .execute_unprepared(&format!("DO RELEASE_LOCK({MYSQL_MIGRATION_LOCK})"))
+        .await;
+    let applied = applied?;
+    released?;
+    txn.commit().await?;
+    Ok(applied)
+}
 
 async fn apply_pending_migrations<'c, C>(db: &'c C) -> Result<usize, StoreError>
 where

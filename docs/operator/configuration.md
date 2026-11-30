@@ -9,7 +9,7 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | --- | --- | --- |
 | `DATABASE_URL` | required | `sqlite://path?mode=rwc`, `mysql://…` or `postgres://…` |
 | `DATABASE_MAX_CONNECTIONS` | `5` | Most database connections the server keeps open. Size it to the database's limit divided by the instances that may run. In-memory SQLite always keeps one |
-| `DATABASE_CONNECT_DEADLINE_SECS` | `45` | How long startup keeps retrying the database, with backoff from 1 s to 8 s, before the server exits with the last error. `0` tries once. The last try can start just before the deadline and take 10 s, so keep it that much and the migrations' time under the startup probe's limit |
+| `DATABASE_CONNECT_DEADLINE_SECS` | `45` | How long startup keeps retrying the database, with backoff from 1 s to 8 s, before the server exits with the last error. `0` tries once. The last try can start just before the deadline and take 10 s, so keep it that much and the migrations' time under the startup probe's limit. On MySQL, waiting for another server's migrations can add up to 30 s |
 | `BASE_URL` | required | Public URL. Cookies are `Secure` unless it starts with `http://` |
 | `BIND_ADDR` | `0.0.0.0:8080` | Listen address |
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to close sign-ups; a team admin's invite link still lets a new person create an account |
