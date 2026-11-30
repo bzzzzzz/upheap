@@ -1072,8 +1072,8 @@ Join step.
 
 Behind a sign-on proxy the card holds a line saying the organisation's single sign-on didn't sign the person in, the
 operator's contact line and a full-width **Try again** button, with no forms, switch or provider button. Try again
-loads the page the person came from, or the start page, afresh, so the proxy can sign them in on the way. A missing or bad header on any page lands here, the invite
-page included. A person the proxy signed in who has no account yet goes to the username step and, once it is done,
+loads the page the person came from, or the start page, afresh, so the proxy can sign them in on the way. A missing
+or bad header on any page lands here, the invite page included. A person the proxy signed in who has no account yet goes to the username step and, once it is done,
 back to where they were going.
 
 A signed-out link says where it leads and opens it after sign-in; an expired session returns the same way.

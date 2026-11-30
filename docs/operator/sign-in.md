@@ -32,8 +32,10 @@ sign the person out of Upheap. The CLI's sign-out is unchanged.
 ## Provider only
 
 Set `UPHEAP_PASSWORD_SIGN_IN=false` and the provider is the only way in: the sign-in and invite pages show just its
-button. A [sign-on proxy](#behind-a-sign-on-proxy) needs the setting too, and has no button. The server refuses password sign-in, sign-up (also through an invite link, and whatever `ALLOW_REGISTRATION`
-says), asking for a password reset, setting a password with a reset link, and `upheap-server user reset-link`. Joining
+button. A [sign-on proxy](#behind-a-sign-on-proxy) needs the setting too; its pages show no provider button, only
+Try again. The server refuses password sign-in, sign-up (also through an invite link, and whatever
+`ALLOW_REGISTRATION` says), asking for a password reset, setting a password with a reset link, and `upheap-server user
+reset-link`. Joining
 a team by invite link as a provider user keeps working.
 
 At every startup with the setting off, the server ends the sign-ins of every local account (one with no provider
