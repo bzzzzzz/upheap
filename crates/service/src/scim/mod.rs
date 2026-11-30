@@ -784,10 +784,10 @@ impl Services {
 
     /// The account whose identity at the configured provider has `subject`.
     async fn linked_user(&self, db: &impl ConnectionTrait, subject: &str) -> Result<Option<UserId>, ServiceError> {
-        let Some(oidc) = &self.settings.oidc else {
+        let Some(issuer) = self.identity_issuer() else {
             return Ok(None);
         };
-        Ok(store::identities::find_identity_user(db, oidc.issuer(), subject).await?)
+        Ok(store::identities::find_identity_user(db, issuer, subject).await?)
     }
 
     /// The mapped teams that are pushed: every one of the team's groups is the display name or external ID of a
@@ -888,10 +888,10 @@ impl Services {
             tracing::info!(%user_id, "sign-in refused: an operator turned the account off");
             return Err(ServiceError::AccountTurnedOff);
         }
-        let (Some(_), Some(oidc)) = (&self.settings.scim, &self.settings.oidc) else {
+        let (Some(_), Some(issuer)) = (&self.settings.scim, self.identity_issuer()) else {
             return Ok(());
         };
-        let Some(subject) = store::identities::find_identity_subject(db, oidc.issuer(), user_id).await? else {
+        let Some(subject) = store::identities::find_identity_subject(db, issuer, user_id).await? else {
             return Ok(());
         };
         if self.is_scim_inactive(db, &subject).await? {

@@ -391,15 +391,16 @@ Every secret the server hands out (a session, an OAuth code or token, a personal
 confirmation link) is a random 256-bit value of which the database stores only the SHA-256, so a leaked database
 can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, sign-ins in flight) are
 authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration and reset opens its
-session in one place, which is where a turned-off account is refused.
+session in one place, which is where a turned-off account is refused; behind the sign-on proxy, it is refused at
+registration and on every request.
 
 1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
    included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a
    CORS preflight, so the header and `SameSite=Lax` block cross-site request forgery without a per-session token.
 2. **Non-web clients:** the OAuth 2.0 authorization code flow with PKCE against the server's own endpoints.
    - The client opens the web app's consent page and listens on a loopback redirect. The page checks the request with
-     the API before it shows anything, and Allow approves it with the session cookie, never a bearer token: a client
-     can't approve more access for itself.
+     the API before it shows anything, and Allow approves it with the session cookie (or the proxy's header), never
+     a bearer token: a client can't approve more access for itself.
    - Only registered first-party public clients are allowed, and the registry is a constant, so adding one is
      reviewed code. Redirect URIs are loopback only (RFC 8252), on any port, with no query or fragment, so the
      redirect with the code always goes to the URI that was approved.
@@ -451,7 +452,16 @@ session in one place, which is where a turned-off account is refused.
      be sent back as a hint; it can't sign anyone in to Upheap. Sign-out ends the Upheap session first, and never
      fails because of the provider.
    - An invite passes its page through the round trip, so the provider flow has no invite logic.
-4. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
+4. **Sign-on proxy:** behind a proxy that signs every internal app in (such as one doing Okta OIDC), the signed ID
+   token it forwards in a header is the only credential of a request without a bearer token.
+   - Each request's token is checked by the `openidconnect` crate against the issuer's keys, fetched through
+     discovery and fetched again for an unknown key at most once a minute. Verified claims are kept by the token's
+     hash until it expires, so the person's groups sync once per new token.
+   - There is no web session, and a session cookie is never read. The account and the deactivation check run on
+     every request.
+   - The CSRF rule still applies: a browser's proxy adds the header to forged requests too.
+   - Accounts match as for the provider, by `(issuer, subject)`, so the same issuer reaches the same accounts.
+5. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
    - **Attempts are limited per account**, keyed by its address whichever was typed, and per unknown address alike,
      so a refusal doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the
      database, so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
@@ -480,8 +490,8 @@ session in one place, which is where a turned-off account is refused.
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
      exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
      of its accounts. Turning an account off keeps everything it owns and ends its sign-ins in one transaction.
-5. **Authorization:** the API resolves a cookie or a bearer token into one `Principal`, and the service layer
-   enforces access ([Access control](#access-control)).
+6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and
+   the service layer enforces access ([Access control](#access-control)).
 
 ## Access control
 
@@ -556,8 +566,8 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
 2. It never rotates, which is the point: the copy on the machine stays good until it expires or is revoked. The
    person picks the expiry, and "never" is allowed.
 3. Revoked and expired tokens are kept, so a request that presents one can be told which it was.
-4. Tokens are made, listed and revoked with the session cookie only, so a token can't make another, and a copy that
-   leaks can't be used to keep access after it is revoked.
+4. Tokens are made, listed and revoked with the session cookie (or the proxy's header) only, so a token can't make
+   another, and a copy that leaks can't be used to keep access after it is revoked.
 5. A token has all the permissions of its person, as a command-line sign-in has. A scope that narrowed it would be
    added the way [Non-web client tokens](#non-web-client-tokens) point 1 says.
 6. A password change or reset revokes every live personal token, as it ends the web sessions and the command-line

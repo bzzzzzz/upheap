@@ -71,6 +71,7 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
             session_ttl: domain::Duration::from_days(i64::from(config.session_ttl_days)),
             sign_in_limit: domain::sign_in::SignInLimit::DEFAULT,
             oidc: config.oidc.clone(),
+            proxy_auth: config.proxy_auth.clone(),
             group_teams,
             scim: config.scim.clone(),
             operator_contact: config.operator_contact.clone(),

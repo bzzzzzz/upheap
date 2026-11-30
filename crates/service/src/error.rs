@@ -17,6 +17,7 @@ use domain::validation::Field;
 use domain::{Duration, HeapId, ItemId, OptionId, ParameterId, SavedViewId, TagId, UserId, ValidationError, Version};
 use store::StoreError;
 
+use crate::oidc::OidcRefusal;
 use crate::parameters::ParameterMergeReach;
 use crate::tags::MergeReach;
 
@@ -45,6 +46,18 @@ pub enum ServiceError {
     /// [`ServiceError::AccountDeactivated`], so the web app can say who turned it off.
     #[error("the account is turned off")]
     AccountTurnedOff,
+    /// The ID token a sign-on proxy forwarded isn't good: bad signature, issuer, audience, time or subject claim.
+    #[error("the sign-on proxy's ID token is not valid")]
+    ProxyAuthInvalid,
+    /// The sign-on proxy's issuer can't be reached for the keys that tell a token good or bad.
+    #[error("the sign-on proxy's issuer is unavailable; try again shortly")]
+    ProxyIssuerUnavailable,
+    /// A good ID token from the sign-on proxy whose subject has no account yet: the person picks a username.
+    #[error("no account for this sign-on yet")]
+    ProxyAccountNeeded,
+    /// The sign-on proxy's token can't make a new account, for the reason given.
+    #[error("the sign-on can't make an account: {}", .0.code())]
+    ProxySignInRefused(OidcRefusal),
     /// An operator action on an account whose state the sign-in provider owns.
     #[error("the account is managed by the sign-in provider")]
     AccountProviderManaged,

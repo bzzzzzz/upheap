@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use service::oidc::OidcSettings;
 use service::proxy_auth::ProxyAuth;
 use service::scim::ScimSettings;
@@ -43,14 +43,15 @@ pub struct Config {
     /// `UPHEAP_PROXY_AUTH_HEADER`, `UPHEAP_PROXY_AUTH_ISSUER` and `UPHEAP_PROXY_AUTH_AUDIENCE`, all or none: the header
     /// an SSO proxy in front of the server puts the person's signed ID token in, who issued it and who it is for. `None`
     /// when none is set. The subject and groups claims are `UPHEAP_OIDC_SUBJECT_CLAIM` and `UPHEAP_OIDC_GROUPS_CLAIM`.
+    /// `UPHEAP_PROXY_AUTH_LOGOUT_URL`, optional: where Sign out sends the browser. Needs the proxy.
     /// Excludes the `UPHEAP_OIDC_*` provider, and needs `UPHEAP_PASSWORD_SIGN_IN=false`. No request is made to the
     /// issuer at startup.
     pub proxy_auth: Option<ProxyAuth>,
     /// `UPHEAP_OIDC_GROUP_TEAMS`: a JSON object from team slug to the provider groups whose members the team has.
-    /// Empty when unset. The slugs are checked against the teams once the database is up, not here.
+    /// Empty when unset. Needs the provider or the proxy. The slugs are checked against the teams once the database is up, not here.
     pub group_teams: Vec<(String, Vec<String>)>,
     /// `UPHEAP_SCIM_TOKEN`: the bearer token the provider's SCIM client sends, at least 32 characters. `None` when unset
-    /// or blank: the SCIM endpoints aren't served. Needs the provider.
+    /// or blank: the SCIM endpoints aren't served. Needs the provider or the proxy.
     pub scim: Option<ScimSettings>,
     /// `UPHEAP_OPERATOR_CONTACT`: one line, at most 200 characters, shown wherever the web app or a mail says to ask
     /// whoever runs the server. `None` when unset or blank.
@@ -146,10 +147,28 @@ impl Config {
                 "UPHEAP_PASSWORD_SIGN_IN=false needs an OpenID Connect provider or a sign-on proxy: set the UPHEAP_OIDC_* or UPHEAP_PROXY_AUTH_* variables, or nobody can sign in"
             );
         }
+        let logout_url = lookup("UPHEAP_PROXY_AUTH_LOGOUT_URL")
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty());
+        if let Some(url) = &logout_url {
+            let absolute = url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"));
+            ensure!(
+                absolute,
+                "UPHEAP_PROXY_AUTH_LOGOUT_URL must be an absolute http or https URL, not {url:?}"
+            );
+        }
+        let proxy_auth = match (proxy_auth, logout_url) {
+            (Some(proxy), Some(url)) => Some(proxy.with_logout_url(&url)),
+            (None, Some(_)) => bail!(
+                "UPHEAP_PROXY_AUTH_LOGOUT_URL is set, but there is no sign-on proxy: it needs UPHEAP_PROXY_AUTH_HEADER"
+            ),
+            (proxy, None) => proxy,
+        };
+        let has_provider = oidc.is_some() || proxy_auth.is_some();
         let provider_logout = provider_logout(&lookup, oidc.is_some())?;
         let oidc = oidc.map(|oidc| oidc.with_provider_logout(provider_logout));
-        let group_teams = group_teams(&lookup, oidc.is_some())?;
-        let scim = scim_settings(&lookup, oidc.is_some(), &base_url)?;
+        let group_teams = group_teams(&lookup, has_provider)?;
+        let scim = scim_settings(&lookup, has_provider, &base_url)?;
         let operator_contact = operator_contact(&lookup)?;
         let mail = match lookup("MAIL_URL").filter(|v| !v.trim().is_empty()) {
             None => None,
@@ -279,7 +298,7 @@ fn provider_logout(lookup: &impl Fn(&str) -> Option<String>, has_provider: bool)
 }
 
 /// The map from team slug to provider groups: none when `UPHEAP_OIDC_GROUP_TEAMS` is unset or blank, and an error
-/// when it is set without a provider, isn't a JSON object of arrays of strings, or gives a team no group (which
+/// when it is set without a provider or proxy, isn't a JSON object of arrays of strings, or gives a team no group (which
 /// would take every member out at their next sign-in).
 fn group_teams(
     lookup: &impl Fn(&str) -> Option<String>,
@@ -290,7 +309,9 @@ fn group_teams(
         return Ok(Vec::new());
     };
     if !has_provider {
-        bail!("{NAME} is set, but there is no OpenID Connect provider to read groups from");
+        bail!(
+            "{NAME} is set, but there is no provider to read groups from: it needs the UPHEAP_OIDC_* provider or UPHEAP_PROXY_AUTH_*"
+        );
     }
     let shape = || format!("{NAME} must be a JSON object from team slug to a list of provider groups");
     let serde_json::Value::Object(map) = serde_json::from_str(&raw).with_context(shape)? else {
@@ -327,7 +348,7 @@ fn operator_contact(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<
 const MAX_OPERATOR_CONTACT: usize = 200;
 
 /// The SCIM access: none when `UPHEAP_SCIM_TOKEN` is unset or blank, and an error when it is set without a provider
-/// or is shorter than [`SCIM_TOKEN_MIN_CHARS`]. The token is never in the error.
+/// or proxy, or is shorter than [`SCIM_TOKEN_MIN_CHARS`]. The token is never in the error.
 fn scim_settings(
     lookup: &impl Fn(&str) -> Option<String>,
     has_provider: bool,
@@ -341,7 +362,9 @@ fn scim_settings(
         return Ok(None);
     };
     if !has_provider {
-        bail!("{NAME} is set, but there is no OpenID Connect provider whose people it could provision");
+        bail!(
+            "{NAME} is set, but there is no provider whose people it could provision: it needs the UPHEAP_OIDC_* provider or UPHEAP_PROXY_AUTH_*"
+        );
     }
     if token.chars().count() < SCIM_TOKEN_MIN_CHARS {
         bail!("{NAME} must be at least {SCIM_TOKEN_MIN_CHARS} characters");
@@ -722,6 +745,59 @@ mod tests {
             let message = format!("{:#}", config(&vars).expect_err("passwords on"));
             assert!(message.contains("UPHEAP_PASSWORD_SIGN_IN=false"), "{message}");
         }
+    }
+
+    #[test]
+    fn reads_the_proxy_logout_url_trimmed_and_refuses_it_without_the_proxy() -> anyhow::Result<()> {
+        let url = |extra: &[(&'static str, &'static str)]| -> anyhow::Result<Option<String>> {
+            Ok(with_proxy(extra)?
+                .proxy_auth
+                .context("a proxy")?
+                .logout_url()
+                .map(str::to_owned))
+        };
+        assert_eq!(url(&[])?, None);
+        assert_eq!(url(&[("UPHEAP_PROXY_AUTH_LOGOUT_URL", "  ")])?, None);
+        assert_eq!(
+            url(&[("UPHEAP_PROXY_AUTH_LOGOUT_URL", " https://sso.example.com/logout ")])?.as_deref(),
+            Some("https://sso.example.com/logout")
+        );
+
+        let without_proxy = config(&[
+            BASE[0],
+            BASE[1],
+            ("UPHEAP_PROXY_AUTH_LOGOUT_URL", "https://sso.example.com/logout"),
+        ]);
+        let message = format!("{:#}", without_proxy.expect_err("no proxy"));
+        assert!(message.contains("needs UPHEAP_PROXY_AUTH_HEADER"), "{message}");
+
+        for bad in [
+            "/logout",
+            "sso.example.com/logout",
+            "javascript:alert(1)",
+            "ftp://sso.example.com/",
+        ] {
+            let message = format!(
+                "{:#}",
+                with_proxy(&[("UPHEAP_PROXY_AUTH_LOGOUT_URL", bad)]).expect_err("a bad URL")
+            );
+            assert!(
+                message.contains("UPHEAP_PROXY_AUTH_LOGOUT_URL must be an absolute"),
+                "{bad}: {message}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn group_teams_and_scim_are_accepted_with_the_proxy() -> anyhow::Result<()> {
+        let config = with_proxy(&[
+            ("UPHEAP_OIDC_GROUP_TEAMS", r#"{"eng":["a"]}"#),
+            ("UPHEAP_SCIM_TOKEN", SCIM_TOKEN),
+        ])?;
+        assert_eq!(config.group_teams, [("eng".to_owned(), vec!["a".to_owned()])]);
+        assert!(config.scim.is_some());
+        Ok(())
     }
 
     #[test]

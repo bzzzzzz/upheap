@@ -162,6 +162,16 @@ pub struct OidcProviderDto {
     pub label: String,
     /// Whether local accounts may sign in with a password. `false` makes the provider the only way in.
     pub password_sign_in: bool,
+    /// Set when the server signs people in from a sign-on proxy's header; the web app then shows no sign-in form.
+    pub proxy: Option<ProxyModeDto>,
+}
+
+/// How the server signs people in from a sign-on proxy's header.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ProxyMode)]
+pub struct ProxyModeDto {
+    /// Where Sign out sends the browser, when the operator set it.
+    pub logout_url: Option<String>,
 }
 
 /// Who the provider vouched for, shown on the username step.
