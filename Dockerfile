@@ -24,5 +24,7 @@ ENV DATABASE_URL="sqlite:///data/heap.db?mode=rwc" \
     BIND_ADDR="0.0.0.0:8080"
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO /dev/null http://127.0.0.1:8080/readyz || exit 1
+# Over HTTPS when the server serves it (TLS_CERT_FILE): its certificate names a host, not 127.0.0.1, so it isn't checked.
+HEALTHCHECK --interval=30s --timeout=3s CMD if [ -n "$TLS_CERT_FILE" ]; then scheme=https; else scheme=http; fi; \
+    wget -q --no-check-certificate -O /dev/null "$scheme://127.0.0.1:8080/readyz" || exit 1
 ENTRYPOINT ["upheap-server"]

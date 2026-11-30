@@ -8,6 +8,8 @@ use anyhow::{Context, bail};
 use service::oidc::OidcSettings;
 use service::scim::ScimSettings;
 
+use crate::tls::TlsFiles;
+
 /// Every option the server reads. Documented in configuration.md; validated by [`Config::from_env`].
 #[derive(Debug)]
 pub struct Config {
@@ -25,6 +27,10 @@ pub struct Config {
     pub base_url: String,
     /// `BIND_ADDR`, default `0.0.0.0:8080`.
     pub bind_addr: SocketAddr,
+    /// `TLS_CERT_FILE` and `TLS_KEY_FILE`, both or neither: the PEM certificate chain and private key the server
+    /// serves HTTPS with on `BIND_ADDR`. `None` when both are unset or blank: plain HTTP. The files are read at
+    /// startup, not here.
+    pub tls: Option<TlsFiles>,
     /// `ALLOW_REGISTRATION`, default `true`.
     pub allow_registration: bool,
     /// `UPHEAP_PASSWORD_SIGN_IN`, default `true`. `false` makes the OpenID Connect provider the only way to sign in.
@@ -99,6 +105,7 @@ impl Config {
             .unwrap_or_else(|| "0.0.0.0:8080".to_owned())
             .parse()
             .context("BIND_ADDR must be an address such as 0.0.0.0:8080")?;
+        let tls = tls_files(&lookup)?;
         let allow_registration = match lookup("ALLOW_REGISTRATION").as_deref() {
             None | Some("true") => true,
             Some("false") => false,
@@ -154,6 +161,7 @@ impl Config {
             database_connect_deadline,
             base_url,
             bind_addr,
+            tls,
             allow_registration,
             password_sign_in,
             session_ttl_days,
@@ -168,6 +176,25 @@ impl Config {
 
     pub fn cookies_secure(&self) -> bool {
         !self.base_url.starts_with("http://")
+    }
+}
+
+/// The certificate and key files, trimmed: none when `TLS_CERT_FILE` and `TLS_KEY_FILE` are both unset or blank, and an
+/// error naming the missing one when only one is set.
+fn tls_files(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<TlsFiles>> {
+    let value = |name: &str| {
+        lookup(name)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    match (value("TLS_CERT_FILE"), value("TLS_KEY_FILE")) {
+        (None, None) => Ok(None),
+        (Some(cert), Some(key)) => Ok(Some(TlsFiles {
+            cert: cert.into(),
+            key: key.into(),
+        })),
+        (Some(_), None) => bail!("TLS_KEY_FILE is required when TLS_CERT_FILE is set"),
+        (None, Some(_)) => bail!("TLS_CERT_FILE is required when TLS_KEY_FILE is set"),
     }
 }
 
@@ -377,6 +404,29 @@ mod tests {
         ])
         .expect_err("an unknown scheme is rejected");
         assert!(!format!("{error:#}").contains("s3cret"));
+    }
+
+    #[test]
+    fn tls_needs_both_files_or_neither() -> anyhow::Result<()> {
+        assert!(config(&BASE)?.tls.is_none());
+        let only_cert = config(&[BASE[0], BASE[1], ("TLS_CERT_FILE", "/c.pem")]).expect_err("the key is missing");
+        assert!(format!("{only_cert:#}").contains("TLS_KEY_FILE is required when TLS_CERT_FILE is set"));
+        let only_key = config(&[BASE[0], BASE[1], ("TLS_KEY_FILE", "/k.pem")]).expect_err("the certificate is missing");
+        assert!(format!("{only_key:#}").contains("TLS_CERT_FILE is required when TLS_KEY_FILE is set"));
+        let both = config(&[
+            BASE[0],
+            BASE[1],
+            ("TLS_CERT_FILE", " /c.pem "),
+            ("TLS_KEY_FILE", "/k.pem"),
+        ])?;
+        assert_eq!(
+            both.tls,
+            Some(TlsFiles {
+                cert: "/c.pem".into(),
+                key: "/k.pem".into()
+            })
+        );
+        Ok(())
     }
 
     #[test]
