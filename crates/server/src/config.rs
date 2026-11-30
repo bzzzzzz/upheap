@@ -199,27 +199,43 @@ fn oidc_settings(lookup: &impl Fn(&str) -> Option<String>, base_url: &str) -> an
         "UPHEAP_OIDC_CLIENT_SECRET",
         "UPHEAP_OIDC_LABEL",
     ];
-    let values = REQUIRED.map(|name| lookup(name).filter(|value| !value.trim().is_empty()));
-    let [Some(issuer), Some(client_id), Some(client_secret), Some(label)] = &values else {
-        if values.iter().all(Option::is_none) {
-            return Ok(None);
-        }
-        let set = REQUIRED[values.iter().position(Option::is_some).unwrap_or_default()];
-        let missing: Vec<_> = REQUIRED
-            .iter()
-            .zip(&values)
-            .filter(|(_, value)| value.is_none())
-            .map(|(name, _)| format!("{name} is required when {set} is set"))
-            .collect();
-        bail!("{}", missing.join("; "));
+    let Some([issuer, client_id, client_secret, label]) = all_or_none(lookup, REQUIRED)? else {
+        return Ok(None);
     };
     let scopes = lookup("UPHEAP_OIDC_SCOPES").unwrap_or_else(|| "openid email profile".to_owned());
     // The issuer is kept as given: the ID token's `iss` must equal it byte for byte.
-    let settings = OidcSettings::new(issuer, client_id, client_secret, label, &scopes, base_url)
+    let settings = OidcSettings::new(&issuer, &client_id, &client_secret, &label, &scopes, base_url)
         .context("UPHEAP_OIDC_ISSUER, UPHEAP_OIDC_LABEL or BASE_URL is not usable for the OpenID Connect provider")?
         .with_groups_claim(&lookup("UPHEAP_OIDC_GROUPS_CLAIM").unwrap_or_default())
         .with_subject_claim(&lookup("UPHEAP_OIDC_SUBJECT_CLAIM").unwrap_or_default());
     Ok(Some(settings))
+}
+
+/// The values of the variables `names`, which go together: none when none is set (or all are blank), and an error
+/// naming each one that is missing when only some are.
+fn all_or_none<const N: usize>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    names: [&str; N],
+) -> anyhow::Result<Option<[String; N]>> {
+    let values = names.map(|name| lookup(name).filter(|value| !value.trim().is_empty()));
+    let Some(set) = names
+        .iter()
+        .zip(&values)
+        .find(|(_, value)| value.is_some())
+        .map(|(name, _)| *name)
+    else {
+        return Ok(None);
+    };
+    let missing: Vec<_> = names
+        .iter()
+        .zip(&values)
+        .filter(|(_, value)| value.is_none())
+        .map(|(name, _)| format!("{name} is required when {set} is set"))
+        .collect();
+    if !missing.is_empty() {
+        bail!("{}", missing.join("; "));
+    }
+    Ok(Some(values.map(Option::unwrap_or_default)))
 }
 
 /// The sign-on proxy: none when `UPHEAP_PROXY_AUTH_HEADER` is unset or blank, and an error naming each of the three
@@ -230,22 +246,11 @@ fn proxy_auth_settings(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Resu
         "UPHEAP_PROXY_AUTH_ISSUER",
         "UPHEAP_PROXY_AUTH_AUDIENCE",
     ];
-    let values = REQUIRED.map(|name| lookup(name).filter(|value| !value.trim().is_empty()));
-    let [Some(header), Some(issuer), Some(audience)] = &values else {
-        if values.iter().all(Option::is_none) {
-            return Ok(None);
-        }
-        let set = REQUIRED[values.iter().position(Option::is_some).unwrap_or_default()];
-        let missing: Vec<_> = REQUIRED
-            .iter()
-            .zip(&values)
-            .filter(|(_, value)| value.is_none())
-            .map(|(name, _)| format!("{name} is required when {set} is set"))
-            .collect();
-        bail!("{}", missing.join("; "));
+    let Some([header, issuer, audience]) = all_or_none(lookup, REQUIRED)? else {
+        return Ok(None);
     };
     // The issuer is kept as given: the ID token's `iss` must equal it byte for byte.
-    let settings = ProxyAuth::new(header, issuer, audience)
+    let settings = ProxyAuth::new(&header, &issuer, &audience)
         .context("UPHEAP_PROXY_AUTH_HEADER or UPHEAP_PROXY_AUTH_ISSUER is not usable")?
         .with_groups_claim(&lookup("UPHEAP_OIDC_GROUPS_CLAIM").unwrap_or_default())
         .with_subject_claim(&lookup("UPHEAP_OIDC_SUBJECT_CLAIM").unwrap_or_default());

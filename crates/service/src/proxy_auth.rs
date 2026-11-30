@@ -1,11 +1,12 @@
-//! Checking the ID token an SSO proxy forwards in a header (architecture.md, Authentication and authorization).
+//! Checking the ID token an SSO proxy forwards in a header.
 //!
 //! Behind such a proxy every request carries the person's signed ID token, so [`ProxyAuth::verify`] runs per request:
 //! signature against the issuer's keys, issuer, audience, expiry and not-before, each with [`LEEWAY`] and all against
 //! the `now` the caller passes, never the system clock. The keys are fetched through discovery on first use and kept
 //! in memory. A token signed by a key we don't have makes one refetch, and only when the last fetch is at least
 //! [`LEEWAY`] old, so forged key IDs can't make the server hammer the issuer. A fetch that fails counts as a fetch,
-//! and leaves the keys we have in place.
+//! and leaves the keys we have in place. A fetch holds only its own lock, so checks against the keys we have never
+//! wait on an issuer that is slow to answer.
 //!
 //! A token that passed is remembered by its hash until it expires, so a page that makes a dozen requests checks one
 //! signature. There is one entry per live token, which is about the number of people active within a token's
@@ -15,7 +16,7 @@
 
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError, RwLock};
 
 use chrono::{DateTime, Utc};
 use domain::{Duration, Timestamp};
@@ -25,8 +26,8 @@ use reqwest::header::HeaderName;
 use tokio::sync::Mutex;
 
 use crate::auth::sha256_hex;
-use crate::group_teams::{read_groups, token_payload};
-use crate::oidc::{IdentityClaims, discovery_kind, http_client, read_subject};
+use crate::group_teams::token_payload;
+use crate::oidc::{IdentityClaims, discovery_kind, http_client};
 
 /// The claim the provider's groups are read from when the operator names none.
 const DEFAULT_GROUPS_CLAIM: &str = "groups";
@@ -53,7 +54,9 @@ pub struct ProxyAuth {
     subject_claim: String,
     /// Follows no redirects and gives up after a few seconds, as the sign-in provider's does.
     http: reqwest::Client,
-    keys: Arc<Mutex<Keys>>,
+    keys: Arc<RwLock<Keys>>,
+    /// Held by a fetch of the keys, so that concurrent ones make a single request.
+    fetching: Arc<Mutex<()>>,
     claims: Arc<StdMutex<HashMap<String, Cached>>>,
 }
 
@@ -72,7 +75,7 @@ impl std::fmt::Debug for ProxyAuth {
 /// The issuer's keys, and when we last asked for them.
 #[derive(Default)]
 struct Keys {
-    jwks: Option<CoreJsonWebKeySet>,
+    jwks: Option<Arc<CoreJsonWebKeySet>>,
     /// When the last fetch was made, failed or not.
     fetched_at: Option<Timestamp>,
 }
@@ -117,6 +120,7 @@ impl ProxyAuth {
             subject_claim: DEFAULT_SUBJECT_CLAIM.to_owned(),
             http: http_client().map_err(ProxyAuthSettingsError::HttpClient)?,
             keys: Arc::default(),
+            fetching: Arc::default(),
             claims: Arc::default(),
         })
     }
@@ -163,8 +167,8 @@ impl ProxyAuth {
             return Ok(cached);
         }
         let jwks = self.jwks(now, false).await?;
-        let checked = match self.check(token, jwks, now) {
-            Err(Failure::UnknownKey) => self.check(token, self.jwks(now, true).await?, now),
+        let checked = match self.check(token, &jwks, now) {
+            Err(Failure::UnknownKey) => self.check(token, &*self.jwks(now, true).await?, now),
             checked => checked,
         };
         let (expires_at, claims) = checked.map_err(Failure::into_error)?;
@@ -190,23 +194,42 @@ impl ProxyAuth {
 
     /// The issuer's keys, fetched when there are none or when `refetch` asks, and in both cases only when the last
     /// fetch is at least [`LEEWAY`] before `now`.
-    async fn jwks(&self, now: Timestamp, refetch: bool) -> Result<CoreJsonWebKeySet, ProxyAuthError> {
-        let mut keys = self.keys.lock().await;
-        let due = keys.fetched_at.is_none_or(|at| now.since(at) >= LEEWAY);
-        if due && (refetch || keys.jwks.is_none()) {
-            keys.fetched_at = Some(now);
-            match CoreProviderMetadata::discover_async(self.issuer.clone(), &self.http).await {
-                Ok(metadata) => keys.jwks = Some(metadata.jwks().clone()),
-                Err(error) => {
-                    let kind = discovery_kind(&error);
-                    tracing::warn!(kind, "proxy sign-in keys not fetched: discovery failed");
-                    return Err(ProxyAuthError::IssuerUnavailable(kind));
-                }
+    async fn jwks(&self, now: Timestamp, refetch: bool) -> Result<Arc<CoreJsonWebKeySet>, ProxyAuthError> {
+        if !refetch && let Some(jwks) = self.read_keys().jwks {
+            return Ok(jwks);
+        }
+        let _fetching = self.fetching.lock().await;
+        // Read again: a fetch that held the lock before may have brought what is needed.
+        let Keys { jwks, fetched_at } = self.read_keys();
+        let due = fetched_at.is_none_or(|at| now.since(at) >= LEEWAY);
+        if !due || !(refetch || jwks.is_none()) {
+            return jwks.ok_or(ProxyAuthError::IssuerUnavailable("keys not fetched lately"));
+        }
+        self.write_keys().fetched_at = Some(now);
+        match CoreProviderMetadata::discover_async(self.issuer.clone(), &self.http).await {
+            Ok(metadata) => {
+                let jwks = Arc::new(metadata.jwks().clone());
+                self.write_keys().jwks = Some(Arc::clone(&jwks));
+                Ok(jwks)
+            }
+            Err(error) => {
+                let kind = discovery_kind(&error);
+                tracing::warn!(kind, "proxy sign-in keys not fetched: discovery failed");
+                Err(ProxyAuthError::IssuerUnavailable(kind))
             }
         }
-        keys.jwks
-            .clone()
-            .ok_or(ProxyAuthError::IssuerUnavailable("keys not fetched lately"))
+    }
+
+    fn read_keys(&self) -> Keys {
+        let keys = self.keys.read().unwrap_or_else(PoisonError::into_inner);
+        Keys {
+            jwks: keys.jwks.clone(),
+            fetched_at: keys.fetched_at,
+        }
+    }
+
+    fn write_keys(&self) -> std::sync::RwLockWriteGuard<'_, Keys> {
+        self.keys.write().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -229,14 +252,14 @@ impl Failure {
 impl ProxyAuth {
     /// Checks `token` against `jwks`, as of `now`, and returns when it expires in milliseconds since the Unix epoch
     /// with what it says. The signature was checked, so the payload can be read as it is.
-    fn check(&self, token: &str, jwks: CoreJsonWebKeySet, now: Timestamp) -> Result<(i64, IdentityClaims), Failure> {
+    fn check(&self, token: &str, jwks: &CoreJsonWebKeySet, now: Timestamp) -> Result<(i64, IdentityClaims), Failure> {
         let out_of_range = Failure::Refused("time out of range");
         // The crate refuses a token when its clock is at or past `exp`, so a clock a minute behind is the leeway.
         let lagging = now
             .checked_sub(LEEWAY)
             .and_then(|at| DateTime::<Utc>::from_timestamp_millis(at.as_millis()))
             .ok_or(out_of_range)?;
-        let verifier = CoreIdTokenVerifier::new_public_client(self.audience.clone(), self.issuer.clone(), jwks)
+        let verifier = CoreIdTokenVerifier::new_public_client(self.audience.clone(), self.issuer.clone(), jwks.clone())
             .set_time_fn(move || lagging);
         let id_token = CoreIdToken::from_str(token).map_err(|_| Failure::Refused("not an ID token"))?;
         let claims = id_token
@@ -245,6 +268,11 @@ impl ProxyAuth {
                 ClaimsVerificationError::SignatureVerification(SignatureVerificationError::NoMatchingKey) => {
                     Failure::UnknownKey
                 }
+                // Told apart in the log, since a wrong audience or issuer setting refuses every request.
+                ClaimsVerificationError::InvalidAudience(_) => Failure::Refused("wrong audience"),
+                ClaimsVerificationError::InvalidIssuer(_) => Failure::Refused("wrong issuer"),
+                ClaimsVerificationError::Expired(_) => Failure::Refused("expired"),
+                ClaimsVerificationError::SignatureVerification(_) => Failure::Refused("bad signature"),
                 _ => Failure::Refused("ID token not valid"),
             })?;
         // The crate doesn't check `nbf`.
@@ -252,21 +280,8 @@ impl ProxyAuth {
         if nbf.is_some_and(|nbf| nbf * 1000.0 > (now.as_millis() + LEEWAY.as_millis()) as f64) {
             return Err(Failure::Refused("the ID token is not valid yet"));
         }
-        let subject = read_subject(token, &self.subject_claim)
+        let identity = IdentityClaims::read(claims, token.to_owned(), &self.subject_claim, Some(&self.groups_claim))
             .ok_or(Failure::Refused("the ID token has no usable subject claim"))?;
-        let sub = claims.subject().as_str();
-        let identity = IdentityClaims {
-            previous_subject: (sub != subject).then(|| sub.to_owned()),
-            subject,
-            email: claims.email().map(|email| email.as_str().to_owned()),
-            email_verified: claims.email_verified(),
-            name: claims
-                .name()
-                .and_then(|name| name.get(None))
-                .map(|name| name.as_str().trim().to_owned()),
-            groups: Some(read_groups(token, &self.groups_claim)),
-            id_token: token.to_owned(),
-        };
         Ok((claims.expiration().timestamp_millis(), identity))
     }
 }

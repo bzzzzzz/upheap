@@ -21,7 +21,7 @@ use domain::oidc::{choose_display_name, is_app_path, pending_sign_in_ends_at};
 use domain::text::Name;
 use domain::user::{DisplayName, Email};
 use domain::validation::Field;
-use openidconnect::core::{CoreClient, CoreIdToken, CoreResponseType};
+use openidconnect::core::{CoreClient, CoreIdToken, CoreIdTokenClaims, CoreResponseType};
 use openidconnect::{
     AuthenticationFlow, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
     EndpointSet, IssuerUrl, LogoutRequest, Nonce, PkceCodeChallenge, PkceCodeVerifier, PostLogoutRedirectUrl,
@@ -631,6 +631,35 @@ pub struct IdentityClaims {
 }
 
 impl IdentityClaims {
+    /// What the ID token `compact` says, once its signature and claims were checked into `claims`: the subject from
+    /// the claim `subject_claim`, and the groups from `groups_claim` when it is given. `None` when the subject claim
+    /// isn't a non-empty string.
+    pub(crate) fn read(
+        claims: &CoreIdTokenClaims,
+        compact: String,
+        subject_claim: &str,
+        groups_claim: Option<&str>,
+    ) -> Option<Self> {
+        // The signature was checked, so the payload can be read as it is.
+        let subject = token_payload(&compact).and_then(|payload| match payload.get(subject_claim) {
+            Some(Value::String(subject)) if !subject.is_empty() => Some(subject.clone()),
+            _ => None,
+        })?;
+        let sub = claims.subject().as_str();
+        Some(Self {
+            previous_subject: (sub != subject).then(|| sub.to_owned()),
+            subject,
+            email: claims.email().map(|email| email.as_str().to_owned()),
+            email_verified: claims.email_verified(),
+            name: claims
+                .name()
+                .and_then(|name| name.get(None))
+                .map(|name| name.as_str().trim().to_owned()),
+            groups: groups_claim.map(|claim| read_groups(&compact, claim)),
+            id_token: compact,
+        })
+    }
+
     /// The email, only when the provider says it is verified and it is an address.
     fn verified_email(&self) -> Option<Email> {
         self.email
@@ -638,15 +667,6 @@ impl IdentityClaims {
             .filter(|_| self.email_verified == Some(true))
             .and_then(|email| Email::parse(email).ok())
     }
-}
-
-/// The value of the claim `claim` in the payload of a verified ID token given as its compact form, when it is a
-/// non-empty string.
-pub(crate) fn read_subject(id_token: &str, claim: &str) -> Option<String> {
-    token_payload(id_token).and_then(|payload| match payload.get(claim) {
-        Some(Value::String(subject)) if !subject.is_empty() => Some(subject.clone()),
-        _ => None,
-    })
 }
 
 /// Why a code couldn't be turned into checked claims.
@@ -700,21 +720,6 @@ async fn verify_code(
     let claims = id_token
         .claims(&client.id_token_verifier(), &Nonce::new(sign_in.nonce.clone()))
         .map_err(|_| VerifyFailure::Refused("ID token not valid"))?;
-    // The signature was checked above, so the payload can be read as it is.
-    let compact = id_token.to_string();
-    let subject = read_subject(&compact, oidc.subject_claim())
-        .ok_or(VerifyFailure::Refused("the ID token has no usable subject claim"))?;
-    let sub = claims.subject().as_str();
-    Ok(IdentityClaims {
-        previous_subject: (sub != subject).then(|| sub.to_owned()),
-        subject,
-        email: claims.email().map(|email| email.as_str().to_owned()),
-        email_verified: claims.email_verified(),
-        name: claims
-            .name()
-            .and_then(|name| name.get(None))
-            .map(|name| name.as_str().trim().to_owned()),
-        groups: groups_claim.map(|claim| read_groups(&compact, claim)),
-        id_token: compact,
-    })
+    IdentityClaims::read(claims, id_token.to_string(), oidc.subject_claim(), groups_claim)
+        .ok_or(VerifyFailure::Refused("the ID token has no usable subject claim"))
 }

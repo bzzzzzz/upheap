@@ -141,6 +141,28 @@ async fn fetches_the_keys_again_for_an_unknown_key_only_after_a_minute() -> Resu
 
 #[gtest]
 #[tokio::test]
+async fn a_failed_fetch_keeps_the_keys_it_had() -> Result<()> {
+    let provider = FakeProvider::start().await?;
+    let proxy = proxy(&provider)?;
+    let t0 = now()?;
+    let first = proxy.verify(&provider.id_token(ana())?, t0).await;
+    // Another person's token, so it isn't remembered from the first check.
+    let known = provider.id_token(Claims::verified("bo-sub", "bo@example.test", "Bo"))?;
+    provider.rotate_key();
+    let unknown = provider.id_token(ana())?;
+    provider.fail_discovery();
+
+    let unknown = proxy.verify(&unknown, t0.checked_add(seconds(61)).unwrap_or(t0)).await;
+    let known = proxy.verify(&known, t0.checked_add(seconds(62)).unwrap_or(t0)).await;
+
+    expect_that!(first, ok(anything()));
+    expect_that!(unknown, err(pat!(ProxyAuthError::IssuerUnavailable(_))));
+    expect_that!(known, ok(anything()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_issuer_that_is_down_at_first_use_is_unavailable() -> Result<()> {
     let provider = FakeProvider::start().await?;
     let proxy = proxy(&provider)?;
