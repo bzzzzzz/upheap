@@ -178,6 +178,21 @@ pub enum ClientError {
     },
 }
 
+impl ClientError {
+    /// Whether a sign-on proxy refused the request: it redirected to its sign-in page, or answered `401` with something
+    /// that isn't a problem.
+    pub fn is_proxy_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Redirected { .. }
+                | Self::Unreadable {
+                    status: StatusCode::UNAUTHORIZED,
+                    ..
+                }
+        )
+    }
+}
+
 /// A refusal at a token endpoint as it is read: [`OAuthErrorDto`], with the description optional.
 #[derive(serde::Deserialize)]
 struct OAuthRefusal {
@@ -255,7 +270,7 @@ impl ApiClient {
         form: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, ClientError> {
         let response = self.send(self.http.post(url).form(form)).await?;
-        self.read_json(response).await
+        self.read_json_with(response, false).await
     }
 
     /// [`ApiClient::post_form_url`] for an endpoint that answers with nothing to read: an identity provider's
@@ -267,7 +282,7 @@ impl ApiClient {
     ) -> Result<(), ClientError> {
         let response = self.send(self.http.post(url).form(form)).await?;
         if !response.status().is_success() {
-            return Err(self.read_failure(response).await);
+            return Err(self.read_failure_with(response, false).await);
         }
         Ok(())
     }
@@ -489,16 +504,30 @@ impl ApiClient {
 
     /// The body of a successful response, read as `T`. A failure is read as a problem.
     async fn read_json<T: DeserializeOwned>(&self, response: Response) -> Result<Fetched<T>, ClientError> {
+        self.read_json_with(response, true).await
+    }
+
+    /// [`ApiClient::read_json`], where `keep_body` says whether the body may be logged and carried in an error. It may
+    /// not be when it holds tokens, as an identity provider's token endpoint's does: an answer that can't be read then
+    /// has an empty body.
+    async fn read_json_with<T: DeserializeOwned>(
+        &self,
+        response: Response,
+        keep_body: bool,
+    ) -> Result<Fetched<T>, ClientError> {
         let status = response.status();
         if !status.is_success() {
-            return Err(self.read_failure(response).await);
+            return Err(self.read_failure_with(response, keep_body).await);
         }
         let path = response.url().path().to_owned();
         let body = self.read_body(response).await?;
         match serde_json::from_str(&body) {
             Ok(value) => Ok(Fetched { value, body }),
             Err(source) => {
-                tracing::debug!(%status, path, body, "unreadable response");
+                let body = if keep_body { body } else { String::new() };
+                if keep_body {
+                    tracing::debug!(%status, path, body, "unreadable response");
+                }
                 Err(ClientError::Unreadable {
                     status,
                     path,
@@ -511,6 +540,11 @@ impl ApiClient {
 
     /// The error a failed response stands for: an OAuth refusal, a problem, or neither.
     async fn read_failure(&self, response: Response) -> ClientError {
+        self.read_failure_with(response, true).await
+    }
+
+    /// [`ApiClient::read_failure`], where `keep_body` is as for [`ApiClient::read_json_with`].
+    async fn read_failure_with(&self, response: Response, keep_body: bool) -> ClientError {
         let status = response.status();
         let path = response.url().path().to_owned();
         let body = match self.read_body(response).await {
@@ -520,7 +554,7 @@ impl ApiClient {
         if let Ok(problem) = serde_json::from_str::<Problem>(&body) {
             return ClientError::Problem {
                 problem: Box::new(problem),
-                body,
+                body: if keep_body { body } else { String::new() },
             };
         }
         // An identity provider's refusal may leave out the description, which the server's never does.
@@ -534,7 +568,12 @@ impl ApiClient {
                 }),
             };
         }
-        tracing::debug!(%status, path, body, "unreadable failure");
+        let body = if keep_body {
+            tracing::debug!(%status, path, body, "unreadable failure");
+            body
+        } else {
+            String::new()
+        };
         ClientError::Unreadable {
             status,
             path,

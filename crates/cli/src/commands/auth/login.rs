@@ -12,7 +12,7 @@ use crate::auth::login::{LoginError, authorization_request, read_callback};
 use crate::auth::loopback::Loopback;
 use crate::auth::pkce::{Pkce, generate_state};
 use crate::auth::provider::{self, DEFAULT_ACCESS_TOKEN_HEADER, DEFAULT_ID_TOKEN_HEADER, DEFAULT_SCOPES};
-use crate::auth::{self, ProviderTokens, SignIn, StoredTokens, TokenStoreError};
+use crate::auth::{self, AuthError, ProviderTokens, SignIn, StoredTokens, TokenStoreError};
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::{self, ServerSettings, server_key};
@@ -48,8 +48,9 @@ pub struct LoginArgs {
 /// Signs in, and keeps the sign-in in the keychain in place of any earlier one to the server. `--server` is written to
 /// the config file once signed in.
 ///
-/// With `--issuer` and `--client-id`, or when the server publishes how the CLI signs in at its identity provider, that's
-/// where it goes ([`provider_login`]); otherwise at the server itself ([`upheap_login`]).
+/// With `--issuer` and `--client-id`, when the server publishes how the CLI signs in at its identity provider, or when
+/// the proxy won't say and the config file has the server's `servers` table, that's where it goes
+/// ([`provider_login`]); otherwise at the server itself ([`upheap_login`]).
 pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let server = app.server(&args.shared)?;
     let key = server_key(&server);
@@ -63,9 +64,19 @@ pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), Cli
     // The token lock lives there, so a missing one fails before the browser too.
     app.config_dir()?;
 
-    match provider_settings(&args, &client, &key).await? {
-        Some(settings) => provider_login(&args, app, out, &client, &key, settings).await,
-        None => upheap_login(&args, app, out, &client, &key).await,
+    match provider_route(&args, app, &client, &key).await? {
+        Route::Provider(settings) => provider_login(&args, app, out, &client, &key, settings).await,
+        Route::Upheap { probe_refused } => {
+            let signed_in = upheap_login(&args, app, out, &client, &key).await;
+            // A proxy that refused the probe and refuses this too blocks the CLI whatever it does: what's missing is
+            // the settings, which the person can give.
+            match signed_in {
+                Err(err) if probe_refused && err.is_proxy_refusal() => {
+                    Err(UsageError::NoPublishedSettings { server: key }.into())
+                }
+                other => other,
+            }
+        }
     }
 }
 
@@ -135,14 +146,19 @@ fn print_signed_in(out: &mut Output, key: &str, signed_in: &SignedIn) -> Result<
     Ok(())
 }
 
-/// How to sign in at the identity provider, or `None` to sign in at the server itself. The flags give the settings when
-/// they name the issuer and the client; otherwise the server publishes them, or doesn't have a provider at all. The
-/// header and scope flags override what the server published.
-async fn provider_settings(
-    args: &LoginArgs,
-    client: &ApiClient,
-    key: &str,
-) -> Result<Option<ServerSettings>, CliError> {
+/// Where a sign-in goes.
+enum Route {
+    /// The identity provider, as these settings say.
+    Provider(ServerSettings),
+    /// The server itself. `probe_refused` says the proxy in front of it refused the question of how to sign in.
+    Upheap { probe_refused: bool },
+}
+
+/// Where to sign in. The flags give the settings when they name the issuer and the client; otherwise the server
+/// publishes them, or doesn't have a provider at all. When a proxy refuses the question, the config file's table for
+/// the server gives them, if it has one. The header and scope flags override what the server published or the table
+/// has.
+async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &str) -> Result<Route, CliError> {
     for (flag, name) in [
         ("--id-token-header", &args.id_token_header),
         ("--access-token-header", &args.access_token_header),
@@ -157,11 +173,10 @@ async fn provider_settings(
             .into());
         }
     }
-    let lowercase = |name: &Option<String>| name.as_deref().map(str::to_ascii_lowercase);
-    let (id_token_header, access_token_header) =
-        (lowercase(&args.id_token_header), lowercase(&args.access_token_header));
+    // `HeaderName` lowercases what it's given, so these are the names the requests will carry.
+    let (id_token_header, access_token_header) = (args.id_token_header.clone(), args.access_token_header.clone());
     if let (Some(issuer), Some(client_id)) = (&args.issuer, &args.client_id) {
-        return Ok(Some(ServerSettings {
+        return Ok(Route::Provider(ServerSettings {
             provider_issuer: issuer.clone(),
             provider_client_id: client_id.clone(),
             id_token_header: id_token_header.unwrap_or_else(|| DEFAULT_ID_TOKEN_HEADER.to_owned()),
@@ -173,21 +188,38 @@ async fn provider_settings(
         Ok(fetched) => fetched.value.proxy.and_then(|proxy| proxy.cli),
         // A server with no provider at all.
         Err(ClientError::Problem { problem, .. }) if problem.status == 404 && problem.code == "not_found" => None,
-        Err(ClientError::Problem { problem, .. }) if matches!(problem.status, 401 | 403) => {
-            return Err(UsageError::NoPublishedSettings { server: key.to_owned() }.into());
-        }
-        Err(ClientError::Redirected { .. } | ClientError::Unreadable { .. }) => {
-            return Err(UsageError::NoPublishedSettings { server: key.to_owned() }.into());
+        // A proxy that lets only requests with the provider's tokens through, which this one has none of yet.
+        Err(err) if err.is_proxy_refusal() || is_forbidden(&err) => {
+            return Ok(match app.config.servers.get(key) {
+                Some(table) => Route::Provider(ServerSettings {
+                    id_token_header: id_token_header.unwrap_or_else(|| table.id_token_header.clone()),
+                    access_token_header: access_token_header.or_else(|| table.access_token_header.clone()),
+                    scopes: args.scopes.clone().unwrap_or_else(|| table.scopes.clone()),
+                    ..table.clone()
+                }),
+                None => Route::Upheap { probe_refused: true },
+            });
         }
         Err(err) => return Err(err.into()),
     };
-    Ok(published.map(|cli| ServerSettings {
-        provider_issuer: cli.issuer,
-        provider_client_id: cli.client_id,
-        id_token_header: id_token_header.unwrap_or(cli.id_token_header),
-        access_token_header: access_token_header.or(cli.access_token_header),
-        scopes: args.scopes.clone().unwrap_or(cli.scopes),
-    }))
+    Ok(match published {
+        Some(cli) => Route::Provider(ServerSettings {
+            provider_issuer: cli.issuer,
+            provider_client_id: cli.client_id,
+            id_token_header: id_token_header.unwrap_or(cli.id_token_header),
+            access_token_header: access_token_header.or(cli.access_token_header),
+            scopes: args.scopes.clone().unwrap_or(cli.scopes),
+        }),
+        None => Route::Upheap { probe_refused: false },
+    })
+}
+
+/// Whether a proxy answered `403` with something that isn't a problem.
+fn is_forbidden(err: &ClientError) -> bool {
+    matches!(
+        err,
+        ClientError::Unreadable { status, .. } if *status == reqwest::StatusCode::FORBIDDEN
+    )
 }
 
 /// Opens the identity provider's authorization page, waits on a loopback port for the code, and exchanges it for
@@ -224,13 +256,72 @@ async fn provider_login(
         app.env.now.as_second(),
     )
     .await?;
+    let finished = finish_provider_login(args, app, client, key, &settings, &tokens).await;
+    match finished {
+        Ok(signed_in) => print_signed_in(out, key, &signed_in),
+        Err(err) => {
+            abandon_provider(&provider, &endpoints, &settings, &tokens).await;
+            Err(err)
+        }
+    }
+}
+
+/// Finishes the sign-in with `tokens`: reads who signed in, writes `settings` to the config file and keeps `tokens`. A
+/// failure leaves the config file and the keychain as they were, for [`abandon_provider`] to end the new sign-in.
+async fn finish_provider_login(
+    args: &LoginArgs,
+    app: &App,
+    client: &ApiClient,
+    key: &str,
+    settings: &ServerSettings,
+    tokens: &ProviderTokens,
+) -> Result<SignedIn, CliError> {
     // The first request through the proxy proves the tokens work, and the person has an account.
-    let me = client
-        .get::<MeDto>(&["me"], NO_QUERY, &provider::credential(&settings, &tokens)?)
-        .await?;
-    let dropped_heap = write_config(args, app, key, Some(settings)).await?;
-    keep_provider_tokens(app, key, tokens).await?;
-    print_signed_in(out, key, &SignedIn { me, dropped_heap })
+    let me = match client
+        .get::<MeDto>(&["me"], NO_QUERY, &provider::credential(settings, tokens)?)
+        .await
+    {
+        Ok(me) => me,
+        Err(err) if err.is_proxy_refusal() => {
+            return Err(AuthError::ProxyRefused { server: key.to_owned() }.into());
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let earlier = app.config.servers.get(key).cloned();
+    let dropped_heap = write_config(args, app, key, Some(settings.clone())).await?;
+    if let Err(err) = keep_provider_tokens(app, key, tokens.clone()).await {
+        // The earlier sign-in is still in the keychain, and needs its table.
+        let key = key.to_owned();
+        let restored = config::update_config(app.config_dir()?, move |file| match earlier {
+            Some(table) => {
+                file.servers.insert(key, table);
+            }
+            None => {
+                file.servers.remove(&key);
+            }
+        })
+        .await;
+        if let Err(restore_err) = restored {
+            tracing::warn!(error = %restore_err, "can't put the earlier sign-in's settings back");
+        }
+        return Err(err);
+    }
+    Ok(SignedIn { me, dropped_heap })
+}
+
+/// Ends a sign-in at the identity provider that couldn't be finished, which would otherwise stay open with nobody
+/// holding it. Best effort, as the failure that led here is what gets reported.
+async fn abandon_provider(
+    provider: &ApiClient,
+    endpoints: &provider::Endpoints,
+    settings: &ServerSettings,
+    tokens: &ProviderTokens,
+) {
+    if let Some(url) = endpoints.revocation.clone()
+        && let Err(err) = provider::revoke(provider, url, settings, &tokens.refresh_token).await
+    {
+        tracing::warn!(error = %err, "can't revoke the sign-in that couldn't be finished");
+    }
 }
 
 /// Keeps `tokens` in place of whatever sign-in the keychain holds for `key`, whatever its shape. It isn't revoked: an

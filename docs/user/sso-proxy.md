@@ -22,10 +22,12 @@ tokens in the keychain, and the server's settings in `config.toml`, in a `server
 ([reference.md](reference.md)).
 
 The first time you use the server, you also need an account on it: open the server in a browser once, pick a username,
-and run `upheap auth login` again. Until you do, login stops with that hint and keeps nothing.
+and run `upheap auth login` again. Until you do, login stops with that hint and keeps no tokens, and leaves the
+config file and any earlier sign-in as they were.
 
-If the proxy keeps the CLI from reading the server's settings, login says so and asks for them. Whoever runs the server
-has them:
+If the proxy keeps the CLI from reading the server's settings, login uses the ones saved in `config.toml` by an earlier
+sign-in, with the flags below on top. With none saved it tries the server's own sign-in, and when the proxy blocks that too
+it says so and asks for them. Whoever runs the server has them:
 
 ```sh
 upheap auth login --server https://upheap.example.com \
@@ -56,4 +58,5 @@ upheap auth logout
 
 It revokes the refresh token at the provider, when the provider has a revocation endpoint, forgets the tokens and
 removes the server's `servers` table. `--local` does the last two without asking the provider, for a provider that is
-out of reach.
+out of reach: the sign-in then stays open at the provider until its tokens expire, as it does when the provider has no
+revocation endpoint, and the command says so.

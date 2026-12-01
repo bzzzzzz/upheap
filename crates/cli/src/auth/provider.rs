@@ -116,8 +116,29 @@ struct TokenAnswer {
     id_token: Option<String>,
     access_token: String,
     refresh_token: Option<String>,
-    /// Seconds the access token lasts.
+    /// Seconds the access token lasts. Providers send a number, or a string of digits; anything else is left out.
+    #[serde(default, deserialize_with = "lenient_seconds")]
     expires_in: Option<i64>,
+}
+
+fn lenient_seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|seconds| seconds as i64)),
+        serde_json::Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+/// A failure at the token endpoint. An answer that can't be read is [`AuthError::ProviderUnreadable`], which has no body
+/// to show: the body holds tokens.
+fn token_error(err: ClientError) -> AuthError {
+    match err {
+        ClientError::Unreadable { status, .. } if status.is_success() => AuthError::ProviderUnreadable,
+        err => err.into(),
+    }
 }
 
 impl TokenAnswer {
@@ -156,7 +177,8 @@ pub async fn exchange_code(
     };
     let answer = provider
         .post_form_url::<TokenAnswer>(endpoints.token.clone(), &form)
-        .await?;
+        .await
+        .map_err(token_error)?;
     answer
         .value
         .into_tokens(now, None)
@@ -250,14 +272,17 @@ pub async fn provider_access(
         code_verifier: None,
         refresh_token: Some(&stored.refresh_token),
     };
-    let answer = match provider.post_form_url::<TokenAnswer>(endpoints.token, &form).await {
+    let answer = match provider
+        .post_form_url::<TokenAnswer>(endpoints.token.clone(), &form)
+        .await
+    {
         Ok(answer) => answer.value,
         Err(ClientError::OAuthRefused { refusal, .. }) => {
             tracing::info!(error = %refusal.error, "refresh token refused; forgetting the sign-in");
             delete_tokens(store, key).await?;
             return Err(not_signed_in());
         }
-        Err(err) => return Err(err.into()),
+        Err(err) => return Err(token_error(err)),
     };
     let Ok(fresh) = answer.into_tokens(now, Some(stored.refresh_token)) else {
         tracing::info!("the refresh brought no ID token; forgetting the sign-in");
@@ -265,7 +290,25 @@ pub async fn provider_access(
         return Err(not_signed_in());
     };
     let credential = credential(settings, &fresh)?;
-    if let Err(err) = save_tokens(store, key, &SignIn::Provider { provider: fresh }).await {
+    if let Err(err) = save_tokens(
+        store,
+        key,
+        &SignIn::Provider {
+            provider: fresh.clone(),
+        },
+    )
+    .await
+    {
+        // The old refresh token may be spent and the new one can't be kept: nobody can use this sign-in again, so end
+        // it.
+        if let Some(url) = endpoints.revocation
+            && let Err(revoke_err) = revoke(provider, url, settings, &fresh.refresh_token).await
+        {
+            tracing::warn!(error = %revoke_err, "can't revoke the refreshed sign-in that couldn't be kept");
+        }
+        if let Err(delete_err) = delete_tokens(store, key).await {
+            tracing::warn!(error = %delete_err, "can't forget the sign-in that couldn't be kept");
+        }
         return Err(AuthError::RefreshNotKept(err));
     }
     tracing::debug!("refreshed the provider's tokens");
@@ -291,6 +334,21 @@ mod tests {
         expect_that!(expires_at(&token, Some(3600), 1000), eq(1500));
         expect_that!(expires_at(&token, Some(100), 1000), eq(1100));
         expect_that!(expires_at(&token, None, 1000), eq(1500));
+    }
+
+    #[gtest]
+    fn the_lifetime_is_read_from_a_number_or_a_string_and_ignored_otherwise() {
+        let read = |expires_in: &str| {
+            serde_json::from_str::<TokenAnswer>(&format!(r#"{{"access_token":"a","expires_in":{expires_in}}}"#))
+                .map(|answer| answer.expires_in)
+                .ok()
+        };
+
+        expect_that!(read("3600"), eq(Some(Some(3600))));
+        expect_that!(read(r#""3600""#), eq(Some(Some(3600))));
+        expect_that!(read(r#""soon""#), eq(Some(None)));
+        expect_that!(read("null"), eq(Some(None)));
+        expect_that!(read("[1]"), eq(Some(None)));
     }
 
     #[gtest]

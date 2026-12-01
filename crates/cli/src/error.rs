@@ -172,7 +172,9 @@ impl CliError {
             Self::QuestionRefused { .. } => 3,
             Self::Auth(AuthError::NotSignedIn { .. } | AuthError::PasswordChanged { .. }) => 4,
             Self::Auth(AuthError::Store(_) | AuthError::Lock { .. } | AuthError::RefreshNotKept(_)) => 6,
-            Self::Auth(AuthError::ProviderIncomplete { .. }) => 4,
+            Self::Auth(
+                AuthError::ProviderIncomplete { .. } | AuthError::ProviderUnreadable | AuthError::ProxyRefused { .. },
+            ) => 4,
             Self::Auth(AuthError::Client(err) | AuthError::Revoke(err))
             | Self::Client(err)
             | Self::NoSuchItem { source: err, .. }
@@ -332,6 +334,11 @@ impl CliError {
         }
     }
 
+    /// Whether a sign-on proxy refused the request this error comes from (see [`ClientError::is_proxy_refusal`]).
+    pub(crate) fn is_proxy_refusal(&self) -> bool {
+        self.client_error().is_some_and(ClientError::is_proxy_refusal)
+    }
+
     /// The client error this error carries, if any.
     fn client_error(&self) -> Option<&ClientError> {
         match self {
@@ -398,6 +405,11 @@ impl CliError {
                 Some("check that `--instructions` names a text file you can read".to_owned())
             }
             (Self::Auth(AuthError::RefreshNotKept(_)), _) => Some("sign in again with `upheap auth login`".to_owned()),
+            (Self::Auth(AuthError::ProxyRefused { .. }), _) => Some(
+                "ask whoever runs the proxy to accept the identity provider's tokens in the headers the CLI sends; \
+                 `upheap auth login --help` lists the flags that name them"
+                    .to_owned(),
+            ),
             (Self::Config(ConfigError::Parse { .. }), _) => {
                 Some("if a newer `upheap` wrote it, upgrade this one; otherwise fix or remove the file".to_owned())
             }

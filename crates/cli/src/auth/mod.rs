@@ -56,6 +56,14 @@ pub enum AuthError {
         "the identity provider didn't return {what}; the CLI's client there needs the openid and offline_access scopes"
     )]
     ProviderIncomplete { what: &'static str },
+    /// The identity provider's token endpoint answered with something that isn't a token response. Its body isn't kept:
+    /// it may hold tokens.
+    #[error("can't read the identity provider's answer from its token endpoint")]
+    ProviderUnreadable,
+    /// The sign-on proxy refused the identity provider's fresh tokens, so signing in can't be finished: a setup
+    /// mistake at the proxy, or headers it doesn't expect.
+    #[error("the sign-on proxy at {server} refused the identity provider's tokens")]
+    ProxyRefused { server: String },
     /// Signing out couldn't end the sign-in on the server, so it's kept, to try again.
     #[error("can't end the sign-in on the server, so it's kept")]
     Revoke(#[source] ClientError),

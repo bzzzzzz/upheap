@@ -89,21 +89,30 @@ async fn provider_logout(
             return Ok(());
         }
     };
+    // Whether the provider was asked to end the sign-in, and did.
+    let mut revoked = false;
     if let (Some(refresh_token), false) = (&refresh_token, args.local) {
         let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
         let client = app.provider_client(issuer)?;
-        let revoked = async {
+        let ended = async {
             match provider::discover(&client).await?.revocation {
-                Some(url) => provider::revoke(&client, url, settings, refresh_token).await,
-                None => Ok(()),
+                Some(url) => provider::revoke(&client, url, settings, refresh_token)
+                    .await
+                    .map(|()| true),
+                None => Ok(false),
             }
         };
-        revoked.await.map_err(AuthError::Revoke)?;
+        revoked = ended.await.map_err(AuthError::Revoke)?;
     }
     auth::delete_tokens(&app.tokens, key).await?;
     forget_settings(app, key).await?;
     if out.mode() == Mode::Human {
         out.line(&format!("Signed out of {key}."))?;
+    }
+    if refresh_token.is_some() && !revoked {
+        out.note(
+            "The sign-in was forgotten here only: it may stay open at the identity provider until its tokens expire.",
+        )?;
     }
     Ok(())
 }

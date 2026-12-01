@@ -14,10 +14,28 @@ mod proxy;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
+use axum::response::IntoResponse;
 use common::{ConsentBrowser, TestCli, TestServer};
 use googletest::prelude::*;
 use oidc::{Claims, FakeProvider};
 use proxy::{CLI_CLIENT_ID, ProviderBrowser, make_account, start_behind_proxy};
+
+/// A browser that comes back to the loopback with a code at once, whatever page it was sent to.
+struct CallbackBrowser;
+
+impl cli::Browser for CallbackBrowser {
+    fn open(&self, url: &str) -> std::io::Result<()> {
+        let url = reqwest::Url::parse(url).map_err(std::io::Error::other)?;
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        let back = format!("{}?code=any&state={}", query["redirect_uri"], query["state"]);
+        tokio::spawn(async move {
+            if let Ok(http) = reqwest::Client::builder().no_proxy().build() {
+                let _ = http.get(back).send().await;
+            }
+        });
+        Ok(())
+    }
+}
 
 fn sam() -> Claims {
     Claims::verified("sam-sub", "sam@example.test", "Sam Doe")
@@ -89,8 +107,11 @@ async fn login_without_the_published_settings_asks_for_the_issuer_and_the_client
     let (provider, server, switches, cli) = machine().await?;
     switches.block_discovery();
 
-    // Act
-    let without = cli.run(&["auth", "login"]).await;
+    // Act: the browser comes back with a code, which the blocked server can't be asked to exchange.
+    let without = TestCli::new(&server)?
+        .with_browser(CallbackBrowser)
+        .run(&["auth", "login"])
+        .await;
     let with = cli
         .run(&[
             "auth",
@@ -305,6 +326,127 @@ async fn a_login_at_the_server_itself_drops_the_table_of_an_earlier_provider_sig
     // Assert
     expect_that!(login.exited(0), eq(true));
     expect_that!(cli.config_text(), not(contains_substring("servers")));
+    expect_that!(cli.stored(&server)?, some(anything()));
+    expect_that!(heaps.stdout, eq("ada/personal\n"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_provider_that_cant_be_reached_on_refresh_exits_5_and_keeps_the_sign_in() -> Result<()> {
+    // Arrange: the saved table names an issuer nobody listens at.
+    let (_provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    let config = cli.config_text();
+    let issuer = config
+        .lines()
+        .find_map(|line| line.strip_prefix("provider_issuer = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .context("the saved issuer")?
+        .to_owned();
+    std::fs::write(
+        cli.config_dir.path().join("config.toml"),
+        config.replace(&issuer, "http://127.0.0.1:1/realm/"),
+    )?;
+    let_two_hours_pass(&cli);
+
+    // Act
+    let heaps = cli.run(&["heap", "list"]).await;
+
+    // Assert
+    expect_that!(heaps.exited(5), eq(true));
+    expect_that!(cli.stored_provider(&server)?, some(anything()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_logout_the_provider_cant_do_keeps_the_sign_in_until_it_is_local() -> Result<()> {
+    // Arrange
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    provider.fail_discovery();
+
+    // Act
+    let logout = cli.run(&["auth", "logout"]).await;
+    let kept = (cli.stored_provider(&server)?.is_some(), cli.config_text());
+    let local = cli.run(&["auth", "logout", "--local"]).await;
+
+    // Assert
+    expect_that!(logout.stderr, contains_substring("can't end the sign-in on the server"));
+    expect_that!(logout.exited(0), eq(false));
+    expect_that!(kept.0, eq(true));
+    expect_that!(kept.1, contains_substring("[servers."));
+    expect_that!(local.exited(0), eq(true));
+    expect_that!(local.stderr, contains_substring("at the identity provider"));
+    expect_that!(cli.stored_provider(&server)?, none());
+    expect_that!(cli.config_text(), not(contains_substring("servers")));
+    expect_that!(provider.revoked(), is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn login_after_a_refused_refresh_uses_the_saved_table_when_the_proxy_blocks_the_settings() -> Result<()> {
+    // Arrange: signed in once, the provider ended the session, and the proxy blocks `GET /api/v1/auth/oidc`.
+    let (provider, server, switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    provider.refuse_refresh();
+    let_two_hours_pass(&cli);
+    cli.run(&["heap", "list"]).await;
+    switches.block_discovery();
+    // The provider's new tokens are stamped by the real clock.
+    cli.clock_offset.store(0, Ordering::SeqCst);
+
+    // Act
+    let login = cli.run(&["auth", "login"]).await;
+    let heaps = cli.run(&["heap", "list", "--quiet"]).await;
+
+    // Assert
+    expect_that!(
+        login.stdout,
+        eq(&format!("Signed in to {} as Sam Doe (@sam).\n", server.url))
+    );
+    expect_that!(login.exited(0), eq(true));
+    expect_that!(cli.stored_provider(&server)?, some(anything()));
+    expect_that!(heaps.stdout, eq("sam/personal\n"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn login_falls_back_to_the_server_when_only_the_settings_are_redirected() -> Result<()> {
+    // Arrange: a server with no provider, behind a proxy that redirects `GET /api/v1/auth/oidc` and nothing else.
+    let now = domain::Timestamp::from_millis(chrono::Utc::now().timestamp_millis()).context("now in range")?;
+    let server = TestServer::start_configured(
+        std::sync::Arc::new(service::SystemRandom),
+        now,
+        |_| {},
+        |router| {
+            router.layer(axum::middleware::from_fn(
+                |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                    if request.uri().path() == "/api/v1/auth/oidc" {
+                        return (
+                            axum::http::StatusCode::FOUND,
+                            [(axum::http::header::LOCATION, "/login")],
+                        )
+                            .into_response();
+                    }
+                    next.run(request).await
+                },
+            ))
+        },
+    )
+    .await?;
+    let ada = server.register("ada", "Ada Lovelace").await?;
+    let cli = TestCli::new(&server)?.with_browser(ConsentBrowser::allowing(&server, &ada));
+
+    // Act
+    let login = cli.run(&["auth", "login"]).await;
+    let heaps = cli.run(&["heap", "list", "--quiet"]).await;
+
+    // Assert
+    expect_that!(login.exited(0), eq(true));
     expect_that!(cli.stored(&server)?, some(anything()));
     expect_that!(heaps.stdout, eq("ada/personal\n"));
     Ok(())
