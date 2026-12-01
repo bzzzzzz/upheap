@@ -1,4 +1,4 @@
-//! The HTTP client: the server's base URL, the bearer token, the `Time-Zone` header, and problem+json errors.
+//! The HTTP client: the server's base URL, the request's credential, the `Time-Zone` header, and problem+json errors.
 //!
 //! Calls return the server's body as well as the value read from it, so `--json` can print the body unchanged.
 
@@ -46,6 +46,21 @@ impl HttpClients {
         let builder = if proxied { builder } else { builder.no_proxy() };
         let http = builder.build().map_err(ClientError::Setup)?;
         Ok(shared.get_or_init(|| http).clone())
+    }
+}
+
+/// What a request proves its sender with.
+#[derive(Clone)]
+pub enum Credential {
+    /// `Authorization: Bearer <token>`: an Upheap access token or a personal token.
+    Bearer(String),
+}
+
+impl Credential {
+    fn apply(&self, request: RequestBuilder) -> RequestBuilder {
+        match self {
+            Credential::Bearer(token) => request.bearer_auth(token),
+        }
     }
 }
 
@@ -143,26 +158,26 @@ impl ApiClient {
         url
     }
 
-    /// `GET /api/v1/<path>` with `query`, as the holder of `token`.
+    /// `GET /api/v1/<path>` with `query`, as the holder of `credential`.
     pub async fn get<T: DeserializeOwned>(
         &self,
         path: &[&str],
         query: &(impl Serialize + ?Sized),
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self.http.get(self.api_url(path)).query(query).bearer_auth(token);
+        let request = credential.apply(self.http.get(self.api_url(path)).query(query));
         let response = self.send(request).await?;
         self.read_json(response).await
     }
 
-    /// `POST /api/v1/<path>` with `body` as JSON, as the holder of `token`.
+    /// `POST /api/v1/<path>` with `body` as JSON, as the holder of `credential`.
     pub async fn post<T: DeserializeOwned>(
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        self.post_with_query(path, NO_QUERY, body, token).await
+        self.post_with_query(path, NO_QUERY, body, credential).await
     }
 
     /// [`ApiClient::post`] with `query` on the URL.
@@ -171,52 +186,51 @@ impl ApiClient {
         path: &[&str],
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self
-            .http
-            .post(self.api_url(path))
-            .query(query)
-            .json(body)
-            .bearer_auth(token);
+        let request = credential.apply(self.http.post(self.api_url(path)).query(query).json(body));
         let response = self.send(request).await?;
         self.read_json(response).await
     }
 
-    /// `DELETE /api/v1/<path>`, for an endpoint that answers with a body, as the holder of `token`.
-    pub async fn delete<T: DeserializeOwned>(&self, path: &[&str], token: &str) -> Result<Fetched<T>, ClientError> {
-        let request = self.http.delete(self.api_url(path)).bearer_auth(token);
+    /// `DELETE /api/v1/<path>`, for an endpoint that answers with a body, as the holder of `credential`.
+    pub async fn delete<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        credential: &Credential,
+    ) -> Result<Fetched<T>, ClientError> {
+        let request = credential.apply(self.http.delete(self.api_url(path)));
         let response = self.send(request).await?;
         self.read_json(response).await
     }
 
     /// `DELETE /api/v1/<path>` of the resource at `version`, for an endpoint that answers with a body, as the holder
-    /// of `token`.
+    /// of `credential`.
     pub async fn delete_at_version<T: DeserializeOwned>(
         &self,
         path: &[&str],
         version: u32,
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self
-            .http
-            .delete(self.api_url(path))
-            .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
-            .bearer_auth(token);
+        let request = credential.apply(
+            self.http
+                .delete(self.api_url(path))
+                .header(reqwest::header::IF_MATCH, format!("\"{version}\"")),
+        );
         let response = self.send(request).await?;
         self.read_json(response).await
     }
 
-    /// `POST /api/v1/<path>` with no body, for an endpoint that answers `204`, as the holder of `token`. The request
+    /// `POST /api/v1/<path>` with no body, for an endpoint that answers `204`, as the holder of `credential`. The request
     /// says `Content-Length: 0` on purpose: a proxy such as Cloud Run's front end answers a POST with no length
     /// `411 Length Required` before it reaches the server.
-    pub async fn post_empty(&self, path: &[&str], token: &str) -> Result<(), ClientError> {
-        let request = self
-            .http
-            .post(self.api_url(path))
-            .header(reqwest::header::CONTENT_LENGTH, 0)
-            .body(Vec::new())
-            .bearer_auth(token);
+    pub async fn post_empty(&self, path: &[&str], credential: &Credential) -> Result<(), ClientError> {
+        let request = credential.apply(
+            self.http
+                .post(self.api_url(path))
+                .header(reqwest::header::CONTENT_LENGTH, 0)
+                .body(Vec::new()),
+        );
         let response = self.send(request).await?;
         if !response.status().is_success() {
             return Err(self.read_failure(response).await);
@@ -224,14 +238,14 @@ impl ApiClient {
         Ok(())
     }
 
-    /// `POST /api/v1/<path>` with `body` as JSON, for an endpoint that answers `204`, as the holder of `token`.
+    /// `POST /api/v1/<path>` with `body` as JSON, for an endpoint that answers `204`, as the holder of `credential`.
     pub async fn post_for_no_content(
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
-        token: &str,
+        credential: &Credential,
     ) -> Result<(), ClientError> {
-        let request = self.http.post(self.api_url(path)).json(body).bearer_auth(token);
+        let request = credential.apply(self.http.post(self.api_url(path)).json(body));
         let response = self.send(request).await?;
         if !response.status().is_success() {
             return Err(self.read_failure(response).await);
@@ -246,9 +260,9 @@ impl ApiClient {
         path: &[&str],
         body: &(impl Serialize + ?Sized),
         version: u32,
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        self.patch_with_query(path, NO_QUERY, body, version, token).await
+        self.patch_with_query(path, NO_QUERY, body, version, credential).await
     }
 
     /// [`ApiClient::patch`] with `query` on the URL.
@@ -258,15 +272,15 @@ impl ApiClient {
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
         version: u32,
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self
-            .http
-            .patch(self.api_url(path))
-            .query(query)
-            .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
-            .json(body)
-            .bearer_auth(token);
+        let request = credential.apply(
+            self.http
+                .patch(self.api_url(path))
+                .query(query)
+                .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
+                .json(body),
+        );
         let response = self.send(request).await?;
         self.read_json(response).await
     }
@@ -277,9 +291,9 @@ impl ApiClient {
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self.http.put(self.api_url(path)).json(body).bearer_auth(token);
+        let request = credential.apply(self.http.put(self.api_url(path)).json(body));
         let response = self.send(request).await?;
         self.read_json(response).await
     }
@@ -291,14 +305,14 @@ impl ApiClient {
         path: &[&str],
         body: &(impl Serialize + ?Sized),
         version: u32,
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self
-            .http
-            .put(self.api_url(path))
-            .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
-            .json(body)
-            .bearer_auth(token);
+        let request = credential.apply(
+            self.http
+                .put(self.api_url(path))
+                .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
+                .json(body),
+        );
         let response = self.send(request).await?;
         self.read_json(response).await
     }
@@ -310,14 +324,14 @@ impl ApiClient {
         path: &[&str],
         body: &(impl Serialize + ?Sized),
         version: u32,
-        token: &str,
+        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = self
-            .http
-            .post(self.api_url(path))
-            .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
-            .json(body)
-            .bearer_auth(token);
+        let request = credential.apply(
+            self.http
+                .post(self.api_url(path))
+                .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
+                .json(body),
+        );
         let response = self.send(request).await?;
         self.read_json(response).await
     }
@@ -492,7 +506,10 @@ mod tests {
         });
 
         ApiClient::new(&HttpClients::default(), server, None)?
-            .post_empty(&["work", "runs", "r", "heartbeat"], "token")
+            .post_empty(
+                &["work", "runs", "r", "heartbeat"],
+                &Credential::Bearer("token".to_owned()),
+            )
             .await?;
 
         let head = answering.await??;
