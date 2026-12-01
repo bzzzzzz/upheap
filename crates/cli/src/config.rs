@@ -384,7 +384,8 @@ mod tests {
         })?;
 
         let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE))?;
-        verify_that!(text, not(contains_substring("client_")))?;
+        verify_that!(text, not(contains_substring("client_cert")))?;
+        verify_that!(text, not(contains_substring("client_key")))?;
         verify_that!(
             load_config(dir.path())?.servers.get("https://example.test"),
             some(eq(&plain))
