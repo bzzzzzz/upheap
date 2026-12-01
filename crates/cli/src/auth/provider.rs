@@ -219,7 +219,7 @@ pub struct DeviceStart {
     interval: u64,
 }
 
-/// How long to wait between polls when the provider doesn't say, and the most `slow_down` adds each time.
+/// How long to wait between polls when the provider doesn't say, and what each `slow_down` adds (RFC 8628 §3.5).
 const DEFAULT_INTERVAL: u64 = 5;
 
 /// Asks the provider for a device code (RFC 8628). Fails with [`AuthError::NoDeviceFlow`] when the provider has no
