@@ -44,11 +44,15 @@ impl ClientIdentity {
         let mut pem = cert;
         pem.push(b'\n');
         pem.extend_from_slice(&key);
-        reqwest::Identity::from_pem(&pem).map_err(|source| ClientError::ClientIdentity {
+        reqwest::Identity::from_pem(&pem).map_err(|source| self.unusable(source))
+    }
+
+    fn unusable(&self, source: reqwest::Error) -> ClientError {
+        ClientError::ClientIdentity {
             cert: self.cert.clone(),
             key: self.key.clone(),
             source,
-        })
+        }
     }
 
     /// When the two files last changed, or `None` when either can't be read, which [`Self::read`] then reports.
@@ -108,11 +112,12 @@ impl HttpClients {
         {
             return Ok(http.clone());
         }
+        // The key is loaded, and matched to the certificate, only when the client is built.
         let http = self
             .builder(proxied)
             .identity(identity.read()?)
             .build()
-            .map_err(ClientError::Setup)?;
+            .map_err(|source| identity.unusable(source))?;
         identified.insert(key, (modified, http.clone()));
         Ok(http)
     }
@@ -228,7 +233,7 @@ pub enum ClientError {
     },
     /// A client certificate and key that aren't a PEM certificate and an unencrypted PEM key.
     #[error(
-        "can't use {} with the key {} as a client certificate: both must be PEM, and the key not encrypted",
+        "can't use {} with the key {} as a client certificate: both must be PEM, and the key the certificate's and not encrypted",
         cert.display(),
         key.display()
     )]
@@ -773,7 +778,7 @@ mod tests {
 
     #[gtest]
     fn a_client_certificate_changed_on_disk_is_read_again() -> googletest::Result<()> {
-        // Arrange: a client built from a good certificate, whose key is then replaced, later, with one that isn't.
+        // Arrange: a client built from a good certificate, whose key is then replaced, later, with another key.
         let dir = tempfile::tempdir()?;
         let key = rcgen::KeyPair::generate()?;
         let cert = rcgen::CertificateParams::new(vec!["laptop".to_owned()])?.self_signed(&key)?;
@@ -787,7 +792,7 @@ mod tests {
         let server = Url::parse("https://upheap.example.test")?;
         verify_that!(http.for_server(&server, Some(&identity)).is_ok(), eq(true))?;
 
-        std::fs::write(&identity.key, "not a key")?;
+        std::fs::write(&identity.key, rcgen::KeyPair::generate()?.serialize_pem())?;
         let later = std::time::SystemTime::now() + Duration::from_secs(60);
         std::fs::File::options()
             .write(true)

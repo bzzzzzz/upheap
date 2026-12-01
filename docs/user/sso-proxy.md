@@ -62,9 +62,10 @@ upheap auth login --server https://upheap.example.com \
 
 Every request to the server then presents the certificate, from the first one of the login. If the identity provider
 wants it too, add `--client-cert-for-provider`. The login keeps the files' absolute paths in `config.toml`, not their
-contents, and reads the files on every command: keep them where they are, or replace them in place when they expire. A
-file that has moved or can't be read stops every command with an error naming it (exit 6); log in again with the new
-paths, or log out to drop them (with `--local` if the provider gets the certificate too). A later `upheap auth login` without the flags keeps the saved certificate.
+contents, and reads them again whenever they change: keep them where they are, or replace them in place when they
+expire. A file that has moved or can't be read stops every command with an error naming it (exit 6); log in again with
+the new paths, or log out to drop them (with `--local` if the provider gets the certificate too). A later
+`upheap auth login` without the flags keeps the saved certificate.
 
 A proxy that refuses the certificate, or gets none, either drops the connection, which shows as "can't reach the
 server" (exit 5) with the TLS error under it, or answers with an error page of its own, such as a `400`, depending on

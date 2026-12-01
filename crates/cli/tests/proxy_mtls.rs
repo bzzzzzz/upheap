@@ -18,13 +18,19 @@ use cli::HttpClients;
 use common::{TestCli, TestServer};
 use googletest::prelude::*;
 use oidc::{Claims, FakeProvider};
-use proxy::{MutualTlsFront, ProviderBrowser, make_account, start_behind_proxy, start_mutual_tls_front};
+use proxy::{MutualTlsFront, ProviderBrowser, ProxySwitches, make_account, start_behind_proxy, start_mutual_tls_front};
 
 /// Sam's account behind the proxy, the TLS front, and a machine that trusts the front's authority and signs Sam in at
 /// the provider. It talks to the front.
 async fn machine() -> Result<(MutualTlsFront, TestCli)> {
+    let (front, cli, _switches) = machine_with_switches().await?;
+    Ok((front, cli))
+}
+
+/// [`machine`], with the fake proxy's switches.
+async fn machine_with_switches() -> Result<(MutualTlsFront, TestCli, std::sync::Arc<ProxySwitches>)> {
     let provider = FakeProvider::start().await?;
-    let (server, _switches) = start_behind_proxy(&provider).await?;
+    let (server, switches) = start_behind_proxy(&provider).await?;
     let sam = Claims::verified("sam-sub", "sam@example.test", "Sam Doe");
     make_account(&server, &provider, sam.clone(), "sam").await?;
     let front = start_mutual_tls_front(&server).await?;
@@ -32,7 +38,7 @@ async fn machine() -> Result<(MutualTlsFront, TestCli)> {
         .with_browser(ProviderBrowser::new(&provider, sam))
         .with_http(HttpClients::trusting(front.root_pem.as_bytes())?);
     cli.env.server = Some(front.url.clone());
-    Ok((front, cli))
+    Ok((front, cli, switches))
 }
 
 fn path(path: &std::path::Path) -> &str {
@@ -172,5 +178,32 @@ async fn a_certificate_for_a_server_without_a_sign_on_proxy_is_a_usage_error() -
         contains_substring("--client-cert is only for a server behind a sign-on proxy")
     );
     expect_that!(login.exited(2), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_certificate_where_the_proxy_wont_say_how_to_sign_in_asks_for_the_settings() -> Result<()> {
+    // Arrange: the proxy refuses `GET /api/v1/auth/oidc`, and the machine has no saved settings.
+    let (front, cli, switches) = machine_with_switches().await?;
+    switches.block_discovery();
+
+    // Act
+    let login = cli
+        .run(&[
+            "auth",
+            "login",
+            "--client-cert",
+            path(&front.cert),
+            "--client-key",
+            path(&front.key),
+        ])
+        .await;
+
+    // Assert: refused before any browser, pointing at --issuer and --client-id.
+    expect_that!(login.exited(2), eq(true));
+    expect_that!(login.stderr, contains_substring("--issuer"));
+    expect_that!(login.stderr, not(contains_substring("Opening the browser")));
+    expect_that!(cli.config_text(), eq(""));
     Ok(())
 }

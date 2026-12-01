@@ -85,7 +85,11 @@ pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), Cli
     match provider_route(&args, app, &client, &key, identity, for_provider).await? {
         Route::Provider(settings) => provider_login(&args, app, out, &client, &key, settings).await,
         Route::Upheap { .. } if args.device => Err(UsageError::DeviceWithoutProvider { server: key }.into()),
-        Route::Upheap { .. } if args.client_cert.is_some() => {
+        // A proxy that refused the question needs the settings given; one that answered has no sign-on proxy.
+        Route::Upheap { probe_refused: true } if args.client_cert.is_some() => {
+            Err(UsageError::NoPublishedSettings { server: key }.into())
+        }
+        Route::Upheap { probe_refused: false } if args.client_cert.is_some() => {
             Err(UsageError::ClientCertWithoutProvider { server: key }.into())
         }
         Route::Upheap { probe_refused } => {
