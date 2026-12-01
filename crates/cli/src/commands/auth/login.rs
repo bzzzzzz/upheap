@@ -1,5 +1,6 @@
 //! `upheap auth login [--server <url>]`: signs in through the browser and keeps the sign-in in the keychain: at the
-//! server itself, or, behind a sign-on proxy, at the identity provider in front of it.
+//! server itself, or, behind a sign-on proxy, at the identity provider in front of it, where `--device` signs in with a
+//! code entered on another device instead.
 
 use std::time::Duration;
 
@@ -41,6 +42,10 @@ pub struct LoginArgs {
     /// The scopes to ask the identity provider for, separated by spaces
     #[arg(long, value_name = "LIST")]
     pub scopes: Option<String>,
+    /// Sign in on another device with a code, for a machine without a browser. Only for a server behind a sign-on
+    /// proxy
+    #[arg(long)]
+    pub device: bool,
     #[command(flatten)]
     pub shared: SharedArgs,
 }
@@ -66,6 +71,7 @@ pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), Cli
 
     match provider_route(&args, app, &client, &key).await? {
         Route::Provider(settings) => provider_login(&args, app, out, &client, &key, settings).await,
+        Route::Upheap { .. } if args.device => Err(UsageError::DeviceWithoutProvider { server: key }.into()),
         Route::Upheap { probe_refused } => {
             let signed_in = upheap_login(&args, app, out, &client, &key).await;
             // A proxy that refused the probe and refuses this too blocks the CLI whatever it does: what's missing is
@@ -214,9 +220,10 @@ async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &s
     })
 }
 
-/// Opens the identity provider's authorization page, waits on a loopback port for the code, and exchanges it for
-/// tokens, which go into the keychain, with `settings` in the config file, in place of any earlier sign-in to the
-/// server.
+/// Signs in at the identity provider: with `--device`, by a code entered on another device ([`device_tokens`]);
+/// otherwise through the provider's authorization page, which is opened in the browser, and a loopback port that waits
+/// for the code, which is exchanged for tokens. They go into the keychain, with `settings` in the config file, in
+/// place of any earlier sign-in to the server.
 async fn provider_login(
     args: &LoginArgs,
     app: &App,
@@ -229,25 +236,11 @@ async fn provider_login(
     let provider = app.provider_client(issuer)?;
     let endpoints = provider::discover(&provider).await?;
 
-    let loopback = Loopback::bind().await.map_err(LoginError::from)?;
-    let pkce = Pkce::generate().map_err(LoginError::Random)?;
-    let state = generate_state().map_err(LoginError::Random)?;
-    let url = provider::authorize_url(&endpoints, &settings, loopback.redirect_uri(), &pkce, &state);
-    open_browser(app, out, key, url.as_str())?;
-    let redirect_uri = loopback.redirect_uri().to_owned();
-    let callback = loopback.wait(&state, LOGIN_TIMEOUT).await.map_err(LoginError::from)?;
-    let code = read_callback(callback)?;
-
-    let tokens = provider::exchange_code(
-        &provider,
-        &endpoints,
-        &settings,
-        &code,
-        &redirect_uri,
-        &pkce.verifier,
-        app.env.now.as_second(),
-    )
-    .await?;
+    let tokens = if args.device {
+        device_tokens(app, out, key, &provider, &endpoints, &settings).await?
+    } else {
+        browser_tokens(app, out, key, &provider, &endpoints, &settings).await?
+    };
     let finished = finish_provider_login(args, app, client, key, &settings, &tokens).await;
     match finished {
         Ok(signed_in) => print_signed_in(out, key, &signed_in),
@@ -256,6 +249,57 @@ async fn provider_login(
             Err(err)
         }
     }
+}
+
+/// Opens the provider's authorization page, waits on a loopback port for the code, and exchanges it for tokens.
+async fn browser_tokens(
+    app: &App,
+    out: &mut Output,
+    key: &str,
+    provider: &ApiClient,
+    endpoints: &provider::Endpoints,
+    settings: &ServerSettings,
+) -> Result<ProviderTokens, CliError> {
+    let loopback = Loopback::bind().await.map_err(LoginError::from)?;
+    let pkce = Pkce::generate().map_err(LoginError::Random)?;
+    let state = generate_state().map_err(LoginError::Random)?;
+    let url = provider::authorize_url(endpoints, settings, loopback.redirect_uri(), &pkce, &state);
+    open_browser(app, out, key, url.as_str())?;
+    let redirect_uri = loopback.redirect_uri().to_owned();
+    let callback = loopback.wait(&state, LOGIN_TIMEOUT).await.map_err(LoginError::from)?;
+    let code = read_callback(callback)?;
+
+    Ok(provider::exchange_code(
+        provider,
+        endpoints,
+        settings,
+        &code,
+        &redirect_uri,
+        &pkce.verifier,
+        app.env.now.as_second(),
+    )
+    .await?)
+}
+
+/// Asks the provider for a device code, prints the page and the code for the person to use on any device, and waits
+/// until they have signed in there. The browser isn't opened.
+async fn device_tokens(
+    app: &App,
+    out: &mut Output,
+    key: &str,
+    provider: &ApiClient,
+    endpoints: &provider::Endpoints,
+    settings: &ServerSettings,
+) -> Result<ProviderTokens, CliError> {
+    let start = provider::start_device(provider, endpoints, settings).await?;
+    out.note(&format!("To sign in to {key}, open this page on any device:"))?;
+    out.note("")?;
+    out.note(&format!("  {}", start.verification_uri))?;
+    out.note("")?;
+    out.note(&format!("and enter the code {}.", start.user_code))?;
+    out.note("")?;
+    out.note("Waiting for you to sign in...")?;
+    provider::poll_device(provider, endpoints, settings, &start, || app.now().as_second()).await
 }
 
 /// Finishes the sign-in with `tokens`: reads who signed in, writes `settings` to the config file and keeps `tokens`. A

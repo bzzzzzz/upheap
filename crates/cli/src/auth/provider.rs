@@ -1,21 +1,24 @@
 //! Signing in at the identity provider in front of a server: OpenID Connect's authorization code flow with PKCE and a
-//! loopback redirect, and refreshing and revoking its tokens. Four small requests over the CLI's own HTTP client: the
-//! provider's discovery document, its token endpoint (twice over, for a code and for a refresh token) and its
-//! revocation endpoint.
+//! loopback redirect, or the device authorization grant, and refreshing and revoking its tokens. Small requests over
+//! the CLI's own HTTP client: the provider's discovery document, its device authorization endpoint, its token endpoint
+//! (for a code, a device code and a refresh token) and its revocation endpoint.
 //!
 //! The CLI doesn't check the ID token: the server does, whenever it is sent. It only reads its `exp`, to know when to
 //! refresh. Nothing asks for a nonce, as nothing would check it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
+use super::login::LoginError;
 use super::pkce::Pkce;
 use super::store::{ProviderTokens, SignIn, TokenStore};
 use super::{AuthError, delete_tokens, load_tokens, lock_tokens, save_tokens};
+use crate::CliError;
 use crate::client::{ApiClient, ClientError, Credential};
 use crate::config::{ServerSettings, server_key};
 
@@ -36,6 +39,8 @@ struct Discovery {
     token_endpoint: String,
     #[serde(default)]
     revocation_endpoint: Option<String>,
+    #[serde(default)]
+    device_authorization_endpoint: Option<String>,
 }
 
 /// The provider's endpoints.
@@ -44,6 +49,8 @@ pub struct Endpoints {
     token: Url,
     /// Where a refresh token can be revoked. Not every provider has one.
     pub revocation: Option<Url>,
+    /// Where a device code is asked for. Not every provider has one.
+    device: Option<Url>,
 }
 
 /// The endpoints of the provider `provider` is a client of: read from its discovery document at its issuer URL.
@@ -58,6 +65,12 @@ pub async fn discover(provider: &ApiClient) -> Result<Endpoints, ClientError> {
         revocation: document
             .value
             .revocation_endpoint
+            .as_deref()
+            .map(endpoint)
+            .transpose()?,
+        device: document
+            .value
+            .device_authorization_endpoint
             .as_deref()
             .map(endpoint)
             .transpose()?,
@@ -183,6 +196,95 @@ pub async fn exchange_code(
         .value
         .into_tokens(now, None)
         .map_err(|what| AuthError::ProviderIncomplete { what })
+}
+
+/// What the device authorization endpoint answers, of what the CLI uses.
+#[derive(Deserialize)]
+struct DeviceAnswer {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    /// Seconds to wait between polls. Providers send a number, or a string of digits.
+    #[serde(default, deserialize_with = "lenient_seconds")]
+    interval: Option<i64>,
+}
+
+/// A device code the person is to approve at `verification_uri`.
+pub struct DeviceStart {
+    device_code: String,
+    /// What the person enters at `verification_uri`.
+    pub user_code: String,
+    pub verification_uri: String,
+    /// Seconds to wait before each poll.
+    interval: u64,
+}
+
+/// How long to wait between polls when the provider doesn't say, and the most `slow_down` adds each time.
+const DEFAULT_INTERVAL: u64 = 5;
+
+/// Asks the provider for a device code (RFC 8628). Fails with [`AuthError::NoDeviceFlow`] when the provider has no
+/// device authorization endpoint.
+pub async fn start_device(
+    provider: &ApiClient,
+    endpoints: &Endpoints,
+    settings: &ServerSettings,
+) -> Result<DeviceStart, AuthError> {
+    let url = endpoints.device.clone().ok_or_else(|| AuthError::NoDeviceFlow {
+        issuer: settings.provider_issuer.clone(),
+    })?;
+    let form = [
+        ("client_id", settings.provider_client_id.as_str()),
+        ("scope", settings.scopes.as_str()),
+    ];
+    let answer = provider.post_form_url::<DeviceAnswer>(url, &form).await?.value;
+    Ok(DeviceStart {
+        device_code: answer.device_code,
+        user_code: answer.user_code,
+        verification_uri: answer.verification_uri,
+        interval: answer
+            .interval
+            .and_then(|seconds| u64::try_from(seconds).ok())
+            .unwrap_or(DEFAULT_INTERVAL),
+    })
+}
+
+/// Polls the token endpoint until the person has approved `start`, and returns the tokens, issued at the time `now`
+/// gives when they arrive. The provider says when the code runs out: [`LoginError::DeviceCodeExpired`].
+pub async fn poll_device(
+    provider: &ApiClient,
+    endpoints: &Endpoints,
+    settings: &ServerSettings,
+    start: &DeviceStart,
+    now: impl Fn() -> i64,
+) -> Result<ProviderTokens, CliError> {
+    let form = [
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", start.device_code.as_str()),
+        ("client_id", settings.provider_client_id.as_str()),
+    ];
+    let mut interval = start.interval;
+    loop {
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        match provider
+            .post_form_url::<TokenAnswer>(endpoints.token.clone(), &form)
+            .await
+        {
+            Ok(answer) => {
+                return answer
+                    .value
+                    .into_tokens(now(), None)
+                    .map_err(|what| AuthError::ProviderIncomplete { what }.into());
+            }
+            Err(ClientError::OAuthRefused { refusal, .. }) => match refusal.error.as_str() {
+                "authorization_pending" => {}
+                "slow_down" => interval += DEFAULT_INTERVAL,
+                "access_denied" => return Err(LoginError::Cancelled.into()),
+                "expired_token" => return Err(LoginError::DeviceCodeExpired.into()),
+                _ => return Err(LoginError::Refused { error: refusal.error }.into()),
+            },
+            Err(err) => return Err(token_error(err).into()),
+        }
+    }
 }
 
 /// Ends the sign-in `refresh_token` belongs to, at the provider's revocation endpoint `url`.
@@ -373,6 +475,7 @@ mod tests {
             authorization: Url::parse("https://sso.example.test/auth?tenant=a")?,
             token: Url::parse("https://sso.example.test/token")?,
             revocation: None,
+            device: None,
         };
         let settings = ServerSettings {
             provider_issuer: "https://sso.example.test".to_owned(),

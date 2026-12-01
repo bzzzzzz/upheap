@@ -46,6 +46,10 @@ pub enum UsageError {
         "{server} didn't publish how the CLI signs in (the sign-on proxy may block it); give --issuer and --client-id"
     )]
     NoPublishedSettings { server: String },
+    #[error(
+        "--device signs in at the identity provider of a sign-on proxy, and {server} didn't say it has one; give --issuer and --client-id, or leave out --device"
+    )]
+    DeviceWithoutProvider { server: String },
     #[error("{flag} names `{name}`, which can't be a header name")]
     BadHeaderName { flag: &'static str, name: String },
     #[error("--sort-parameter sorts by a custom parameter, so it doesn't go with --sort {sort}; leave out one of them")]

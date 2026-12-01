@@ -8,7 +8,8 @@
 //! It also plays the provider of a public native client such as the command-line one: [`parse_public_authorization`]
 //! reads the client's own authorization URL, [`FakeProvider::code_for_public`] makes the code for it, and the token
 //! endpoint then takes the client ID in the form, with no secret, issues refresh tokens, and refreshes and revokes
-//! them.
+//! them. A public client may also sign in with the device flow: the device endpoint hands out codes, and after
+//! [`FakeProvider::approve_devices`] the token endpoint turns each into tokens, after one `authorization_pending`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -161,6 +162,12 @@ struct Shared {
     refresh_keeps_token: AtomicBool,
     /// The tokens the revocation endpoint was given, in order.
     revoked: Mutex<Vec<String>>,
+    /// Whether discovery leaves out the device authorization endpoint.
+    no_device_flow: AtomicBool,
+    /// The device codes handed out, with the client that asked and whether it has been polled yet.
+    devices: Mutex<HashMap<String, (String, bool)>>,
+    /// What the device codes are approved as, if they are.
+    approved_devices: Mutex<Option<Claims>>,
 }
 
 impl Shared {
@@ -209,12 +216,16 @@ impl FakeProvider {
             refresh_without_id_token: AtomicBool::new(false),
             refresh_keeps_token: AtomicBool::new(false),
             revoked: Mutex::new(Vec::new()),
+            no_device_flow: AtomicBool::new(false),
+            devices: Mutex::new(HashMap::new()),
+            approved_devices: Mutex::new(None),
         });
         let router = Router::new()
             .route("/realm/.well-known/openid-configuration", get(discovery))
             .route("/realm/keys", get(keys))
             .route("/realm/token", post(token))
             .route("/realm/revoke", post(revoke))
+            .route("/realm/device", post(device))
             .with_state(shared.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
@@ -315,6 +326,19 @@ impl FakeProvider {
         self.shared.refresh_keeps_token.store(true, Ordering::SeqCst);
     }
 
+    /// Makes discovery leave out the device authorization endpoint, as a provider without the device flow does.
+    pub fn no_device_flow(&self) {
+        self.shared.no_device_flow.store(true, Ordering::SeqCst);
+    }
+
+    /// Approves every device code, as `claims`: the token endpoint answers `authorization_pending` to the first poll
+    /// of each, then issues tokens. Until then it only answers `authorization_pending`.
+    pub fn approve_devices(&self, claims: Claims) {
+        if let Ok(mut approved) = self.shared.approved_devices.lock() {
+            *approved = Some(claims);
+        }
+    }
+
     /// The tokens the revocation endpoint was given, oldest first.
     pub fn revoked(&self) -> Vec<String> {
         self.shared
@@ -389,6 +413,9 @@ async fn discovery(State(shared): State<Arc<Shared>>) -> axum::response::Respons
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"],
     });
+    if !shared.no_device_flow.load(Ordering::SeqCst) {
+        document["device_authorization_endpoint"] = json!(format!("{issuer}device"));
+    }
     if shared.end_session.load(Ordering::SeqCst) {
         document["end_session_endpoint"] = json!(format!("{issuer}logout"));
     }
@@ -407,6 +434,71 @@ struct TokenRequest {
     code_verifier: Option<String>,
     client_id: Option<String>,
     refresh_token: Option<String>,
+    device_code: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DeviceRequest {
+    client_id: String,
+}
+
+async fn device(State(shared): State<Arc<Shared>>, Form(request): Form<DeviceRequest>) -> Json<Value> {
+    let mut n = 1;
+    let mut device_code = "device-1".to_owned();
+    if let Ok(mut devices) = shared.devices.lock() {
+        n = devices.len() + 1;
+        device_code = format!("device-{n}");
+        devices.insert(device_code.clone(), (request.client_id, false));
+    }
+    Json(json!({
+        "device_code": device_code,
+        "user_code": format!("CODE-{n}"),
+        "verification_uri": format!("{}activate", shared.issuer),
+        "interval": 1,
+    }))
+}
+
+/// The answer to a poll of a device code.
+fn device_poll(shared: &Shared, request: &TokenRequest) -> axum::response::Response {
+    let pending = || {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "authorization_pending" })),
+        )
+            .into_response()
+    };
+    let Some(code) = request.device_code.as_deref() else {
+        return invalid_grant();
+    };
+    let client_id = {
+        let Ok(mut devices) = shared.devices.lock() else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        let Some((client_id, polled)) = devices.get_mut(code) else {
+            return invalid_grant();
+        };
+        if !std::mem::replace(polled, true) {
+            return pending();
+        }
+        client_id.clone()
+    };
+    let approved = shared.approved_devices.lock().ok().and_then(|claims| claims.clone());
+    let Some(claims) = approved else {
+        return pending();
+    };
+    let grant = Grant {
+        claims,
+        nonce: String::new(),
+        code_challenge: String::new(),
+        client_id,
+    };
+    let Some(id_token) = id_token(shared, &grant) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if let Ok(mut last) = shared.last_id_token.lock() {
+        *last = Some(id_token.clone());
+    }
+    issue_public(shared, grant, Some(id_token))
 }
 
 async fn token(
@@ -416,6 +508,9 @@ async fn token(
 ) -> axum::response::Response {
     if request.grant_type == "refresh_token" {
         return refresh(&shared, &request);
+    }
+    if request.grant_type == "urn:ietf:params:oauth:grant-type:device_code" {
+        return device_poll(&shared, &request);
     }
     let basic = headers
         .get(header::AUTHORIZATION)

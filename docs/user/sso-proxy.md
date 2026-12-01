@@ -38,6 +38,17 @@ upheap auth login --server https://upheap.example.com \
 ask the provider for, when they aren't the defaults. They also override what the server publishes. `upheap auth login
 --help` lists them.
 
+### Without a browser
+
+```sh
+upheap auth login --device --server https://upheap.example.com
+```
+
+On a machine with no browser, such as one you reach over SSH, the CLI prints a page and a code instead. Open the page on
+any device, enter the code and sign in there; the CLI waits until you have, or until the code expires, and then
+signs in as above. The identity provider has to allow the device flow for the CLI's client: if it doesn't, the CLI
+says so, and you sign in without `--device` on a machine with a browser.
+
 ## Day to day
 
 Every command works as it does elsewhere. The provider's tokens last about an hour, and the CLI refreshes them at the
@@ -47,8 +58,8 @@ When the provider refuses a refresh, or the proxy sends the CLI to its sign-in p
 signed in`: run `upheap auth login` again. When the provider can't be reached, the command exits 5 and the sign-in is
 kept for the next try.
 
-`UPHEAP_TOKEN` doesn't work behind such a proxy: a personal token is an Upheap token, which the proxy refuses. Where
-there is no browser, ask whoever runs the server for another way in.
+`UPHEAP_TOKEN` doesn't work behind such a proxy: a personal token is an Upheap token, which the proxy refuses. For
+a machine without a browser, sign in with `--device`.
 
 ## Sign out
 

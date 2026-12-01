@@ -56,6 +56,11 @@ pub enum AuthError {
         "the identity provider didn't return {what}; the CLI's client there needs the openid and offline_access scopes"
     )]
     ProviderIncomplete { what: &'static str },
+    /// The identity provider has no device authorization endpoint.
+    #[error(
+        "the identity provider at {issuer} doesn't offer device sign-in; sign in without --device on a machine with a browser"
+    )]
+    NoDeviceFlow { issuer: String },
     /// The identity provider's token endpoint answered with something that isn't a token response. Its body isn't kept:
     /// it may hold tokens.
     #[error("can't read the identity provider's answer from its token endpoint")]
