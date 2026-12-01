@@ -50,6 +50,11 @@ pub struct Config {
     /// an SSO proxy in front of the server puts the person's signed ID token in, who issued it and who it is for. `None`
     /// when none is set. The subject and groups claims are `UPHEAP_OIDC_SUBJECT_CLAIM` and `UPHEAP_OIDC_GROUPS_CLAIM`.
     /// `UPHEAP_PROXY_AUTH_LOGOUT_URL`, optional: where Sign out sends the browser. Needs the proxy.
+    /// `UPHEAP_PROXY_AUTH_CLI_CLIENT_ID`, optional: the public client of the `upheap` command-line client, whose ID
+    /// tokens are accepted too, in `UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER`, default `X-CLI-ID-TOKEN`. Needs the proxy.
+    /// `UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER`, default `X-CLI-ACCESS-TOKEN`, blank for none, and
+    /// `UPHEAP_PROXY_AUTH_CLI_SCOPES`, default `openid email profile offline_access`, are published for the client,
+    /// and need the client ID.
     /// Excludes the `UPHEAP_OIDC_*` provider, and needs `UPHEAP_PASSWORD_SIGN_IN=false`. No request is made to the
     /// issuer at startup.
     pub proxy_auth: Option<ProxyAuth>,
@@ -171,6 +176,7 @@ impl Config {
             ),
             (proxy, None) => proxy,
         };
+        let proxy_auth = proxy_cli_settings(&lookup, proxy_auth)?;
         let has_provider = oidc.is_some() || proxy_auth.is_some();
         let provider_logout = provider_logout(&lookup, oidc.is_some())?;
         let oidc = oidc.map(|oidc| oidc.with_provider_logout(provider_logout));
@@ -301,6 +307,61 @@ fn proxy_auth_settings(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Resu
         .with_groups_claim(&lookup("UPHEAP_OIDC_GROUPS_CLAIM").unwrap_or_default())
         .with_subject_claim(&lookup("UPHEAP_OIDC_SUBJECT_CLAIM").unwrap_or_default());
     Ok(Some(settings))
+}
+
+/// Turns on the command-line client's sign-in at the proxy when `UPHEAP_PROXY_AUTH_CLI_CLIENT_ID` is set, and is an
+/// error when it is set without the proxy, or when one of the other `UPHEAP_PROXY_AUTH_CLI_*` variables is set without
+/// it.
+fn proxy_cli_settings(
+    lookup: &impl Fn(&str) -> Option<String>,
+    proxy: Option<ProxyAuth>,
+) -> anyhow::Result<Option<ProxyAuth>> {
+    let read = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+    let client_id = read("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID");
+    let id_token_header = read("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER");
+    let access_token_header = lookup("UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER");
+    let scopes = read("UPHEAP_PROXY_AUTH_CLI_SCOPES");
+    let Some(client_id) = client_id else {
+        for (name, set) in [
+            ("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER", id_token_header.is_some()),
+            (
+                "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER",
+                access_token_header
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+            ),
+            ("UPHEAP_PROXY_AUTH_CLI_SCOPES", scopes.is_some()),
+        ] {
+            ensure!(
+                !set,
+                "{name} is set, but CLI sign-in is off: it needs UPHEAP_PROXY_AUTH_CLI_CLIENT_ID"
+            );
+        }
+        return Ok(proxy);
+    };
+    let Some(proxy) = proxy else {
+        bail!(
+            "UPHEAP_PROXY_AUTH_CLI_CLIENT_ID is set, but there is no sign-on proxy: it needs UPHEAP_PROXY_AUTH_HEADER"
+        );
+    };
+    let access_token_header = match access_token_header.as_deref().map(str::trim) {
+        None => Some("X-CLI-ACCESS-TOKEN"),
+        Some("") => None,
+        Some(name) => Some(name),
+    };
+    let proxy = proxy
+        .with_cli(
+            client_id.trim(),
+            id_token_header.as_deref().map_or("X-CLI-ID-TOKEN", str::trim),
+            access_token_header,
+            scopes
+                .as_deref()
+                .map_or("openid email profile offline_access", str::trim),
+        )
+        .context(
+            "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER or UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER is not a valid header name",
+        )?;
+    Ok(Some(proxy))
 }
 
 /// Whether requests may come only from inside a private network: `addr` is loopback or private (10/8, 172.16/12,
@@ -837,6 +898,78 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    fn cli(extra: &[(&'static str, &'static str)]) -> anyhow::Result<Option<service::proxy_auth::CliSignIn>> {
+        let vars = [("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID", "upheap-cli")];
+        Ok(with_proxy(&[&vars[..], extra].concat())?
+            .proxy_auth
+            .context("a proxy")?
+            .cli()
+            .cloned())
+    }
+
+    #[test]
+    fn cli_sign_in_is_off_unless_the_client_id_is_set() -> anyhow::Result<()> {
+        assert!(with_proxy(&[])?.proxy_auth.context("a proxy")?.cli().is_none());
+        let blank = with_proxy(&[("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID", "  ")])?;
+        assert!(blank.proxy_auth.context("a proxy")?.cli().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn reads_the_cli_sign_in_with_defaults_and_overrides() -> anyhow::Result<()> {
+        let cli = cli(&[])?.context("CLI sign-in")?;
+        assert_eq!(cli.client_id.as_str(), "upheap-cli");
+        assert_eq!(cli.id_token_header.as_str(), "x-cli-id-token");
+        assert_eq!(cli.access_token_header.as_deref(), Some("X-CLI-ACCESS-TOKEN"));
+        assert_eq!(cli.scopes, "openid email profile offline_access");
+
+        let cli = cli_with(&[
+            ("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER", " X-Id "),
+            ("UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER", " X-Access "),
+            ("UPHEAP_PROXY_AUTH_CLI_SCOPES", " openid email "),
+        ])?;
+        assert_eq!(cli.id_token_header.as_str(), "x-id");
+        assert_eq!(cli.access_token_header.as_deref(), Some("X-Access"));
+        assert_eq!(cli.scopes, "openid email");
+
+        let cli = cli_with(&[("UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER", "  ")])?;
+        assert_eq!(cli.access_token_header, None);
+        Ok(())
+    }
+
+    fn cli_with(extra: &[(&'static str, &'static str)]) -> anyhow::Result<service::proxy_auth::CliSignIn> {
+        cli(extra)?.context("CLI sign-in")
+    }
+
+    #[test]
+    fn refuses_a_half_configured_cli_sign_in() {
+        let without_proxy = config(&[BASE[0], BASE[1], ("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID", "upheap-cli")]);
+        let message = format!("{:#}", without_proxy.expect_err("no proxy"));
+        assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID"), "{message}");
+        assert!(message.contains("needs UPHEAP_PROXY_AUTH_HEADER"), "{message}");
+
+        for name in [
+            "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER",
+            "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER",
+            "UPHEAP_PROXY_AUTH_CLI_SCOPES",
+        ] {
+            let message = format!("{:#}", with_proxy(&[(name, "x")]).expect_err("no client ID"));
+            assert!(
+                message.contains(&format!("{name} is set, but CLI sign-in is off")),
+                "{message}"
+            );
+            assert!(message.contains("needs UPHEAP_PROXY_AUTH_CLI_CLIENT_ID"), "{message}");
+        }
+
+        for name in [
+            "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER",
+            "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER",
+        ] {
+            let message = format!("{:#}", cli(&[(name, "not a header")]).expect_err("a bad header"));
+            assert!(message.contains(name), "{message}");
+        }
     }
 
     #[test]

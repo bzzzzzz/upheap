@@ -22,6 +22,17 @@ fn proxy(provider: &FakeProvider) -> Result<ProxyAuth> {
     Ok(ProxyAuth::new("X-AUTHN-ID-TOKEN", &provider.issuer, CLIENT_ID)?)
 }
 
+const CLI_CLIENT_ID: &str = "upheap-cli";
+
+fn proxy_with_cli(provider: &FakeProvider) -> Result<ProxyAuth> {
+    Ok(proxy(provider)?.with_cli(
+        CLI_CLIENT_ID,
+        "X-CLI-ID-TOKEN",
+        Some("X-CLI-ACCESS-TOKEN"),
+        "openid email profile offline_access",
+    )?)
+}
+
 /// The fake signs with real time, so the checks are made as of now.
 fn now() -> Result<Timestamp> {
     Timestamp::from_millis(Utc::now().timestamp_millis()).ok_or_else(|| anyhow::anyhow!("no time"))
@@ -95,6 +106,32 @@ async fn a_token_not_valid_yet_passes_only_within_the_leeway() -> Result<()> {
 
     expect_that!(far, err(pat!(ProxyAuthError::Invalid(_))));
     expect_that!(near, ok(anything()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn accepts_the_cli_audience_only_when_cli_sign_in_is_on() -> Result<()> {
+    let provider = FakeProvider::start().await?;
+    let with_cli = proxy_with_cli(&provider)?;
+    let without_cli = proxy(&provider)?;
+    let for_audience = |audience: &str| -> Result<String> {
+        let mut claims = ana();
+        claims.fault.audience = Some(audience.to_owned());
+        provider.id_token(claims)
+    };
+    let cli = for_audience(CLI_CLIENT_ID)?;
+    let third = for_audience("someone-else")?;
+
+    let accepted = with_cli.verify(&cli, now()?).await;
+    let proxys = with_cli.verify(&provider.id_token(ana())?, now()?).await;
+    let refused_off = without_cli.verify(&cli, now()?).await;
+    let refused_third = with_cli.verify(&third, now()?).await;
+
+    expect_that!(accepted.map_err(anyhow::Error::from)?.claims.subject, eq("ana-sub"));
+    expect_that!(proxys, ok(anything()));
+    expect_that!(refused_off, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
+    expect_that!(refused_third, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
     Ok(())
 }
 
@@ -524,6 +561,32 @@ async fn the_username_step_refuses_an_unverified_email() -> Result<()> {
     Ok(())
 }
 
+/// `GET /api/v1/me` with the given headers besides the CSRF one.
+async fn me_with(app: &TestApp, headers: &[(&str, &str)]) -> Result<TestResponse> {
+    let headers: Vec<_> = [CSRF].into_iter().chain(headers.iter().copied()).collect();
+    app.send_with(Method::GET, "/api/v1/me", None, None, &headers).await
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_cli_header_signs_in_a_registered_person_and_the_proxys_header_wins() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);
+    register(&app, &token(&h, sam())?).await?;
+    let mut for_cli = sam();
+    for_cli.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = token(&h, for_cli)?;
+    let proxys = token(&h, sam())?;
+
+    let by_cli = me_with(&app, &[("x-cli-id-token", &cli)]).await?;
+    let both = me_with(&app, &[(HEADER, &proxys), ("x-cli-id-token", "garbage")]).await?;
+
+    expect_that!(by_cli.status, eq(StatusCode::OK));
+    expect_that!(by_cli.body["user"]["username"], eq(&json!("sam")));
+    expect_that!(both.status, eq(StatusCode::OK));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_provider_answer_says_the_proxy_signs_people_in() -> Result<()> {
@@ -532,13 +595,31 @@ async fn the_provider_answer_says_the_proxy_signs_people_in() -> Result<()> {
         .base
         .with_proxy(proxy(&h.provider)?.with_logout_url("https://sso.example.test/logout"));
 
+    let with_cli = get(
+        &h.base.with_proxy(proxy_with_cli(&h.provider)?),
+        "/api/v1/auth/oidc",
+        None,
+    )
+    .await?;
     let plain = get(&h.app, "/api/v1/auth/oidc", None).await?;
     let logout = get(&with_logout, "/api/v1/auth/oidc", None).await?;
     let none = get(&h.base, "/api/v1/auth/oidc", None).await?;
 
     expect_that!(
         plain.body,
-        eq(&json!({ "label": "Single sign-on", "password_sign_in": false, "proxy": { "logout_url": null } }))
+        eq(
+            &json!({ "label": "Single sign-on", "password_sign_in": false, "proxy": { "logout_url": null, "cli": null } })
+        )
+    );
+    expect_that!(
+        with_cli.body["proxy"]["cli"],
+        eq(&json!({
+            "issuer": h.provider.issuer,
+            "client_id": "upheap-cli",
+            "id_token_header": "x-cli-id-token",
+            "access_token_header": "X-CLI-ACCESS-TOKEN",
+            "scopes": "openid email profile offline_access",
+        }))
     );
     expect_that!(
         logout.body["proxy"]["logout_url"],

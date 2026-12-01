@@ -172,6 +172,25 @@ pub struct OidcProviderDto {
 pub struct ProxyModeDto {
     /// Where Sign out sends the browser, when the operator set it.
     pub logout_url: Option<String>,
+    /// How the `upheap` command-line client signs in at the identity provider itself, when the operator allows it:
+    /// its ID token then goes to the server in `id_token_header`. `null` when the client can't sign in this way.
+    pub cli: Option<ProxyCliDto>,
+}
+
+/// What the `upheap` command-line client needs to sign in at the identity provider behind a sign-on proxy.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ProxyCli)]
+pub struct ProxyCliDto {
+    /// The identity provider's issuer URL, exactly as the operator configured it.
+    pub issuer: String,
+    /// The client's public client ID at the provider (no secret), which is the audience of its ID token.
+    pub client_id: String,
+    /// The request header, in lowercase, the client sends its ID token in. Header names are case-insensitive.
+    pub id_token_header: String,
+    /// The request header the proxy expects the client's access token in; `null` when the client sends none.
+    pub access_token_header: Option<String>,
+    /// The scopes the client asks for, separated by spaces.
+    pub scopes: String,
 }
 
 /// Who the provider vouched for, shown on the username step.
