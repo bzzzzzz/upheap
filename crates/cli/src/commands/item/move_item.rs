@@ -21,6 +21,7 @@ use clap::Args;
 use super::common::{is_stale_or_closed, locate_item};
 use crate::client::ApiClient;
 use crate::client::ClientError;
+use crate::client::Credential;
 use crate::client::Fetched;
 use crate::client::NO_QUERY;
 use crate::commands::heap_api::{HeapApi, resolve_heap_handle};
@@ -88,7 +89,7 @@ async fn move_one(args: &MoveArgs, typed: &str, app: &App) -> Result<Moved, CliE
     let target_name = HeapName::parse(&args.to)?;
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
-    let (client, token) = (&client, token.as_str());
+    let (client, token) = (&client, &token);
     let heap = at.heap.resolve(client, token).await?;
     let target = resolve_target(target_name, &heap, client, token).await?;
     let api = HeapApi {
@@ -115,7 +116,7 @@ async fn move_one(args: &MoveArgs, typed: &str, app: &App) -> Result<Moved, CliE
 }
 
 /// The ID of the target heap: the body of a move names the heap by ID, which its path doesn't give.
-async fn target_id(target: &HeapHandle, client: &ApiClient, token: &str) -> Result<uuid::Uuid, CliError> {
+async fn target_id(target: &HeapHandle, client: &ApiClient, token: &Credential) -> Result<uuid::Uuid, CliError> {
     let api = HeapApi {
         client,
         token,
@@ -136,7 +137,7 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
     }
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
-    let (client, token) = (&client, token.as_str());
+    let (client, token) = (&client, &token);
     let mut places = Vec::new();
     for (typed, at) in located {
         places.push((typed, at.key, at.heap.resolve(client, token).await?));
@@ -257,7 +258,7 @@ async fn resolve_target(
     name: HeapName<'_>,
     item_heap: &HeapHandle,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<HeapHandle, CliError> {
     if let HeapName::Bare(slug) = name {
         let me = client.get::<MeDto>(&["me"], NO_QUERY, token).await?;

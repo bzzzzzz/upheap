@@ -9,7 +9,7 @@ use crate::auth::login::{LoginError, authorization_request, read_callback};
 use crate::auth::loopback::Loopback;
 use crate::auth::pkce::{Pkce, generate_state};
 use crate::auth::{self, StoredTokens, TokenStoreError};
-use crate::client::{ApiClient, Fetched, NO_QUERY};
+use crate::client::{ApiClient, Credential, Fetched, NO_QUERY};
 use crate::commands::SharedArgs;
 use crate::config::{self, server_key};
 use crate::output::{Mode, Output};
@@ -104,7 +104,9 @@ async fn keep(
     key: &str,
     tokens: &StoredTokens,
 ) -> Result<SignedIn, CliError> {
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, &tokens.access_token).await?;
+    let me = client
+        .get::<MeDto>(&["me"], NO_QUERY, &Credential::Bearer(tokens.access_token.clone()))
+        .await?;
     // A default heap is one server's, so it goes when the server does.
     let dropped_heap = match args.shared.server {
         Some(_) => {
