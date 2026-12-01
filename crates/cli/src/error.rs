@@ -172,7 +172,10 @@ impl CliError {
             Self::Auth(AuthError::NotSignedIn { .. } | AuthError::PasswordChanged { .. }) => 4,
             Self::Auth(AuthError::Store(_) | AuthError::Lock { .. } | AuthError::RefreshNotKept(_)) => 6,
             Self::Auth(
-                AuthError::ProviderIncomplete { .. } | AuthError::ProviderUnreadable | AuthError::ProxyRefused { .. },
+                AuthError::ProviderIncomplete { .. }
+                | AuthError::ProviderUnreadable
+                | AuthError::ProxyRefused { .. }
+                | AuthError::NoDeviceFlow { .. },
             ) => 4,
             Self::Auth(AuthError::Client(err) | AuthError::Revoke(err))
             | Self::Client(err)
@@ -181,7 +184,7 @@ impl CliError {
             | Self::WriteRefused { source: err, .. } => client_exit_code(err),
             Self::Login(LoginError::Loopback(LoopbackError::Bind(_))) => 6,
             Self::Login(LoginError::Loopback(LoopbackError::TimedOut(_)) | LoginError::Cancelled) => 4,
-            Self::Login(LoginError::Refused { .. }) => 4,
+            Self::Login(LoginError::Refused { .. } | LoginError::DeviceCodeExpired) => 4,
             Self::Login(LoginError::Random(_) | LoginError::NoCode) => 1,
             Self::Output(_) => 1,
             Self::Reported { exit_code } => *exit_code,

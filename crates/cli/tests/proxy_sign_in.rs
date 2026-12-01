@@ -137,6 +137,66 @@ async fn login_without_the_published_settings_asks_for_the_issuer_and_the_client
 
 #[gtest]
 #[tokio::test]
+async fn login_with_a_device_code_signs_in_without_the_browser() -> Result<()> {
+    // Arrange: the default browser of the test CLI fails to open anything.
+    let (provider, server, _switches, cli) = machine().await?;
+    provider.approve_devices(sam());
+
+    // Act
+    let login = cli.run(&["auth", "login", "--device"]).await;
+
+    // Assert
+    expect_that!(
+        login.stdout,
+        eq(&format!("Signed in to {} as Sam Doe (@sam).\n", server.url))
+    );
+    expect_that!(login.stderr, contains_substring(format!("{}activate", provider.issuer)));
+    expect_that!(login.stderr, contains_substring("CODE-1"));
+    expect_that!(login.exited(0), eq(true));
+    expect_that!(
+        cli.stored_provider(&server)?.map(|tokens| tokens.id_token),
+        some(eq(&provider.last_id_token()?))
+    );
+    expect_that!(
+        cli.config_text(),
+        contains_substring(format!("[servers.\"{}\"]", server.url))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn login_with_a_device_code_needs_a_provider_that_offers_it() -> Result<()> {
+    // Arrange
+    let (provider, server, _switches, cli) = machine().await?;
+    provider.no_device_flow();
+
+    // Act
+    let login = cli.run(&["auth", "login", "--device"]).await;
+
+    // Assert
+    expect_that!(login.stderr, contains_substring("doesn't offer device sign-in"));
+    expect_that!(login.exited(4), eq(true));
+    expect_that!(cli.stored_provider(&server)?, none());
+    expect_that!(cli.config_text(), not(contains_substring("[servers.")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn login_with_a_device_code_needs_a_server_behind_a_proxy() -> Result<()> {
+    let server = TestServer::start().await?;
+    let cli = TestCli::new(&server)?;
+
+    let login = cli.run(&["auth", "login", "--device"]).await;
+
+    expect_that!(login.stderr, contains_substring("--device"));
+    expect_that!(login.exited(2), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_issuer_and_the_client_go_together() -> Result<()> {
     let (_provider, _server, _switches, cli) = machine().await?;
 
