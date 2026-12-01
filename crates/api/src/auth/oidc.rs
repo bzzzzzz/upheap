@@ -2,7 +2,9 @@
 //! authorization). The start and the callback are top-level navigations of the browser, so they are `GET`s and answer
 //! `303`; the state cookie ties them to the browser that started.
 
-use api_types::auth::{OidcPendingDto, OidcProviderDto, OidcRegisterRequest, OidcRegisteredDto, ProxyModeDto};
+use api_types::auth::{
+    OidcPendingDto, OidcProviderDto, OidcRegisterRequest, OidcRegisteredDto, ProxyCliDto, ProxyModeDto,
+};
 use api_types::me::UserDto;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -41,6 +43,13 @@ async fn provider(State(state): State<AppState>) -> Result<axum::Json<OidcProvid
             password_sign_in: state.services.password_sign_in(),
             proxy: Some(ProxyModeDto {
                 logout_url: proxy.logout_url().map(str::to_owned),
+                cli: proxy.cli().map(|cli| ProxyCliDto {
+                    issuer: proxy.issuer().to_owned(),
+                    client_id: cli.client_id.as_str().to_owned(),
+                    id_token_header: cli.id_token_header.as_str().to_owned(),
+                    access_token_header: cli.access_token_header.as_ref().map(|name| name.as_str().to_owned()),
+                    scopes: cli.scopes.clone(),
+                }),
             }),
         }));
     }
@@ -148,13 +157,8 @@ async fn callback(
         (status = 404, description = "`not_found`: no provider, or no verified sign-in in this browser, or it ended; behind a sign-on proxy, the person has an account already", body = Problem),
     ))]
 async fn pending(State(state): State<AppState>, headers: HeaderMap) -> Result<axum::Json<OidcPendingDto>, ApiError> {
-    let pending = match state.services.proxy_header() {
-        Some(header) => {
-            state
-                .services
-                .load_proxy_pending(proxy_token(&headers, header)?)
-                .await?
-        }
+    let pending = match state.services.proxy_auth() {
+        Some(proxy) => state.services.load_proxy_pending(proxy_token(&headers, proxy)?).await?,
         None => {
             let sign_in_state = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
             state.services.load_oidc_pending(&sign_in_state).await?
@@ -188,10 +192,10 @@ async fn register(
     ApiJson(body): ApiJson<OidcRegisterRequest>,
 ) -> Result<Response, ApiError> {
     let cookies = &state.cookies;
-    if let Some(header) = state.services.proxy_header() {
+    if let Some(proxy) = state.services.proxy_auth() {
         let user = state
             .services
-            .register_proxy_user(proxy_token(&headers, header)?, &body.username)
+            .register_proxy_user(proxy_token(&headers, proxy)?, &body.username)
             .await?;
         let dto = OidcRegisteredDto {
             user: UserDto::from(&user),

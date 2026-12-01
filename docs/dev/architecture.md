@@ -399,8 +399,8 @@ registration and on every request.
    CORS preflight, so the header and `SameSite=Lax` block cross-site request forgery without a per-session token.
 2. **Non-web clients:** the OAuth 2.0 authorization code flow with PKCE against the server's own endpoints.
    - The client opens the web app's consent page and listens on a loopback redirect. The page checks the request with
-     the API before it shows anything, and Allow approves it with the session cookie (or the proxy's header), never
-     a bearer token: a client can't approve more access for itself.
+     the API before it shows anything, and Allow approves it with the session cookie (or the proxy's own header), never
+     a bearer token or the command-line client's ID token: a client can't approve more access for itself.
    - Only registered first-party public clients are allowed, and the registry is a constant, so adding one is
      reviewed code. Redirect URIs are loopback only (RFC 8252), on any port, with no query or fragment, so the
      redirect with the code always goes to the URI that was approved.
@@ -453,7 +453,10 @@ registration and on every request.
      fails because of the provider.
    - An invite passes its page through the round trip, so the provider flow has no invite logic.
 4. **Sign-on proxy:** behind a proxy that signs every internal app in (such as one doing Okta OIDC), the signed ID
-   token it forwards in a header is the only credential of a request without a bearer token.
+   token it forwards in a header is the only credential of a request without a bearer token. When the operator sets
+   the CLI client ID, the command-line client's own ID token (audience that client ID, same issuer) is accepted too,
+   in its own header read after the proxy's. It signs in what a bearer token can, never the browser-only routes, so a
+   client can't make itself a personal token or approve more access.
    - Each request's token is checked by the `openidconnect` crate against the issuer's keys, fetched through
      discovery and fetched again for an unknown key at most once a minute. Verified claims are kept by the token's
      hash until it expires, so the person's groups sync once per new token.
@@ -566,7 +569,7 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
 2. It never rotates, which is the point: the copy on the machine stays good until it expires or is revoked. The
    person picks the expiry, and "never" is allowed.
 3. Revoked and expired tokens are kept, so a request that presents one can be told which it was.
-4. Tokens are made, listed and revoked with the session cookie (or the proxy's header) only, so a token can't make
+4. Tokens are made, listed and revoked with the session cookie (or the proxy's own header) only, so a token can't make
    another, and a copy that leaks can't be used to keep access after it is revoked.
 5. A token has all the permissions of its person, as a command-line sign-in has. A scope that narrowed it would be
    added the way [Non-web client tokens](#non-web-client-tokens) point 1 says.

@@ -17,6 +17,7 @@ use service::Principal;
 use service::ServiceError;
 use service::auth::SessionToken;
 use service::oauth::OAuthSecret;
+use service::proxy_auth::ProxyAuth;
 use utoipa::IntoParams;
 
 use crate::CookieSettings;
@@ -109,7 +110,8 @@ pub(crate) struct ApiQuery<T>(pub T);
 pub(crate) struct ApiPath<T>(pub T);
 
 /// The caller, from a bearer token, the sign-on proxy's header or the session cookie. Records `user_id` on the request
-/// span. Behind a sign-on proxy the header is the only credential besides a bearer token, and the cookie is never read.
+/// span. Behind a sign-on proxy the proxy's header, or the command-line client's, is the only credential besides a bearer
+/// token, and the cookie is never read.
 ///
 /// A request whose `Authorization` header uses the `Bearer` scheme is authenticated by it alone, and any cookie is
 /// ignored, even when the token is malformed or empty. That is what lets such requests skip the CSRF check
@@ -139,8 +141,8 @@ impl FromRequestParts<AppState> for CurrentUser {
                 ServiceError::Unauthenticated => ApiError::BearerRejected,
                 other => ApiError::Service(other),
             })?
-        } else if let Some(header) = state.services.proxy_header() {
-            proxy_principal(parts, state, header).await?
+        } else if let Some(proxy) = state.services.proxy_auth() {
+            proxy_principal(parts, state, proxy).await?
         } else {
             session_principal(parts, state).await?
         };
@@ -153,7 +155,8 @@ impl FromRequestParts<AppState> for CurrentUser {
 /// The caller from the session cookie alone, for what only the user in their browser may do: approving a client's
 /// access. A request with a bearer token is refused, so a client holding a token can't approve more access for
 /// itself, and so the request can't have skipped the CSRF check. Behind a sign-on proxy it is the proxy's header
-/// that signs the person in, and the cookie is never read: the session is then `None`.
+/// that signs the person in, in its own header alone, never the command-line client's, and the cookie is never read: the
+/// session is then `None`.
 pub(crate) struct SessionUser(pub Principal, pub Option<SessionToken>);
 
 impl FromRequestParts<AppState> for SessionUser {
@@ -163,8 +166,11 @@ impl FromRequestParts<AppState> for SessionUser {
         if has_bearer_scheme(&parts.headers) {
             return Err(ServiceError::Unauthenticated.into());
         }
-        let (principal, session) = match state.services.proxy_header() {
-            Some(header) => (proxy_principal(parts, state, header).await?, None),
+        let (principal, session) = match state.services.proxy_auth() {
+            Some(proxy) => {
+                let token = proxy.own_token(&parts.headers).ok_or(ApiError::ProxyAuthMissing)?;
+                (state.services.authenticate_proxy(token).await?, None)
+            }
             None => (session_principal(parts, state).await?, session_token(&parts.headers)),
         };
         tracing::Span::current().record("user_id", tracing::field::display(principal.user_id));
@@ -189,8 +195,8 @@ impl FromRequestParts<AppState> for MaybeUser {
         let principal = if has_bearer_scheme(&parts.headers) {
             let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
             Some(principal)
-        } else if let Some(header) = state.services.proxy_header() {
-            Some(proxy_principal(parts, state, header).await?)
+        } else if let Some(proxy) = state.services.proxy_auth() {
+            Some(proxy_principal(parts, state, proxy).await?)
         } else {
             match session_principal(parts, state).await {
                 Ok(principal) => Some(principal),
@@ -207,23 +213,16 @@ async fn session_principal(parts: &Parts, state: &AppState) -> Result<Principal,
     Ok(state.services.authenticate_session(&token).await?)
 }
 
-/// The caller the sign-on proxy's ID token in `header` signs in. Without the header, or with a value that isn't
-/// text, the request has no credential.
-pub(crate) async fn proxy_principal(
-    parts: &Parts,
-    state: &AppState,
-    header: &header::HeaderName,
-) -> Result<Principal, ApiError> {
-    let token = proxy_token(&parts.headers, header)?;
+/// The caller the ID token in the proxy's header, or the command-line client's, signs in. Without either header, or
+/// with a value that isn't text, the request has no credential.
+pub(crate) async fn proxy_principal(parts: &Parts, state: &AppState, proxy: &ProxyAuth) -> Result<Principal, ApiError> {
+    let token = proxy_token(&parts.headers, proxy)?;
     Ok(state.services.authenticate_proxy(token).await?)
 }
 
-/// The ID token the sign-on proxy forwarded in `header`.
-pub(crate) fn proxy_token<'a>(headers: &'a HeaderMap, header: &header::HeaderName) -> Result<&'a str, ApiError> {
-    headers
-        .get(header)
-        .and_then(|value| value.to_str().ok())
-        .ok_or(ApiError::ProxyAuthMissing)
+/// The ID token the sign-on proxy forwarded, or the command-line client sent.
+pub(crate) fn proxy_token<'a>(headers: &'a HeaderMap, proxy: &ProxyAuth) -> Result<&'a str, ApiError> {
+    proxy.token(headers).ok_or(ApiError::ProxyAuthMissing)
 }
 
 /// Whether the `Authorization` header uses the `Bearer` scheme (RFC 6750 §2.1), compared ignoring case, whatever
