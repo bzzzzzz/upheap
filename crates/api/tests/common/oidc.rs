@@ -116,6 +116,7 @@ pub struct AuthorizationRequest {
     pub code_challenge: String,
 }
 
+#[derive(Clone)]
 struct Grant {
     claims: Claims,
     nonce: String,
@@ -156,6 +157,8 @@ struct Shared {
     refresh_refused: AtomicBool,
     /// Whether a refresh is answered without an ID token.
     refresh_without_id_token: AtomicBool,
+    /// Whether a refresh leaves the refresh token as it was, and answers without one.
+    refresh_keeps_token: AtomicBool,
     /// The tokens the revocation endpoint was given, in order.
     revoked: Mutex<Vec<String>>,
 }
@@ -204,6 +207,7 @@ impl FakeProvider {
             issued: AtomicUsize::new(0),
             refresh_refused: AtomicBool::new(false),
             refresh_without_id_token: AtomicBool::new(false),
+            refresh_keeps_token: AtomicBool::new(false),
             revoked: Mutex::new(Vec::new()),
         });
         let router = Router::new()
@@ -303,6 +307,12 @@ impl FakeProvider {
     /// Makes every refresh answer without an ID token from now on.
     pub fn refresh_without_id_token(&self) {
         self.shared.refresh_without_id_token.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes every refresh from now on leave the refresh token good and answer without a new one, as providers that
+    /// don't rotate refresh tokens do.
+    pub fn keep_refresh_tokens(&self) {
+        self.shared.refresh_keeps_token.store(true, Ordering::SeqCst);
     }
 
     /// The tokens the revocation endpoint was given, oldest first.
@@ -469,12 +479,15 @@ fn issue_public(shared: &Shared, grant: Grant, id_token: Option<String>) -> axum
 }
 
 fn refresh(shared: &Shared, request: &TokenRequest) -> axum::response::Response {
+    let keeps = shared.refresh_keeps_token.load(Ordering::SeqCst);
     let held = request.refresh_token.as_ref().and_then(|token| {
-        shared
-            .refresh_tokens
-            .lock()
-            .ok()
-            .and_then(|mut tokens| tokens.remove(token))
+        shared.refresh_tokens.lock().ok().and_then(|mut tokens| {
+            if keeps {
+                tokens.get(token).cloned()
+            } else {
+                tokens.remove(token)
+            }
+        })
     });
     let refused = shared.refresh_refused.load(Ordering::SeqCst);
     let Some(grant) = held.filter(|grant| !refused && request.client_id.as_deref() == Some(grant.client_id.as_str()))
@@ -492,6 +505,14 @@ fn refresh(shared: &Shared, request: &TokenRequest) -> axum::response::Response 
     };
     if let (Some(id_token), Ok(mut last)) = (&id_token, shared.last_id_token.lock()) {
         *last = Some(id_token.clone());
+    }
+    if keeps {
+        let n = shared.issued.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut answer = json!({ "access_token": format!("access-{n}"), "token_type": "Bearer", "expires_in": 3600 });
+        if let Some(id_token) = id_token {
+            answer["id_token"] = json!(id_token);
+        }
+        return Json(answer).into_response();
     }
     issue_public(shared, grant, id_token)
 }

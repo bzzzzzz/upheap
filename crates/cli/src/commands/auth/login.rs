@@ -189,7 +189,7 @@ async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &s
         // A server with no provider at all.
         Err(ClientError::Problem { problem, .. }) if problem.status == 404 && problem.code == "not_found" => None,
         // A proxy that lets only requests with the provider's tokens through, which this one has none of yet.
-        Err(err) if err.is_proxy_refusal() || is_forbidden(&err) => {
+        Err(err) if err.is_proxy_refusal() => {
             return Ok(match app.config.servers.get(key) {
                 Some(table) => Route::Provider(ServerSettings {
                     id_token_header: id_token_header.unwrap_or_else(|| table.id_token_header.clone()),
@@ -212,14 +212,6 @@ async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &s
         }),
         None => Route::Upheap { probe_refused: false },
     })
-}
-
-/// Whether a proxy answered `403` with something that isn't a problem.
-fn is_forbidden(err: &ClientError) -> bool {
-    matches!(
-        err,
-        ClientError::Unreadable { status, .. } if *status == reqwest::StatusCode::FORBIDDEN
-    )
 }
 
 /// Opens the identity provider's authorization page, waits on a loopback port for the code, and exchanges it for
@@ -267,7 +259,8 @@ async fn provider_login(
 }
 
 /// Finishes the sign-in with `tokens`: reads who signed in, writes `settings` to the config file and keeps `tokens`. A
-/// failure leaves the config file and the keychain as they were, for [`abandon_provider`] to end the new sign-in.
+/// failure leaves the keychain and the server's `servers` table as they were, for [`abandon_provider`] to end the new
+/// sign-in; a `--server` given stays written, as with Upheap's own sign-in.
 async fn finish_provider_login(
     args: &LoginArgs,
     app: &App,

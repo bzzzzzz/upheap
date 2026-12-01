@@ -173,6 +173,49 @@ async fn a_stale_token_is_refreshed_and_the_new_tokens_are_kept() -> Result<()> 
 
 #[gtest]
 #[tokio::test]
+async fn a_rotated_refresh_the_keychain_cant_keep_is_ended_at_the_provider() -> Result<()> {
+    // Arrange
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    let_two_hours_pass(&cli);
+    cli.tokens.refuse_saves();
+
+    // Act
+    let heaps = cli.run(&["heap", "list"]).await;
+
+    // Assert: the old refresh token is spent, so the new one is revoked and the sign-in forgotten.
+    expect_that!(heaps.exited(6), eq(true));
+    expect_that!(provider.revoked().len(), eq(1));
+    expect_that!(cli.stored_provider(&server)?, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_refresh_the_keychain_cant_keep_leaves_an_unrotated_refresh_token_signed_in() -> Result<()> {
+    // Arrange
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    let signed_in = cli.stored_provider(&server)?.context("signed in")?;
+    provider.keep_refresh_tokens();
+    let_two_hours_pass(&cli);
+    cli.tokens.refuse_saves();
+
+    // Act
+    let heaps = cli.run(&["heap", "list"]).await;
+
+    // Assert: the stored refresh token is still good, so it is neither revoked nor forgotten.
+    expect_that!(heaps.exited(6), eq(true));
+    expect_that!(provider.revoked(), is_empty());
+    expect_that!(
+        cli.stored_provider(&server)?.map(|tokens| tokens.refresh_token),
+        some(eq(&signed_in.refresh_token))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_refused_refresh_forgets_the_sign_in() -> Result<()> {
     // Arrange
     let (provider, server, _switches, cli) = machine().await?;
@@ -262,6 +305,8 @@ async fn a_person_without_an_account_is_told_to_open_the_server_in_a_browser() -
     expect_that!(login.exited(4), eq(true));
     expect_that!(cli.stored_provider(&server)?, none());
     expect_that!(cli.config_text(), not(contains_substring("servers")));
+    // The sign-in that couldn't be finished is ended at the provider.
+    expect_that!(provider.revoked().len(), eq(1));
     Ok(())
 }
 

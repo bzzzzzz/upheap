@@ -13,7 +13,6 @@
 use std::error::Error as _;
 
 use api_types::oauth::RevokeReasonDto;
-use reqwest::StatusCode;
 
 use crate::agent::{Tool, ToolError};
 use crate::auth::login::LoginError;
@@ -220,25 +219,13 @@ impl CliError {
     }
 
     /// This failure as not being signed in to `server` when the server is behind a sign-on proxy and the proxy
-    /// refused the request: it redirected to its sign-in page, or answered `401` with something that isn't a problem.
-    /// The tokens are kept: the person signs in again.
+    /// refused the request ([`ClientError::is_proxy_refusal`]). The tokens are kept: the person signs in again.
     pub(crate) fn refused_by_proxy(self, server: Option<String>) -> Self {
-        let Some(server) = server else {
-            return self;
-        };
-        match self {
-            Self::Client(
-                ClientError::Redirected { .. }
-                | ClientError::Unreadable {
-                    status: StatusCode::UNAUTHORIZED,
-                    ..
-                }
-                | ClientError::OAuthRefused {
-                    status: StatusCode::UNAUTHORIZED,
-                    ..
-                },
-            ) => Self::Auth(AuthError::NotSignedIn { server }),
-            other => other,
+        match (server, self) {
+            (Some(server), Self::Client(err)) if err.is_proxy_refusal() => {
+                Self::Auth(AuthError::NotSignedIn { server })
+            }
+            (_, other) => other,
         }
     }
 

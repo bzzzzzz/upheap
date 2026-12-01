@@ -179,14 +179,14 @@ pub enum ClientError {
 }
 
 impl ClientError {
-    /// Whether a sign-on proxy refused the request: it redirected to its sign-in page, or answered `401` with something
-    /// that isn't a problem.
+    /// Whether a sign-on proxy refused the request: it redirected to its sign-in page, or answered `401` or `403` with
+    /// something that isn't a problem.
     pub fn is_proxy_refusal(&self) -> bool {
         matches!(
             self,
             Self::Redirected { .. }
                 | Self::Unreadable {
-                    status: StatusCode::UNAUTHORIZED,
+                    status: StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN,
                     ..
                 }
         )
@@ -460,7 +460,8 @@ impl ApiClient {
         if !response.status().is_success() {
             return Err(self.read_failure(response).await);
         }
-        self.read_json(response).await.map(|fetched| fetched.value)
+        // The body holds the tokens: never logged, never kept in an error.
+        self.read_json_with(response, false).await.map(|fetched| fetched.value)
     }
 
     /// Revokes a token, and the sign-in it belongs to, at `POST /api/v1/oauth/revoke`.

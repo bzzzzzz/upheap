@@ -284,6 +284,10 @@ pub async fn provider_access(
         }
         Err(err) => return Err(token_error(err)),
     };
+    let rotated = answer
+        .refresh_token
+        .as_ref()
+        .is_some_and(|new| *new != stored.refresh_token);
     let Ok(fresh) = answer.into_tokens(now, Some(stored.refresh_token)) else {
         tracing::info!("the refresh brought no ID token; forgetting the sign-in");
         delete_tokens(store, key).await?;
@@ -299,8 +303,12 @@ pub async fn provider_access(
     )
     .await
     {
-        // The old refresh token may be spent and the new one can't be kept: nobody can use this sign-in again, so end
-        // it.
+        // A provider that didn't rotate the refresh token left the stored one good: keep it, and the next command
+        // refreshes again.
+        if !rotated {
+            return Err(AuthError::RefreshNotKept(err));
+        }
+        // The old refresh token is spent and the new one can't be kept: nobody can use this sign-in again, so end it.
         if let Some(url) = endpoints.revocation
             && let Err(revoke_err) = revoke(provider, url, settings, &fresh.refresh_token).await
         {
