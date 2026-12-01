@@ -519,6 +519,8 @@ pub struct TestCli {
     /// Milliseconds the CLI's clock runs ahead of the real one, so a test can have the machine "sleep".
     pub clock_offset: Arc<AtomicI64>,
     browser: Arc<dyn Browser>,
+    /// The HTTP clients of this machine, when not the shared ones.
+    http: Option<HttpClients>,
 }
 
 impl TestCli {
@@ -548,6 +550,7 @@ impl TestCli {
             pull_requests: StandInPullRequests::not_installed(),
             clock_offset: Arc::new(AtomicI64::new(0)),
             browser: Arc::new(NoBrowser),
+            http: None,
         })
     }
 
@@ -562,6 +565,12 @@ impl TestCli {
     /// Uses `browser` for `upheap auth login`.
     pub fn with_browser(mut self, browser: impl Browser + 'static) -> Self {
         self.browser = Arc::new(browser);
+        self
+    }
+
+    /// Uses `http` for every request, such as clients that trust a test certificate authority.
+    pub fn with_http(mut self, http: HttpClients) -> Self {
+        self.http = Some(http);
         self
     }
 
@@ -605,7 +614,7 @@ impl TestCli {
                     .unwrap_or_else(|_| jiff::Timestamp::now())
             }),
             work,
-            http: shared_http(),
+            http: self.http.clone().unwrap_or_else(shared_http),
         };
         // Boxed: the whole command's future is large in a debug build, and a test thread's stack is 2 MiB.
         let code = Box::pin(cli::run(std::iter::once("upheap").chain(args.iter().copied()), deps)).await;

@@ -57,9 +57,12 @@ chrono.workspace = true
 form_urlencoded.workspace = true
 googletest.workspace = true
 openidconnect.workspace = true
+# The tests' sign-on proxy that demands a client certificate: its certificates and its TLS front.
+rcgen.workspace = true
 service.workspace = true
 store = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true

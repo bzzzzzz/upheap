@@ -93,7 +93,7 @@ async fn provider_logout(
     let mut revoked = false;
     if let (Some(refresh_token), false) = (&refresh_token, args.local) {
         let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
-        let client = app.provider_client(issuer)?;
+        let client = app.provider_client(issuer, settings)?;
         let ended = async {
             match provider::discover(&client).await?.revocation {
                 Some(url) => provider::revoke(&client, url, settings, refresh_token)

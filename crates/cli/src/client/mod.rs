@@ -2,7 +2,9 @@
 //!
 //! Calls return the server's body as well as the value read from it, so `--json` can print the body unchanged.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use api_types::oauth::{OAuthErrorDto, RevokeRequestForm, TokenRequestForm, TokenResponseDto};
@@ -21,32 +23,93 @@ fn uses_proxy(server: &Url) -> bool {
     !is_loopback(server)
 }
 
-/// The HTTP clients of a process, one that may go through a proxy and one that never does. Each is built the first
-/// time it's needed and then shared by every [`ApiClient`]: a build loads the system's root certificates, which on
-/// macOS asks securityd, one daemon for the whole machine, and `work run` makes a client for every claim, heartbeat
-/// and finish. Cheap to clone; clones share the clients. A build that fails isn't kept.
+/// A client certificate and its private key, PEM files on disk, that a server's requests present in the TLS handshake.
+/// The files are read when a client is built, so a certificate that is rotated in place is used by the next command.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ClientIdentity {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+impl ClientIdentity {
+    fn read(&self) -> Result<reqwest::Identity, ClientError> {
+        let fail = |path: &Path, source: Box<dyn std::error::Error + Send + Sync>| ClientError::ClientCertificate {
+            path: path.to_owned(),
+            source,
+        };
+        let cert = std::fs::read(&self.cert).map_err(|err| fail(&self.cert, err.into()))?;
+        let key = std::fs::read(&self.key).map_err(|err| fail(&self.key, err.into()))?;
+        // `Identity::from_pem` wants the certificate and the key in one buffer.
+        let mut pem = cert;
+        pem.push(b'\n');
+        pem.extend_from_slice(&key);
+        reqwest::Identity::from_pem(&pem).map_err(|err| fail(&self.cert, err.into()))
+    }
+}
+
+/// The HTTP clients of a process, one that may go through a proxy and one that never does, and one more of each for
+/// every client certificate. Each is built the first time it's needed and then shared by every [`ApiClient`]: a build
+/// loads the system's root certificates, which on macOS asks securityd, one daemon for the whole machine, and `work
+/// run` makes a client for every claim, heartbeat and finish. Cheap to clone; clones share the clients. A build that
+/// fails isn't kept.
 #[derive(Clone, Default)]
 pub struct HttpClients {
     proxied: Arc<OnceLock<reqwest::Client>>,
     direct: Arc<OnceLock<reqwest::Client>>,
+    /// The clients that present a certificate, by whether they may use a proxy.
+    identified: Arc<Mutex<HashMap<(bool, ClientIdentity), reqwest::Client>>>,
+    /// Certificate authorities trusted besides the system's.
+    roots: Vec<reqwest::Certificate>,
 }
 
 impl HttpClients {
-    /// The client for requests to `server`.
-    fn for_server(&self, server: &Url) -> Result<reqwest::Client, ClientError> {
+    /// Clients that also trust the certificate authority in `root_pem`, for a server whose certificate the system
+    /// doesn't vouch for. The tests use it for their TLS front; nothing in the CLI's settings reaches it.
+    pub fn trusting(root_pem: &[u8]) -> Result<Self, ClientError> {
+        let root = reqwest::Certificate::from_pem(root_pem).map_err(ClientError::Setup)?;
+        Ok(Self {
+            roots: vec![root],
+            ..Self::default()
+        })
+    }
+
+    /// The client for requests to `server`, which presents `identity` when there is one.
+    fn for_server(&self, server: &Url, identity: Option<&ClientIdentity>) -> Result<reqwest::Client, ClientError> {
         let proxied = uses_proxy(server);
-        let shared = if proxied { &self.proxied } else { &self.direct };
-        if let Some(http) = shared.get() {
+        let Some(identity) = identity else {
+            let shared = if proxied { &self.proxied } else { &self.direct };
+            if let Some(http) = shared.get() {
+                return Ok(http.clone());
+            }
+            let http = self.builder(proxied).build().map_err(ClientError::Setup)?;
+            return Ok(shared.get_or_init(|| http).clone());
+        };
+        let key = (proxied, identity.clone());
+        // A poisoned lock only means another thread failed while building; the map is still sound.
+        let mut identified = self.identified.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(http) = identified.get(&key) {
             return Ok(http.clone());
         }
+        let http = self
+            .builder(proxied)
+            .identity(identity.read()?)
+            .build()
+            .map_err(ClientError::Setup)?;
+        identified.insert(key, http.clone());
+        Ok(http)
+    }
+
+    /// What every client has in common.
+    fn builder(&self, proxied: bool) -> reqwest::ClientBuilder {
         let builder = reqwest::Client::builder()
             .user_agent(concat!("upheap/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             // A redirect could carry a form with a refresh token or a code verifier to another host.
             .redirect(reqwest::redirect::Policy::none());
         let builder = if proxied { builder } else { builder.no_proxy() };
-        let http = builder.build().map_err(ClientError::Setup)?;
-        Ok(shared.get_or_init(|| http).clone())
+        self.roots
+            .iter()
+            .fold(builder, |builder, root| builder.add_root_certificate(root.clone()))
     }
 }
 
@@ -138,6 +201,13 @@ pub struct Fetched<T> {
 pub enum ClientError {
     #[error("can't set up the HTTP client")]
     Setup(#[source] reqwest::Error),
+    /// A client certificate or key file that can't be read, or that isn't a PEM certificate and key.
+    #[error("can't use the client certificate {}", path.display())]
+    ClientCertificate {
+        path: PathBuf,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// A header name or a token the identity provider issued that can't go in a request header.
     #[error("can't send {name} as a request header")]
     BadHeader { name: String },
@@ -205,9 +275,15 @@ struct OAuthRefusal {
 
 impl ApiClient {
     /// A client of `server`, over one of `http`, that sends `time_zone`, an IANA name, with every request, so labels
-    /// and dates come back in the machine's timezone. Without one, the server uses UTC.
-    pub fn new(http: &HttpClients, server: Url, time_zone: Option<String>) -> Result<Self, ClientError> {
-        let http = http.for_server(&server)?;
+    /// and dates come back in the machine's timezone. Without one, the server uses UTC. With an `identity`, every
+    /// request presents its certificate in the TLS handshake.
+    pub fn new(
+        http: &HttpClients,
+        server: Url,
+        time_zone: Option<String>,
+        identity: Option<&ClientIdentity>,
+    ) -> Result<Self, ClientError> {
+        let http = http.for_server(&server, identity)?;
         Ok(Self {
             http,
             server,
@@ -652,7 +728,7 @@ mod tests {
             std::io::Result::Ok(String::from_utf8_lossy(&head).to_lowercase())
         });
 
-        ApiClient::new(&HttpClients::default(), server, None)?
+        ApiClient::new(&HttpClients::default(), server, None, None)?
             .post_empty(
                 &["work", "runs", "r", "heartbeat"],
                 &Credential::Bearer("token".to_owned()),
@@ -688,7 +764,7 @@ mod tests {
             std::io::Result::Ok(String::from_utf8_lossy(&head).to_lowercase())
         });
 
-        ApiClient::new(&HttpClients::default(), server, None)?
+        ApiClient::new(&HttpClients::default(), server, None, None)?
             .get::<serde_json::Value>(&["me"], NO_QUERY, credential)
             .await?;
 

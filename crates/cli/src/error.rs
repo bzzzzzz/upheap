@@ -536,7 +536,7 @@ pub(crate) fn shell_quoted(text: &str) -> String {
 
 fn client_exit_code(err: &ClientError) -> u8 {
     match err {
-        ClientError::Setup(_) | ClientError::BadHeader { .. } => 6,
+        ClientError::Setup(_) | ClientError::ClientCertificate { .. } | ClientError::BadHeader { .. } => 6,
         ClientError::Unreachable { .. } => 5,
         ClientError::Redirected { .. } => 2,
         // Refused because of the run, not the caller: a rule to read, not a missing permission.

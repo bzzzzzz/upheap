@@ -2,6 +2,7 @@
 //! server itself, or, behind a sign-on proxy, at the identity provider in front of it, where `--device` signs in with a
 //! code entered on another device instead.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use api_types::auth::OidcProviderDto;
@@ -14,7 +15,7 @@ use crate::auth::loopback::Loopback;
 use crate::auth::pkce::{Pkce, generate_state};
 use crate::auth::provider::{self, DEFAULT_ACCESS_TOKEN_HEADER, DEFAULT_ID_TOKEN_HEADER, DEFAULT_SCOPES};
 use crate::auth::{self, AuthError, ProviderTokens, SignIn, StoredTokens, TokenStoreError};
-use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, ClientIdentity, Credential, Fetched, NO_QUERY};
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::{self, ServerSettings, server_key};
 use crate::output::{Mode, Output};
@@ -46,6 +47,17 @@ pub struct LoginArgs {
     /// proxy
     #[arg(long)]
     pub device: bool,
+    /// The client certificate, a PEM file, to present to the server, for a sign-on proxy that demands mutual TLS. Kept
+    /// in the config file by its absolute path: the file is read on every command. Only for a server behind a
+    /// sign-on proxy
+    #[arg(long, value_name = "PATH", requires = "client_key")]
+    pub client_cert: Option<PathBuf>,
+    /// The private key of the client certificate, an unencrypted PEM file
+    #[arg(long, value_name = "PATH", requires = "client_cert")]
+    pub client_key: Option<PathBuf>,
+    /// Present the client certificate to the identity provider too, when it wants one
+    #[arg(long, requires = "client_cert")]
+    pub client_cert_for_provider: bool,
     #[command(flatten)]
     pub shared: SharedArgs,
 }
@@ -59,7 +71,8 @@ pub struct LoginArgs {
 pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let server = app.server(&args.shared)?;
     let key = server_key(&server);
-    let client = app.client(server)?;
+    let (identity, for_provider) = certificate(&args, app, &key)?;
+    let client = app.client_with(server, identity.as_ref())?;
     // Reading the keychain first proves it works before the user goes to the browser. An entry it can't read is
     // replaced below.
     match auth::load_tokens(&app.tokens, &key).await {
@@ -69,9 +82,12 @@ pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), Cli
     // The token lock lives there, so a missing one fails before the browser too.
     app.config_dir()?;
 
-    match provider_route(&args, app, &client, &key).await? {
+    match provider_route(&args, app, &client, &key, identity, for_provider).await? {
         Route::Provider(settings) => provider_login(&args, app, out, &client, &key, settings).await,
         Route::Upheap { .. } if args.device => Err(UsageError::DeviceWithoutProvider { server: key }.into()),
+        Route::Upheap { probe_refused: false } if args.client_cert.is_some() => {
+            Err(UsageError::ClientCertWithoutProvider { server: key }.into())
+        }
         Route::Upheap { probe_refused } => {
             let signed_in = upheap_login(&args, app, out, &client, &key).await;
             // A proxy that refused the probe and refuses this too blocks the CLI whatever it does: what's missing is
@@ -84,6 +100,30 @@ pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), Cli
             }
         }
     }
+}
+
+/// The client certificate a login presents and saves, and whether the identity provider gets it too: the flags, else
+/// the server's table, so a login without them keeps what an earlier one saved. Flag paths are made absolute, so a
+/// command run from another directory finds the files; they aren't resolved further, as a symlink may be rotated.
+fn certificate(args: &LoginArgs, app: &App, key: &str) -> Result<(Option<ClientIdentity>, bool), ClientError> {
+    let absolute = |path: &Path| {
+        std::path::absolute(path).map_err(|err| ClientError::ClientCertificate {
+            path: path.to_owned(),
+            source: err.into(),
+        })
+    };
+    if let (Some(cert), Some(key)) = (&args.client_cert, &args.client_key) {
+        let identity = ClientIdentity {
+            cert: absolute(cert)?,
+            key: absolute(key)?,
+        };
+        return Ok((Some(identity), args.client_cert_for_provider));
+    }
+    let table = app.config.servers.get(key);
+    Ok((
+        table.and_then(ServerSettings::client_identity),
+        table.is_some_and(|table| table.client_cert_for_provider),
+    ))
 }
 
 /// Opens the consent page, waits on a loopback port for the code, and exchanges it for tokens, which go into the
@@ -164,7 +204,18 @@ enum Route {
 /// publishes them, or doesn't have a provider at all. When a proxy refuses the question, the config file's table for
 /// the server gives them, if it has one. The header and scope flags override what the server published or the table
 /// has.
-async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &str) -> Result<Route, CliError> {
+async fn provider_route(
+    args: &LoginArgs,
+    app: &App,
+    client: &ApiClient,
+    key: &str,
+    identity: Option<ClientIdentity>,
+    client_cert_for_provider: bool,
+) -> Result<Route, CliError> {
+    let (client_cert, client_key) = match identity {
+        Some(ClientIdentity { cert, key }) => (Some(cert), Some(key)),
+        None => (None, None),
+    };
     for (flag, name) in [
         ("--id-token-header", &args.id_token_header),
         ("--access-token-header", &args.access_token_header),
@@ -188,6 +239,9 @@ async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &s
             id_token_header: id_token_header.unwrap_or_else(|| DEFAULT_ID_TOKEN_HEADER.to_owned()),
             access_token_header: access_token_header.or_else(|| Some(DEFAULT_ACCESS_TOKEN_HEADER.to_owned())),
             scopes: args.scopes.clone().unwrap_or_else(|| DEFAULT_SCOPES.to_owned()),
+            client_cert,
+            client_key,
+            client_cert_for_provider,
         }));
     }
     let published = match client.get_public::<OidcProviderDto>(&["auth", "oidc"]).await {
@@ -201,6 +255,9 @@ async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &s
                     id_token_header: id_token_header.unwrap_or_else(|| table.id_token_header.clone()),
                     access_token_header: access_token_header.or_else(|| table.access_token_header.clone()),
                     scopes: args.scopes.clone().unwrap_or_else(|| table.scopes.clone()),
+                    client_cert,
+                    client_key,
+                    client_cert_for_provider,
                     ..table.clone()
                 }),
                 None => Route::Upheap { probe_refused: true },
@@ -215,6 +272,9 @@ async fn provider_route(args: &LoginArgs, app: &App, client: &ApiClient, key: &s
             id_token_header: id_token_header.unwrap_or(cli.id_token_header),
             access_token_header: access_token_header.or(cli.access_token_header),
             scopes: args.scopes.clone().unwrap_or(cli.scopes),
+            client_cert,
+            client_key,
+            client_cert_for_provider,
         }),
         None => Route::Upheap { probe_refused: false },
     })
@@ -233,7 +293,7 @@ async fn provider_login(
     settings: ServerSettings,
 ) -> Result<(), CliError> {
     let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
-    let provider = app.provider_client(issuer)?;
+    let provider = app.provider_client(issuer, &settings)?;
     let endpoints = provider::discover(&provider).await?;
 
     let tokens = if args.device {
