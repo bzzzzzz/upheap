@@ -89,8 +89,8 @@ The CLI has two ways in, and you pick one.
   needn't let anything through unauthenticated but one request. Register a public native client at the provider: no
   secret, redirects to `http://127.0.0.1/*` on any port, refresh tokens (`offline_access`), and an ID token with the
   groups the browser's has. Turn on the device authorization grant for it too, and people can sign in with
-  `upheap auth login --device` on a machine without a browser. Set `UPHEAP_PROXY_AUTH_CLI_CLIENT_ID` to its ID (the other settings are in
-  [configuration.md](configuration.md)). Then have the proxy accept the provider's tokens in the two
+  `upheap auth login --device` on a machine without a browser. Set `UPHEAP_PROXY_AUTH_CLI_CLIENT_ID` to its ID
+  (the other settings are in [configuration.md](configuration.md)). Then have the proxy accept the provider's tokens in the two
   headers, ID token and access token, and pass the ID-token header on to Upheap as it is, and let
   `GET /api/v1/auth/oidc` through without a sign-in: that is how `upheap auth login` finds the client and the headers.
   People then follow [sso-proxy.md](../user/sso-proxy.md). The trust model is unchanged: Upheap checks the ID token

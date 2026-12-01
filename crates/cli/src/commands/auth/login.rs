@@ -299,7 +299,16 @@ async fn device_tokens(
     out.note(&format!("and enter the code {}.", start.user_code))?;
     out.note("")?;
     out.note("Waiting for you to sign in...")?;
-    provider::poll_device(provider, endpoints, settings, &start, || app.now().as_second()).await
+    match provider::poll_device(provider, endpoints, settings, &start, || app.now().as_second()).await {
+        Ok(tokens) => Ok(tokens),
+        Err(AuthError::Client(ClientError::OAuthRefused { refusal, .. })) => Err(match refusal.error.as_str() {
+            "access_denied" => LoginError::Cancelled,
+            "expired_token" => LoginError::DeviceCodeExpired,
+            _ => LoginError::Refused { error: refusal.error },
+        }
+        .into()),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// Finishes the sign-in with `tokens`: reads who signed in, writes `settings` to the config file and keeps `tokens`. A

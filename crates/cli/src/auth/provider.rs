@@ -14,11 +14,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-use super::login::LoginError;
 use super::pkce::Pkce;
 use super::store::{ProviderTokens, SignIn, TokenStore};
 use super::{AuthError, delete_tokens, load_tokens, lock_tokens, save_tokens};
-use crate::CliError;
 use crate::client::{ApiClient, ClientError, Credential};
 use crate::config::{ServerSettings, server_key};
 
@@ -236,7 +234,16 @@ pub async fn start_device(
         ("client_id", settings.provider_client_id.as_str()),
         ("scope", settings.scopes.as_str()),
     ];
-    let answer = provider.post_form_url::<DeviceAnswer>(url, &form).await?.value;
+    let answer = match provider.post_form_url::<DeviceAnswer>(url, &form).await {
+        Ok(answer) => answer.value,
+        // A provider that lists the endpoint but hasn't allowed the device grant for this client.
+        Err(ClientError::OAuthRefused { refusal, .. }) if refusal.error == "unauthorized_client" => {
+            return Err(AuthError::NoDeviceFlow {
+                issuer: settings.provider_issuer.clone(),
+            });
+        }
+        Err(err) => return Err(err.into()),
+    };
     Ok(DeviceStart {
         device_code: answer.device_code,
         user_code: answer.user_code,
@@ -249,14 +256,16 @@ pub async fn start_device(
 }
 
 /// Polls the token endpoint until the person has approved `start`, and returns the tokens, issued at the time `now`
-/// gives when they arrive. The provider says when the code runs out: [`LoginError::DeviceCodeExpired`].
+/// gives when they arrive. The provider's other refusals, such as `access_denied` or `expired_token` once the code runs
+/// out, come back as [`ClientError::OAuthRefused`] for the command to tell. A provider that can't be reached is asked
+/// again, less often, as RFC 8628 §3.5 says, until it answers.
 pub async fn poll_device(
     provider: &ApiClient,
     endpoints: &Endpoints,
     settings: &ServerSettings,
     start: &DeviceStart,
     now: impl Fn() -> i64,
-) -> Result<ProviderTokens, CliError> {
+) -> Result<ProviderTokens, AuthError> {
     let form = [
         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ("device_code", start.device_code.as_str()),
@@ -273,16 +282,17 @@ pub async fn poll_device(
                 return answer
                     .value
                     .into_tokens(now(), None)
-                    .map_err(|what| AuthError::ProviderIncomplete { what }.into());
+                    .map_err(|what| AuthError::ProviderIncomplete { what });
             }
-            Err(ClientError::OAuthRefused { refusal, .. }) => match refusal.error.as_str() {
-                "authorization_pending" => {}
-                "slow_down" => interval += DEFAULT_INTERVAL,
-                "access_denied" => return Err(LoginError::Cancelled.into()),
-                "expired_token" => return Err(LoginError::DeviceCodeExpired.into()),
-                _ => return Err(LoginError::Refused { error: refusal.error }.into()),
-            },
-            Err(err) => return Err(token_error(err).into()),
+            Err(ClientError::OAuthRefused { refusal, .. }) if refusal.error == "authorization_pending" => {}
+            Err(ClientError::OAuthRefused { refusal, .. }) if refusal.error == "slow_down" => {
+                interval += DEFAULT_INTERVAL;
+            }
+            Err(ClientError::Unreachable { source, .. }) => {
+                tracing::warn!(error = %source, "can't reach the identity provider; asking again later");
+                interval += DEFAULT_INTERVAL;
+            }
+            Err(err) => return Err(token_error(err)),
         }
     }
 }
