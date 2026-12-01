@@ -43,7 +43,7 @@ only one of your teams has it.
 | 3 | Refused |
 | 4 | Not signed in, not allowed, or not found (the server's `401`, `403` and `404`) |
 | 5 | The server can't be reached |
-| 6 | The local setup is broken: no keychain, no agent tool or one too old, or a `UPHEAP_TOKEN` the server refuses |
+| 6 | The local setup is broken: no keychain, no agent tool or one too old, a `UPHEAP_TOKEN` the server refuses, or a client certificate or key that can't be read or used |
 
 When the server refuses a token, the message says whether it was revoked, has expired or isn't one the server
 knows.

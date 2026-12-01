@@ -87,6 +87,9 @@ thiserror = "2"
 # Only what every user needs: each binary and test suite adds the runtime flavour, signals, networking and timers it
 # uses.
 tokio = { version = "1", features = ["rt"] }
+# The CLI's tests put a TLS front that demands a client certificate before the test server; already in the tree through
+# reqwest, with ring as the rest of the tree uses.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 toml = "0.8"
 tower = "0.5"
 # `api` adds `trace` and `timeout`.

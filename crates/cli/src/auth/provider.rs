@@ -493,6 +493,9 @@ mod tests {
             id_token_header: DEFAULT_ID_TOKEN_HEADER.to_owned(),
             access_token_header: None,
             scopes: DEFAULT_SCOPES.to_owned(),
+            client_cert: None,
+            client_key: None,
+            client_cert_for_provider: false,
         };
         let pkce = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned());
 

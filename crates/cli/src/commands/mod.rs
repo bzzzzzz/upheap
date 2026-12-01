@@ -50,6 +50,10 @@ pub enum UsageError {
         "--device signs in at the identity provider of a sign-on proxy, and {server} didn't say it has one; give --issuer and --client-id, or leave out --device"
     )]
     DeviceWithoutProvider { server: String },
+    #[error(
+        "--client-cert is only for a server behind a sign-on proxy, and {server} didn't say it has one; give --issuer and --client-id, or leave out --client-cert"
+    )]
+    ClientCertWithoutProvider { server: String },
     #[error("{flag} names `{name}`, which can't be a header name")]
     BadHeaderName { flag: &'static str, name: String },
     #[error("--sort-parameter sorts by a custom parameter, so it doesn't go with --sort {sort}; leave out one of them")]

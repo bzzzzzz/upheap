@@ -94,7 +94,9 @@ The CLI has two ways in, and you pick one.
   headers, ID token and access token, and pass the ID-token header on to Upheap as it is, and let
   `GET /api/v1/auth/oidc` through without a sign-in: that is how `upheap auth login` finds the client and the headers.
   People then follow [sso-proxy.md](../user/sso-proxy.md). The trust model is unchanged: Upheap checks the ID token
-  against the provider's keys as it does the proxy's, and every request must still come through the proxy.
+  against the provider's keys as it does the proxy's, and every request must still come through the proxy. A proxy
+  that demands client certificates works too: people pass theirs with `--client-cert` and `--client-key`, and
+  `--client-cert-for-provider` when the provider wants it as well.
 
 Upheap holds no session in this mode, so it has nothing to end. With `UPHEAP_PROXY_AUTH_LOGOUT_URL` set, Sign out in the
 web app (Account, and "Not you?" and "Use another account" on the invite and consent pages) sends the browser there, to

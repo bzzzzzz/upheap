@@ -49,6 +49,28 @@ any device, enter the code and sign in there; the CLI waits until you have, or u
 signs in as above. The identity provider has to allow the device flow for the CLI's client: if it doesn't, the CLI
 says so, and you sign in without `--device` on a machine with a browser.
 
+## With a client certificate
+
+Some proxies refuse any connection that doesn't present a certificate from your machine (mutual TLS). Behind one, the
+CLI can't reach the server at all until you give it yours: a certificate and its private key, as PEM files, with the
+key not encrypted.
+
+```sh
+upheap auth login --server https://upheap.example.com \
+  --client-cert ~/certs/laptop.pem --client-key ~/certs/laptop.key
+```
+
+Every request to the server then presents the certificate, from the first one of the login. If the identity provider
+wants it too, add `--client-cert-for-provider`. The login keeps the files' absolute paths in `config.toml`, not their
+contents, and reads them again whenever they change: keep them where they are, or replace them in place when they
+expire. A file that has moved or can't be read stops every command with an error naming it (exit 6); log in again with
+the new paths, or log out to drop them (with `--local` if the provider gets the certificate too). A later
+`upheap auth login` without the flags keeps the saved certificate.
+
+A proxy that refuses the certificate, or gets none, either drops the connection, which shows as "can't reach the
+server" (exit 5) with the TLS error under it, or answers with an error page of its own, such as a `400`, depending on
+the proxy.
+
 ## Day to day
 
 Every command works as it does elsewhere. The provider's tokens last about an hour, and the CLI refreshes them at the

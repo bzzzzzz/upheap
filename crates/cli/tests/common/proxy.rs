@@ -1,6 +1,6 @@
 //! A server behind a fake sign-on proxy, and the browser of a person who signs in at the fake identity provider.
 //!
-//! Used by `proxy_sign_in.rs`, which also pulls in the API tests' fake provider as `oidc`.
+//! Used by `proxy_sign_in.rs`, which also pulls in the API tests' fake provider as `oidc`, and by `proxy_mtls.rs`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,4 +159,88 @@ impl Browser for ProviderBrowser {
         });
         Ok(())
     }
+}
+
+/// A TLS front that demands a client certificate, in front of the test server, and the files of a machine that has one.
+pub struct MutualTlsFront {
+    /// `https://localhost:<port>`.
+    pub url: String,
+    /// The certificate authority that signed the front's certificate, for the CLI to trust.
+    pub root_pem: String,
+    /// The client certificate and key, written under `dir`.
+    pub cert: std::path::PathBuf,
+    pub key: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+/// Starts a front that accepts TLS only from a client with a certificate from its authority, and copies what it
+/// accepts to `server`'s port. The front's certificate is for `localhost` and `127.0.0.1`.
+pub async fn start_mutual_tls_front(server: &TestServer) -> Result<MutualTlsFront> {
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use tokio_rustls::rustls::server::WebPkiClientVerifier;
+    use tokio_rustls::rustls::{RootCertStore, ServerConfig};
+
+    let ca_key = KeyPair::generate()?;
+    let mut ca_params = CertificateParams::default();
+    ca_params.distinguished_name.push(DnType::CommonName, "Test authority");
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = ca_params.self_signed(&ca_key)?;
+    let issuer = Issuer::new(ca_params, ca_key);
+
+    let server_key = KeyPair::generate()?;
+    let mut server_params = CertificateParams::new(vec!["localhost".to_owned()])?;
+    server_params
+        .subject_alt_names
+        .push(SanType::IpAddress(std::net::Ipv4Addr::LOCALHOST.into()));
+    let server_cert = server_params.signed_by(&server_key, &issuer)?;
+
+    let client_key = KeyPair::generate()?;
+    let mut client_params = CertificateParams::default();
+    client_params
+        .distinguished_name
+        .push(DnType::CommonName, "Sam's laptop");
+    let client_cert = client_params.signed_by(&client_key, &issuer)?;
+    let dir = tempfile::tempdir()?;
+    let (cert, key) = (dir.path().join("client.pem"), dir.path().join("client.key"));
+    std::fs::write(&cert, client_cert.pem())?;
+    std::fs::write(&key, client_key.serialize_pem())?;
+
+    let mut roots = RootCertStore::empty();
+    roots.add(ca.der().clone())?;
+    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone()).build()?;
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![CertificateDer::from(server_cert.der().to_vec())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key.serialize_der())),
+        )?;
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("https://localhost:{}", listener.local_addr()?.port());
+    let behind = server.url.trim_start_matches("http://").to_owned();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let (acceptor, behind) = (acceptor.clone(), behind.clone());
+            tokio::spawn(async move {
+                // A client without a certificate fails the handshake, and that is all it gets.
+                let Ok(mut tls) = acceptor.accept(socket).await else {
+                    return;
+                };
+                if let Ok(mut inner) = tokio::net::TcpStream::connect(&behind).await {
+                    let _ = tokio::io::copy_bidirectional(&mut tls, &mut inner).await;
+                }
+            });
+        }
+    });
+    Ok(MutualTlsFront {
+        url,
+        root_pem: ca.pem(),
+        cert,
+        key,
+        _dir: dir,
+    })
 }

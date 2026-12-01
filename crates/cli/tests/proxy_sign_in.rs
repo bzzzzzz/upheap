@@ -8,6 +8,8 @@ mod common;
 #[allow(dead_code)]
 #[path = "../../api/tests/common/oidc.rs"]
 mod oidc;
+// `proxy_mtls.rs` uses its TLS front.
+#[allow(dead_code)]
 #[path = "common/proxy.rs"]
 mod proxy;
 

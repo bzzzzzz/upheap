@@ -33,9 +33,9 @@ pub use crate::auth::{
     KeychainStore, MemoryTokenStore, ProviderTokens, SignIn, StoredTokens, TokenStore, TokenStoreError,
 };
 pub use crate::client::HttpClients;
-use crate::client::{ApiClient, ClientError, Credential};
+use crate::client::{ApiClient, ClientError, ClientIdentity, Credential};
 use crate::commands::{SharedArgs, UsageError};
-use crate::config::{ConfigError, ConfigFile, SettingError};
+use crate::config::{ConfigError, ConfigFile, ServerSettings, SettingError};
 pub use crate::error::CliError;
 use crate::output::{Mode, Output};
 
@@ -712,13 +712,26 @@ impl App {
         config::resolve_heap(flag, self.env.heap.as_deref(), self.config.heap.as_deref()).ok()
     }
 
+    /// A client of `server`, presenting the client certificate its `servers` table has, if any.
     pub fn client(&self, server: Url) -> Result<ApiClient, ClientError> {
-        ApiClient::new(&self.http, server, self.env.time_zone.clone()).map(|client| client.in_run(self.env.run.clone()))
+        let identity = self
+            .config
+            .servers
+            .get(&config::server_key(&server))
+            .and_then(ServerSettings::client_identity);
+        self.client_with(server, identity.as_ref())
     }
 
-    /// A client of `url`, which isn't an Upheap server: an identity provider. It sends neither a timezone nor a run.
-    pub fn provider_client(&self, url: Url) -> Result<ApiClient, ClientError> {
-        ApiClient::new(&self.http, url, None)
+    /// A client of `server` presenting `identity`, for a sign-in that knows it before the server has a table.
+    pub fn client_with(&self, server: Url, identity: Option<&ClientIdentity>) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, server, self.env.time_zone.clone(), identity)
+            .map(|client| client.in_run(self.env.run.clone()))
+    }
+
+    /// A client of `url`, which isn't an Upheap server: the identity provider `settings` name. It sends neither a
+    /// timezone nor a run, and presents the client certificate only when `settings` say the provider wants it.
+    pub fn provider_client(&self, url: Url, settings: &ServerSettings) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, url, None, settings.provider_client_identity().as_ref())
     }
 
     /// The credential for `client`'s server, refreshed when the stored one is stale: an access token, or, for a server
@@ -735,7 +748,7 @@ impl App {
             return Ok(auth::provider::provider_access(
                 &self.tokens,
                 self.config_dir()?,
-                &self.provider_client(issuer)?,
+                &self.provider_client(issuer, settings)?,
                 settings,
                 &server,
                 self.now().as_second(),
