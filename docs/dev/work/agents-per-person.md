@@ -1,7 +1,7 @@
 # Agents per person: design
 
 An item sent to an agent goes to the agent of the person who sent it, and nobody else changes it while that agent
-has it. Design in progress. Agreed so far: sections 1 and 2.
+has it. Design in progress. Agreed so far: sections 1 to 3.
 
 ## Constraints
 
@@ -165,8 +165,8 @@ or a failure).
 **S8. Sent where my agent doesn't work** (recovery)
 
 1. Send an item, or add a note to a heap that prepares, in a heap my agent doesn't take work from.
-2. Be told so at that moment.
-3. Add the heap to my agent's, or leave the item unsent.
+2. Be told so at that moment, and offered to add the heap to my agent's.
+3. Say yes, and the item is sent; or say no, and it stays unsent.
 
 **S9. My loop isn't running** (recovery)
 
@@ -247,6 +247,151 @@ or a failure).
 
 ## 4. Behaviours
 
+### Concepts
+
+- **A turn** is what it is today: an item handed to an agent, for one stable state or all the way. It gains a
+  **holder**: the person whose word opened it. The holder is set when the turn opens and never changes. A turn is
+  open or ended, as today.
+- **A person's agent** is every run made under that person's sign-in. It has no record or state of its own.
+- **A person's agent heaps** are the heaps their agent takes work from: a set that belongs to the person, of heaps
+  they may edit items in. A heap is in the set or not.
+- **A person's queue** is the open turns they hold that an agent may pick up now, in the order the queue has
+  today.
+- **A held item** is an item with an open turn. It is held by the turn's holder. Nothing is stored for it: an item
+  is held exactly while its turn is open.
+
+### Rules
+
+**Who holds a turn**
+
+1. A turn opened by a send is held by the person who sent. A turn opened because the heap prepares what's added is
+   held by the person who added the item, or the person whose run added it.
+2. The next turn of a send that goes all the way opens in the transaction that ends the one before, as today, and
+   has the same holder. The item is never unheld between the stages of one send.
+3. Changes asked on a turn that has ended open a new turn held by the person who asked for them.
+4. A run can be started only on a turn its person holds. No other person's run ever claims it.
+
+**Agent heaps**
+
+5. A person adds a heap they may edit items in to their agent heaps, and takes one out.
+6. Starting a loop with heaps named adds those heaps to the person's agent heaps, and that loop takes work from
+   those only. A loop started with none named takes work from all of the person's agent heaps; a person who has
+   none gets their default heap added, which is where such a loop works today.
+7. A heap made by a person's run from an item joins that person's agent heaps.
+8. **An open turn is always in one of its holder's agent heaps.** So:
+   - A send in a heap that isn't in the sender's agent heaps is refused, with a reason of its own. The same send can
+     say "and add the heap", and then both happen together.
+   - An item added to a heap that prepares, by a person whose agent heaps don't have it, is added unsent, and the
+     answer says so.
+   - Taking a heap out takes back every open turn the person holds there, in the same change. The person is shown
+     those items first.
+   - A person who can no longer edit in a heap (they left the team, were removed, or their account was turned off)
+     loses the heap from their agent heaps, and their open turns there are taken back in the same change.
+   - Archiving a heap takes its open turns back, as today.
+9. At the upgrade, each person's agent heaps start as the heaps where they hold an open turn. An open turn whose
+   opener isn't recorded is taken back.
+
+**The held item**
+
+10. A write to a held item is refused for everyone but its holder, and the refusal names the holder. That covers the
+    item's context, fields, tags, steps and state, its comments, its questions and their replies, what blocks it,
+    splitting it, moving it, and trying a stuck turn again.
+11. The holder writes to a held item as a member writes to any item today. The holder's run writes what a run may
+    today.
+12. Any member who may send items in the heap may take a held item back. Taking back ends the turn, withdraws the
+    questions the agent asked and stops its run, all as today. The item is then held by nobody.
+13. These aren't writes to the item and stay open to every member: placing it by hand, since that is the heap's
+    order; marking another item as blocked by it; renaming a tag it carries; editing the heap's context.
+14. Everyone who may read an item reads all of a held item: its context, steps, comments, questions, turns and
+    runs.
+
+**What each person sees**
+
+15. Wherever an item's agent state is given, the holder is given with it.
+16. Waiting for me holds, of held items, only those the person holds: their open questions and their stuck turns.
+    Items held by nobody wait for every member, as today.
+17. The agents' queue a person reads is their own queue. What agents reached, as a list, is what was reached on
+    turns the person held.
+18. An item's own page shows its turns and runs to every member, with who held each and who ended it.
+19. What agents cost, by heap and over time, stays as it is, for the same readers.
+
+**Kept**
+
+20. Adding a heap to a person's agent heaps and taking one out are in the audit log, seen by that person. A turn's
+    audit entries are as today and name the holder. A refused write leaves no entry.
+
+### Open for now
+
+Limits the design leaves out, and what in use would show one is needed.
+
+- **The heap's context is open to every member** while agents work from it. Needed if a change to it ever sends
+  someone's agent somewhere its person didn't mean.
+- **Any member takes back, any number of times.** Needed if take backs between teammates turn into a dispute the
+  item's history doesn't settle.
+- **Any member may send in a shared heap,** and so run an agent on the team's work. Needed if a team wants to say
+  who may.
+- **Placing a held item by hand is open,** so a teammate can change when an agent gets to it. Needed if that is
+  used to hold someone's item back.
+- **Admins get nothing extra** over a held item. Needed if a team can't release work because nobody who may take
+  back is around, which can't happen while any member may.
+
+### Scenarios
+
+1. **Two loops, one heap.** Ada and Ben both run a loop in Website. Ada sends X. Ben's loop asks for work: X is not
+   in his queue (4, 17), and he gets nothing. Ada's loop is off: X waits, shown as with Ada's agent and in no run
+   (15). Ben may take it back (12).
+2. **A teammate writes to a held item.** While Ada's run works on X, Ben saves an edit, adds a comment, and replies
+   to the agent's question by its handle. All three are refused, naming Ada (10). The question was never in his
+   Waiting for me (16).
+3. **Taking a heap out with work in it.** Ada takes Website out of her agent heaps while X waits in her queue and Y
+   is in a run. She is shown X and Y, confirms, and both turns are taken back (8). Y's run finds its turn ended at
+   its next write and stops, as after any take back.
+4. **The holder loses access.** An admin removes Ada from the team while her agent has X. Her turn on X is taken
+   back in the same change (8), so X is held by nobody. Her run's next write is refused, since she is no longer a
+   member.
+5. **All the way, between stages.** Ada sends a note all the way. Her run reaches a defined task, and the next turn
+   opens in the same transaction with Ada as holder (2). Ben's edit, sent a moment later, is refused (10): there was
+   no gap.
+6. **The holder is away with a review open.** Ada's agent asked for a review of a pull request, and Ada is away.
+   The task is held and waits for her alone (16). Ben takes it back: the review request is withdrawn and the task
+   is held by nobody (12). The pull request is where it was. Ben adds a line and sends the task, and it is his
+   agent's (1).
+7. **Changes asked by someone else.** Ada's agent took a note to a defined task and the turn ended. Ben reads the
+   task and asks for changes. The new turn is Ben's (3), and his agent redoes it. If Website isn't in Ben's agent
+   heaps, he is refused and offered to add it (8).
+8. **A heap that prepares, two people.** Website prepares what's added. Ada adds a note: it goes to her agent (1).
+   Ben, whose agent heaps are empty, adds one: it is added unsent, and he is told why (8).
+9. **A run makes a heap.** Ada's run turns a big note in Website into a new heap, Launch, in the same team. Launch
+   joins Ada's agent heaps (7), and the tasks her run adds there are hers when sent. Ben opens Launch and sends
+   one: refused, offered to add Launch (8).
+10. **The upgrade.** Before it, Ada's loop did everything sent in Website, three of Ben's sends included. After it,
+    Ben's agent heaps are Website, and his three turns are his (9). Ada's loop, restarted with the same command,
+    takes only her sends (4, 6). Ben's three items show as with Ben's agent and in no run. Ben starts a loop, or
+    takes them back; so may Ada (12), who can then send them herself.
+
+### Choices
+
+- **The holder is the sender, not the first loop to claim.** Letting the first claim decide would keep one loop
+  serving a team, but the sender wouldn't know whose machine and access the work gets.
+- **The agent heaps are kept with the person, not given to each loop.** With flags alone nothing changes for the
+  loop, but a send can't know whether any agent will take the item, and the item would sit held and untouched.
+- **Taking a heap out takes the turns back, instead of leaving them to wait.** Left to wait, the items would stay
+  held with no agent that could ever take them, and teammates would have to find and release each one.
+- **Holding follows the open turn, with nothing stored and no unlock of its own.** A separate lock could be
+  lifted while the agent works, but it would be a second state to keep in step with the turn, and take back
+  already ends both.
+- **The hold covers every write to the item, not only what a run reads.** A narrower hold would let a teammate
+  retag or move a held item, at the cost of a list of exceptions each client has to explain.
+- **Changes asked by another person make it that person's turn.** Keeping the first holder would send work to
+  someone who didn't ask for it.
+
+None of these is costly to reverse: each is a rule over turns that already record who opened them.
+
+### Unproven mechanisms
+
+None. Turns already record who opened them and runs whose they are, so every rule here is a check or a filter over
+what is stored.
+
 ## 5. Interface
 
 ## 6. Stages
@@ -255,11 +400,10 @@ or a failure).
 
 Thoughts from a lower level than the step that met them. One line each, not discussed until their step.
 
-- Where the person's choice of heaps is kept and set, and how `--heap` on a loop relates to it.
-- What happens to an item that was sent before the person's agent stopped taking work from its heap.
-- What happens to a turn when its sender leaves the team or their account is turned off.
-- Whether the lock covers the item's blockers, tags and placing by hand, or only what an agent reads.
-- What a run reads of an item that was edited by teammates between two turns of one send.
+- Where the person's agent heaps are set in each client.
+- Whether a command-line client from before the upgrade, against an upgraded server, gets its named heaps added
+  by the server or has to be upgraded too.
+- How a client learns that a write would be refused before trying it, so it can show the item as read-only.
 
 ## Ideas
 
