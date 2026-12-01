@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use api_types::oauth::{OAuthErrorDto, RevokeRequestForm, TokenRequestForm, TokenResponseDto};
 use api_types::problem::Problem;
+use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -54,12 +55,63 @@ impl HttpClients {
 pub enum Credential {
     /// `Authorization: Bearer <token>`: an Upheap access token or a personal token.
     Bearer(String),
+    /// The identity provider's tokens in the headers a sign-on proxy expects, and no `Authorization` header, with the
+    /// CSRF header the server wants from a request that isn't a bearer one. The tokens are marked sensitive, so they
+    /// show in no log.
+    Provider {
+        id_token_header: HeaderName,
+        id_token: HeaderValue,
+        access_token_header: Option<HeaderName>,
+        access_token: HeaderValue,
+    },
 }
 
 impl Credential {
+    /// The provider's tokens, to go in `id_token_header` and, when there is one, `access_token_header`. Fails when a
+    /// name or a token can't be a header's.
+    pub fn provider(
+        id_token_header: &str,
+        id_token: &str,
+        access_token_header: Option<&str>,
+        access_token: &str,
+    ) -> Result<Self, ClientError> {
+        let name = |name: &str| {
+            HeaderName::from_bytes(name.as_bytes()).map_err(|_| ClientError::BadHeader { name: name.to_owned() })
+        };
+        let value = |value: &str, header: &str| {
+            let mut value = HeaderValue::from_str(value).map_err(|_| ClientError::BadHeader {
+                name: header.to_owned(),
+            })?;
+            value.set_sensitive(true);
+            Ok(value)
+        };
+        Ok(Self::Provider {
+            id_token_header: name(id_token_header)?,
+            id_token: value(id_token, id_token_header)?,
+            access_token_header: access_token_header.map(name).transpose()?,
+            access_token: value(access_token, access_token_header.unwrap_or(id_token_header))?,
+        })
+    }
+
     fn apply(&self, request: RequestBuilder) -> RequestBuilder {
         match self {
             Credential::Bearer(token) => request.bearer_auth(token),
+            Credential::Provider {
+                id_token_header,
+                id_token,
+                access_token_header,
+                access_token,
+            } => {
+                // The server's guard against forged cross-site requests wants this header on a request that isn't
+                // a bearer one: a browser can't add it to a forged request, and the CLI isn't a browser.
+                let request = request
+                    .header("x-csrf-protection", "1")
+                    .header(id_token_header, id_token);
+                match access_token_header {
+                    Some(name) => request.header(name, access_token),
+                    None => request,
+                }
+            }
         }
     }
 }
@@ -86,6 +138,9 @@ pub struct Fetched<T> {
 pub enum ClientError {
     #[error("can't set up the HTTP client")]
     Setup(#[source] reqwest::Error),
+    /// A header name or a token the identity provider issued that can't go in a request header.
+    #[error("can't send {name} as a request header")]
+    BadHeader { name: String },
     #[error("can't reach the server at {server}")]
     Unreachable {
         server: String,
@@ -121,6 +176,16 @@ pub enum ClientError {
         #[source]
         source: Option<serde_json::Error>,
     },
+}
+
+/// A refusal at a token endpoint as it is read: [`OAuthErrorDto`], with the description optional.
+#[derive(serde::Deserialize)]
+struct OAuthRefusal {
+    error: String,
+    #[serde(default)]
+    error_description: Option<String>,
+    #[serde(default)]
+    reason: Option<api_types::oauth::RevokeReasonDto>,
 }
 
 impl ApiClient {
@@ -168,6 +233,43 @@ impl ApiClient {
         let request = credential.apply(self.http.get(self.api_url(path)).query(query));
         let response = self.send(request).await?;
         self.read_json(response).await
+    }
+
+    /// `GET /api/v1/<path>` with no credential, for an endpoint anyone may read.
+    pub async fn get_public<T: DeserializeOwned>(&self, path: &[&str]) -> Result<Fetched<T>, ClientError> {
+        let response = self.send(self.http.get(self.api_url(path))).await?;
+        self.read_json(response).await
+    }
+
+    /// `GET` of `url`, which isn't the server's, with no credential: an identity provider's discovery document.
+    pub async fn get_url<T: DeserializeOwned>(&self, url: Url) -> Result<Fetched<T>, ClientError> {
+        let response = self.send(self.http.get(url)).await?;
+        self.read_json(response).await
+    }
+
+    /// `POST` of `form` to `url`, which isn't the server's: an identity provider's token endpoint. A refusal comes
+    /// back as [`ClientError::OAuthRefused`].
+    pub async fn post_form_url<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        form: &(impl Serialize + ?Sized),
+    ) -> Result<Fetched<T>, ClientError> {
+        let response = self.send(self.http.post(url).form(form)).await?;
+        self.read_json(response).await
+    }
+
+    /// [`ApiClient::post_form_url`] for an endpoint that answers with nothing to read: an identity provider's
+    /// revocation endpoint.
+    pub async fn post_form_url_for_no_content(
+        &self,
+        url: Url,
+        form: &(impl Serialize + ?Sized),
+    ) -> Result<(), ClientError> {
+        let response = self.send(self.http.post(url).form(form)).await?;
+        if !response.status().is_success() {
+            return Err(self.read_failure(response).await);
+        }
+        Ok(())
     }
 
     /// `POST /api/v1/<path>` with `body` as JSON, as the holder of `credential`.
@@ -421,10 +523,15 @@ impl ApiClient {
                 body,
             };
         }
-        if let Ok(refusal) = serde_json::from_str::<OAuthErrorDto>(&body) {
+        // An identity provider's refusal may leave out the description, which the server's never does.
+        if let Ok(refusal) = serde_json::from_str::<OAuthRefusal>(&body) {
             return ClientError::OAuthRefused {
                 status,
-                refusal: Box::new(refusal),
+                refusal: Box::new(OAuthErrorDto {
+                    error_description: refusal.error_description.unwrap_or_else(|| refusal.error.clone()),
+                    error: refusal.error,
+                    reason: refusal.reason,
+                }),
             };
         }
         tracing::debug!(%status, path, body, "unreadable failure");
@@ -516,5 +623,74 @@ mod tests {
         expect_that!(head.matches("content-length").count(), eq(1));
         expect_that!(head, contains_substring("content-length: 0\r\n"));
         Ok(())
+    }
+
+    /// What a `GET /api/v1/me` as the holder of `credential` looks like on the wire, lowercased.
+    async fn request_head(credential: &Credential) -> googletest::Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let server = Url::parse(&format!("http://{}", listener.local_addr()?))?;
+        let answering = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            let mut head = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await?;
+                if read == 0 {
+                    break;
+                }
+                head.extend_from_slice(&chunk[..read]);
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                .await?;
+            std::io::Result::Ok(String::from_utf8_lossy(&head).to_lowercase())
+        });
+
+        ApiClient::new(&HttpClients::default(), server, None)?
+            .get::<serde_json::Value>(&["me"], NO_QUERY, credential)
+            .await?;
+
+        Ok(answering.await??)
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_provider_credential_sends_both_headers_and_no_authorization() -> googletest::Result<()> {
+        let credential = Credential::provider("X-Cli-Id-Token", "the-id", Some("x-cli-access-token"), "the-access")?;
+
+        let head = request_head(&credential).await?;
+
+        expect_that!(head, contains_substring("\r\nx-cli-id-token: the-id\r\n"));
+        expect_that!(head, contains_substring("\r\nx-cli-access-token: the-access\r\n"));
+        expect_that!(head, not(contains_substring("authorization")));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_provider_credential_without_an_access_header_sends_the_id_token_only() -> googletest::Result<()> {
+        let credential = Credential::provider("x-cli-id-token", "the-id", None, "the-access")?;
+
+        let head = request_head(&credential).await?;
+
+        expect_that!(head, contains_substring("\r\nx-cli-id-token: the-id\r\n"));
+        expect_that!(head, not(contains_substring("the-access")));
+        expect_that!(head, not(contains_substring("authorization")));
+        Ok(())
+    }
+
+    #[gtest]
+    fn a_header_that_cant_be_sent_is_refused_without_naming_the_token() {
+        expect_that!(
+            Credential::provider("not a header", "t", None, "t").err(),
+            some(matches_pattern!(ClientError::BadHeader { .. }))
+        );
+        let refused = Credential::provider("x-id", "line\nbreak", None, "t").err();
+        expect_that!(
+            refused.map(|err| err.to_string()),
+            some(not(contains_substring("break")))
+        );
     }
 }

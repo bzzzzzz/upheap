@@ -1,0 +1,336 @@
+//! Signing in at the identity provider in front of a server: OpenID Connect's authorization code flow with PKCE and a
+//! loopback redirect, and refreshing and revoking its tokens. Four small requests over the CLI's own HTTP client: the
+//! provider's discovery document, its token endpoint (twice over, for a code and for a refresh token) and its
+//! revocation endpoint.
+//!
+//! The CLI doesn't check the ID token: the server does, whenever it is sent. It only reads its `exp`, to know when to
+//! refresh. Nothing asks for a nonce, as nothing would check it.
+
+use std::sync::Arc;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+
+use super::pkce::Pkce;
+use super::store::{ProviderTokens, SignIn, TokenStore};
+use super::{AuthError, delete_tokens, load_tokens, lock_tokens, save_tokens};
+use crate::client::{ApiClient, ClientError, Credential};
+use crate::config::{ServerSettings, server_key};
+
+/// The header the ID token goes in when neither the server nor a flag names one.
+pub const DEFAULT_ID_TOKEN_HEADER: &str = "x-cli-id-token";
+/// The header the access token goes in when neither the server nor a flag names one.
+pub const DEFAULT_ACCESS_TOKEN_HEADER: &str = "x-cli-access-token";
+/// The scopes asked for when neither the server nor a flag names any: `offline_access` is what makes the provider
+/// issue a refresh token.
+pub const DEFAULT_SCOPES: &str = "openid email profile offline_access";
+
+const DISCOVERY_PATH: &str = ".well-known/openid-configuration";
+
+/// What the provider's discovery document says, of what the CLI uses.
+#[derive(Deserialize)]
+struct Discovery {
+    authorization_endpoint: String,
+    token_endpoint: String,
+    #[serde(default)]
+    revocation_endpoint: Option<String>,
+}
+
+/// The provider's endpoints.
+pub struct Endpoints {
+    authorization: Url,
+    token: Url,
+    /// Where a refresh token can be revoked. Not every provider has one.
+    pub revocation: Option<Url>,
+}
+
+/// The endpoints of the provider `provider` is a client of: read from its discovery document at its issuer URL.
+pub async fn discover(provider: &ApiClient) -> Result<Endpoints, ClientError> {
+    let url = Url::parse(&format!("{}/{DISCOVERY_PATH}", server_key(provider.server())))
+        .map_err(|_| unreadable(DISCOVERY_PATH, provider.server().as_str()))?;
+    let document = provider.get_url::<Discovery>(url).await?;
+    let endpoint = |text: &str| Url::parse(text).map_err(|_| unreadable(DISCOVERY_PATH, &document.body));
+    Ok(Endpoints {
+        authorization: endpoint(&document.value.authorization_endpoint)?,
+        token: endpoint(&document.value.token_endpoint)?,
+        revocation: document
+            .value
+            .revocation_endpoint
+            .as_deref()
+            .map(endpoint)
+            .transpose()?,
+    })
+}
+
+/// A success the CLI can't read, as an answer that has no endpoint in it is.
+fn unreadable(path: &str, body: &str) -> ClientError {
+    ClientError::Unreadable {
+        status: reqwest::StatusCode::OK,
+        path: path.to_owned(),
+        body: body.to_owned(),
+        source: None,
+    }
+}
+
+/// The provider's authorization page for the sign-in: the CLI's client, `redirect_uri`, the S256 challenge of `pkce`,
+/// and `state`.
+pub fn authorize_url(
+    endpoints: &Endpoints,
+    settings: &ServerSettings,
+    redirect_uri: &str,
+    pkce: &Pkce,
+    state: &str,
+) -> Url {
+    let mut url = endpoints.authorization.clone();
+    url.query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &settings.provider_client_id)
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("scope", &settings.scopes)
+        .append_pair("state", state)
+        .append_pair("code_challenge", &pkce.challenge)
+        .append_pair("code_challenge_method", "S256");
+    url
+}
+
+/// A request at the token endpoint, as a public client: no secret.
+#[derive(Serialize)]
+struct TokenForm<'a> {
+    grant_type: &'a str,
+    client_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    redirect_uri: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code_verifier: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<&'a str>,
+}
+
+/// What the token endpoint answers, of what the CLI uses.
+#[derive(Deserialize)]
+struct TokenAnswer {
+    id_token: Option<String>,
+    access_token: String,
+    refresh_token: Option<String>,
+    /// Seconds the access token lasts.
+    expires_in: Option<i64>,
+}
+
+impl TokenAnswer {
+    /// The tokens, issued at `now`. A refresh may leave out the refresh token, and the one it was made with then stays
+    /// good: `previous_refresh_token`. Fails with what is missing.
+    fn into_tokens(self, now: i64, previous_refresh_token: Option<String>) -> Result<ProviderTokens, &'static str> {
+        let id_token = self.id_token.ok_or("an ID token")?;
+        let refresh_token = self.refresh_token.or(previous_refresh_token).ok_or("a refresh token")?;
+        Ok(ProviderTokens {
+            expires_at: expires_at(&id_token, self.expires_in, now),
+            id_token,
+            access_token: self.access_token,
+            refresh_token,
+        })
+    }
+}
+
+/// Trades the code the redirect URI received for tokens. Fails with [`AuthError::ProviderIncomplete`] when the answer
+/// has no ID token or no refresh token.
+pub async fn exchange_code(
+    provider: &ApiClient,
+    endpoints: &Endpoints,
+    settings: &ServerSettings,
+    code: &str,
+    redirect_uri: &str,
+    verifier: &str,
+    now: i64,
+) -> Result<ProviderTokens, AuthError> {
+    let form = TokenForm {
+        grant_type: "authorization_code",
+        client_id: &settings.provider_client_id,
+        code: Some(code),
+        redirect_uri: Some(redirect_uri),
+        code_verifier: Some(verifier),
+        refresh_token: None,
+    };
+    let answer = provider
+        .post_form_url::<TokenAnswer>(endpoints.token.clone(), &form)
+        .await?;
+    answer
+        .value
+        .into_tokens(now, None)
+        .map_err(|what| AuthError::ProviderIncomplete { what })
+}
+
+/// Ends the sign-in `refresh_token` belongs to, at the provider's revocation endpoint `url`.
+pub async fn revoke(
+    provider: &ApiClient,
+    url: Url,
+    settings: &ServerSettings,
+    refresh_token: &str,
+) -> Result<(), ClientError> {
+    let form = [
+        ("token", refresh_token),
+        ("token_type_hint", "refresh_token"),
+        ("client_id", settings.provider_client_id.as_str()),
+    ];
+    provider.post_form_url_for_no_content(url, &form).await
+}
+
+/// The credential of a request signed in with `tokens`.
+pub fn credential(settings: &ServerSettings, tokens: &ProviderTokens) -> Result<Credential, ClientError> {
+    Credential::provider(
+        &settings.id_token_header,
+        &tokens.id_token,
+        settings.access_token_header.as_deref(),
+        &tokens.access_token,
+    )
+}
+
+/// When the tokens issued at `now` (seconds since the Unix epoch) stop being good: the earlier of the ID token's own
+/// `exp` and the access token's lifetime, whichever the answer has. Without either, or with an ID token that can't be
+/// read, `now`: the tokens are stale at once, and the next command refreshes them.
+fn expires_at(id_token: &str, expires_in: Option<i64>, now: i64) -> i64 {
+    [
+        id_token_expiry(id_token),
+        expires_in.map(|lifetime| now.saturating_add(lifetime)),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(now)
+}
+
+/// The `exp` claim of the ID token, read from its payload without checking the token.
+fn id_token_expiry(id_token: &str) -> Option<i64> {
+    let payload = id_token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
+
+/// The credential for a request to the server `key`, signed in at the identity provider `provider` is a client of:
+/// the stored tokens while they're fresh, or new ones from refreshing, which are saved before they're used.
+///
+/// Fails with [`AuthError::NotSignedIn`] when there is no sign-in to the provider, or the provider refuses the
+/// refresh or answers without an ID token, and the sign-in is forgotten. A provider that can't be reached is
+/// [`ClientError::Unreachable`], and the sign-in is kept.
+pub async fn provider_access(
+    store: &Arc<dyn TokenStore>,
+    lock_dir: &std::path::Path,
+    provider: &ApiClient,
+    settings: &ServerSettings,
+    key: &str,
+    now: i64,
+) -> Result<Credential, AuthError> {
+    let not_signed_in = || AuthError::NotSignedIn { server: key.to_owned() };
+    // As for Upheap's own tokens: only a read under the lock can say there is no sign-in.
+    if let Some(SignIn::Provider { provider: stored }) = load_tokens(store, key).await?
+        && stored.is_fresh(now)
+    {
+        return Ok(credential(settings, &stored)?);
+    }
+    let _lock = lock_tokens(lock_dir).await?;
+    // Another `upheap` may have refreshed while this one waited for the lock.
+    let Some(SignIn::Provider { provider: stored }) = load_tokens(store, key).await? else {
+        return Err(not_signed_in());
+    };
+    if stored.is_fresh(now) {
+        return Ok(credential(settings, &stored)?);
+    }
+    let endpoints = discover(provider).await?;
+    let form = TokenForm {
+        grant_type: "refresh_token",
+        client_id: &settings.provider_client_id,
+        code: None,
+        redirect_uri: None,
+        code_verifier: None,
+        refresh_token: Some(&stored.refresh_token),
+    };
+    let answer = match provider.post_form_url::<TokenAnswer>(endpoints.token, &form).await {
+        Ok(answer) => answer.value,
+        Err(ClientError::OAuthRefused { refusal, .. }) => {
+            tracing::info!(error = %refusal.error, "refresh token refused; forgetting the sign-in");
+            delete_tokens(store, key).await?;
+            return Err(not_signed_in());
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let Ok(fresh) = answer.into_tokens(now, Some(stored.refresh_token)) else {
+        tracing::info!("the refresh brought no ID token; forgetting the sign-in");
+        delete_tokens(store, key).await?;
+        return Err(not_signed_in());
+    };
+    let credential = credential(settings, &fresh)?;
+    if let Err(err) = save_tokens(store, key, &SignIn::Provider { provider: fresh }).await {
+        return Err(AuthError::RefreshNotKept(err));
+    }
+    tracing::debug!("refreshed the provider's tokens");
+    Ok(credential)
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+
+    /// An ID token whose payload says `payload`, as unsigned as the CLI would read it.
+    fn id_token(payload: &str) -> String {
+        format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(payload))
+    }
+
+    #[gtest]
+    fn the_tokens_expire_at_the_earlier_of_the_id_tokens_exp_and_the_lifetime() {
+        let token = id_token(r#"{"exp": 1500}"#);
+
+        // The lifetime is longer than the ID token's, and then shorter.
+        expect_that!(expires_at(&token, Some(3600), 1000), eq(1500));
+        expect_that!(expires_at(&token, Some(100), 1000), eq(1100));
+        expect_that!(expires_at(&token, None, 1000), eq(1500));
+    }
+
+    #[gtest]
+    fn an_id_token_that_cant_be_read_leaves_the_lifetime_or_now() {
+        for unreadable in ["not-a-jwt", "a.b.c", &id_token("{}"), &id_token(r#"{"exp":"soon"}"#)] {
+            expect_that!(expires_at(unreadable, Some(100), 1000), eq(1100), "{unreadable}");
+            expect_that!(expires_at(unreadable, None, 1000), eq(1000), "{unreadable}");
+        }
+    }
+
+    #[gtest]
+    fn the_authorization_url_carries_the_pkce_challenge_and_the_loopback() -> googletest::Result<()> {
+        let endpoints = Endpoints {
+            authorization: Url::parse("https://sso.example.test/auth?tenant=a")?,
+            token: Url::parse("https://sso.example.test/token")?,
+            revocation: None,
+        };
+        let settings = ServerSettings {
+            provider_issuer: "https://sso.example.test".to_owned(),
+            provider_client_id: "upheap-cli".to_owned(),
+            id_token_header: DEFAULT_ID_TOKEN_HEADER.to_owned(),
+            access_token_header: None,
+            scopes: DEFAULT_SCOPES.to_owned(),
+        };
+        let pkce = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned());
+
+        let url = authorize_url(&endpoints, &settings, "http://127.0.0.1:5000/callback", &pkce, "s");
+
+        let query: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        verify_that!(url.path(), eq("/auth"))?;
+        verify_that!(query["tenant"], eq("a"))?;
+        verify_that!(query["response_type"], eq("code"))?;
+        verify_that!(query["client_id"], eq("upheap-cli"))?;
+        verify_that!(query["redirect_uri"], eq("http://127.0.0.1:5000/callback"))?;
+        verify_that!(query["scope"], eq(DEFAULT_SCOPES))?;
+        verify_that!(
+            query["code_challenge"],
+            eq("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+        )?;
+        verify_that!(query["code_challenge_method"], eq("S256"))?;
+        verify_that!(query.contains_key("nonce"), eq(false))
+    }
+}

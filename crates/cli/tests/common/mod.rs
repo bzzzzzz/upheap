@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use api::{AppState, CookieSettings};
 use cli::{
     AgentTools, Browser, Deps, Environment, HttpClients, Interrupt, MemoryTokenStore, PullRequestError, PullRequests,
-    StoredTokens, TokenStore, TokenStoreError, Tool, ToolError, ToolReport, ToolStart, WorkDeps,
+    SignIn, StoredTokens, TokenStore, TokenStoreError, Tool, ToolError, ToolReport, ToolStart, WorkDeps,
 };
 use domain::sign_in::SignInLimit;
 use domain::{Duration, Timestamp};
@@ -169,28 +169,35 @@ impl TestServer {
 
     /// [`TestServer::start`], with item keys drawn from `random`.
     pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
+        let start = Timestamp::from_millis(START).context("start in range")?;
+        Self::start_configured(random, start, |_| {}, |router| router).await
+    }
+
+    /// The server as [`TestServer::start`] makes it, with its clock at `start`, `settings` changed by `configure`, and
+    /// the router wrapped by `front`, as a proxy in front of it would be.
+    pub async fn start_configured(
+        random: Arc<dyn RandomSource>,
+        start: Timestamp,
+        configure: impl FnOnce(&mut Settings),
+        front: impl FnOnce(axum::Router) -> axum::Router,
+    ) -> Result<Self> {
         init_tracing();
         let db = store::testing::fresh_database().await?;
-        let clock = Arc::new(ManualClock::new(
-            Timestamp::from_millis(START).context("start in range")?,
-        ));
-        let services = Services::new(
-            db,
-            clock.clone(),
-            Settings {
-                allow_registration: true,
-                password_sign_in: true,
-                session_ttl: Duration::from_days(30),
-                sign_in_limit: SignInLimit::DEFAULT,
-                oidc: None,
-                proxy_auth: None,
-                group_teams: service::group_teams::GroupTeams::default(),
-                scim: None,
-                operator_contact: None,
-                base_url: "http://localhost".to_owned(),
-            },
-        )
-        .with_random(random);
+        let clock = Arc::new(ManualClock::new(start));
+        let mut settings = Settings {
+            allow_registration: true,
+            password_sign_in: true,
+            session_ttl: Duration::from_days(30),
+            sign_in_limit: SignInLimit::DEFAULT,
+            oidc: None,
+            proxy_auth: None,
+            group_teams: service::group_teams::GroupTeams::default(),
+            scim: None,
+            operator_contact: None,
+            base_url: "http://localhost".to_owned(),
+        };
+        configure(&mut settings);
+        let services = Services::new(db, clock.clone(), settings).with_random(random);
         let router = api::router(AppState {
             services,
             cookies: CookieSettings {
@@ -200,7 +207,7 @@ impl TestServer {
         });
         let heard = Arc::new(AtomicUsize::new(0));
         let counted = heard.clone();
-        let router = router
+        let router = front(router)
             .layer(axum::middleware::from_fn(move |request, next| {
                 count_heard_heartbeats(counted.clone(), request, next)
             }))
@@ -547,7 +554,8 @@ impl TestCli {
     /// A machine with `user` signed in to `server`.
     pub async fn signed_in(server: &TestServer, user: &TestUser) -> Result<Self> {
         let cli = Self::new(server)?;
-        cli.tokens.save(&server.url, &server.sign_in_cli(user).await?)?;
+        cli.tokens
+            .save(&server.url, &SignIn::Upheap(server.sign_in_cli(user).await?))?;
         Ok(cli)
     }
 
@@ -663,7 +671,20 @@ impl TestCli {
 
     /// The sign-in stored for `server`.
     pub fn stored(&self, server: &TestServer) -> Result<Option<StoredTokens>> {
-        Ok(self.tokens.load(&server.url)?)
+        match self.tokens.load(&server.url)? {
+            Some(SignIn::Upheap(tokens)) => Ok(Some(tokens)),
+            Some(SignIn::Provider { .. }) => anyhow::bail!("the sign-in is the identity provider's"),
+            None => Ok(None),
+        }
+    }
+
+    /// The identity provider's sign-in stored for `server`.
+    pub fn stored_provider(&self, server: &TestServer) -> Result<Option<cli::ProviderTokens>> {
+        match self.tokens.load(&server.url)? {
+            Some(SignIn::Provider { provider }) => Ok(Some(provider)),
+            Some(SignIn::Upheap(_)) => anyhow::bail!("the sign-in is Upheap's"),
+            None => Ok(None),
+        }
     }
 }
 
@@ -682,7 +703,7 @@ pub struct TestKeychain {
     tokens: MemoryTokenStore,
     unreadable: Mutex<std::collections::HashSet<String>>,
     /// When set, saving fails, as a locked or full keychain would, and the tokens it was asked to keep are recorded.
-    refusing: Mutex<Option<Vec<StoredTokens>>>,
+    refusing: Mutex<Option<Vec<SignIn>>>,
     /// How many times the tokens were read.
     loads: AtomicUsize,
     /// When set, the next read finds no entry, once.
@@ -715,10 +736,17 @@ impl TestKeychain {
 
     /// The tokens saves were refused for, oldest first.
     pub fn refused(&self) -> Vec<StoredTokens> {
-        self.refusing().clone().unwrap_or_default()
+        let refused = self.refusing().clone().unwrap_or_default();
+        refused
+            .into_iter()
+            .filter_map(|sign_in| match sign_in {
+                SignIn::Upheap(tokens) => Some(tokens),
+                SignIn::Provider { .. } => None,
+            })
+            .collect()
     }
 
-    fn refusing(&self) -> std::sync::MutexGuard<'_, Option<Vec<StoredTokens>>> {
+    fn refusing(&self) -> std::sync::MutexGuard<'_, Option<Vec<SignIn>>> {
         self.refusing.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -730,7 +758,7 @@ impl TestKeychain {
 }
 
 impl TokenStore for TestKeychain {
-    fn load(&self, server: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+    fn load(&self, server: &str) -> Result<Option<SignIn>, TokenStoreError> {
         self.loads.fetch_add(1, Ordering::SeqCst);
         if self.missing_once.swap(false, Ordering::SeqCst) {
             return Ok(None);
@@ -743,7 +771,7 @@ impl TokenStore for TestKeychain {
         self.tokens.load(server)
     }
 
-    fn save(&self, server: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError> {
+    fn save(&self, server: &str, tokens: &SignIn) -> Result<(), TokenStoreError> {
         if let Some(refused) = self.refusing().as_mut() {
             refused.push(tokens.clone());
             return Err(TokenStoreError::Unavailable("the keychain is locked".into()));

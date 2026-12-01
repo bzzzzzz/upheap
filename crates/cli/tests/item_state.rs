@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use cli::TokenStore;
+use cli::{SignIn, TokenStore};
 use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
 use domain::Duration;
 use googletest::prelude::*;
@@ -250,7 +250,8 @@ async fn reopening_after_the_reopen_window_is_refused() -> Result<()> {
     cli.run(&["item", "done", key]).await;
     server.advance(Duration::from_days(8));
     // The tokens signed in before the clock moved may have run out on the server's clock; sign in again.
-    cli.tokens.save(&server.url, &server.sign_in_cli(&ada).await?)?;
+    cli.tokens
+        .save(&server.url, &SignIn::Upheap(server.sign_in_cli(&ada).await?))?;
 
     // Act
     let reopened = cli.run(&["item", "reopen", key]).await;

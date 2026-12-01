@@ -29,7 +29,9 @@ pub use crate::agent::{
     Access, AgentTools, Interrupt, ListenForInterrupts, PullRequestError, PullRequests, SystemTools, Tool, ToolError,
     ToolReport, ToolStart, UsageLimit, WorkDeps,
 };
-pub use crate::auth::{KeychainStore, MemoryTokenStore, StoredTokens, TokenStore, TokenStoreError};
+pub use crate::auth::{
+    KeychainStore, MemoryTokenStore, ProviderTokens, SignIn, StoredTokens, TokenStore, TokenStoreError,
+};
 pub use crate::client::HttpClients;
 use crate::client::{ApiClient, ClientError, Credential};
 use crate::commands::{SharedArgs, UsageError};
@@ -484,6 +486,8 @@ where
     let mut out = Output::new(stdout, stderr, mode, color).on_terminals(env.stdout_is_terminal, env.stderr_is_terminal);
     // Without `UPHEAP_TOKEN` every bearer token came from the keychain sign-in for this server.
     let mut sign_in_server = None;
+    // The server's key when it is signed in to at its identity provider, behind a sign-on proxy.
+    let mut provider_server = None;
     let result = match cli.command {
         // Before the config file is read, so the guide can be read on a machine where nothing is set up yet.
         Command::Guide(GuideCommand::Show(_)) => {
@@ -498,6 +502,9 @@ where
                             .shared()
                             .and_then(|shared| app.server(shared).ok())
                             .map(|url| config::server_key(&url));
+                        provider_server = sign_in_server
+                            .clone()
+                            .filter(|key| app.config.servers.contains_key(key));
                     }
                     dispatch(command, &app, work, &mut out).await
                 }
@@ -513,6 +520,8 @@ where
         Err(err) => {
             let err = if env_token_used {
                 err.refused_env_token()
+            } else if provider_server.is_some() {
+                err.refused_by_proxy(provider_server)
             } else {
                 err.ended_sign_in(sign_in_server)
             };
@@ -707,7 +716,13 @@ impl App {
         ApiClient::new(&self.http, server, self.env.time_zone.clone()).map(|client| client.in_run(self.env.run.clone()))
     }
 
-    /// An access token for `client`'s server, refreshed when the stored one is stale.
+    /// A client of `url`, which isn't an Upheap server: an identity provider. It sends neither a timezone nor a run.
+    pub fn provider_client(&self, url: Url) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, url, None)
+    }
+
+    /// The credential for `client`'s server, refreshed when the stored one is stale: an access token, or, for a server
+    /// behind a sign-on proxy that has a `servers` table in the config file, the identity provider's tokens.
     ///
     /// With `UPHEAP_TOKEN` set, that token at once: it never rotates, so there is no keychain, lock or refresh.
     pub async fn access_token(&self, client: &ApiClient) -> Result<Credential, CliError> {
@@ -715,6 +730,18 @@ impl App {
             return Ok(Credential::Bearer(token.clone()));
         }
         let server = config::server_key(client.server());
+        if let Some(settings) = self.config.servers.get(&server) {
+            let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
+            return Ok(auth::provider::provider_access(
+                &self.tokens,
+                self.config_dir()?,
+                &self.provider_client(issuer)?,
+                settings,
+                &server,
+                self.now().as_second(),
+            )
+            .await?);
+        }
         let token = auth::access_token(
             &self.tokens,
             self.config_dir()?,

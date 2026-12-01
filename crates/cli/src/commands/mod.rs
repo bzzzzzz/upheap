@@ -42,6 +42,12 @@ pub struct SharedArgs {
 /// A command line that clap accepts but that asks for two things that don't go together. Checked before any request.
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
+    #[error(
+        "{server} didn't publish how the CLI signs in (the sign-on proxy may block it); give --issuer and --client-id"
+    )]
+    NoPublishedSettings { server: String },
+    #[error("{flag} names `{name}`, which can't be a header name")]
+    BadHeaderName { flag: &'static str, name: String },
     #[error("--sort-parameter sorts by a custom parameter, so it doesn't go with --sort {sort}; leave out one of them")]
     SortWithSortParameter { sort: String },
     #[error("--tag with --all-heaps needs --team: a tag belongs to a team or to one heap")]

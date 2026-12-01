@@ -13,6 +13,7 @@
 use std::error::Error as _;
 
 use api_types::oauth::RevokeReasonDto;
+use reqwest::StatusCode;
 
 use crate::agent::{Tool, ToolError};
 use crate::auth::login::LoginError;
@@ -171,6 +172,7 @@ impl CliError {
             Self::QuestionRefused { .. } => 3,
             Self::Auth(AuthError::NotSignedIn { .. } | AuthError::PasswordChanged { .. }) => 4,
             Self::Auth(AuthError::Store(_) | AuthError::Lock { .. } | AuthError::RefreshNotKept(_)) => 6,
+            Self::Auth(AuthError::ProviderIncomplete { .. }) => 4,
             Self::Auth(AuthError::Client(err) | AuthError::Revoke(err))
             | Self::Client(err)
             | Self::NoSuchItem { source: err, .. }
@@ -211,6 +213,29 @@ impl CliError {
         }
         match self {
             Self::Client(refused) => Self::SignInEnded { server, refused },
+            other => other,
+        }
+    }
+
+    /// This failure as not being signed in to `server` when the server is behind a sign-on proxy and the proxy
+    /// refused the request: it redirected to its sign-in page, or answered `401` with something that isn't a problem.
+    /// The tokens are kept: the person signs in again.
+    pub(crate) fn refused_by_proxy(self, server: Option<String>) -> Self {
+        let Some(server) = server else {
+            return self;
+        };
+        match self {
+            Self::Client(
+                ClientError::Redirected { .. }
+                | ClientError::Unreadable {
+                    status: StatusCode::UNAUTHORIZED,
+                    ..
+                }
+                | ClientError::OAuthRefused {
+                    status: StatusCode::UNAUTHORIZED,
+                    ..
+                },
+            ) => Self::Auth(AuthError::NotSignedIn { server }),
             other => other,
         }
     }
@@ -323,6 +348,12 @@ impl CliError {
 
     fn hint(&self, in_run: bool) -> Option<String> {
         let status = self.problem().map(|problem| problem.status);
+        if self
+            .problem()
+            .is_some_and(|problem| problem.code == "proxy_account_needed")
+        {
+            return Some("open the server in a browser once to pick a username, then try again".to_owned());
+        }
         if let Some(hint) = self.problem().and_then(run_hint) {
             return Some(hint);
         }
@@ -503,7 +534,7 @@ pub(crate) fn shell_quoted(text: &str) -> String {
 
 fn client_exit_code(err: &ClientError) -> u8 {
     match err {
-        ClientError::Setup(_) => 6,
+        ClientError::Setup(_) | ClientError::BadHeader { .. } => 6,
         ClientError::Unreachable { .. } => 5,
         ClientError::Redirected { .. } => 2,
         // Refused because of the run, not the caller: a rule to read, not a missing permission.
