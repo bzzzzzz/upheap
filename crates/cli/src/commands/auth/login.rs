@@ -85,7 +85,7 @@ pub async fn run(args: LoginArgs, app: &App, out: &mut Output) -> Result<(), Cli
     match provider_route(&args, app, &client, &key, identity, for_provider).await? {
         Route::Provider(settings) => provider_login(&args, app, out, &client, &key, settings).await,
         Route::Upheap { .. } if args.device => Err(UsageError::DeviceWithoutProvider { server: key }.into()),
-        Route::Upheap { probe_refused: false } if args.client_cert.is_some() => {
+        Route::Upheap { .. } if args.client_cert.is_some() => {
             Err(UsageError::ClientCertWithoutProvider { server: key }.into())
         }
         Route::Upheap { probe_refused } => {
@@ -109,7 +109,7 @@ fn certificate(args: &LoginArgs, app: &App, key: &str) -> Result<(Option<ClientI
     let absolute = |path: &Path| {
         std::path::absolute(path).map_err(|err| ClientError::ClientCertificate {
             path: path.to_owned(),
-            source: err.into(),
+            source: err,
         })
     };
     if let (Some(cert), Some(key)) = (&args.client_cert, &args.client_key) {
