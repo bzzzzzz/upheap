@@ -31,7 +31,7 @@ pub use crate::agent::{
 };
 pub use crate::auth::{KeychainStore, MemoryTokenStore, StoredTokens, TokenStore, TokenStoreError};
 pub use crate::client::HttpClients;
-use crate::client::{ApiClient, ClientError};
+use crate::client::{ApiClient, ClientError, Credential};
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::{ConfigError, ConfigFile, SettingError};
 pub use crate::error::CliError;
@@ -710,9 +710,9 @@ impl App {
     /// An access token for `client`'s server, refreshed when the stored one is stale.
     ///
     /// With `UPHEAP_TOKEN` set, that token at once: it never rotates, so there is no keychain, lock or refresh.
-    pub async fn access_token(&self, client: &ApiClient) -> Result<String, CliError> {
+    pub async fn access_token(&self, client: &ApiClient) -> Result<Credential, CliError> {
         if let Some(token) = &self.env.token {
-            return Ok(token.clone());
+            return Ok(Credential::Bearer(token.clone()));
         }
         let server = config::server_key(client.server());
         let token = auth::access_token(
@@ -723,6 +723,6 @@ impl App {
             self.now().as_second(),
         )
         .await?;
-        Ok(token)
+        Ok(Credential::Bearer(token))
     }
 }

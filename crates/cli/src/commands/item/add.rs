@@ -17,6 +17,7 @@ use super::common::{
 };
 use super::show::turn_text;
 use crate::client::ApiClient;
+use crate::client::Credential;
 use crate::client::NO_QUERY;
 use crate::commands::heap_api::{
     HeapApi, named_heap, read_context, read_description, read_text_flag, resolve_heap_handle,
@@ -319,7 +320,7 @@ pub(in crate::commands) async fn item_id_of(
     typed: &str,
     heap: &HeapHandle,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<Uuid, CliError> {
     let (key, at) = match name {
         ItemName::Key(key) => (key, heap.clone()),

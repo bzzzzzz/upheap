@@ -40,7 +40,7 @@ use crate::agent::{
     Access, AgentTools, Interrupt, PullRequests, Tool, ToolError, ToolReport, ToolStart, UsageLimit, WorkDeps,
     make_root,
 };
-use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::show::item_text;
 use crate::commands::{SharedArgs, UsageError};
@@ -1250,7 +1250,7 @@ impl Shared<'_> {
     /// A client in `run` and a token for its heartbeat. Kept apart from sending it: getting the token may refresh the
     /// sign-in, which spends the old refresh token, so it must never be cut off halfway, while the heartbeat itself
     /// can be dropped at any point and simply sent again.
-    async fn heartbeat_client(&self, run: &RunDto) -> Result<(ApiClient, String), CliError> {
+    async fn heartbeat_client(&self, run: &RunDto) -> Result<(ApiClient, Credential), CliError> {
         let client = self.app.client(self.server.clone())?.in_run(Some(run.id.to_string()));
         let token = self.app.access_token(&client).await?;
         Ok((client, token))
@@ -1258,7 +1258,7 @@ impl Shared<'_> {
 
     /// Sends a heartbeat for `run` and says how it went. Any failure but the run being over is returned for the
     /// caller to report, since the agent's own writes keep the claim alive too.
-    async fn send_heartbeat(client: &ApiClient, token: &str, run: &RunDto) -> Heartbeat {
+    async fn send_heartbeat(client: &ApiClient, token: &Credential, run: &RunDto) -> Heartbeat {
         let id = run.id.to_string();
         match client.post_empty(&["work", "runs", &id, "heartbeat"], token).await {
             Ok(()) => Heartbeat::Heard,
