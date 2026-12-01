@@ -16787,7 +16787,7 @@
               "string",
               "null"
             ],
-            "description": "The request header the proxy expects the client's access token in; `null` when the client sends none."
+            "description": "The request header, in lowercase, the proxy expects the client's access token in; `null` when the client sends none."
           },
           "client_id": {
             "type": "string",

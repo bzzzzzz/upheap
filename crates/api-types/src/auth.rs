@@ -187,7 +187,7 @@ pub struct ProxyCliDto {
     pub client_id: String,
     /// The request header, in lowercase, the client sends its ID token in. Header names are case-insensitive.
     pub id_token_header: String,
-    /// The request header the proxy expects the client's access token in; `null` when the client sends none.
+    /// The request header, in lowercase, the proxy expects the client's access token in; `null` when the client sends none.
     pub access_token_header: Option<String>,
     /// The scopes the client asks for, separated by spaces.
     pub scopes: String,

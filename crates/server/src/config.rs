@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
 use service::oidc::OidcSettings;
-use service::proxy_auth::ProxyAuth;
+use service::proxy_auth::{ProxyAuth, ProxyAuthSettingsError};
 use service::scim::ScimSettings;
 
 use crate::tls::TlsFiles;
@@ -349,18 +349,23 @@ fn proxy_cli_settings(
         Some("") => None,
         Some(name) => Some(name),
     };
+    let id_token_header = id_token_header.as_deref().map_or("X-CLI-ID-TOKEN", str::trim);
+    let scopes = scopes
+        .as_deref()
+        .map_or("openid email profile offline_access", str::trim);
+    ensure!(
+        scopes.split_whitespace().any(|scope| scope == "openid"),
+        "UPHEAP_PROXY_AUTH_CLI_SCOPES must include the openid scope, or the client gets no ID token"
+    );
     let proxy = proxy
-        .with_cli(
-            client_id.trim(),
-            id_token_header.as_deref().map_or("X-CLI-ID-TOKEN", str::trim),
-            access_token_header,
-            scopes
-                .as_deref()
-                .map_or("openid email profile offline_access", str::trim),
-        )
-        .context(
-            "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER or UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER is not a valid header name",
-        )?;
+        .with_cli(client_id.trim(), id_token_header, access_token_header, scopes)
+        .map_err(|error| {
+            let name = match error {
+                ProxyAuthSettingsError::CliIdTokenHeader(_) => "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER",
+                _ => "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER",
+            };
+            anyhow::Error::new(error).context(format!("{name} is not a valid header name"))
+        })?;
     Ok(Some(proxy))
 }
 
@@ -922,7 +927,10 @@ mod tests {
         let cli = cli(&[])?.context("CLI sign-in")?;
         assert_eq!(cli.client_id.as_str(), "upheap-cli");
         assert_eq!(cli.id_token_header.as_str(), "x-cli-id-token");
-        assert_eq!(cli.access_token_header.as_deref(), Some("X-CLI-ACCESS-TOKEN"));
+        assert_eq!(
+            cli.access_token_header.as_ref().map(|name| name.as_str()),
+            Some("x-cli-access-token")
+        );
         assert_eq!(cli.scopes, "openid email profile offline_access");
 
         let cli = cli_with(&[
@@ -931,7 +939,10 @@ mod tests {
             ("UPHEAP_PROXY_AUTH_CLI_SCOPES", " openid email "),
         ])?;
         assert_eq!(cli.id_token_header.as_str(), "x-id");
-        assert_eq!(cli.access_token_header.as_deref(), Some("X-Access"));
+        assert_eq!(
+            cli.access_token_header.as_ref().map(|name| name.as_str()),
+            Some("x-access")
+        );
         assert_eq!(cli.scopes, "openid email");
 
         let cli = cli_with(&[("UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER", "  ")])?;
@@ -969,6 +980,18 @@ mod tests {
         ] {
             let message = format!("{:#}", cli(&[(name, "not a header")]).expect_err("a bad header"));
             assert!(message.contains(name), "{message}");
+        }
+    }
+
+    #[test]
+    fn refuses_cli_scopes_without_openid() {
+        for scopes in ["email profile", "openid2 email"] {
+            let message = format!(
+                "{:#}",
+                cli(&[("UPHEAP_PROXY_AUTH_CLI_SCOPES", scopes)]).expect_err("no openid")
+            );
+            assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_SCOPES"), "{message}");
+            assert!(message.contains("openid"), "{message}");
         }
     }
 

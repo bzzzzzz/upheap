@@ -459,6 +459,48 @@ async fn a_personal_token_is_made_with_the_header_and_then_works_without_it() ->
 
 #[gtest]
 #[tokio::test]
+async fn the_cli_header_alone_makes_no_personal_token() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);
+    register(&app, &token(&h, sam())?).await?;
+    let mut for_cli = sam();
+    for_cli.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = token(&h, for_cli)?;
+
+    let made = app
+        .send_with(
+            Method::POST,
+            "/api/v1/me/personal-tokens",
+            None,
+            Some(json!({ "name": "ci" })),
+            &[CSRF, ("x-cli-id-token", &cli)],
+        )
+        .await?;
+
+    expect_that!(made.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_blank_proxy_header_falls_through_to_the_cli_header() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);
+    register(&app, &token(&h, sam())?).await?;
+    let mut for_cli = sam();
+    for_cli.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = token(&h, for_cli)?;
+
+    let blank = me_with(&app, &[(HEADER, "  "), ("x-cli-id-token", &cli)]).await?;
+    let bad = me_with(&app, &[(HEADER, "garbage"), ("x-cli-id-token", &cli)]).await?;
+
+    expect_that!(blank.status, eq(StatusCode::OK));
+    expect_that!(bad.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_cli_is_signed_in_with_the_header() -> Result<()> {
     let h = harness().await?;
     let token = token(&h, sam())?;
@@ -617,7 +659,7 @@ async fn the_provider_answer_says_the_proxy_signs_people_in() -> Result<()> {
             "issuer": h.provider.issuer,
             "client_id": "upheap-cli",
             "id_token_header": "x-cli-id-token",
-            "access_token_header": "X-CLI-ACCESS-TOKEN",
+            "access_token_header": "x-cli-access-token",
             "scopes": "openid email profile offline_access",
         }))
     );

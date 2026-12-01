@@ -91,9 +91,17 @@ pub struct CliSignIn {
     /// The request header the client puts its ID token in, in lowercase.
     pub id_token_header: HeaderName,
     /// The header the proxy expects the client's access token in. The server never reads it; the client is told it.
-    pub access_token_header: Option<String>,
+    pub access_token_header: Option<HeaderName>,
     /// The scopes the client asks for.
     pub scopes: String,
+}
+
+/// The text of header `name`, when it has some.
+fn text<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.trim().is_empty())
 }
 
 impl std::fmt::Debug for ProxyAuth {
@@ -130,6 +138,10 @@ struct Cached {
 pub enum ProxyAuthSettingsError {
     #[error("the header name is not valid")]
     Header(#[source] reqwest::header::InvalidHeaderName),
+    #[error("the command-line client's ID token header name is not valid")]
+    CliIdTokenHeader(#[source] reqwest::header::InvalidHeaderName),
+    #[error("the command-line client's access token header name is not valid")]
+    CliAccessTokenHeader(#[source] reqwest::header::InvalidHeaderName),
     #[error("the issuer is not a valid URL")]
     Issuer(#[source] openidconnect::url::ParseError),
     #[error("can't build the HTTP client")]
@@ -205,14 +217,14 @@ impl ProxyAuth {
         access_token_header: Option<&str>,
         scopes: &str,
     ) -> Result<Self, ProxyAuthSettingsError> {
-        if let Some(name) = access_token_header {
-            HeaderName::from_bytes(name.as_bytes()).map_err(ProxyAuthSettingsError::Header)?;
-        }
+        let access_token_header = access_token_header
+            .map(|name| HeaderName::from_bytes(name.as_bytes()).map_err(ProxyAuthSettingsError::CliAccessTokenHeader))
+            .transpose()?;
         self.cli = Some(CliSignIn {
             client_id: ClientId::new(client_id.to_owned()),
             id_token_header: HeaderName::from_bytes(id_token_header.as_bytes())
-                .map_err(ProxyAuthSettingsError::Header)?,
-            access_token_header: access_token_header.map(str::to_owned),
+                .map_err(ProxyAuthSettingsError::CliIdTokenHeader)?,
+            access_token_header,
             scopes: scopes.to_owned(),
         });
         Ok(self)
@@ -227,10 +239,16 @@ impl ProxyAuth {
     }
 
     /// The ID token of a request: the proxy's header when it holds text, else, when the command-line client may sign
-    /// in, its header.
+    /// in, its header. A blank value is no value, so it falls through; a token that fails the check does not.
     pub fn token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
-        let text = |name: &HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
-        text(&self.header).or_else(|| self.cli.as_ref().and_then(|cli| text(&cli.id_token_header)))
+        self.own_token(headers)
+            .or_else(|| self.cli.as_ref().and_then(|cli| text(headers, &cli.id_token_header)))
+    }
+
+    /// The ID token in the proxy's own header alone: what the browser-only routes read, so the command-line client's
+    /// token can't reach them.
+    pub fn own_token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        text(headers, &self.header)
     }
 
     /// The issuer exactly as configured: the key of every account.
@@ -350,7 +368,6 @@ impl Failure {
     fn into_error(self) -> ProxyAuthError {
         match self {
             Self::UnknownKey => ProxyAuthError::Invalid("unknown signing key"),
-            // Told apart in the log, since a wrong audience setting refuses every request.
             Self::WrongAudience => ProxyAuthError::Invalid("wrong audience"),
             Self::Refused(reason) => ProxyAuthError::Invalid(reason),
         }

@@ -4462,7 +4462,7 @@ export interface components {
         };
         /** @description What the `upheap` command-line client needs to sign in at the identity provider behind a sign-on proxy. */
         ProxyCli: {
-            /** @description The request header the proxy expects the client's access token in; `null` when the client sends none. */
+            /** @description The request header, in lowercase, the proxy expects the client's access token in; `null` when the client sends none. */
             access_token_header?: string | null;
             /** @description The client's public client ID at the provider (no secret), which is the audience of its ID token. */
             client_id: string;

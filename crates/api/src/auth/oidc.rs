@@ -47,7 +47,7 @@ async fn provider(State(state): State<AppState>) -> Result<axum::Json<OidcProvid
                     issuer: proxy.issuer().to_owned(),
                     client_id: cli.client_id.as_str().to_owned(),
                     id_token_header: cli.id_token_header.as_str().to_owned(),
-                    access_token_header: cli.access_token_header.clone(),
+                    access_token_header: cli.access_token_header.as_ref().map(|name| name.as_str().to_owned()),
                     scopes: cli.scopes.clone(),
                 }),
             }),
