@@ -6,6 +6,9 @@
 //! running at the same time waits, then finds the tokens the first one saved instead of spending the old refresh
 //! token a second time.
 //!
+//! Behind a sign-on proxy the sign-in is at the identity provider instead ([`provider`]): its tokens are kept in the same
+//! entry, in a second shape, and refreshed the same way, under the same lock.
+//!
 //! Whatever replaces the stored tokens holds that lock, and a read that finds none takes it and reads again before
 //! it says there's no sign-in: replacing a keychain entry isn't one step, so a read without the lock can find
 //! nothing where a sign-in is being saved.
@@ -13,6 +16,7 @@
 pub mod login;
 pub mod loopback;
 pub mod pkce;
+pub mod provider;
 #[cfg(any(target_os = "macos", test))]
 mod security_tool;
 pub mod store;
@@ -24,7 +28,7 @@ use std::sync::Arc;
 use api_types::oauth::{CLI_CLIENT_ID, RevokeReasonDto, RevokeRequestForm, TokenRequestForm, TokenResponseDto};
 
 use crate::client::{ApiClient, ClientError};
-pub use store::{KeychainStore, MemoryTokenStore, StoredTokens, TokenStore, TokenStoreError};
+pub use store::{KeychainStore, MemoryTokenStore, ProviderTokens, SignIn, StoredTokens, TokenStore, TokenStoreError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
@@ -46,6 +50,20 @@ pub enum AuthError {
     /// A refresh worked but the keychain wouldn't take the new tokens, so the sign-in was ended.
     #[error("refreshed the sign-in but can't keep it, so it's ended")]
     RefreshNotKept(#[source] TokenStoreError),
+    /// The identity provider's answer lacks something the sign-in can't do without. `what` says what, such as `a
+    /// refresh token`.
+    #[error(
+        "the identity provider didn't return {what}; the CLI's client there needs the openid and offline_access scopes"
+    )]
+    ProviderIncomplete { what: &'static str },
+    /// The identity provider's token endpoint answered with something that isn't a token response. Its body isn't kept:
+    /// it may hold tokens.
+    #[error("can't read the identity provider's answer from its token endpoint")]
+    ProviderUnreadable,
+    /// The sign-on proxy refused the identity provider's fresh tokens, so signing in can't be finished: a setup
+    /// mistake at the proxy, or headers it doesn't expect.
+    #[error("the sign-on proxy at {server} refused the identity provider's tokens")]
+    ProxyRefused { server: String },
     /// Signing out couldn't end the sign-in on the server, so it's kept, to try again.
     #[error("can't end the sign-in on the server, so it's kept")]
     Revoke(#[source] ClientError),
@@ -70,14 +88,17 @@ pub async fn access_token(
     // Read without the lock, so commands with a fresh token never wait for each other. No entry here doesn't mean no
     // sign-in: a save can remove the entry and then write it again (the macOS keychain's does), and this read may
     // have landed in between. Every save holds the lock, so only the read under it can say there's no sign-in.
-    if let Some(stored) = load_tokens(store, server).await?
+    if let Some(SignIn::Upheap(stored)) = load_tokens(store, server).await?
         && stored.has_fresh_access(now)
     {
         return Ok(stored.access_token);
     }
     let _lock = lock_tokens(lock_dir).await?;
     // Another `upheap` may have refreshed while this one waited for the lock.
-    let stored = load_tokens(store, server).await?.ok_or_else(not_signed_in)?;
+    // An entry from the identity provider isn't one to refresh here: no sign-in to Upheap itself.
+    let Some(SignIn::Upheap(stored)) = load_tokens(store, server).await? else {
+        return Err(not_signed_in());
+    };
     if stored.has_fresh_access(now) {
         return Ok(stored.access_token);
     }
@@ -102,7 +123,7 @@ pub async fn access_token(
         Err(err) => return Err(err.into()),
     };
     let fresh = StoredTokens::issued(issued, now);
-    if let Err(err) = save_tokens(store, server, &fresh).await {
+    if let Err(err) = save_tokens(store, server, &SignIn::Upheap(fresh.clone())).await {
         // The old refresh token is spent and the new one can't be kept: nobody can use this sign-in again, so end it.
         if let Err(revoke_err) = revoke(client, &fresh.refresh_token).await {
             tracing::warn!(error = %revoke_err, "can't revoke the refreshed sign-in that couldn't be kept");
@@ -182,18 +203,14 @@ pub async fn lock_tokens(dir: &Path) -> Result<TokenLock, AuthError> {
 }
 
 /// The keychain blocks, so these run on the blocking pool.
-pub async fn load_tokens(store: &Arc<dyn TokenStore>, server: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+pub async fn load_tokens(store: &Arc<dyn TokenStore>, server: &str) -> Result<Option<SignIn>, TokenStoreError> {
     let (store, server) = (Arc::clone(store), server.to_owned());
     blocking(move || store.load(&server)).await
 }
 
-pub async fn save_tokens(
-    store: &Arc<dyn TokenStore>,
-    server: &str,
-    tokens: &StoredTokens,
-) -> Result<(), TokenStoreError> {
-    let (store, server, tokens) = (Arc::clone(store), server.to_owned(), tokens.clone());
-    blocking(move || store.save(&server, &tokens)).await
+pub async fn save_tokens(store: &Arc<dyn TokenStore>, server: &str, sign_in: &SignIn) -> Result<(), TokenStoreError> {
+    let (store, server, sign_in) = (Arc::clone(store), server.to_owned(), sign_in.clone());
+    blocking(move || store.save(&server, &sign_in)).await
 }
 
 pub async fn delete_tokens(store: &Arc<dyn TokenStore>, server: &str) -> Result<(), TokenStoreError> {

@@ -2,6 +2,7 @@
 //! combine into the server and heap a command uses: a flag beats `UPHEAP_SERVER` and `UPHEAP_HEAP`, which beat the
 //! file.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +19,27 @@ pub struct ConfigFile {
     /// The default heap, as `team/heap`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heap: Option<String>,
+    /// How to sign in to a server behind a sign-on proxy, by [`server_key`]. A server with a table here is signed in
+    /// to at its identity provider, and one without at the server itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: BTreeMap<String, ServerSettings>,
+}
+
+/// One server's identity provider sign-in, as `upheap auth login` found out and wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    /// The identity provider's issuer URL.
+    pub provider_issuer: String,
+    /// The CLI's public client ID at the provider.
+    pub provider_client_id: String,
+    /// The request header the ID token goes in.
+    pub id_token_header: String,
+    /// The request header the access token goes in, when the proxy wants it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_token_header: Option<String>,
+    /// The scopes asked for, separated by spaces.
+    pub scopes: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -96,7 +118,7 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
     let path = dir.join(CONFIG_FILE);
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        // Two plain strings always serialize.
+        // Plain strings and tables of them always serialize.
         let text = toml::to_string(&config).map_err(std::io::Error::other)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         std::io::Write::write_all(&mut file, text.as_bytes())?;
@@ -264,6 +286,7 @@ mod tests {
         let config = ConfigFile {
             server: Some("https://example.test".to_owned()),
             heap: Some("team/heap".to_owned()),
+            servers: BTreeMap::new(),
         };
         update_config_now(&dir.path().join("nested"), |file| *file = config.clone())?;
         verify_that!(load_config(&dir.path().join("nested"))?, eq(&config))
@@ -287,7 +310,34 @@ mod tests {
             eq(&ConfigFile {
                 server: Some("https://example.test".to_owned()),
                 heap: Some("team/heap".to_owned()),
+                servers: BTreeMap::new(),
             })
+        )
+    }
+
+    #[gtest]
+    fn a_servers_table_round_trips_and_a_file_without_one_still_loads() -> googletest::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let settings = ServerSettings {
+            provider_issuer: "https://sso.example.test/realm".to_owned(),
+            provider_client_id: "upheap-cli".to_owned(),
+            id_token_header: "x-cli-id-token".to_owned(),
+            access_token_header: None,
+            scopes: "openid email".to_owned(),
+        };
+        std::fs::write(dir.path().join(CONFIG_FILE), "server = \"https://example.test\"\n")?;
+        verify_that!(load_config(dir.path())?.servers, is_empty())?;
+
+        update_config_now(dir.path(), |file| {
+            file.servers.insert("https://example.test".to_owned(), settings.clone());
+        })?;
+
+        let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE))?;
+        verify_that!(text, contains_substring("[servers.\"https://example.test\"]"))?;
+        verify_that!(text, not(contains_substring("access_token_header")))?;
+        verify_that!(
+            load_config(dir.path())?.servers.get("https://example.test"),
+            some(eq(&settings))
         )
     }
 

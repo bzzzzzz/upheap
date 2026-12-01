@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration as StdDuration;
 
 use anyhow::{Context, Result};
-use cli::{Access, Interrupt, TokenStore, Tool, ToolError, ToolReport, ToolStart, UsageLimit};
+use cli::{Access, Interrupt, SignIn, TokenStore, Tool, ToolError, ToolReport, ToolStart, UsageLimit};
 use common::{
     Agent, Buffer, HEAP, Outcome, START, StandIn, StandInPullRequests, TestCli, TestServer, TestUser, change_heap,
     cli_in_heap, key, lines_with, wait_until,
@@ -388,7 +388,8 @@ async fn heartbeats_keep_a_long_run_alive_past_the_lapse() -> Result<()> {
         entered.notified().await;
         for _ in 0..3 {
             server.advance(Duration::from_minutes(29));
-            cli.tokens.save(&server.url, &server.sign_in_cli(&ada).await?)?;
+            cli.tokens
+                .save(&server.url, &SignIn::Upheap(server.sign_in_cli(&ada).await?))?;
             let heard = server.heard_heartbeats();
             wait_until("a heartbeat heard after the sign-in", || {
                 server.heard_heartbeats() > heard
@@ -434,7 +435,8 @@ async fn heartbeats_the_server_refuses_are_said_once_and_again_when_heard() -> R
         })
         .await?;
         wait_until("more tries", || cli.tokens.loads() >= loads + 4).await?;
-        cli.tokens.save(&server.url, &server.sign_in_cli(&ada).await?)?;
+        cli.tokens
+            .save(&server.url, &SignIn::Upheap(server.sign_in_cli(&ada).await?))?;
         wait_until("the heartbeat to be heard", || {
             stderr.contents().contains("The server hears the run again.")
         })
@@ -486,7 +488,7 @@ async fn one_refused_heartbeat_then_a_heard_one_says_nothing() -> Result<()> {
         let fresh = server.sign_in_cli(&ada).await?;
         let loads = cli.tokens.loads();
         wait_until("a try with the old token", || cli.tokens.loads() > loads).await?;
-        cli.tokens.save(&server.url, &fresh)?;
+        cli.tokens.save(&server.url, &SignIn::Upheap(fresh))?;
         let heard = server.heard_heartbeats();
         wait_until("the next try to be heard", || server.heard_heartbeats() > heard).await?;
         release.notify_one();
@@ -526,7 +528,8 @@ async fn a_heartbeat_goes_out_when_the_machine_wakes_from_sleep() -> Result<()> 
         entered.notified().await;
         for _ in 0..2 {
             server.advance(Duration::from_minutes(20));
-            cli.tokens.save(&server.url, &server.sign_in_cli(&ada).await?)?;
+            cli.tokens
+                .save(&server.url, &SignIn::Upheap(server.sign_in_cli(&ada).await?))?;
             let heard = server.heard_heartbeats();
             cli.clock_offset.fetch_add(20 * 60 * 1000, Ordering::SeqCst);
             wait_until("the heartbeat on waking", || server.heard_heartbeats() > heard).await?;
@@ -2447,7 +2450,7 @@ async fn a_server_that_cannot_be_reached_is_exit_5_with_once() -> Result<()> {
     let (server, _ada, mut cli, _note) = with_prepared_note().await?;
     let dead = "http://127.0.0.1:9";
     let tokens = cli.stored(&server)?.context("a sign-in")?;
-    cli.tokens.save(dead, &tokens)?;
+    cli.tokens.save(dead, &SignIn::Upheap(tokens))?;
     cli.env.server = Some(dead.to_owned());
     let tool = idle_agent(None);
 

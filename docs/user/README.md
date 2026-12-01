@@ -104,5 +104,6 @@ The setup, what a run may do and the flags are in [agents.md](agents.md).
 | Understand why an item ranks where it does | [ranking.md](ranking.md) |
 | Run an agent loop | [agents.md](agents.md) |
 | Sign in on a machine with no browser | [tokens.md](tokens.md) |
+| Sign in to a server behind a single sign-on proxy | [sso-proxy.md](sso-proxy.md) |
 | Use Upheap from a Claude Code conversation | [claude-code.md](claude-code.md) |
 | Look up the config file, the environment variables or the exit codes | [reference.md](reference.md) |

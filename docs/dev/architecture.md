@@ -650,7 +650,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    asking and tells programs apart by code signature, so an entry `upheap` made was closed to its next build. Every
    upgrade or rebuild put up a dialog, which a command run by a script or an agent waits on for ever. The cost: any
    program running as the user can read the entry the same way. `UPHEAP_TOKEN`, a personal token, wins over the
-   keychain; a `401` to it is a broken setup, not a sign-in `auth login` could fix.
+   keychain; a `401` to it is a broken setup, not a sign-in `auth login` could fix. Behind a sign-on proxy that
+   wants the identity provider's tokens, the CLI signs in at the provider instead, and a `servers` table in its
+   config file marks the server: every request then carries the provider's ID and access tokens in the headers the
+   server published, refreshed under the same token lock. The CLI never checks the ID token; the server does, on
+   every request.
 7. **`work run` is the agent loop** over the `/work` routes: it claims an item, starts the agent tool on it with a
    brief, keeps the claim alive and reports how the tool ended. The server decides how the run ended; the loop never
    works that out. What the loop relies on:

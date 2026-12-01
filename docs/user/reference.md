@@ -17,6 +17,9 @@ The server address and the default heap are kept in `config.toml` under the plat
 
 A flag beats the environment, and the environment beats the file.
 
+`config.toml` may also hold a `servers` table per server, which `upheap auth login` writes for a server behind a
+sign-on proxy: [sso-proxy.md](sso-proxy.md). An older `upheap` can't read a file that has one.
+
 `UPHEAP_TOKEN`, a personal token made on the web app's Account page ([tokens.md](tokens.md)), wins over the
 keychain sign-in: when it is set, every command uses it and never opens a browser, except `auth login` and
 `auth logout`, which manage the keychain sign-in.

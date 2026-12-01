@@ -1,0 +1,62 @@
+# Behind a sign-on proxy
+
+Signing the CLI in on a server that sits behind a single sign-on proxy, which refuses every request that doesn't carry
+the identity provider's tokens.
+
+## When it applies
+
+The proxy stands in front of the server and sends you to the company's sign-in page when you open it in a browser.
+Upheap's own sign-in can't pass it: its tokens are not the provider's. So the CLI signs in at the identity provider
+itself, and sends the provider's tokens with every request, in the headers the proxy expects. Ask whoever runs the
+server whether it is set up this way; if it is, the steps are the same as for any server.
+
+## Sign in
+
+```sh
+upheap auth login --server https://upheap.example.com
+```
+
+The CLI asks the server how to sign in, opens the provider's sign-in page in the browser, and waits for it to come
+back to a port on your machine. You sign in as you do for any other app of the company. It then keeps the provider's
+tokens in the keychain, and the server's settings in `config.toml`, in a `servers` table of its own
+([reference.md](reference.md)).
+
+The first time you use the server, you also need an account on it: open the server in a browser once, pick a username,
+and run `upheap auth login` again. Until you do, login stops with that hint and keeps no tokens, and leaves the
+config file and any earlier sign-in as they were.
+
+If the proxy keeps the CLI from reading the server's settings, login uses the ones saved in `config.toml` by an earlier
+sign-in, with the flags below on top. With none saved it tries the server's own sign-in, and when the proxy blocks that too
+it says so and asks for them. Whoever runs the server has them:
+
+```sh
+upheap auth login --server https://upheap.example.com \
+  --issuer https://sso.example.com/realms/acme --client-id upheap-cli
+```
+
+`--id-token-header`, `--access-token-header` and `--scopes` give the headers the proxy wants the tokens in and what to
+ask the provider for, when they aren't the defaults. They also override what the server publishes. `upheap auth login
+--help` lists them.
+
+## Day to day
+
+Every command works as it does elsewhere. The provider's tokens last about an hour, and the CLI refreshes them at the
+provider before they run out, so you aren't sent to the browser again until the provider ends your session.
+
+When the provider refuses a refresh, or the proxy sends the CLI to its sign-in page, the command exits 4 with `not
+signed in`: run `upheap auth login` again. When the provider can't be reached, the command exits 5 and the sign-in is
+kept for the next try.
+
+`UPHEAP_TOKEN` doesn't work behind such a proxy: a personal token is an Upheap token, which the proxy refuses. Where
+there is no browser, ask whoever runs the server for another way in.
+
+## Sign out
+
+```sh
+upheap auth logout
+```
+
+It revokes the refresh token at the provider, when the provider has a revocation endpoint, forgets the tokens and
+removes the server's `servers` table. `--local` does the last two without asking the provider, for a provider that is
+out of reach: the sign-in then stays open at the provider until its tokens expire, as it does when the provider has no
+revocation endpoint, and the command says so.
