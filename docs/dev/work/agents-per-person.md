@@ -1,7 +1,7 @@
 # Agents per person: design
 
 An item sent to an agent goes to the agent of the person who sent it, and nobody else changes it while that agent
-has it. Design in progress. Agreed so far: nothing.
+has it. Design in progress. Agreed so far: sections 1 and 2.
 
 ## Constraints
 
@@ -75,7 +75,8 @@ Core ones are marked. They are the promises a product change alone could break.
 2. A person has one agent, however many loops they run and on however many machines. All of them take from the
    same queue.
 3. Everyone who can see an item sees whether an agent has it and whose.
-4. A heap set so agents prepare what's added sends each new item to the agent of the person who added it.
+4. A heap set so agents prepare what's added sends each new item to the agent of the person who added it. When
+   that person's agent doesn't take work from the heap, the item is not sent.
 
 **Which heaps**
 
@@ -90,7 +91,9 @@ Core ones are marked. They are the promises a product change alone could break.
 
 8. **(core)** From the send until the turn ends, only the person whose agent has the item, and that agent, change
    the item: its context, steps, fields and state, its comments, and the replies to its questions. Everyone else in
-   the team can read all of it.
+   the team can read all of it. The promise covers the item and no more: the heap's context, which every run also
+   reads, stays open to every member's edits as it is today. It guards against a teammate getting in the way of
+   an agent's work, not against one who sets out to steer it.
 9. **(core)** Any member who may send an item may take it back from anyone's agent. That ends the turn and opens
    the item to everyone; what the agent changed stays. Taking back stops an agent and never tells it anything.
 10. What an agent asks, and the reviews it asks for, wait for the person whose agent it is, and for nobody else.
@@ -115,6 +118,132 @@ Core ones are marked. They are the promises a product change alone could break.
   again does that.
 
 ## 3. Workflows
+
+Each flow is marked **loop** (done many times a week), **setup** (once or rarely) or **recovery** (after a mistake
+or a failure).
+
+### The sender
+
+**S1. Start my agent** (setup, once per machine)
+
+1. Sign in on the machine.
+2. Say which heaps my agent takes work from.
+3. Start the loop and leave it running.
+
+**S2. Change the heaps my agent takes work from** (setup, now and then)
+
+1. Look at the heaps my agent takes work from.
+2. Add one or take one out.
+3. See what my agent still has in a heap I took out.
+
+**S3. Send an item** (loop, several times a day)
+
+1. Open an item in a heap, mine or shared, written by anyone, and read it.
+2. Send it: one stable state further, straight to a defined task, or all the way.
+3. See that it is with my agent, and whether a run has it or it waits in my queue.
+
+**S4. Add a note where agents prepare what's added** (loop, several times a day)
+
+1. Add a note to the heap.
+2. See that it went to my agent.
+
+**S5. Answer my agent** (loop, several times a day)
+
+1. Open what waits for me: the questions and reviews of my agent, with those of items no agent has.
+2. Reply. The agent carries on.
+
+**S6. Add to an item my agent has** (loop, a few times a week)
+
+1. Open the item and edit it or comment.
+2. The agent reads it at its next run.
+
+**S7. Look at my agent's work** (loop, about once a day)
+
+1. See my queue: what my agent takes next, across my heaps, and why.
+2. See what my agent reached lately.
+
+**S8. Sent where my agent doesn't work** (recovery)
+
+1. Send an item, or add a note to a heap that prepares, in a heap my agent doesn't take work from.
+2. Be told so at that moment.
+3. Add the heap to my agent's, or leave the item unsent.
+
+**S9. My loop isn't running** (recovery)
+
+1. See, on any item I sent, that it waits for my agent and no run has it.
+2. Start the loop, or take the item back.
+
+**S10. Stop my agent on an item** (recovery)
+
+1. Take the item back. The run stops, and the item is open to everyone.
+
+**S11. A teammate took my item back** (recovery)
+
+1. See on the item that the turn ended, who took it back and when.
+2. Send it again, or leave it.
+
+### A teammate
+
+**T1. Meet an item another person's agent has** (loop, several times a day)
+
+1. See in the list that an agent has the item, and whose.
+2. Open it and read everything, the agent's progress included.
+3. See that it can't be changed now, and why.
+
+**T2. Send an item on after someone else's turn** (loop, a few times a week)
+
+1. Open an item whose turn has ended.
+2. Edit it or comment, and send it. It is with my agent now.
+
+**T3. Something to add to an item another person's agent has** (recovery)
+
+1. Wait for the turn to end and add it then, or
+2. take the item back, add it, and send it to my own agent or leave it.
+
+**T4. The item's sender is away** (recovery)
+
+1. See that the item has waited for its sender or their agent, and since when.
+2. Take it back. It is open to everyone.
+
+**T5. After the upgrade, my sends are no longer done by a teammate's loop** (recovery, once)
+
+1. See that the items I sent wait for my agent, which isn't running.
+2. Start a loop of my own, or take the items back.
+
+### A team admin
+
+**A1. Set a heap so agents prepare what's added** (setup, rarely)
+
+1. Turn the setting on, as today.
+2. Read there that each note goes to the agent of whoever adds it.
+
+### User stories
+
+| # | Who | Does | Gets | From |
+| --- | --- | --- | --- | --- |
+| 1 | A person | Says which heaps their agent takes work from | A list they can read and change, kept with their account | S1, S2 |
+| 2 | A person | Starts a loop | An agent that takes only what they sent, in those heaps | S1 |
+| 3 | A person | Takes a heap out | What their agent still has there, shown | S2 |
+| 4 | A person | Sends an item anyone wrote | The item with their own agent, and its place: in a run, or waiting | S3 |
+| 5 | A person | Adds a note to a heap that prepares | The note with their own agent | S4 |
+| 6 | A person | Opens what waits for them | Their own agent's questions and reviews, and never another agent's | S5 |
+| 7 | A person | Edits or comments on an item their agent has | The change saved, and read by the next run | S6 |
+| 8 | A person | Looks at the agents' queue and results | Their own agent's, across their heaps | S7 |
+| 9 | A person | Sends in a heap their agent doesn't take work from | A plain statement of that, and the way to add the heap | S8 |
+| 10 | A person | Looks at an item they sent while no loop runs | That it waits for their agent, and since when | S9, T5 |
+| 11 | Anyone in the team | Looks at the list | Which items an agent has, and whose | T1 |
+| 12 | A teammate | Opens an item another person's agent has | All of it to read, and why it can't be changed | T1 |
+| 13 | A teammate | Tries to change that item through any client | A refusal that names whose agent has it | T1, T3 |
+| 14 | Anyone in the team | Takes an item back from anyone's agent | The run stopped, the turn ended, the item open to all | S10, T3, T4 |
+| 15 | A person | Opens an item taken back from their agent | Who took it back and when | S11 |
+| 16 | An admin | Opens the prepare setting | That notes go to each adder's own agent | A1 |
+
+### Not core
+
+- Telling the sender something about an item their agent has, from inside Upheap. A teammate waits or takes it back.
+- Telling a person that a teammate took their item back, other than on the item.
+- Looking at a teammate's queue, or at what their agent reached, as a list. Each item still shows its own runs.
+- Moving every item one agent has to another person's in one go.
 
 ## 4. Behaviours
 
