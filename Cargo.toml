@@ -77,6 +77,8 @@ serde_urlencoded = "0.7"
 # Word diffs of edited texts in history.
 similar = { version = "2", default-features = false, features = ["text"] }
 sha2 = "0.10"
+# Splitting a document's Markdown into top-level blocks; the parser only, without the HTML renderer or the CLI.
+pulldown-cmark = { version = "0.13", default-features = false }
 # Signalling a process group, which std and tokio can't: stopping an agent tool with everything it started.
 rustix = { version = "1", features = ["process"] }
 # Reading other processes' environment and working directory, which std can't and `unsafe` is forbidden: ending what an

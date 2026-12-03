@@ -13,6 +13,7 @@ pub mod audit_log;
 pub mod auth;
 mod clock;
 pub mod comments;
+pub mod documents;
 pub mod email_change;
 pub mod email_confirmation;
 mod error;

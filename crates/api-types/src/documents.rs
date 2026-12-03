@@ -1,0 +1,142 @@
+//! The endpoints that publish and read an item's documents: the request, and a document as they answer with it. A
+//! document and its versions are never changed or deleted.
+
+use domain::ValidationError;
+use domain::document::{BlockKind, NewDocumentVersion};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use crate::common::UserRefDto;
+
+/// A title and Markdown source to publish, as a document's first version or as its next one.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = PublishDocumentRequest)]
+pub struct PublishDocumentDto {
+    /// The version's title: trimmed, 1 to 300 characters.
+    pub title: String,
+    /// The Markdown, kept exactly as sent, line endings included. It can't be blank or have image syntax. Raw HTML is
+    /// allowed and becomes a block of kind `html`, which clients render as text.
+    pub source: String,
+}
+
+impl PublishDocumentDto {
+    /// The version to publish. Fails when the title or the source isn't valid.
+    pub fn to_new_version(&self) -> Result<NewDocumentVersion, ValidationError> {
+        NewDocumentVersion::parse(&self.title, &self.source)
+    }
+}
+
+/// Which version of a document to read.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentVersionQueryDto {
+    /// The version's number, from 1. The latest when left out.
+    #[param(value_type = Option<u32>, minimum = 1)]
+    pub version: Option<std::num::NonZeroU32>,
+}
+
+/// The documents of an item.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentList)]
+pub struct DocumentListDto {
+    /// In number order, oldest first.
+    pub documents: Vec<DocumentDto>,
+}
+
+/// A document of an item, named by its item's key and its number, as `k3x9a.d1`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Document)]
+pub struct DocumentDto {
+    /// The document's number within its item, given when it was published and never changed or reused.
+    pub number: u32,
+    /// Its versions, oldest first. Who made the document and when is the first version's.
+    pub versions: Vec<DocumentVersionSummaryDto>,
+}
+
+/// A version of a document without its source.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentVersionSummary)]
+pub struct DocumentVersionSummaryDto {
+    /// The version's number within its document, from 1.
+    pub number: u32,
+    pub title: String,
+    /// Who published it. `null` only if they can't be found.
+    pub created_by: Option<UserRefDto>,
+    /// UTC milliseconds.
+    pub created_at: i64,
+    /// When it was published, ready to show in the request's timezone: the time ("14:02") for today, else the date
+    /// ("yesterday", "3 Nov").
+    pub created_label: String,
+    /// The run an agent published it in; `null` for a version a person published themselves.
+    pub run_id: Option<Uuid>,
+}
+
+/// One version of a document, in full.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentVersion)]
+pub struct DocumentVersionDto {
+    /// The document it is a version of, with a summary of every version.
+    pub document: DocumentDto,
+    /// The version's number within its document, from 1.
+    pub number: u32,
+    pub title: String,
+    /// The whole Markdown, exactly as published.
+    pub source: String,
+    /// Who published it. `null` only if they can't be found.
+    pub created_by: Option<UserRefDto>,
+    /// UTC milliseconds.
+    pub created_at: i64,
+    /// When it was published, ready to show in the request's timezone.
+    pub created_label: String,
+    /// The run an agent published it in; `null` for a version a person published themselves.
+    pub run_id: Option<Uuid>,
+    /// The top-level blocks of the source, in source order.
+    pub blocks: Vec<DocumentBlockDto>,
+}
+
+/// A top-level block of a version's source.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentBlock)]
+pub struct DocumentBlockDto {
+    /// 12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version. A block
+    /// whose text didn't change has the same key in the next version.
+    pub key: String,
+    pub kind: DocumentBlockKindDto,
+    /// The block's slice of the source.
+    pub text: String,
+}
+
+/// What a top-level block is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = DocumentBlockKind)]
+pub enum DocumentBlockKindDto {
+    Heading,
+    Paragraph,
+    List,
+    Table,
+    Code,
+    /// A fenced code block whose info string starts with `mermaid`.
+    Mermaid,
+    Quote,
+    Rule,
+    Html,
+}
+
+impl From<BlockKind> for DocumentBlockKindDto {
+    fn from(kind: BlockKind) -> Self {
+        match kind {
+            BlockKind::Heading => Self::Heading,
+            BlockKind::Paragraph => Self::Paragraph,
+            BlockKind::List => Self::List,
+            BlockKind::Table => Self::Table,
+            BlockKind::Code => Self::Code,
+            BlockKind::Mermaid => Self::Mermaid,
+            BlockKind::Quote => Self::Quote,
+            BlockKind::Rule => Self::Rule,
+            BlockKind::Html => Self::Html,
+        }
+    }
+}

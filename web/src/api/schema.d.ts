@@ -1280,6 +1280,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The item's documents in number order, each with a summary of every version.
+         * @description Size assumption: an item has a few documents and a document a few dozen versions, so this returns every
+         *     document with every version summary, without paging. Revisit if an item ever carries hundreds.
+         */
+        get: operations["list_documents"];
+        put?: never;
+        /**
+         * Publishes the item's next document as its version 1, on an open or a closed item. Documents and versions are never
+         *     changed or deleted, so publishing needs no `If-Match` and the item's `version` doesn't change.
+         */
+        post: operations["publish_document"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A version of a document in full: its source and its blocks. `{document}` is the document's number. The latest
+         *     version when `version` is left out.
+         */
+        get: operations["read_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publishes the next version of a document. `{document}` is the document's number. */
+        post: operations["publish_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/move": {
         parameters: {
             query?: never;
@@ -2717,7 +2779,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -3127,6 +3189,90 @@ export interface components {
              *     made from it that is ranked, or 0.
              */
             rows: components["schemas"]["DecisionRow"][];
+        };
+        /** @description A document of an item, named by its item's key and its number, as `k3x9a.d1`. */
+        Document: {
+            /**
+             * Format: int32
+             * @description The document's number within its item, given when it was published and never changed or reused.
+             */
+            number: number;
+            /** @description Its versions, oldest first. Who made the document and when is the first version's. */
+            versions: components["schemas"]["DocumentVersionSummary"][];
+        };
+        /** @description A top-level block of a version's source. */
+        DocumentBlock: {
+            /**
+             * @description 12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version. A block
+             *     whose text didn't change has the same key in the next version.
+             */
+            key: string;
+            kind: components["schemas"]["DocumentBlockKind"];
+            /** @description The block's slice of the source. */
+            text: string;
+        };
+        /**
+         * @description What a top-level block is.
+         * @enum {string}
+         */
+        DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "quote" | "rule" | "html";
+        /** @description The documents of an item. */
+        DocumentList: {
+            /** @description In number order, oldest first. */
+            documents: components["schemas"]["Document"][];
+        };
+        /** @description One version of a document, in full. */
+        DocumentVersion: {
+            /** @description The top-level blocks of the source, in source order. */
+            blocks: components["schemas"]["DocumentBlock"][];
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            created_by?: null | components["schemas"]["UserRef"];
+            /** @description When it was published, ready to show in the request's timezone. */
+            created_label: string;
+            /** @description The document it is a version of, with a summary of every version. */
+            document: components["schemas"]["Document"];
+            /**
+             * Format: int32
+             * @description The version's number within its document, from 1.
+             */
+            number: number;
+            /**
+             * Format: uuid
+             * @description The run an agent published it in; `null` for a version a person published themselves.
+             */
+            run_id?: string | null;
+            /** @description The whole Markdown, exactly as published. */
+            source: string;
+            title: string;
+        };
+        /** @description A version of a document without its source. */
+        DocumentVersionSummary: {
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            created_by?: null | components["schemas"]["UserRef"];
+            /**
+             * @description When it was published, ready to show in the request's timezone: the time ("14:02") for today, else the date
+             *     ("yesterday", "3 Nov").
+             */
+            created_label: string;
+            /**
+             * Format: int32
+             * @description The version's number within its document, from 1.
+             */
+            number: number;
+            /**
+             * Format: uuid
+             * @description The run an agent published it in; `null` for a version a person published themselves.
+             */
+            run_id?: string | null;
+            title: string;
         };
         /** @description A due time, ready to show. */
         Due: {
@@ -4536,6 +4682,16 @@ export interface components {
             /** @description Where Sign out sends the browser, when the operator set it. */
             logout_url?: string | null;
         };
+        /** @description A title and Markdown source to publish, as a document's first version or as its next one. */
+        PublishDocumentRequest: {
+            /**
+             * @description The Markdown, kept exactly as sent, line endings included. It can't be blank or have image syntax. Raw HTML is
+             *     allowed and becomes a block of kind `html`, which clients render as text.
+             */
+            source: string;
+            /** @description The version's title: trimmed, 1 to 300 characters. */
+            title: string;
+        };
         /** @description One question, request, review or done proposal on an item. */
         Question: {
             allowed_actions: components["schemas"]["QuestionAction"][];
@@ -5698,6 +5854,12 @@ export type DataFigures = components['schemas']['DataFigures'];
 export type DataRuns = components['schemas']['DataRuns'];
 export type DecisionRow = components['schemas']['DecisionRow'];
 export type Decisions = components['schemas']['Decisions'];
+export type Document = components['schemas']['Document'];
+export type DocumentBlock = components['schemas']['DocumentBlock'];
+export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
+export type DocumentList = components['schemas']['DocumentList'];
+export type DocumentVersion = components['schemas']['DocumentVersion'];
+export type DocumentVersionSummary = components['schemas']['DocumentVersionSummary'];
 export type Due = components['schemas']['Due'];
 export type DueChoice = components['schemas']['DueChoice'];
 export type DueChoices = components['schemas']['DueChoices'];
@@ -5807,6 +5969,7 @@ export type Placement = components['schemas']['Placement'];
 export type Problem = components['schemas']['Problem'];
 export type ProxyCli = components['schemas']['ProxyCli'];
 export type ProxyMode = components['schemas']['ProxyMode'];
+export type PublishDocumentRequest = components['schemas']['PublishDocumentRequest'];
 export type Question = components['schemas']['Question'];
 export type QuestionAction = components['schemas']['QuestionAction'];
 export type QuestionKind = components['schemas']['QuestionKind'];
@@ -9316,6 +9479,276 @@ export interface operations {
                 };
             };
             /** @description A blank or too long `body` (`field` `body`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_documents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_document: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishDocumentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_document: {
+        parameters: {
+            query?: {
+                /** @description The version's number, from 1. The latest when left out. */
+                version?: number;
+            };
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description A `version` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_document_version: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishDocumentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item or document */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`) */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -6,6 +6,7 @@
 pub mod audit;
 pub mod comment;
 pub mod data;
+pub mod document;
 pub mod due;
 pub mod email_change;
 pub mod handle;
@@ -37,8 +38,8 @@ pub mod user;
 pub mod validation;
 
 pub use ids::{
-    CommentId, HeapId, InviteLinkId, ItemId, OptionId, ParameterId, PersonalTokenId, QuestionId, RunId, SavedViewId,
-    StepId, TagId, TeamId, TokenFamilyId, TurnId, UserId,
+    CommentId, DocumentId, DocumentVersionId, HeapId, InviteLinkId, ItemId, OptionId, ParameterId, PersonalTokenId,
+    QuestionId, RunId, SavedViewId, StepId, TagId, TeamId, TokenFamilyId, TurnId, UserId,
 };
 pub use time::{Duration, Timestamp};
 pub use validation::ValidationError;

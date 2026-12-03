@@ -687,6 +687,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::ReplyChanged, _) => ("changed the reply to a question on", true),
         (AuditAction::QuestionWithdrawn, _) => ("withdrew a question on", true),
         (AuditAction::CommentAdded, _) => ("commented on", true),
+        (AuditAction::DocumentPublished, _) => ("published a document on", true),
         (AuditAction::TurnOpened, _) => ("opened a turn on", true),
         (AuditAction::TurnTakenBack, _) => ("took back a turn on", true),
         (AuditAction::TurnReached, _) => ("reached the goal of a turn on", true),
@@ -750,6 +751,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::QuestionAnswered
         | AuditAction::QuestionWithdrawn
         | AuditAction::CommentAdded
+        | AuditAction::DocumentPublished
         | AuditAction::TurnOpened
         | AuditAction::TurnTakenBack
         | AuditAction::TurnHandedBack
@@ -933,6 +935,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::QuestionRound => "Round",
         AuditField::Comment | AuditField::ReplyComment => "Comment",
         AuditField::CommentText => "Comment text",
+        AuditField::Document => "Document",
+        AuditField::DocumentVersion => "Version",
         AuditField::Reply => "Reply",
         AuditField::Reach => "Reach",
         AuditField::Goal => "Goal",
@@ -1077,6 +1081,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Step => shown(Form::Step),
         AuditField::Question => shown(Form::Numbered('q')),
         AuditField::Comment => shown(Form::Numbered('c')),
+        AuditField::Document => shown(Form::Numbered('d')),
         AuditField::QuestionChoices => shown(Form::Joined),
         AuditField::Due => shown(Form::Due),
         AuditField::BlockedBy | AuditField::Origin | AuditField::BlockerDone => shown(Form::Named("Unknown item")),
@@ -1106,6 +1111,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::QuestionPiece
         | AuditField::QuestionRound
         | AuditField::CommentText
+        | AuditField::DocumentVersion
         | AuditField::Reply
         | AuditField::ReplyComment
         | AuditField::Line
