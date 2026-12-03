@@ -1,6 +1,6 @@
-// An item's documents: listed in the item pane, read on their own page, a version at a time. Published through the
-// API as the CLI does. Server build only.
-import { expect, isPhone, itemPane, openItem, test } from "./fixtures";
+// An item's documents: listed in the item pane, read on their own page, a version at a time, and commented on. Published
+// through the API as the CLI does. Server build only.
+import { expect, fillEditor, isPhone, itemPane, openItem, test } from "./fixtures";
 
 const headers = { "x-csrf-protection": "1" };
 
@@ -87,4 +87,102 @@ test("a document is listed on its item, read on its page and switched between ve
   await expect(page.getByRole("heading", { name: "This document isn't here" })).toBeVisible();
   await page.goto(`${heapPath}/items/${key}/x1`);
   await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
+test("comments on a document show beside their block, among the other versions' or inline, and are added and replied to", async ({
+  page,
+  heapPath,
+}) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Rotate the certs", need: "expected" },
+  });
+  expect(created.status()).toBe(201);
+  const { key } = (await created.json()) as { key: string };
+  const documents = `/api/v1${heapPath}/items/${key}/documents`;
+  const first = await page.request.post(documents, {
+    headers,
+    data: { title: "The plan", source: "Block A.\n\nBlock B.\n" },
+  });
+  expect(first.status()).toBe(201);
+  const [keyA, keyB] = ((await first.json()) as { blocks: { key: string }[] }).blocks.map((block) => block.key);
+  const second = await page.request.post(`${documents}/1/versions`, {
+    headers,
+    data: { title: "The plan", source: "Block A.\n\nBlock B, edited.\n" },
+  });
+  expect(second.status()).toBe(201);
+  const keyEdited = ((await second.json()) as { blocks: { key: string }[] }).blocks[1]?.key;
+  for (const [block, body] of [
+    [keyA, "About block A."],
+    [keyB, "About the old B."],
+  ]) {
+    const commented = await page.request.post(`${documents}/1/comments`, {
+      headers,
+      data: { body, version: 1, block },
+    });
+    expect(commented.status()).toBe(201);
+  }
+
+  // The page at v2: the kept block has its count, and the other comment is among the other versions', with v1's text.
+  const wide = (page.viewportSize()?.width ?? 0) >= 1024;
+  await page.goto(`${heapPath}/items/${key}/d1`);
+  const count = page.getByRole("button", { name: "1 comment on this block", exact: true });
+  await expect(count).toHaveCount(1);
+  const comments = page.getByRole("region", { name: "Comments", exact: true });
+  const rail = wide ? page.getByRole("complementary", { name: "Comments" }) : comments;
+  await expect(rail.getByRole("heading", { name: "Comments 2", exact: true })).toBeVisible();
+  const others = rail.getByRole("region", { name: "On other versions", exact: true });
+  await expect(others).toContainText("v1");
+  await expect(others).toContainText("Block B.");
+  await expect(others).toContainText("About the old B.");
+  const onA = page.locator("li[id^='thread-']").filter({ hasText: "About block A." });
+  if (wide) {
+    await expect(onA).toBeVisible();
+    await count.click();
+    await expect(onA).toBeFocused();
+  } else {
+    // Narrow: the threads are under their block, behind its count.
+    await expect(onA).toHaveCount(0);
+    await count.click();
+    await expect(onA).toBeVisible();
+    await expect(count).toHaveAttribute("aria-expanded", "true");
+  }
+  await expect(onA).toContainText("· v1");
+
+  // A comment on the edited block through its +, then a reply to it.
+  const plus = page.locator(`[id="open-block:${keyEdited}"]`);
+  await page.locator(`[data-block-key="${keyEdited}"]`).hover();
+  await plus.click();
+  const form = page.getByRole("textbox", { name: "Comment on this block", exact: true });
+  await fillEditor(form, "Why edited?");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const added = page.locator("li[id^='thread-']").filter({ hasText: "Why edited?" });
+  await expect(added).toBeVisible();
+  await expect(added).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: "Comment added" })).toHaveCount(1);
+  await expect(form).toHaveCount(0);
+
+  await added.getByRole("button", { name: "Reply", exact: true }).click();
+  await fillEditor(page.getByRole("textbox", { name: "Reply", exact: true }), "Typo fixed.");
+  await added.locator("form").getByRole("button", { name: "Reply", exact: true }).click();
+  await expect(added).toContainText("Typo fixed.");
+  await expect(added.locator("form")).toHaveCount(0);
+  await expect(added.getByRole("button", { name: "Reply", exact: true })).toBeFocused();
+  await expect(rail.getByRole("heading", { name: "Comments 4", exact: true })).toBeVisible();
+
+  // A comment on the whole document, and nothing wider than the screen.
+  await rail.getByRole("button", { name: "Comment on the document", exact: true }).click();
+  await fillEditor(page.getByRole("textbox", { name: "Comment on the document", exact: true }), "Overall: good.");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(rail.getByRole("region", { name: "On the document", exact: true })).toContainText("Overall: good.");
+  if (isPhone(page)) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+
+  // The item's Documents row counts them all.
+  await page.goto(heapPath);
+  await openItem(page, "Rotate the certs");
+  await expect(itemPane(page).getByRole("region", { name: "Documents", exact: true })).toContainText(
+    `${key}.d1 · v2 · 5 comments`,
+  );
 });

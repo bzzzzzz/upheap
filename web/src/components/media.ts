@@ -4,6 +4,8 @@ import { useEffect, useSyncExternalStore, type RefObject } from "react";
 
 export const PHONE = "(max-width: 639.98px)";
 export const TABLET = "(min-width: 640px) and (max-width: 1023.98px)";
+/** The widths with the sidebar and room beside a page's column: Tailwind's `lg` and up. */
+export const WIDE = "(min-width: 1024px)";
 /** A finger rather than a mouse: swipe actions and drag-to-close are offered only then. */
 export const TOUCH = "(pointer: coarse)";
 
