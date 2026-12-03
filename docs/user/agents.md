@@ -48,6 +48,23 @@ and `work run` adds them to your agent's heaps. Without either, they take work f
 `work run` adds your default heap (`upheap heap use`) to them first. A heap named that isn't one of your agent's
 heaps gives no work to `work next`, `work queue` and `work claim`: add it with `work accept`.
 
+## Sending, and heaps your agent doesn't take work from
+
+A send opens a turn for your agent, so it only makes sense in a heap your agent takes work from: a turn in any other
+heap would sit there with nobody to work on it. `upheap item send` in such a heap is refused with `heap_not_agents`.
+Add `--accept-heap` to put the heap among your agent's heaps and send in one step, or run `upheap work accept` first.
+`upheap item add --send` is refused the same way, and adds nothing. A heap made from an item of one of your agent's
+heaps counts as one of them.
+
+A heap set so agents prepare new notes prepares only what you add when your agent takes work from it. Otherwise the
+item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you
+ask for changes to an agent's work, the new turn is yours and follows the same rule.
+
+`upheap work leave` takes a heap out of your agent's heaps. If your agent holds items there, and in the heaps made from
+its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish
+that run first. A turn whose run ends without reaching its goal is taken back then, and a turn sent all the way opens
+no further stage in the heap. Run it again with `--take-back` to go on.
+
 ## Items a teammate sent
 
 Your loop takes only what you sent, or what was prepared when you added it. A teammate's sends wait for their own

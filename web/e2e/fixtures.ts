@@ -14,7 +14,10 @@ export const test = base.extend<{ heapPath: string }>({
       await registerThroughApi(page);
       await page.goto("./");
       await expect(page).toHaveURL(HEAP_URL);
-      await use(new URL(page.url()).pathname);
+      const heapPath = new URL(page.url()).pathname;
+      // A send is refused in a heap outside the account's agent heaps, so the test's own heap is among them.
+      await addToAgentHeaps(page, heapPath);
+      await use(heapPath);
     },
     { auto: true },
   ],
