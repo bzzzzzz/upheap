@@ -114,6 +114,7 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
             Some(json!({ "reach": "one" })),
         )
         .await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claimed = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claimed.stdout.trim().to_owned());
     cli.run(&[
@@ -391,6 +392,7 @@ async fn item_show_marks_a_reply_changed_since_the_last_run() -> Result<()> {
     server
         .send(&ada, "POST", &format!("{path}/turn"), Some(json!({ "reach": "one" })))
         .await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claimed = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claimed.stdout.trim().to_owned());
     cli.run(&["question", "ask", &worked, "Why?", "-q"]).await;

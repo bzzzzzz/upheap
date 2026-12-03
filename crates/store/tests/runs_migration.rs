@@ -82,7 +82,10 @@ async fn existing_turns_and_questions_get_the_defaults_and_no_run() -> Result<()
 
     // Assert
     let item = ItemId::from_uuid(Uuid::from_u128(10));
-    let turn = store::turns::find_open_turn(&db, item).await?.context("turn")?;
+    // The turn had no opener, so a later migration has taken it back: it is found by its ID, not as the open turn.
+    let turn = store::turns::find_turn(&db, domain::TurnId::from_uuid(Uuid::from_u128(20)))
+        .await?
+        .context("turn")?;
     expect_that!(turn.failed_runs, eq(0));
     expect_that!(turn.is_stuck(), eq(false));
     let questions = store::questions::list_questions(&db, item).await?;

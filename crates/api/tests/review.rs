@@ -23,6 +23,7 @@ struct World {
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     let url = app.heap_url(&heap).await?;
     let heap_ref = url
         .strip_prefix("/api/v1/teams/")

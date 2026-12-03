@@ -23,6 +23,7 @@ async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     let heap_ref = heap_ref(&app, &heap).await?;
+    app.accept_heap(&session, &heap).await?;
     Ok(World {
         app,
         session,
@@ -393,6 +394,7 @@ async fn next_lists_the_waiting_items_by_heap() -> Result<()> {
         );
         let id = created.body["id"].as_str().context("heap id")?.to_owned();
         refs.push(heap_ref(&w.app, &id).await?);
+        w.app.accept_heap(&w.session, &id).await?;
         heap_ids.push(id);
     }
     for (heap, titles) in [(&heap_ids[0], vec!["One", "Two"]), (&heap_ids[1], vec!["Three"])] {
@@ -537,16 +539,17 @@ async fn the_heaps_list_is_validated() -> Result<()> {
 
     // Assert
     for (name, response) in [
-        ("empty", &empty),
         ("malformed", &malformed),
         ("bad slug", &bad_slug),
         ("too many", &too_many),
-        ("claim with none", &claim_empty),
     ] {
         expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY), "{name}");
         expect_that!(code(response), some(eq("invalid_fields")), "{name}");
         expect_that!(response.body["field"], eq(&json!("heaps")), "{name}");
     }
+    // None named is all the person's agent heaps.
+    expect_that!(empty.status, eq(StatusCode::OK));
+    expect_that!(claim_empty.status, eq(StatusCode::OK));
     // A heap named twice counts once, so twenty copies are one heap.
     expect_that!(twenty_same.status, eq(StatusCode::OK));
     expect_that!(foreign.status, eq(StatusCode::NOT_FOUND));
@@ -2438,6 +2441,7 @@ async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
     .await?;
     let _ = member_heap;
     let heap_ref = heap_ref(&app, &heap).await?;
+    app.accept_heap(&admin, &heap).await?;
     let w = World {
         app,
         session: admin.clone(),
@@ -2863,6 +2867,7 @@ async fn a_heaps_priority_multiplies_its_scores_in_the_queue() -> Result<()> {
         .await?;
     let garage = created.body["id"].as_str().context("heap id")?.to_owned();
     let garage_ref = heap_ref(&w.app, &garage).await?;
+    w.app.accept_heap(&w.session, &garage).await?;
     let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
     w.send_turn(&in_personal).await?;
     let note = w
@@ -3083,6 +3088,7 @@ async fn queue_orders_heaps_by_the_persons_priority() -> Result<()> {
         .await?;
     let garage = created.body["id"].as_str().context("heap id")?.to_owned();
     let garage_ref = heap_ref(&w.app, &garage).await?;
+    w.app.accept_heap(&w.session, &garage).await?;
     let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
     w.send_turn(&in_personal).await?;
     let note = w
@@ -3440,5 +3446,241 @@ async fn firing_needs_what_came() -> Result<()> {
     expect_that!(empty.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(empty.body["field"], eq(&json!("what")));
     expect_that!(still_there.body["watches"].as_array().map(Vec::len), some(eq(1)));
+    Ok(())
+}
+
+/// Ada and Bob in one shared heap, both with it in their agent heaps. `w` is Ada's world.
+async fn shared_pair() -> Result<(World, String)> {
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register("ada@example.test").await?;
+    let (bob, _) = app.register("bob@example.test").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let me = app.send(Method::GET, "/api/v1/me", Some(&bob), None).await?;
+    app.add_member(
+        &team,
+        me.body["user"]["id"].as_str().context("id")?,
+        domain::team::Role::Member,
+    )
+    .await?;
+    let heap_ref = heap_ref(&app, &heap).await?;
+    app.accept_heap(&ada, &heap).await?;
+    app.accept_heap(&bob, &heap).await?;
+    Ok((
+        World {
+            app,
+            session: ada,
+            heap,
+            heap_ref,
+        },
+        bob,
+    ))
+}
+
+impl World {
+    /// Adds a note as `session` and sends it to an agent. Returns its key.
+    async fn add_sent_as(&self, session: &str, title: &str) -> Result<String> {
+        let item = self
+            .app
+            .new_item(session, &self.heap, json!({ "title": title, "description": "Why" }))
+            .await?;
+        let key = item["key"].as_str().context("no key")?.to_owned();
+        let sent = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/turn", self.item_path(&key).await?),
+                Some(session),
+                Some(json!({ "reach": "one" })),
+            )
+            .await?;
+        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        Ok(key)
+    }
+
+    async fn get_as(&self, session: &str, path: &str) -> Result<TestResponse> {
+        self.app.send(Method::GET, path, Some(session), None).await
+    }
+}
+
+fn keys(response: &TestResponse) -> Vec<&str> {
+    response.body["items"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|item| item["item"]["key"].as_str()).collect())
+        .unwrap_or_default()
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_loop_takes_only_what_its_own_person_sent() -> Result<()> {
+    // Arrange: Ada sends X and Bob sends Y in a heap both have in their agent heaps.
+    let (w, bob) = shared_pair().await?;
+    let x = w.add_sent_as(&w.session, "Ada's").await?;
+    let y = w.add_sent_as(&bob, "Bob's").await?;
+    let queue = format!("/api/v1/work/queue?heaps={}", w.heap_ref);
+    let next = format!("/api/v1/work/next?heaps={}", w.heap_ref);
+
+    // Act
+    let ada_queue = w.get_as(&w.session, &queue).await?;
+    let ada_next = w.get_as(&w.session, &next).await?;
+    let bob_queue = w.get_as(&bob, &queue).await?;
+    let ada_claim = w.claim().await?;
+    let ada_again = w.claim().await?;
+    let bob_claim = w.claim_as(&bob).await?;
+
+    // Assert
+    expect_that!(keys(&ada_queue), elements_are![eq(&x.as_str())]);
+    expect_that!(ada_next.body["item"]["key"], eq(&json!(x)));
+    expect_that!(keys(&bob_queue), elements_are![eq(&y.as_str())]);
+    expect_that!(ada_claim.body["run"]["item"]["key"], eq(&json!(x)));
+    expect_that!(ada_again.status, eq(StatusCode::OK));
+    expect_that!(ada_again.body["run"], eq(&Value::Null));
+    expect_that!(bob_claim.body["run"]["item"]["key"], eq(&json!(y)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_outside_the_agent_heaps_gives_no_work() -> Result<()> {
+    // Arrange: Ada sends X, then takes the heap out of her agent heaps.
+    let (w, _) = shared_pair().await?;
+    w.add_sent_as(&w.session, "Ada's").await?;
+    w.app.leave_heap(&w.session, &w.heap).await?;
+    let named = w
+        .get_as(&w.session, &format!("/api/v1/work/queue?heaps={}", w.heap_ref))
+        .await?;
+    let all = w.get_as(&w.session, "/api/v1/work/queue").await?;
+
+    // Act
+    let claim_named = w.claim().await?;
+    let claim_all = w
+        .app
+        .send(Method::POST, "/api/v1/work/runs", Some(&w.session), Some(json!({})))
+        .await?;
+
+    // Assert
+    expect_that!(named.status, eq(StatusCode::OK));
+    expect_that!(keys(&named), is_empty());
+    expect_that!(keys(&all), is_empty());
+    expect_that!(claim_named.status, eq(StatusCode::OK));
+    expect_that!(claim_named.body["run"], eq(&Value::Null));
+    expect_that!(claim_all.status, eq(StatusCode::OK));
+    expect_that!(claim_all.body["run"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn no_heaps_named_is_all_the_agent_heaps() -> Result<()> {
+    // Arrange: a send in each of two agent heaps, and one in a heap that isn't.
+    let w = world().await?;
+    let url = w.app.heap_url(&w.heap).await?;
+    let team = url.split("/heaps/").next().context("heap url")?;
+    let made = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{team}/heaps"),
+            Some(&w.session),
+            Some(json!({ "name": "Garage" })),
+        )
+        .await?;
+    let garage = made.body["id"].as_str().context("heap id")?.to_owned();
+    let apart = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{team}/heaps"),
+            Some(&w.session),
+            Some(json!({ "name": "Apart" })),
+        )
+        .await?;
+    let apart = apart.body["id"].as_str().context("heap id")?.to_owned();
+    w.app.accept_heap(&w.session, &garage).await?;
+    let mut sent = Vec::new();
+    for (heap, title) in [(&w.heap, "Personal"), (&garage, "Garage"), (&apart, "Apart")] {
+        let item = w
+            .app
+            .new_item(&w.session, heap, json!({ "title": title, "description": "Why" }))
+            .await?;
+        let key = item["key"].as_str().context("key")?.to_owned();
+        let turn = format!("{}/items/{key}/turn", w.app.heap_url(heap).await?);
+        w.app
+            .send(Method::POST, &turn, Some(&w.session), Some(json!({ "reach": "one" })))
+            .await?;
+        sent.push(key);
+    }
+
+    // Act
+    let queue = w.get_as(&w.session, "/api/v1/work/queue").await?;
+
+    // Assert
+    let mut found = keys(&queue);
+    found.sort_unstable();
+    let mut expected = vec![sent[0].as_str(), sent[1].as_str()];
+    expected.sort_unstable();
+    expect_that!(found, eq(&expected));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_loop_checks_only_the_watches_of_its_own_person() -> Result<()> {
+    // Arrange: Bob's run watches a pull request on his send.
+    let (w, bob) = shared_pair().await?;
+    w.add_sent_as(&bob, "Bob's").await?;
+    let run = w.claim_as(&bob).await?.body["run"]["id"]
+        .as_str()
+        .context("no run")?
+        .to_owned();
+    let watched = w
+        .app
+        .send(
+            Method::POST,
+            &format!("/api/v1/work/runs/{run}/watch"),
+            Some(&bob),
+            Some(json!({ "url": PR })),
+        )
+        .await?;
+    anyhow::ensure!(watched.status == StatusCode::OK, "watch failed: {}", watched.body);
+    let path = format!("/api/v1/work/watches?heaps={}", w.heap_ref);
+
+    // Act
+    let ada = w.get_as(&w.session, &path).await?;
+    let bobs = w.get_as(&bob, &path).await?;
+
+    // Assert
+    expect_that!(ada.body["watches"].as_array().map(Vec::len), some(eq(0)));
+    expect_that!(bobs.body["watches"].as_array().map(Vec::len), some(eq(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_results_are_the_runs_on_turns_the_person_opened() -> Result<()> {
+    // Arrange: a run reached on Bob's send.
+    let (w, bob) = shared_pair().await?;
+    w.add_sent_as(&bob, "Bob's").await?;
+    let run = w.claim_as(&bob).await?.body["run"]["id"]
+        .as_str()
+        .context("no run")?
+        .to_owned();
+    let reached = w
+        .app
+        .send(
+            Method::POST,
+            &format!("/api/v1/work/runs/{run}/reached"),
+            Some(&bob),
+            Some(json!({ "result": "Done" })),
+        )
+        .await?;
+    anyhow::ensure!(reached.status == StatusCode::OK, "reached failed: {}", reached.body);
+
+    // Act
+    let ada = w.get_as(&w.session, "/api/v1/me/results").await?;
+    let bobs = w.get_as(&bob, "/api/v1/me/results").await?;
+
+    // Assert
+    expect_that!(ada.body["rows"].as_array().map(Vec::len), some(eq(0)));
+    expect_that!(bobs.body["rows"].as_array().map(Vec::len), some(eq(1)));
     Ok(())
 }

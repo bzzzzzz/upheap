@@ -305,6 +305,7 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
+    w.app.accept_heap(&w.session, &w.to).await?;
 
     // Act
     let moved = w.moved().await?;

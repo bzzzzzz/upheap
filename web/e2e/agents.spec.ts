@@ -3,7 +3,12 @@
 // the API, as a loop would: add, send, claim, reach. Server build only.
 import type { Page } from "@playwright/test";
 
-import { expect, isPhone, test } from "./fixtures";
+import { addToAgentHeaps, expect, isPhone, test } from "./fixtures";
+
+// A claim names the test's heap, and gives work only from the account's agent heaps.
+test.beforeEach(async ({ page, heapPath }) => {
+  await addToAgentHeaps(page, heapPath);
+});
 
 const headers = { "x-csrf-protection": "1" };
 
