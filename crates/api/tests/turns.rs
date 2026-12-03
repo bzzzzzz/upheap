@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 async fn note() -> Result<(TestApp, String, String, String)> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    // A send is refused in a heap outside the agent's heaps, and a heap prepares only for an adder who has it there.
+    app.accept_heap(&session, &heap).await?;
     let key = add(&app, &session, &heap, "Rotate the certs").await?;
     Ok((app, session, heap, key))
 }
@@ -360,9 +362,11 @@ async fn an_admin_sets_that_agents_prepare_and_a_member_may_not() -> Result<()> 
     let (admin, _) = app.register("admin@example.test").await?;
     let (member, _) = app.register("member@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
+    app.accept_heap(&admin, &heap).await?;
     let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
     let member_id = me.body["user"]["id"].as_str().context("no user id")?.to_owned();
     app.add_member(&team, &member_id, Role::Member).await?;
+    app.accept_heap(&member, &heap).await?;
     let before = add(&app, &admin, &heap, "Before").await?;
 
     // Act
@@ -433,6 +437,7 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
     // Arrange
     let app = TestApp::start().await?;
     let (admin, heap) = app.register("admin@example.test").await?;
+    app.accept_heap(&admin, &heap).await?;
     set_prepare(&app, &admin, &heap, true).await?;
 
     // Act
@@ -473,6 +478,7 @@ async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<(
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -504,6 +510,7 @@ async fn a_note_added_with_a_send_to_defined_goes_to_defined() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -526,6 +533,7 @@ async fn a_note_added_with_a_send_all_the_way_opens_at_defined_and_goes_on_to_do
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -549,6 +557,7 @@ async fn a_send_at_add_replaces_the_prepare_turn_and_no_send_keeps_it() -> Resul
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     set_prepare(&app, &session, &heap, true).await?;
 
     // Act
@@ -1057,6 +1066,7 @@ async fn a_task_added_with_a_send_and_steps_has_the_steps_before_the_turn() -> R
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -1094,6 +1104,7 @@ async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_th
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     let on = set_prepare(&app, &session, &heap, true).await?;
     anyhow::ensure!(on.status == StatusCode::OK, "prepare failed: {}", on.body);
 

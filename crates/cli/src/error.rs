@@ -59,6 +59,15 @@ pub enum CliError {
         #[source]
         source: ClientError,
     },
+    /// The server refused a send because the person's agent doesn't take work from the item's heap. Carries the heap
+    /// as `team/heap` and the command that goes on. `refused` isn't called `source`, so the message doesn't repeat
+    /// the problem's title.
+    #[error("your agent doesn't take work from {heap} (heap_not_agents)")]
+    HeapNotAgents {
+        heap: String,
+        hint: String,
+        refused: ClientError,
+    },
     /// The server refused a team tag write or a parameter merge, and the CLI has more to say than the refusal's title:
     /// what a merge would take in with the command that confirms it, or the heaps a run wasn't given. `lines` are the
     /// message, whole, as `to_message_in` returns them.
@@ -185,7 +194,8 @@ impl CliError {
             | Self::Client(err)
             | Self::NoSuchItem { source: err, .. }
             | Self::ItemRefused { source: err, .. }
-            | Self::WriteRefused { source: err, .. } => client_exit_code(err),
+            | Self::WriteRefused { source: err, .. }
+            | Self::HeapNotAgents { refused: err, .. } => client_exit_code(err),
             Self::Login(LoginError::Loopback(LoopbackError::Bind(_))) => 6,
             Self::Login(LoginError::Loopback(LoopbackError::TimedOut(_)) | LoginError::Cancelled) => 4,
             Self::Login(LoginError::Refused { .. } | LoginError::DeviceCodeExpired) => 4,
@@ -285,6 +295,10 @@ impl CliError {
                 source: ClientError::Problem { body, .. },
                 ..
             }
+            | Self::HeapNotAgents {
+                refused: ClientError::Problem { body, .. },
+                ..
+            }
             | Self::Auth(
                 AuthError::Client(ClientError::Problem { body, .. })
                 | AuthError::Revoke(ClientError::Problem { body, .. }),
@@ -320,6 +334,10 @@ impl CliError {
                 source: ClientError::Problem { problem, .. },
                 ..
             }
+            | Self::HeapNotAgents {
+                refused: ClientError::Problem { problem, .. },
+                ..
+            }
             | Self::Auth(
                 AuthError::Client(ClientError::Problem { problem, .. })
                 | AuthError::Revoke(ClientError::Problem { problem, .. }),
@@ -342,6 +360,7 @@ impl CliError {
             | Self::ItemRefused { source: err, .. }
             | Self::WriteRefused { source: err, .. }
             | Self::EnvTokenRefused { refused: err }
+            | Self::HeapNotAgents { refused: err, .. }
             | Self::SignInEnded { refused: err, .. } => Some(err),
             _ => None,
         }
@@ -422,6 +441,7 @@ impl CliError {
                 }),
                 _,
             ) => Some(format!("add it with `{}`", tag_add_command(name, heap))),
+            (Self::HeapNotAgents { hint, .. }, _) => Some(hint.clone()),
             (Self::NoSuchItem { .. }, _) => Some("`upheap item list` lists the heap's items".to_owned()),
             (Self::NoSuchStep { name, .. }, _) => Some(format!(
                 "`upheap item show {}` lists the item's steps",

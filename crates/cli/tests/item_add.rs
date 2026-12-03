@@ -624,3 +624,45 @@ async fn item_add_refuses_bad_step_and_context_flags_before_any_request() -> Res
     expect_that!(item_count(&server, &ada).await?, eq(3));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn adding_to_a_preparing_heap_your_agent_doesnt_take_work_from_warns_and_adds_it_unsent() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let cli = common::cli_in_heap(&server, &ada).await?;
+    common::change_heap(
+        &server,
+        &ada,
+        common::HEAP,
+        serde_json::json!({ "agents_prepare": true }),
+    )
+    .await?;
+
+    // Act
+    let added = cli.run(&["item", "add", "Rotate the certs"]).await;
+    let quiet = cli.run(&["item", "add", "Another", "--quiet"]).await;
+    let as_json = cli.run(&["item", "add", "A third", "--json"]).await;
+    let sent = cli.run(&["item", "add", "A fourth", "--send"]).await;
+
+    // Assert
+    let warning = format!(
+        "warning: not sent to an agent: your agent doesn't take work from {}\n",
+        common::HEAP
+    );
+    expect_that!(added.exited(0), eq(true));
+    expect_that!(added.stderr, eq(&warning));
+    expect_that!(quiet.stderr, eq(&warning));
+    expect_that!(as_json.stderr, eq(""));
+    expect_that!(
+        serde_json::from_str::<serde_json::Value>(&as_json.stdout)?["not_sent"],
+        eq("heap_not_agents")
+    );
+    expect_that!(sent.exited(3), eq(true));
+    expect_that!(
+        sent.stderr,
+        contains_substring(format!("hint: upheap work accept {}", common::HEAP))
+    );
+    Ok(())
+}

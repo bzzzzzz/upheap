@@ -245,7 +245,7 @@ async fn an_item_arrives_with_its_context_steps_questions_comments_and_turn() ->
             Method::POST,
             &format!("{old_url}/turn"),
             Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
@@ -297,7 +297,7 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
             Method::POST,
             &format!("{old_url}/turn"),
             Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     let target_url = w.app.heap_url(&w.to).await?;
@@ -1200,7 +1200,7 @@ async fn a_turn_stays_when_its_person_may_edit_in_the_target_team_and_is_taken_b
                 Method::POST,
                 &format!("{}/turn", w.app.item_url(id(item)).await?),
                 Some(session),
-                Some(json!({ "reach": "one" })),
+                Some(json!({ "reach": "one", "accept_heap": true })),
             )
             .await?;
         anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);

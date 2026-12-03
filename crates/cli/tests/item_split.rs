@@ -166,7 +166,7 @@ async fn in_a_run_the_note_became_ends_the_turn_and_a_need_above_the_notes_is_re
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     cli.run(&["work", "accept", HEAP]).await;
@@ -286,7 +286,7 @@ async fn in_a_run_the_note_to_step_reaches_the_turn() -> Result<()> {
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     cli.run(&["work", "accept", HEAP]).await;
