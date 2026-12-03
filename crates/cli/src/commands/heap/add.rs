@@ -43,7 +43,8 @@ pub struct AddArgs {
 
 /// Adds the heap with the name and slug as typed: the server checks them, and makes the slug when none is given,
 /// so the output names the heap by the `team/heap` the server kept. With `--from` the heap is made from that note, in
-/// the note's team. `--quiet` prints the handle alone and `--json` the created heap. The default heap stays what it
+/// the note's team. `--parent` puts it under that heap, and picks the team when neither `--team` nor `--from` does; a
+/// parent in another team is refused before the request. `--quiet` prints the handle alone and `--json` the created heap. The default heap stays what it
 /// was.
 pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let from_name = args.from.as_deref().map(ItemName::parse).transpose()?;
@@ -100,10 +101,13 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         Mode::Json => out.json(&added.body)?,
         Mode::Quiet => out.line(&handle.to_string())?,
         Mode::Human => {
-            let comma = if from_key.is_some() { "," } else { "" };
-            let made_from = from_key.map_or_else(String::new, |key| format!(", made from {key}"));
-            let under = parent.map_or_else(String::new, |(parent, _)| format!("{comma} under {parent}"));
-            out.line(&format!("Added heap {handle}{made_from}{under}."))?;
+            let line = match (from_key, parent) {
+                (Some(key), Some((parent, _))) => format!("Added heap {handle}, made from {key}, under {parent}."),
+                (Some(key), None) => format!("Added heap {handle}, made from {key}."),
+                (None, Some((parent, _))) => format!("Added heap {handle} under {parent}."),
+                (None, None) => format!("Added heap {handle}."),
+            };
+            out.line(&line)?;
         }
     }
     Ok(())

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::config::SettingError;
-use crate::lookup::{HeapHandle, HeapName, LookupError, resolve_heap};
+use crate::lookup::{HeapHandle, HeapName, find_heap, resolve_heap};
 use crate::{App, CliError};
 
 /// The calls under one heap's path, as one caller.
@@ -229,15 +229,8 @@ pub(crate) fn named_heap<'a>(flag: Option<&'a str>, app: &'a App) -> Result<Heap
 /// The heap `--parent` names, among the caller's, with its ID for the request. The caller checks its team against the
 /// child's with [`ensure_same_team`].
 pub(crate) fn resolve_parent(typed: &str, me: &MeDto) -> Result<(HeapHandle, Uuid), CliError> {
-    let handle = resolve_heap(HeapName::parse(typed)?, me)?;
-    let id = me
-        .teams
-        .iter()
-        .filter(|team| team.slug == handle.team)
-        .flat_map(|team| &team.heaps)
-        .find(|heap| heap.heap.slug == handle.heap)
-        .map(|heap| heap.heap.id)
-        .ok_or_else(|| LookupError::UnknownHeap { name: typed.to_owned() })?;
+    let (handle, heap) = find_heap(HeapName::parse(typed)?, me)?;
+    let id = heap.heap.id;
     Ok((handle, id))
 }
 
