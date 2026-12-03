@@ -1026,3 +1026,160 @@ async fn heap_show_names_the_parent_and_the_heaps_under_it() -> Result<()> {
     expect_that!(lone.stdout, not(contains_substring("Heaps under it:")));
     Ok(())
 }
+
+/// Whether the heap `handle` is archived on the server.
+async fn is_archived(server: &TestServer, ada: &TestUser, handle: &str) -> Result<bool> {
+    Ok(!stored_heap(server, ada, handle).await?["archived_at"].is_null())
+}
+
+/// `infra/backlog` with `infra/ops` under it and `infra/kernel` under that.
+async fn ada_with_a_tree(server: &TestServer) -> Result<TestUser> {
+    let ada = ada_with_teams(server).await?;
+    let ops = stored_heap(server, &ada, "infra/ops").await?;
+    server
+        .send_with(
+            &ada,
+            "PATCH",
+            "/teams/infra/heaps/ops",
+            Some(json!({ "parent_id": stored_heap(server, &ada, "infra/backlog").await?["id"] })),
+            &[("if-match", &ops["version"].to_string())],
+        )
+        .await?;
+    add_heap(server, &ada, "infra", "kernel", Some("infra/ops")).await?;
+    Ok(ada)
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_with_active_heaps_under_it_is_refused_naming_them() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_a_tree(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let refused = cli.run(&["heap", "archive", "infra/backlog"]).await;
+
+    // Assert
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(
+        refused.stderr,
+        contains_substring(
+            "error: archiving infra/backlog archives these heaps under it too (heap_has_descendants):\n  \
+infra/ops     ops\n  \
+infra/kernel  kernel\n\
+Unarchiving infra/backlog brings them back. To go ahead, run:\n  \
+upheap heap archive infra/backlog --with-descendants\n"
+        )
+    );
+    expect_that!(is_archived(&server, &ada, "infra/backlog").await?, eq(false));
+    expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_with_descendants_takes_the_heaps_under_it_and_unarchive_brings_them_back() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_a_tree(&server).await?;
+    add_heap(&server, &ada, "infra", "old", Some("infra/ops")).await?;
+    server
+        .send(&ada, "POST", "/teams/infra/heaps/old/archive", None)
+        .await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let archived = cli
+        .run(&["heap", "archive", "infra/backlog", "--with-descendants"])
+        .await;
+    let all_archived = [
+        is_archived(&server, &ada, "infra/backlog").await?,
+        is_archived(&server, &ada, "infra/ops").await?,
+        is_archived(&server, &ada, "infra/kernel").await?,
+    ];
+    let unarchived = cli.run(&["heap", "unarchive", "infra/backlog"]).await;
+
+    // Assert
+    expect_that!(
+        archived.stdout,
+        eq("Archived infra/backlog, with infra/kernel and infra/ops.\n")
+    );
+    expect_that!(all_archived, eq([true, true, true]));
+    expect_that!(
+        unarchived.stdout,
+        eq("Unarchived infra/backlog, with infra/kernel and infra/ops.\n")
+    );
+    expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
+    expect_that!(is_archived(&server, &ada, "infra/kernel").await?, eq(false));
+    expect_that!(is_archived(&server, &ada, "infra/old").await?, eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_and_unarchive_of_a_lone_heap_say_when_nothing_changed() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let archived = cli.run(&["heap", "archive", "infra/ops"]).await;
+    let again = cli.run(&["heap", "archive", "infra/ops"]).await;
+    let unarchived = cli.run(&["heap", "unarchive", "infra/ops"]).await;
+    let unarchived_again = cli.run(&["heap", "unarchive", "infra/ops"]).await;
+    let json = cli.run(&["heap", "archive", "infra/ops", "--json"]).await;
+    let quiet = cli.run(&["heap", "unarchive", "infra/ops", "--quiet"]).await;
+
+    // Assert
+    expect_that!(archived.stdout, eq("Archived infra/ops.\n"));
+    expect_that!(again.stdout, eq("infra/ops was archived already.\n"));
+    expect_that!(unarchived.stdout, eq("Unarchived infra/ops.\n"));
+    expect_that!(unarchived_again.stdout, eq("infra/ops wasn't archived.\n"));
+    let body: serde_json::Value = serde_json::from_str(&json.stdout)?;
+    expect_that!(body["archived_at"].is_null(), eq(false));
+    expect_that!(quiet.stdout, eq(""));
+    expect_that!(quiet.exited(0), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_unarchive_of_a_child_whose_parent_is_archived_is_refused() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_a_tree(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+    cli.run(&["heap", "archive", "infra/backlog", "--with-descendants"])
+        .await;
+
+    // Act
+    let refused = cli.run(&["heap", "unarchive", "infra/ops"]).await;
+
+    // Assert
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(refused.stderr, contains_substring("unarchive_parent_first"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_by_a_member_is_refused() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let bob = server.register("bob", "Bob").await?;
+    let me = server.send(&bob, "GET", "/me", None).await?;
+    let join = json!({ "user_id": me["user"]["id"] });
+    server.send(&ada, "POST", "/teams/infra/members", Some(join)).await?;
+    let cli = TestCli::signed_in(&server, &bob).await?;
+
+    // Act
+    let refused = cli.run(&["heap", "archive", "infra/ops"]).await;
+
+    // Assert
+    expect_that!(refused.exited(4), eq(true));
+    expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
+    Ok(())
+}
