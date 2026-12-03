@@ -121,9 +121,9 @@ top-level heap has none. An archived parent carries the Archived mark. When the 
 on a phone, more than four wider) the middle folds into a … button that opens a menu of the folded heaps; the top
 heap and the direct parent always show.
 
-An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may.
-Unarchiving there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the
-button is replaced by "Unarchive Infra first.", the parent a link.
+An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may. Unarchiving
+there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the button is
+replaced by "Unarchive Infra first.", the parent a link.
 
 **Find** on a phone is a search button at the end of the top bar, before Select, which a screen reader hears as
 "Find in all heaps", on every page with the top bar: one tap opens it

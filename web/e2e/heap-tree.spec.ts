@@ -243,5 +243,6 @@ test("archiving a heap with heaps under it asks first, and unarchiving names the
     .getByRole("link", { name: /^Kernel, heap/ })
     .click();
   await expect(page).toHaveURL(new RegExp(`${kernel.path}$`));
+  await expect(page.getByRole("heading", { name: "Kernel", level: 1 })).toBeVisible();
   await expect(notice).toHaveCount(0);
 });
