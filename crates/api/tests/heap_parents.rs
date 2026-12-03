@@ -199,7 +199,7 @@ async fn a_cycle_is_refused_and_nothing_changes() -> Result<()> {
     // Assert
     for refused in [&own, &under_child, &under_grandchild] {
         expect_that!(refused.status, eq(StatusCode::CONFLICT));
-        expect_that!(code(refused), some(eq("heap_parent_cycle")));
+        expect_that!(code(refused), some(eq("parent_cycle")));
     }
     expect_that!(ada.get(&top).await?["parent_id"], eq(&Value::Null));
     expect_that!(ada.get(&top).await?["version"], eq(&json!(1)));
@@ -520,7 +520,7 @@ async fn a_heap_under_an_archived_parent_cannot_be_unarchived() -> Result<()> {
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_parent_archived")));
+    expect_that!(code(&refused), some(eq("unarchive_parent_first")));
     expect_that!(ada.archived(&child).await?, eq(true));
     Ok(())
 }

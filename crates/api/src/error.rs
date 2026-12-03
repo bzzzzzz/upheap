@@ -249,13 +249,13 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::CONFLICT, "parent_archived", Category::Conflict)
         }
         ServiceError::HeapParent(HeapParentError::Cycle) => {
-            simple(StatusCode::CONFLICT, "heap_parent_cycle", Category::Conflict)
+            simple(StatusCode::CONFLICT, "parent_cycle", Category::Conflict)
         }
         ServiceError::HeapHasDescendants { heaps } => Classified {
             descendants: Some(heaps.iter().map(HeapSummaryDto::from).collect()),
             ..simple(StatusCode::CONFLICT, "heap_has_descendants", Category::Conflict)
         },
-        ServiceError::HeapParentArchived => simple(StatusCode::CONFLICT, "heap_parent_archived", Category::Conflict),
+        ServiceError::HeapParentArchived => simple(StatusCode::CONFLICT, "unarchive_parent_first", Category::Conflict),
         ServiceError::VersionConflict { .. } => simple(StatusCode::CONFLICT, "version_conflict", Category::Conflict),
         ServiceError::Item(ItemError::Closed { .. }) => simple(StatusCode::CONFLICT, "item_closed", Category::Conflict),
         ServiceError::Item(ItemError::ReopenWindowExpired { .. }) => {

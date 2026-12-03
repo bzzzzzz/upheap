@@ -1379,6 +1379,54 @@ mod tests {
     }
 
     #[gtest]
+    fn a_parent_change_and_an_archive_with_another_heap_name_the_heaps() {
+        let names = Names::default();
+        let moved_under = describe_changes(
+            &entry(
+                AuditAction::HeapParentChanged,
+                EntityType::Heap,
+                json!({ "parent": { "before": null, "after": { "id": "a", "name": "Home" } } }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+        let moved_out = describe_changes(
+            &entry(
+                AuditAction::HeapParentChanged,
+                EntityType::Heap,
+                json!({ "parent": { "before": { "id": "a", "name": "Home" }, "after": null } }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+        let archived = describe_changes(
+            &entry(
+                AuditAction::HeapArchived,
+                EntityType::Heap,
+                json!({
+                    "archived_at": { "before": null, "after": 5 },
+                    "archived_with": { "id": "a", "name": "Home" },
+                }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            moved_under,
+            elements_are![eq(&change("parent", "Under heap", None, Some("Home")))]
+        );
+        expect_that!(
+            moved_out,
+            elements_are![eq(&change("parent", "Under heap", Some("Home"), None))]
+        );
+        expect_that!(
+            archived,
+            elements_are![eq(&change("archived_with", "Archived with", None, Some("Home")))]
+        );
+    }
+
+    #[gtest]
     fn an_option_archiving_counts_the_switched_items() {
         let diff = json!({
             "options": { "before": [{ "id": "a", "label": "Low" }, { "id": "b", "label": "High" }], "after": [{ "id": "b", "label": "High" }] },

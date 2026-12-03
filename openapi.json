@@ -3925,7 +3925,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `heap_parent_cycle`",
+            "description": "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8683,7 +8683,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an\nactive heap succeeds. A heap whose parent is archived is refused with `heap_parent_archived`.",
+        "summary": "Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an\nactive heap succeeds. A heap whose parent is archived is refused with `unarchive_parent_first`.",
         "operationId": "unarchive_heap",
         "parameters": [
           {
@@ -8739,7 +8739,7 @@
             }
           },
           "409": {
-            "description": "`heap_parent_archived`",
+            "description": "`unarchive_parent_first`",
             "content": {
               "application/json": {
                 "schema": {

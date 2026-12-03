@@ -1838,7 +1838,7 @@ export interface paths {
         put?: never;
         /**
          * Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an
-         *     active heap succeeds. A heap whose parent is archived is refused with `heap_parent_archived`.
+         *     active heap succeeds. A heap whose parent is archived is refused with `unarchive_parent_first`.
          */
         post: operations["unarchive_heap"];
         delete?: never;
@@ -8572,7 +8572,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `heap_parent_cycle` */
+            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11525,7 +11525,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_parent_archived` */
+            /** @description `unarchive_parent_first` */
             409: {
                 headers: {
                     [name: string]: unknown;

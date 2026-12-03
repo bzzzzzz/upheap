@@ -230,8 +230,8 @@ impl Services {
     /// change `heap_context_updated` and a parent change `heap_parent_changed`, each when it changes. A slug another
     /// heap of the team has fails with [`ServiceError::HandleTaken`].
     ///
-    /// A new parent must be an active heap of the same team ([`ServiceError::NotFound`] otherwise), and not the heap
-    /// or one under it ([`HeapParentError`]). A parent change reads the whole tree, so it locks every heap of the team.
+    /// A new parent must be a heap of the same team ([`ServiceError::NotFound`] otherwise), active, and not the heap or
+    /// one under it ([`HeapParentError`]). A parent change reads the whole tree, so it locks every heap of the team.
     pub async fn update_heap(
         &self,
         principal: Principal,

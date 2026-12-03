@@ -138,7 +138,7 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `heap_parent_cycle`", body = Problem),
+        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle`", body = Problem),
         (status = 422, description = "Invalid fields, or `invalid_handle` with a `hint`", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]
@@ -289,14 +289,14 @@ async fn archive_heap(
 }
 
 /// Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an
-/// active heap succeeds. A heap whose parent is archived is refused with `heap_parent_archived`.
+/// active heap succeeds. A heap whose parent is archived is refused with `unarchive_parent_first`.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/unarchive", tag = "heaps", security(("session" = [])),
     params(HeapParams),
     responses(
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_parent_archived`", body = Problem),
+        (status = 409, description = "`unarchive_parent_first`", body = Problem),
     ))]
 async fn unarchive_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<HeapDto>, ApiError> {
     let view = state.services.unarchive_heap(path.principal, path.heap.heap_id).await?;
