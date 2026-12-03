@@ -244,35 +244,35 @@ impl Services {
             // One the person has started or sent on already stays as the person left it, even when became just ended
             // that turn.
             // Only where the holder's agent takes work from the note's heap.
-            let passes_on = holder_takes_work_from(&txn, scope.turn.opened_by, heap.id).await?;
-            for task in made.iter().filter(|item| {
-                open_task_in(item, heap.id) && item.state.kind() != StateKind::InProgress && !sent_on.contains(&item.id)
-            }) {
-                if !passes_on {
-                    break;
+            if holder_takes_work_from(&txn, scope.turn.opened_by, heap.id).await? {
+                for task in made.iter().filter(|item| {
+                    open_task_in(item, heap.id)
+                        && item.state.kind() != StateKind::InProgress
+                        && !sent_on.contains(&item.id)
+                }) {
+                    if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
+                        continue;
+                    }
+                    let task = Item {
+                        stage: Stage::Defined,
+                        ..task.clone()
+                    };
+                    let Some(turn) = scope.turn.passed_on(TurnId::from_uuid(self.new_id(now)), &task, now) else {
+                        // A turn of one state passes nothing on, to any task.
+                        break;
+                    };
+                    store::turns::insert_turn(&txn, &turn).await?;
+                    let entry = self.item_audit_entry(
+                        heap,
+                        principal,
+                        AuditAction::TurnOpened,
+                        &task,
+                        describe_new_turn(&turn),
+                        now,
+                    );
+                    store::audit::insert_audit_entry(&txn, &entry).await?;
+                    turns_opened += 1;
                 }
-                if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
-                    continue;
-                }
-                let task = Item {
-                    stage: Stage::Defined,
-                    ..task.clone()
-                };
-                let Some(turn) = scope.turn.passed_on(TurnId::from_uuid(self.new_id(now)), &task, now) else {
-                    // A turn of one state passes nothing on, to any task.
-                    break;
-                };
-                store::turns::insert_turn(&txn, &turn).await?;
-                let entry = self.item_audit_entry(
-                    heap,
-                    principal,
-                    AuditAction::TurnOpened,
-                    &task,
-                    describe_new_turn(&turn),
-                    now,
-                );
-                store::audit::insert_audit_entry(&txn, &entry).await?;
-                turns_opened += 1;
             }
         }
 

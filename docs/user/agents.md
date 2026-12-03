@@ -38,8 +38,8 @@ upheap work leave acme/website     # take a heap out
 ```
 
 `work heaps` lists them as `team/heap` and the heap's name. Any member of a heap's team may add it, archived or not,
-and adding a heap that is already there, or taking out one that isn't, changes nothing. A heap of a team you have
-left stays out of the list, and comes back if you rejoin. `upheap work run` adds the heaps it is started for, so
+and adding a heap that is already there, or taking out one that isn't, changes nothing. Leaving a team, or being
+removed from it, takes its heaps out of your agent's heaps, and rejoining doesn't bring them back. `upheap work run` adds the heaps it is started for, so
 you rarely need `work accept`. A loop started with no heap adds your default heap back, so to keep your default heap
 out, start the loop with `--heap`, or pick another default with `upheap heap use`.
 
@@ -52,9 +52,11 @@ heaps gives no work to `work next`, `work queue` and `work claim`: add it with `
 
 A send opens a turn for your agent, so it only makes sense in a heap your agent takes work from: a turn in any other
 heap would sit there with nobody to work on it. `upheap item send` in such a heap is refused with `heap_not_agents`.
-Add `--accept-heap` to put the heap among your agent's heaps and send in one step, or run `upheap work accept` first.
+Run the same command again with `--accept-heap` to put the heap among your agent's heaps and send in one step, or
+run `upheap work accept` first.
 `upheap item add --send` is refused the same way, and adds nothing. A heap made from an item of one of your agent's
-heaps counts as one of them.
+heaps counts as one of them, so it stays in your agent's reach through the heap it was made from, even after you take it
+out with `work leave`.
 
 A heap set so agents prepare new notes prepares only what you add when your agent takes work from it. Otherwise the
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you

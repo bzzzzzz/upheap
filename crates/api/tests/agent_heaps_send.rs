@@ -456,6 +456,91 @@ async fn taking_a_heap_out_previews_then_takes_back_and_lets_the_running_turn_fi
     Ok(())
 }
 
+/// Ada's agent heaps hold the heap, a heap is made from one of its notes, and Ada holds a queued turn on an item in
+/// the made heap. Returns the made heap's ID and the item's key.
+async fn holding_in_a_made_heap(w: &World) -> Result<(String, String)> {
+    w.accept(&w.ada).await?;
+    let note = w
+        .app
+        .new_item(&w.ada, &w.heap, json!({ "title": "A move", "description": "Why" }))
+        .await?;
+    let made = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/heaps", w.app.team_url(&w.team).await?),
+            Some(&w.ada),
+            Some(json!({ "name": "Blog move", "origin_id": note["id"] })),
+        )
+        .await?;
+    let made_id = made.body["id"].as_str().context("made heap id")?.to_owned();
+    let item = w
+        .app
+        .new_item(&w.ada, &made_id, json!({ "title": "Write it", "description": "Why" }))
+        .await?;
+    let key = item["key"].as_str().context("key")?.to_owned();
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/turn", w.item_path(&made_id, &key).await?),
+            Some(&w.ada),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    Ok((made_id, key))
+}
+
+async fn turn_in(w: &World, heap: &str, key: &str) -> Result<Value> {
+    let path = w.item_path(heap, key).await?;
+    Ok(w.app.send(Method::GET, &path, Some(&w.ada), None).await?.body["turn"].clone())
+}
+
+#[gtest]
+#[tokio::test]
+async fn taking_out_a_heap_takes_back_turns_in_a_heap_made_from_it_that_the_set_reached_only_through_it() -> Result<()>
+{
+    // Arrange
+    let w = world().await?;
+    let (made_id, key) = holding_in_a_made_heap(&w).await?;
+
+    // Act
+    let preview = w.leave(&w.ada, false).await?;
+    let after_preview = turn_in(&w, &made_id, &key).await?;
+    let done = w.leave(&w.ada, true).await?;
+    let after = turn_in(&w, &made_id, &key).await?;
+
+    // Assert
+    expect_that!(preview.body["changed"], eq(false));
+    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(key)));
+    expect_that!(after_preview, not(eq(&Value::Null)));
+    expect_that!(done.body["changed"], eq(true));
+    expect_that!(done.body["taken_back"][0]["key"], eq(&json!(key)));
+    expect_that!(after, eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_open_when_its_origin_heap_is_taken_out() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let (made_id, key) = holding_in_a_made_heap(&w).await?;
+    let accepted = w.app.accept_heap(&w.ada, &made_id).await?;
+    anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+
+    // Act
+    let done = w.leave(&w.ada, false).await?;
+    let after = turn_in(&w, &made_id, &key).await?;
+
+    // Assert
+    expect_that!(done.body["changed"], eq(true));
+    expect_that!(done.body["taken_back"], eq(&json!([])));
+    expect_that!(after, not(eq(&Value::Null)));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_heap_with_nothing_held_is_taken_out_at_once() -> Result<()> {

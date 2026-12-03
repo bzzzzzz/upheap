@@ -90,12 +90,13 @@ pub(crate) async fn effective_agent_heaps(
 }
 
 /// Whether the agent of `user_id` takes work from `heap_id`: it is in their agent heaps, or made from an item in one.
+/// Reads the set with a locking read, so every caller holds a heap's lock in a transaction.
 pub(crate) async fn takes_work_from(
     db: &impl ConnectionTrait,
     user_id: UserId,
     heap_id: HeapId,
 ) -> Result<bool, ServiceError> {
-    let stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;
+    let stored = store::agent_heaps::list_agent_heaps_locking(db, user_id).await?;
     Ok(effective_agent_heaps(db, stored).await?.contains(&heap_id))
 }
 
@@ -291,8 +292,7 @@ impl Services {
     /// Adds the heap to `principal`'s set when it isn't one the agent takes work from (see
     /// [`takes_work_from`]), if `accept_heap` says so, and refuses with [`ServiceError::HeapNotAgents`] otherwise.
     /// The caller holds the heap's lock, which serializes two sends that add it; it doesn't take the personal team's
-    /// lock (the leave path takes it before the heap's, so taking the heap's first here would invert the order). A send
-    /// racing `work accept` of the same heap may fail with a duplicate key.
+    /// lock (the leave path takes it before the heap's, so taking the heap's first here would invert the order).
     pub(crate) async fn require_agent_heap(
         &self,
         txn: &impl ConnectionTrait,

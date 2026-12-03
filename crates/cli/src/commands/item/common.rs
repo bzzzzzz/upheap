@@ -97,8 +97,12 @@ impl HeapApi<'_> {
             .client
             .post(&self.path(&["items", key, "turn"]), body, self.token)
             .await;
+        let hint = format!(
+            "run the same command again with --accept-heap to add {} to your agent's heaps and send",
+            self.heap
+        );
         self.named_if_missing(typed, sent)
-            .map_err(|err| self.not_agents(err, format!("upheap item send {typed} --accept-heap")))
+            .map_err(|err| self.not_agents(err, hint))
     }
 
     /// `err` as [`CliError::HeapNotAgents`] for this heap, with `hint`, when it is the server's `heap_not_agents`.
