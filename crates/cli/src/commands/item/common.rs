@@ -223,7 +223,7 @@ pub(in crate::commands) fn locate_item<'a>(
 }
 
 /// Whether `named` isn't `heap`. A bare slug is the same heap if the slugs match.
-fn is_other_heap(heap: &HeapHandle, named: HeapName<'_>) -> bool {
+pub(in crate::commands) fn is_other_heap(heap: &HeapHandle, named: HeapName<'_>) -> bool {
     match named {
         HeapName::Full { team, heap: slug } => team != heap.team || slug != heap.heap,
         HeapName::Bare(slug) => slug != heap.heap,

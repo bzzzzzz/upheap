@@ -1,6 +1,6 @@
 //! `upheap heap list`: every heap the caller can use, by team, from `GET /me`.
 
-use api_types::me::MeDto;
+use api_types::me::{HeapOverviewDto, MeDto};
 use clap::Args;
 
 use crate::client::NO_QUERY;
@@ -15,7 +15,7 @@ pub struct ListArgs {
     pub shared: SharedArgs,
 }
 
-/// Lists each team with its heaps, marking archived heaps and the default one with `*`. `--quiet` prints the
+/// Lists each team with its heaps as a tree, marking archived heaps and the default one with `*`. `--quiet` prints the
 /// heaps' `team/heap` handles one per line.
 pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let client = app.client(app.server(&args.shared)?)?;
@@ -56,27 +56,52 @@ fn render(me: &MeDto, default: Option<&HeapHandle>, out: &mut Output) -> std::io
             continue;
         }
         let is_default = |slug: &str| default.is_some_and(|d| d.team == team.slug && d.heap == slug);
-        let rows: Vec<Vec<Cell>> = team
-            .heaps
+        let ordered = tree_order(&team.heaps);
+        let rows: Vec<Vec<Cell>> = ordered
             .iter()
-            .map(|heap| {
+            .map(|&(depth, heap)| {
                 let tone = if is_default(&heap.heap.slug) {
                     Tone::Strong
                 } else {
                     Tone::Plain
                 };
                 vec![
-                    Cell::toned(format!("{}/{}", team.slug, heap.heap.slug), tone),
+                    Cell::toned(format!("{}{}/{}", "  ".repeat(depth), team.slug, heap.heap.slug), tone),
                     Cell::new(heap.heap.name.clone()),
                     Cell::toned(format!("{} open", heap.open_count), Tone::Dim),
                     Cell::toned(if heap.heap.archived { "archived" } else { "" }, Tone::Dim),
                 ]
             })
             .collect();
-        for (heap, line) in team.heaps.iter().zip(out.render_table(&rows)) {
+        for (&(_, heap), line) in ordered.iter().zip(out.render_table(&rows)) {
             let mark = if is_default(&heap.heap.slug) { "* " } else { "  " };
             out.table_line(mark, &line)?;
         }
     }
     Ok(())
+}
+
+/// The heaps in tree order with each one's depth: the top-level ones, which are those whose parent isn't among
+/// `heaps`, each followed by the heaps under it, in the order given among siblings.
+fn tree_order(heaps: &[HeapOverviewDto]) -> Vec<(usize, &HeapOverviewDto)> {
+    fn push<'a>(
+        heaps: &'a [HeapOverviewDto],
+        heap: &'a HeapOverviewDto,
+        depth: usize,
+        ordered: &mut Vec<(usize, &'a HeapOverviewDto)>,
+    ) {
+        ordered.push((depth, heap));
+        for child in heaps.iter().filter(|child| child.parent_id == Some(heap.heap.id)) {
+            push(heaps, child, depth + 1, ordered);
+        }
+    }
+    let mut ordered = Vec::with_capacity(heaps.len());
+    let roots = heaps.iter().filter(|heap| {
+        heap.parent_id
+            .is_none_or(|parent| heaps.iter().all(|other| other.heap.id != parent))
+    });
+    for root in roots {
+        push(heaps, root, 0, &mut ordered);
+    }
+    ordered
 }

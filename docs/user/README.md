@@ -49,6 +49,15 @@ upheap heap use website          # the default for the commands that follow
 
 That default is the command line's own. The web app has its own default heap, which you set in the heap's Settings.
 
+A heap can sit under another heap of its team, at any depth: `upheap heap add "Runbooks" --parent infra/ops`, or
+`upheap heap edit infra/runbooks --parent infra/ops` for one that exists (`--no-parent` takes it back to the top
+level). `upheap heap list` shows each heap under its parent, and `upheap heap show` names its parent and the heaps under it.
+
+`upheap heap archive infra/ops` makes a heap read-only. One with active heaps under it is refused, naming them, until
+you add `--with-descendants`, which archives them too. `upheap heap unarchive` makes it writable again, with the heaps
+that went with it. Only a team's admins can do either. Archiving takes back any turn an agent has in those heaps,
+and unarchiving doesn't hand it back.
+
 ## 4. Put everything in
 
 Add items as they come up, each with how much it's needed and whatever else you know. Only the title is required.
