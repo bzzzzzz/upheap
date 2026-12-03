@@ -7,12 +7,12 @@
 use std::collections::{BTreeSet, HashMap};
 
 use domain::audit::AuditAction;
-use domain::document::{Block, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
+use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::user::User;
-use domain::{DocumentId, DocumentVersionId, ItemId, UserId};
+use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, find_item_locking_in};
@@ -25,6 +25,10 @@ use crate::{Principal, ServiceError, Services};
 #[derive(Debug)]
 pub struct DocumentView {
     pub document: Document,
+    /// Every comment on it, replies included.
+    pub comments: u32,
+    /// The comments added at or after its latest version was published.
+    pub new_comments: u32,
     pub versions: Vec<VersionSummaryView>,
 }
 
@@ -196,7 +200,7 @@ impl Services {
     }
 
     /// Checks the caller may read the item, as reading the item does.
-    async fn authorize_item_read(&self, principal: Principal, item_id: ItemId) -> Result<(), ServiceError> {
+    pub(crate) async fn authorize_item_read(&self, principal: Principal, item_id: ItemId) -> Result<(), ServiceError> {
         let item = store::items::find_item(&self.db, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
@@ -213,16 +217,23 @@ pub(crate) async fn build_document_views(
 ) -> Result<Vec<DocumentView>, ServiceError> {
     let documents = store::documents::list_documents(db, item_id).await?;
     let versions = store::documents::list_versions_in_item(db, item_id).await?;
-    let users = load_users(db, &versions).await?;
+    let users = load_users(db, &version_authors(&versions)).await?;
+    let comment_times = store::documents::list_document_comment_times_in_item(db, item_id).await?;
     let mut by_document: HashMap<DocumentId, Vec<DocumentVersion>> = HashMap::new();
     for version in versions {
         by_document.entry(version.document_id).or_default().push(version);
     }
     Ok(documents
         .into_iter()
-        .map(|document| DocumentView {
-            versions: summaries(by_document.remove(&document.id).unwrap_or_default(), &users),
-            document,
+        .map(|document| {
+            let versions = summaries(by_document.remove(&document.id).unwrap_or_default(), &users);
+            let (comments, new_comments) = count_comments(&comment_times, &document, &versions);
+            DocumentView {
+                versions,
+                comments,
+                new_comments,
+                document,
+            }
         })
         .collect())
 }
@@ -234,8 +245,10 @@ async fn build_version_view(
     number: Option<VersionNumber>,
 ) -> Result<DocumentVersionView, ServiceError> {
     let versions = store::documents::list_versions(db, document.id).await?;
-    let users = load_users(db, &versions).await?;
+    let users = load_users(db, &version_authors(&versions)).await?;
     let summaries = summaries(versions, &users);
+    let comment_times = store::documents::list_document_comment_times_in_item(db, document.item_id).await?;
+    let (comments, new_comments) = count_comments(&comment_times, &document, &summaries);
     let chosen = match number {
         Some(number) => summaries.iter().position(|summary| summary.version.number == number),
         None => summaries.len().checked_sub(1),
@@ -265,6 +278,8 @@ async fn build_version_view(
     };
     Ok(DocumentVersionView {
         document: DocumentView {
+            comments,
+            new_comments,
             document,
             versions: summaries,
         },
@@ -274,21 +289,62 @@ async fn build_version_view(
     })
 }
 
-async fn load_users(
-    db: &impl ConnectionTrait,
-    versions: &[DocumentVersion],
-) -> Result<HashMap<UserId, User>, StoreError> {
-    let ids: Vec<UserId> = versions
+fn version_authors(versions: &[DocumentVersion]) -> Vec<UserId> {
+    versions
         .iter()
         .map(|version| version.created_by)
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect();
-    Ok(store::users::list_users(db, &ids)
+        .collect()
+}
+
+pub(crate) async fn load_users(db: &impl ConnectionTrait, ids: &[UserId]) -> Result<HashMap<UserId, User>, StoreError> {
+    Ok(store::users::list_users(db, ids)
         .await?
         .into_iter()
         .map(|user| (user.id, user))
         .collect())
+}
+
+/// A document's comments, all and those added at or after its latest version was published, counted from the time of
+/// every comment of the item.
+fn count_comments(
+    times: &[(DocumentId, Timestamp)],
+    document: &Document,
+    versions: &[VersionSummaryView],
+) -> (u32, u32) {
+    let latest = versions.last().map(|summary| summary.version.created_at);
+    let mine = times.iter().filter(|(id, _)| *id == document.id);
+    let all = mine.clone().count();
+    let new = mine.filter(|(_, at)| latest.is_some_and(|latest| *at >= latest)).count();
+    (
+        u32::try_from(all).unwrap_or(u32::MAX),
+        u32::try_from(new).unwrap_or(u32::MAX),
+    )
+}
+
+/// The text of each block of a version, by key, read from its source and its stored blocks.
+pub(crate) async fn read_block_texts(
+    db: &impl ConnectionTrait,
+    version_id: DocumentVersionId,
+) -> Result<HashMap<BlockKey, String>, StoreError> {
+    let source = store::documents::find_source(db, version_id)
+        .await?
+        .ok_or_else(|| StoreError::corrupt("document_versions", &version_id.to_string(), "source is missing"))?;
+    store::documents::list_blocks(db, version_id)
+        .await?
+        .into_iter()
+        .map(|block| {
+            let text = block.text(&source).map(str::to_owned).ok_or_else(|| {
+                StoreError::corrupt(
+                    "document_blocks",
+                    &version_id.to_string(),
+                    "a block is outside the source",
+                )
+            })?;
+            Ok((block.key, text))
+        })
+        .collect()
 }
 
 fn summaries(versions: Vec<DocumentVersion>, users: &HashMap<UserId, User>) -> Vec<VersionSummaryView> {

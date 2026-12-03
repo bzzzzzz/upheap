@@ -38,7 +38,7 @@ pub mod user;
 pub mod validation;
 
 pub use ids::{
-    CommentId, DocumentId, DocumentVersionId, HeapId, InviteLinkId, ItemId, OptionId, ParameterId, PersonalTokenId,
+    CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, InviteLinkId, ItemId, OptionId, ParameterId, PersonalTokenId,
     QuestionId, RunId, SavedViewId, StepId, TagId, TeamId, TokenFamilyId, TurnId, UserId,
 };
 pub use time::{Duration, Timestamp};

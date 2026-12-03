@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use domain::audit::AuditField;
 use domain::comment::Comment;
-use domain::document::{Document, DocumentVersion};
+use domain::document::{Document, DocumentComment, DocumentVersion, VersionNumber};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Due, Item, Kind, Placement, PlacementDirection, Stage};
 use domain::list_view::ListView;
@@ -173,6 +173,23 @@ pub(crate) fn describe_new_document_version(document: &Document, version: &Docum
         AuditField::DocumentVersion.code(): version.number.get(),
         AuditField::Title.code(): version.title.as_str(),
     })
+}
+
+/// A newly added comment on a document, for its `document_comment_added` entry: the document's number, the comment's
+/// number, the version it was made on, and the block's key, left out for a comment on the whole document.
+pub(crate) fn describe_new_document_comment(
+    document: &Document,
+    comment: &DocumentComment,
+    version: VersionNumber,
+) -> Value {
+    let mut fields = Map::new();
+    fields.insert(AuditField::Document.code().into(), json!(document.number.get()));
+    fields.insert(AuditField::Comment.code().into(), json!(comment.number.get()));
+    fields.insert(AuditField::DocumentVersion.code().into(), json!(version.get()));
+    if let Some(block) = &comment.block {
+        fields.insert(AuditField::Key.code().into(), json!(block.as_str()));
+    }
+    Value::Object(fields)
 }
 
 /// The labels `question`'s reply picked, joined, and its comment, each `None` when there is none.

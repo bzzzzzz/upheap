@@ -2,6 +2,7 @@
 //! document and its versions are never changed or deleted.
 
 use domain::ValidationError;
+use domain::comment::CommentBody;
 use domain::document::{BlockKind, NewDocumentVersion};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -53,6 +54,10 @@ pub struct DocumentDto {
     pub number: u32,
     /// Its versions, oldest first. Who made the document and when is the first version's.
     pub versions: Vec<DocumentVersionSummaryDto>,
+    /// How many comments it has, replies included.
+    pub comments: u32,
+    /// How many of them were added at or after its latest version was published.
+    pub new_comments: u32,
 }
 
 /// A version of a document without its source.
@@ -143,6 +148,84 @@ impl From<BlockKind> for DocumentBlockKindDto {
             BlockKind::Html => Self::Html,
         }
     }
+}
+
+/// A comment to add on a document, on one of its blocks or on the whole of it.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = AddDocumentCommentRequest)]
+pub struct AddDocumentCommentDto {
+    /// Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept.
+    pub body: String,
+    /// The version the comment is made on, from 1. The latest when left out. `unknown_version` (field `version`) if
+    /// the document has no such version.
+    #[serde(default)]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub version: Option<std::num::NonZeroU32>,
+    /// The key of a block of that version to comment on. The whole document when left out. `unknown_block` (field
+    /// `block`) if the version has no block with that key.
+    #[serde(default)]
+    pub block: Option<String>,
+}
+
+impl AddDocumentCommentDto {
+    /// The comment's text. Fails when it is blank or too long.
+    pub fn to_body(&self) -> Result<CommentBody, ValidationError> {
+        CommentBody::parse(&self.body)
+    }
+}
+
+/// A reply to a comment on a document.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = AddDocumentReplyRequest)]
+pub struct AddDocumentReplyDto {
+    /// Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept.
+    pub body: String,
+}
+
+impl AddDocumentReplyDto {
+    /// The reply's text. Fails when it is blank or too long.
+    pub fn to_body(&self) -> Result<CommentBody, ValidationError> {
+        CommentBody::parse(&self.body)
+    }
+}
+
+/// The comments of a document.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentCommentList)]
+pub struct DocumentCommentListDto {
+    /// Every comment in number order. Flat: a reply has the `reply_to` of its thread's root.
+    pub comments: Vec<DocumentCommentDto>,
+}
+
+/// One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentComment)]
+pub struct DocumentCommentDto {
+    /// The comment's number within its document, given when it was added and never changed or reused. It is named by
+    /// its document and this number, as `k3x9a.d1 c3`.
+    pub number: u32,
+    /// The number of the version it was made on. A reply's is the document's latest when it was posted.
+    pub version: u32,
+    /// The key of the block a root is on, in that version. `null` on a root on the whole document and on every reply.
+    pub block: Option<String>,
+    /// The number of the root of the thread a reply is in. `null` on a root.
+    pub reply_to: Option<u32>,
+    /// Markdown, as written.
+    pub body: String,
+    /// Who wrote it. `null` only if they can't be found.
+    pub created_by: Option<UserRefDto>,
+    /// UTC milliseconds.
+    pub created_at: i64,
+    /// When it was added, ready to show in the request's timezone: the time ("14:02") for today, else the date
+    /// ("yesterday", "3 Nov").
+    pub created_label: String,
+    /// The run an agent wrote it in; `null` for a comment a person wrote themselves.
+    pub run_id: Option<Uuid>,
+    /// On a root on a block: that block's text in the version the comment was made on, to quote it where the block
+    /// isn't shown. `null` otherwise.
+    pub block_text: Option<String>,
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use domain::InviteLinkId;
 use domain::UserId;
-use domain::document::DocumentNumber;
+use domain::document::{DocumentCommentNumber, DocumentNumber};
 use domain::handle::{Handle, ItemKey};
 use domain::question::QuestionNumber;
 use domain::step::StepNumber;
@@ -267,6 +267,57 @@ impl FromRequestParts<AppState> for DocumentPath {
             principal,
             item_id,
             number,
+        })
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(crate) struct DocumentCommentParams {
+    /// The team's slug.
+    #[param(example = "my-team")]
+    team: String,
+    /// The heap's slug, unique within the team.
+    #[param(example = "backlog")]
+    heap: String,
+    /// The item's key, unique within the heap.
+    #[param(example = "k3x9a")]
+    item: String,
+    /// The document's number within its item: a positive integer, given when the document was published.
+    #[param(example = 1)]
+    document: String,
+    /// The comment's number within its document: a positive integer, given when the comment was added.
+    #[param(example = 3)]
+    comment: String,
+}
+
+/// `{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}`: a comment of a document, by its
+/// number. Neither the document nor the comment is looked up here: whether they exist is the service's to say.
+pub(crate) struct DocumentCommentPath {
+    pub principal: Principal,
+    pub item_id: ItemId,
+    pub number: DocumentNumber,
+    pub comment: DocumentCommentNumber,
+}
+
+impl FromRequestParts<AppState> for DocumentCommentPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
+        let ApiPath(params) = ApiPath::<DocumentCommentParams>::from_request_parts(parts, state).await?;
+        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
+        let item_id = state
+            .services
+            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
+            .await?;
+        let number = DocumentNumber::parse(&params.document).ok_or(ServiceError::NotFound)?;
+        let comment = DocumentCommentNumber::parse(&params.comment).ok_or(ServiceError::NotFound)?;
+        Ok(Self {
+            principal,
+            item_id,
+            number,
+            comment,
         })
     }
 }

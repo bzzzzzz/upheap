@@ -1,9 +1,13 @@
 //! An item's documents, their versions and the blocks of each version. Every row is written once and never changed
 //! or deleted, so publishing never touches an existing row (architecture.md, Data model).
 
-use domain::document::{Block, BlockKey, BlockKind, Document, DocumentNumber, DocumentVersion, VersionNumber};
+use domain::comment::CommentBody;
+use domain::document::{
+    Block, BlockKey, BlockKind, Document, DocumentComment, DocumentCommentNumber, DocumentNumber, DocumentVersion,
+    VersionNumber,
+};
 use domain::item::Title;
-use domain::{DocumentId, DocumentVersionId, ItemId, RunId, UserId};
+use domain::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
     QuerySelect,
@@ -11,11 +15,12 @@ use sea_orm::{
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
-use crate::entities::{document_blocks, document_versions, item_documents};
+use crate::entities::{document_blocks, document_comments, document_versions, item_documents};
 
 const DOCUMENTS: &str = "item_documents";
 const VERSIONS: &str = "document_versions";
 const BLOCKS: &str = "document_blocks";
+const COMMENTS: &str = "document_comments";
 
 /// Rows per statement when inserting blocks: well under the bind-parameter limit of SQLite at 6 columns a row.
 const BLOCK_CHUNK: usize = 500;
@@ -285,5 +290,118 @@ fn to_block(row: document_blocks::Model) -> Result<Block, StoreError> {
         start: offset(row.start_offset)?,
         end: offset(row.end_offset)?,
         key: BlockKey::new(row.key),
+    })
+}
+
+/// Inserts a new comment on a document.
+pub async fn insert_document_comment(db: &impl ConnectionTrait, comment: &DocumentComment) -> Result<(), StoreError> {
+    let id = id_to_db(comment.id.as_uuid());
+    let reply_to = comment
+        .reply_to
+        .map(|number| number_to_db(COMMENTS, &id, number.get()))
+        .transpose()?;
+    document_comments::Entity::insert(document_comments::ActiveModel {
+        number: Set(number_to_db(COMMENTS, &id, comment.number.get())?),
+        id: Set(id),
+        document_id: Set(id_to_db(comment.document_id.as_uuid())),
+        version_id: Set(id_to_db(comment.version_id.as_uuid())),
+        block_key: Set(comment.block.as_ref().map(|block| block.as_str().to_owned())),
+        reply_to: Set(reply_to),
+        body: Set(comment.body.as_str().to_owned()),
+        created_by: Set(id_to_db(comment.created_by.as_uuid())),
+        created_at: Set(comment.created_at.as_millis()),
+        run_id: Set(comment.run_id.map(|run| id_to_db(run.as_uuid()))),
+    })
+    .exec_without_returning(db)
+    .await?;
+    Ok(())
+}
+
+/// The comments of `document_id` in number order.
+pub async fn list_document_comments(
+    db: &impl ConnectionTrait,
+    document_id: DocumentId,
+) -> Result<Vec<DocumentComment>, StoreError> {
+    read_document_comments(db, document_id, false).await
+}
+
+/// The comments of `document_id` in number order, read with a locking read, as [`list_documents_locking`] reads.
+/// Adding a comment calls it after [`crate::heaps::lock_heap`], so two racing comments can't pick the same number.
+pub async fn list_document_comments_locking(
+    db: &impl ConnectionTrait,
+    document_id: DocumentId,
+) -> Result<Vec<DocumentComment>, StoreError> {
+    read_document_comments(db, document_id, true).await
+}
+
+async fn read_document_comments(
+    db: &impl ConnectionTrait,
+    document_id: DocumentId,
+    lock: bool,
+) -> Result<Vec<DocumentComment>, StoreError> {
+    let query = document_comments::Entity::find()
+        .filter(document_comments::Column::DocumentId.eq(id_to_db(document_id.as_uuid())))
+        .order_by_asc(document_comments::Column::Number);
+    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    rows.into_iter().map(to_document_comment).collect()
+}
+
+/// The document and the time of every comment on the documents of `item_id`, which is all that counting them needs.
+pub async fn list_document_comment_times_in_item(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+) -> Result<Vec<(DocumentId, Timestamp)>, StoreError> {
+    let rows = document_comments::Entity::find()
+        .select_only()
+        .column(document_comments::Column::DocumentId)
+        .column(document_comments::Column::CreatedAt)
+        .join(
+            JoinType::InnerJoin,
+            document_comments::Entity::belongs_to(item_documents::Entity)
+                .from(document_comments::Column::DocumentId)
+                .to(item_documents::Column::Id)
+                .into(),
+        )
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .into_tuple::<(String, i64)>()
+        .all(db)
+        .await?;
+    rows.into_iter()
+        .map(|(document_id, created_at)| {
+            let read = RowReader {
+                table: COMMENTS,
+                id: &document_id,
+            };
+            Ok((DocumentId::from_uuid(read.uuid(&document_id)?), read.timestamp(created_at)?))
+        })
+        .collect()
+}
+
+fn to_document_comment(row: document_comments::Model) -> Result<DocumentComment, StoreError> {
+    let read = RowReader {
+        table: COMMENTS,
+        id: &row.id,
+    };
+    let positive = |raw: i32| {
+        u32::try_from(raw)
+            .ok()
+            .and_then(DocumentCommentNumber::new)
+            .ok_or_else(|| read.corrupt(format!("number {raw} is not positive")))
+    };
+    Ok(DocumentComment {
+        id: DocumentCommentId::from_uuid(read.uuid(&row.id)?),
+        document_id: DocumentId::from_uuid(read.uuid(&row.document_id)?),
+        number: positive(row.number)?,
+        version_id: DocumentVersionId::from_uuid(read.uuid(&row.version_id)?),
+        block: row.block_key.map(BlockKey::new),
+        reply_to: row.reply_to.map(positive).transpose()?,
+        body: CommentBody::from_stored(row.body),
+        created_by: UserId::from_uuid(read.uuid(&row.created_by)?),
+        created_at: read.timestamp(row.created_at)?,
+        run_id: row
+            .run_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
+            .transpose()?,
     })
 }
