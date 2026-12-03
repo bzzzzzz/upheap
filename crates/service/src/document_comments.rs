@@ -41,9 +41,15 @@ pub struct DocumentCommentView {
 /// What a comment is added to.
 enum Placement {
     /// A new thread on `block` (or on the whole document) of `version`.
-    Root { version: DocumentVersion, block: Option<BlockKey> },
+    Root {
+        version: DocumentVersion,
+        block: Option<BlockKey>,
+    },
     /// A reply in the thread of the root numbered `to`, on the document's latest version.
-    Reply { version: DocumentVersion, to: DocumentCommentNumber },
+    Reply {
+        version: DocumentVersion,
+        to: DocumentCommentNumber,
+    },
 }
 
 impl Services {
@@ -144,7 +150,16 @@ impl Services {
         let versions = store::documents::list_versions(&txn, document.id).await?;
         let placement = place(versions, &existing)?;
         let comment = self
-            .write_document_comment(&txn, &access.heap, principal, &item, &document, &existing, placement, body)
+            .write_document_comment(
+                &txn,
+                &access.heap,
+                principal,
+                &item,
+                &document,
+                &existing,
+                placement,
+                body,
+            )
             .await?;
         txn.commit().await.map_err(StoreError::from)?;
 

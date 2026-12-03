@@ -77,10 +77,7 @@ async fn add_document_comment(
             body.block.map(BlockKey::new),
         )
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(to_list_dto(views, state.services.now(), &tz)),
-    ))
+    Ok((StatusCode::CREATED, Json(to_list_dto(views, state.services.now(), &tz))))
 }
 
 /// Adds a reply in the thread of a comment, on the document's latest version, and answers with every comment of the
@@ -105,10 +102,7 @@ async fn add_document_reply(
         .services
         .add_document_reply(path.principal, path.item_id, path.number, path.comment, text)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(to_list_dto(views, state.services.now(), &tz)),
-    ))
+    Ok((StatusCode::CREATED, Json(to_list_dto(views, state.services.now(), &tz))))
 }
 
 fn to_list_dto(views: Vec<DocumentCommentView>, as_of: Timestamp, tz: &TimeZone) -> DocumentCommentListDto {

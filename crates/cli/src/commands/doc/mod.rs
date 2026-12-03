@@ -1,18 +1,21 @@
 //! The document commands: their args and flows, and what they share.
 
 pub mod add;
+pub mod comment;
+pub mod comments;
 pub mod list;
+pub mod reply;
 pub mod revise;
 pub mod show;
 
 use api_types::common::UserRefDto;
-use api_types::documents::{DocumentDto, DocumentVersionDto, PublishDocumentDto};
+use api_types::documents::{DocumentCommentListDto, DocumentDto, DocumentVersionDto, PublishDocumentDto};
 use reqwest::Url;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
-use crate::client::{ClientError, Fetched};
+use crate::client::{ClientError, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::commands::heap_api::{HeapApi, is_not_found, read_text_file};
 use crate::lookup::HeapHandle;
@@ -77,6 +80,53 @@ impl HeapApi<'_> {
         }
     }
 
+    /// `GET` of the comments of document `document` of the item with `key`. A `404` is the item or the document not
+    /// being there.
+    pub async fn get_document_comments(
+        &self,
+        key: &str,
+        document: u32,
+    ) -> Result<Fetched<DocumentCommentListDto>, CliError> {
+        let number = document.to_string();
+        let path = self.path(&["items", key, "documents", &number, "comments"]);
+        match self.client.get(&path, NO_QUERY, self.token).await {
+            Ok(fetched) => Ok(fetched),
+            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => {
+                Err(self.no_such_document(key, document, None))
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// `POST` of `body` to the comments of document `document` of the item with `key`, or when `reply_to` is a
+    /// comment's number to the replies of that comment. A `404` is the item, the document or the comment not being
+    /// there, which the server doesn't tell apart.
+    pub async fn post_document_comment(
+        &self,
+        key: &str,
+        document: u32,
+        reply_to: Option<u32>,
+        body: &(impl Serialize + ?Sized),
+    ) -> Result<Fetched<DocumentCommentListDto>, CliError> {
+        let number = document.to_string();
+        let comment = reply_to.map(|comment| comment.to_string());
+        let mut resource = vec!["items", key, "documents", number.as_str(), "comments"];
+        if let Some(comment) = &comment {
+            resource.extend([comment.as_str(), "replies"]);
+        }
+        match self.client.post(&self.path(&resource), body, self.token).await {
+            Ok(fetched) => Ok(fetched),
+            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(match reply_to {
+                Some(comment) => CliError::NoSuchDocument {
+                    name: format!("{key}.d{document} c{comment}"),
+                    heap: self.heap.to_string(),
+                },
+                None => self.no_such_document(key, document, None),
+            }),
+            Err(err) => Err(err.into()),
+        }
+    }
+
     /// The failure for a document, or a version of it, that the item `key` doesn't have.
     fn no_such_document(&self, key: &str, number: u32, version: Option<u32>) -> CliError {
         let version = version.map(|version| format!(" v{version}")).unwrap_or_default();
@@ -134,8 +184,20 @@ pub(crate) fn publisher(created_by: Option<&UserRefDto>, run_id: Option<Uuid>) -
     format!("{name}{agent}")
 }
 
+/// A comment's number as typed, `c3` or `3`. For a clap argument.
+pub(super) fn parse_comment_number(raw: &str) -> Result<u32, String> {
+    let digits = raw.strip_prefix('c').unwrap_or(raw);
+    digits
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| digits.parse::<u32>().ok().filter(|number| *number > 0))
+        .flatten()
+        .ok_or_else(|| format!("not a comment number: {raw}; give c3 or 3"))
+}
+
 /// A row for each document of the item `key`: its name, its latest title, its latest version and who published that,
-/// with when. `doc list` and `item show` print these.
+/// with when, and how many comments it has, as `3 comments, 1 new` (new since its latest version was published), or
+/// nothing when it has none. `doc list` and `item show` print these.
 pub(crate) fn document_rows(key: &str, documents: &[DocumentDto]) -> Vec<Vec<Cell>> {
     documents
         .iter()
@@ -150,16 +212,39 @@ pub(crate) fn document_rows(key: &str, documents: &[DocumentDto]) -> Vec<Vec<Cel
                     publisher(latest.created_by.as_ref(), latest.run_id),
                     latest.created_label
                 )),
+                Cell::new(comment_count(document)),
             ])
         })
         .collect()
+}
+
+fn comment_count(document: &DocumentDto) -> String {
+    let all = match document.comments {
+        0 => return String::new(),
+        1 => "1 comment".to_owned(),
+        count => format!("{count} comments"),
+    };
+    if document.new_comments > 0 {
+        format!("{all}, {} new", document.new_comments)
+    } else {
+        all
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
 
-    use super::heading_title;
+    use super::{heading_title, parse_comment_number};
+
+    #[gtest]
+    fn a_comment_is_given_as_c3_or_3_and_nothing_else() {
+        expect_that!(parse_comment_number("c3"), ok(eq(&3)));
+        expect_that!(parse_comment_number("12"), ok(eq(&12)));
+        for bad in ["", "c", "0", "c0", "+3", "cc3", "C3", "3x", "-1", "99999999999"] {
+            expect_that!(parse_comment_number(bad), err(anything()));
+        }
+    }
 
     #[gtest]
     fn the_title_is_the_rest_of_the_first_line_that_starts_with_a_hash_and_a_space() {

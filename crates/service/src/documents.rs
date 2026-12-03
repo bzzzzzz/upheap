@@ -316,7 +316,9 @@ fn count_comments(
     let latest = versions.last().map(|summary| summary.version.created_at);
     let mine = times.iter().filter(|(id, _)| *id == document.id);
     let all = mine.clone().count();
-    let new = mine.filter(|(_, at)| latest.is_some_and(|latest| *at >= latest)).count();
+    let new = mine
+        .filter(|(_, at)| latest.is_some_and(|latest| *at >= latest))
+        .count();
     (
         u32::try_from(all).unwrap_or(u32::MAX),
         u32::try_from(new).unwrap_or(u32::MAX),

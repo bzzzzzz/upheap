@@ -451,8 +451,20 @@ async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() ->
     // Act
     let on_block = post(&app, &session, &comments, json!({ "body": " On A ", "block": block_a })).await?;
     let on_document = post(&app, &session, &comments, json!({ "body": "Overall" })).await?;
-    let reply = post(&app, &session, &format!("{comments}/1/replies"), json!({ "body": "Agreed" })).await?;
-    let reply_to_reply = post(&app, &session, &format!("{comments}/3/replies"), json!({ "body": "Done" })).await?;
+    let reply = post(
+        &app,
+        &session,
+        &format!("{comments}/1/replies"),
+        json!({ "body": "Agreed" }),
+    )
+    .await?;
+    let reply_to_reply = post(
+        &app,
+        &session,
+        &format!("{comments}/3/replies"),
+        json!({ "body": "Done" }),
+    )
+    .await?;
     let listed = get(&app, &session, &comments).await?;
 
     // Assert
@@ -508,7 +520,13 @@ async fn a_comment_stays_on_its_version_and_its_block_key_is_on_the_next_when_un
         json!({ "body": "On B", "version": 1, "block": v1_keys[1] }),
     )
     .await?;
-    let on_latest = post(&app, &session, &comments, json!({ "body": "Latest", "block": v2_keys[1] })).await?;
+    let on_latest = post(
+        &app,
+        &session,
+        &comments,
+        json!({ "body": "Latest", "block": v2_keys[1] }),
+    )
+    .await?;
 
     // Assert
     expect_that!(on_a.status, eq(StatusCode::CREATED));
@@ -537,9 +555,21 @@ async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<(
     // Act
     let unknown_version = post(&app, &session, &comments, json!({ "body": "x", "version": 5 })).await?;
     let unknown_block = post(&app, &session, &comments, json!({ "body": "x", "block": "nope" })).await?;
-    let block_of_nothing = post(&app, &session, &comments, json!({ "body": "x", "version": 1, "block": "" })).await?;
+    let block_of_nothing = post(
+        &app,
+        &session,
+        &comments,
+        json!({ "body": "x", "version": 1, "block": "" }),
+    )
+    .await?;
     let blank = post(&app, &session, &comments, json!({ "body": "  " })).await?;
-    let no_comment = post(&app, &session, &format!("{comments}/99/replies"), json!({ "body": "x" })).await?;
+    let no_comment = post(
+        &app,
+        &session,
+        &format!("{comments}/99/replies"),
+        json!({ "body": "x" }),
+    )
+    .await?;
     let no_document = post(&app, &session, &format!("{path}/7/comments"), json!({ "body": "x" })).await?;
     let list_no_document = get(&app, &session, &format!("{path}/7/comments")).await?;
 
@@ -571,7 +601,13 @@ async fn a_document_counts_its_comments_and_those_since_its_latest_version() -> 
     app.clock.advance(domain::Duration::from_millis(1));
     let comments = format!("{path}/1/comments");
     post(&app, &session, &comments, json!({ "body": "One" })).await?;
-    post(&app, &session, &format!("{comments}/1/replies"), json!({ "body": "Two" })).await?;
+    post(
+        &app,
+        &session,
+        &format!("{comments}/1/replies"),
+        json!({ "body": "Two" }),
+    )
+    .await?;
     let before = get(&app, &session, &item_path).await?;
     app.clock.advance(domain::Duration::from_millis(1));
 
@@ -608,7 +644,14 @@ async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry()
     let comments = format!("{path}/1/comments");
 
     // Act
-    let by_run = send(&app, &session, &run, &comments, json!({ "body": "Agent", "block": block })).await?;
+    let by_run = send(
+        &app,
+        &session,
+        &run,
+        &comments,
+        json!({ "body": "Agent", "block": block }),
+    )
+    .await?;
     let by_person = post(&app, &session, &comments, json!({ "body": "Person" })).await?;
     let entries = app.audit_entries(&id).await?;
 

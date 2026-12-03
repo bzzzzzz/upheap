@@ -372,7 +372,10 @@ pub async fn list_document_comment_times_in_item(
                 table: COMMENTS,
                 id: &document_id,
             };
-            Ok((DocumentId::from_uuid(read.uuid(&document_id)?), read.timestamp(created_at)?))
+            Ok((
+                DocumentId::from_uuid(read.uuid(&document_id)?),
+                read.timestamp(created_at)?,
+            ))
         })
         .collect()
 }

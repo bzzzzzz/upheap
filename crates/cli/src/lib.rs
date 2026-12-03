@@ -284,8 +284,14 @@ enum DocCommand {
     Revise(commands::doc::revise::ReviseArgs),
     /// Read a version of a document: the latest unless --version says
     Show(commands::doc::show::ShowArgs),
-    /// The documents on an item
+    /// The documents on an item. A comment counts as new when it came after the latest version was published
     List(commands::doc::list::ListArgs),
+    /// The comments on a document, in threads
+    Comments(commands::doc::comments::CommentsArgs),
+    /// Comment on a document, on one of its blocks or on the whole of it
+    Comment(commands::doc::comment::CommentArgs),
+    /// Reply in the thread of a comment on a document
+    Reply(commands::doc::reply::ReplyArgs),
 }
 
 #[derive(Subcommand)]
@@ -428,6 +434,9 @@ impl Command {
             Self::Doc(DocCommand::Revise(args)) => &args.shared,
             Self::Doc(DocCommand::Show(args)) => &args.shared,
             Self::Doc(DocCommand::List(args)) => &args.shared,
+            Self::Doc(DocCommand::Comments(args)) => &args.shared,
+            Self::Doc(DocCommand::Comment(args)) => &args.shared,
+            Self::Doc(DocCommand::Reply(args)) => &args.shared,
             Self::Question(QuestionCommand::Reply(args)) => &args.shared,
             Self::Tag(TagCommand::List(args)) => &args.shared,
             Self::Tag(TagCommand::Add(args)) => &args.shared,
@@ -630,6 +639,9 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Doc(DocCommand::Revise(args)) => commands::doc::revise::run(args, app, out).await,
         Command::Doc(DocCommand::Show(args)) => commands::doc::show::run(args, app, out).await,
         Command::Doc(DocCommand::List(args)) => commands::doc::list::run(args, app, out).await,
+        Command::Doc(DocCommand::Comments(args)) => commands::doc::comments::run(args, app, out).await,
+        Command::Doc(DocCommand::Comment(args)) => commands::doc::comment::run(args, app, out).await,
+        Command::Doc(DocCommand::Reply(args)) => commands::doc::reply::run(args, app, out).await,
         Command::Question(QuestionCommand::Reply(args)) => commands::question::reply::run_reply(args, app, out).await,
         Command::Tag(TagCommand::List(args)) => commands::tag::list::run(args, app, out).await,
         Command::Tag(TagCommand::Add(args)) => commands::tag::add::run(args, app, out).await,
