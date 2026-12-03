@@ -82,13 +82,16 @@ const components: Record<"pane" | "document", Components> = {
   document: { ...baseComponents, ...documentHeadings },
 };
 
-const remarkPlugins = [remarkGfm, remarkBreaks];
+/**
+ * Short text in the pane keeps a single newline as a line break, so text written as plain text reads as it was typed.
+ * A document is usually written in an editor and hard-wrapped, so its single newlines join, as Markdown has it.
+ */
+const remarkPlugins = { pane: [remarkGfm, remarkBreaks], document: [remarkGfm] };
 
 /**
- * Markdown text written by people and agents (ux.md, Markdown text), read-only. GitHub-flavoured, with a single newline
- * kept as a line break so text written as plain text reads as it was typed. `className` sets the text colour. Memoised
- * on the text, so a render that leaves the text alone doesn't parse it again. `variant` sets the headings: the
- * `"pane"` ones are small, for text in the item's pane, and the `"document"` ones read as a document's.
+ * Markdown text written by people and agents (ux.md, Markdown text), read-only. GitHub-flavoured. `className` sets the text colour. Memoised
+ * on the text, so a render that leaves the text alone doesn't parse it again. `variant` sets the headings and line
+ * breaks: `"pane"` for text in the item's pane, with small headings, and `"document"` for a document's.
  */
 export const Markdown = memo(function Markdown({
   text,
@@ -101,7 +104,7 @@ export const Markdown = memo(function Markdown({
 }) {
   return (
     <div className={`flex flex-col gap-2 text-sm leading-normal break-words ${className}`}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} skipHtml components={components[variant]}>
+      <ReactMarkdown remarkPlugins={remarkPlugins[variant]} skipHtml components={components[variant]}>
         {text}
       </ReactMarkdown>
     </div>

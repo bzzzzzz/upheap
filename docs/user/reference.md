@@ -47,8 +47,8 @@ upheap doc list k3x9a                     # the item's documents
 
 The title is `--title`, or else the rest of the first `# ` line of the file. A published version never changes, so
 `revise` adds a version and the earlier ones stay readable. A document can't have images yet. With `--quiet`, `add` and
-`revise` print the document's name, and `show` prints the source alone, to use as a script's input. `upheap item show`
-lists an item's documents.
+`revise` print the document's name, and `show` prints the source alone, byte for byte when piped, to use as a script's
+input. `upheap item show` lists an item's documents.
 
 ## Exit codes
 

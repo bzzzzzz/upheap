@@ -30,7 +30,7 @@ pub struct ShowArgs {
     pub shared: SharedArgs,
 }
 
-/// Prints the version. `--quiet` prints the source only and `--json` the server's body.
+/// Prints the version. `--quiet` prints the source only, byte for byte when piped, and `--json` the server's body.
 pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = DocumentName::parse(&args.document)?;
     let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
@@ -49,7 +49,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
     let version = &read.value;
     match out.mode() {
         Mode::Json => out.json(&read.body)?,
-        Mode::Quiet => print_source(&version.source, out)?,
+        Mode::Quiet => out.verbatim(&version.source)?,
         Mode::Human => {
             out.line(&format!("{}.d{}  {}", at.key, name.number, version.title))?;
             out.line(&format!(
@@ -64,16 +64,9 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
             if args.blocks {
                 print_blocks(version, out)?;
             } else {
-                print_source(&version.source, out)?;
+                out.verbatim(&version.source)?;
             }
         }
-    }
-    Ok(())
-}
-
-fn print_source(source: &str, out: &mut Output) -> std::io::Result<()> {
-    for line in source.lines() {
-        out.line(line)?;
     }
     Ok(())
 }

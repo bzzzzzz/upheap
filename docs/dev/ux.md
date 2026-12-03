@@ -729,12 +729,13 @@ A document is an item's published Markdown, read on a page of its own, a version
    history, so Back returns to the version before. Nothing else says an earlier version is shown.
 4. The text is shown as its blocks, in order, each in its own element carrying the block's key. A block is Markdown
    text as everywhere (see Toolkit), with the headings of a document: the text's `#` reads as a large second-level
-   heading, below the page's own title. A Mermaid block shows as a code block for now. A block of raw HTML shows as
+   heading, below the page's own title. Unlike elsewhere, a single line break joins, as Markdown has it: a document
+   is usually written in an editor and hard-wrapped. A Mermaid block shows as a code block for now. A block of raw HTML shows as
    preformatted text, not rendered.
 5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
 6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than
-   not-found shows its message and request ID.
+   not-found shows its message and request ID, in place of the text only when no text was shown yet.
 
 ## Adding an item
 

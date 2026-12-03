@@ -7,7 +7,8 @@ use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
 use googletest::prelude::*;
 use serde_json::Value;
 
-const FIRST: &str = "# Rotate the certs\n\nUse the internal CA.\n\n- one\n- two\n";
+// The tab checks that `show --quiet` gives the source back byte for byte.
+const FIRST: &str = "# Rotate the certs\n\nUse the internal CA.\n\n- one\n- two\n\n```make\nall:\n\tbuild\n```\n";
 const SECOND: &str = "# Rotate the certs, again\n\nUse the internal CA.\n\nAnd then check.\n";
 
 /// A server with Ada, her CLI and an item's key.

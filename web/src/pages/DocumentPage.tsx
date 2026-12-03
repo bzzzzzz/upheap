@@ -29,7 +29,8 @@ export function DocumentPage({
   const read = useDocumentVersion(heap, item, number, version);
 
   if (read.isPending) return <p className="py-16 text-center text-muted">Loading…</p>;
-  if (read.isError) {
+  // A failed refetch keeps the text on screen; only a first read that failed shows the error.
+  if (read.data === undefined) {
     if (isNotFound(read.error)) {
       return (
         <NotFound heading="This document isn't here" line="It doesn't exist, or you can't see the heap it is in." />
