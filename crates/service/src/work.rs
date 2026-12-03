@@ -551,7 +551,8 @@ impl Services {
     }
 
     /// Every open watch on an open item of `heaps` (each `team/heap` by slug, as for the queue, with the heaps made
-    /// from their items), on a turn the caller opened. Writes nothing. Fails as [`queue_for_agent`](Self::queue_for_agent) does.
+    /// from their items), on a turn the caller opened. Writes nothing. Fails as
+    /// [`queue_for_agent`](Self::queue_for_agent) does.
     pub async fn list_watches(&self, principal: Principal, heaps: &[String]) -> Result<Vec<WatchView>, ServiceError> {
         let heaps = self.resolve_queue_heaps(principal, heaps).await?;
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
@@ -1005,11 +1006,11 @@ impl Services {
     }
 
     /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken: the turns `holder` opened
-    /// are the candidates, and the waiting count is of every turn. `runs` says which items have
-    /// a live run, and which turns have a lapsed run not written yet, which counts as failed ([`Turn::counting_lapse`]). Ranks each heap that has something in the queue once. The candidates come best
-    /// first: those whose turn's latest run ended as limited (the agent tool's usage limit), so the work a limit cut
-    /// off is the one claimed once it resets; then the highest score
-    /// times the caller's priority for its heap, times [`STARTED_BOOST`] when a run has already worked on its send
+    /// are the candidates, and the waiting count is of every turn. `runs` says which items have a live run, and which
+    /// turns have a lapsed run not written yet, which counts as failed ([`Turn::counting_lapse`]). Ranks each heap
+    /// that has something in the queue once. The candidates come best first: those whose turn's latest run ended as
+    /// limited (the agent tool's usage limit), so the work a limit cut off is the one claimed once it resets; then the
+    /// highest score times the caller's priority for its heap, times [`STARTED_BOOST`] when a run has already worked on its send
     /// (its turn, or an earlier stage of the same all-the-way send or the note it was split from), then by heap, then
     /// by position.
     async fn read_queue(

@@ -38,7 +38,8 @@ use crate::{App, CliError};
 pub struct HeapsArgs {
     /// A heap to look for work in: team/heap, or a heap slug only one of your teams has. Repeat for more: one
     /// queue, by each item's score times your priority for its heap (`upheap heap priority`), times 3 for an item an
-    /// agent already had a run on in its current turn. Left out, the heaps your agent takes work from (`upheap work heaps`), or your default heap when you have none
+    /// agent already had a run on in its current turn. Left out, the heaps your agent takes work from (`upheap work
+    /// heaps`), or your default heap when you have none
     #[arg(long = "heap", value_name = "HEAP")]
     pub names: Vec<String>,
 }

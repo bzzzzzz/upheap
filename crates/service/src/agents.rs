@@ -298,9 +298,9 @@ impl Services {
         Ok(rows)
     }
 
-    /// The runs that ended as reached in the last [`RESULTS_DAYS`] days, on turns the caller opened, on the items of the
-    /// caller's active heaps, newest first, [`RESULTS_PAGE_SIZE`] a page, starting after `after`. Any member may ask; nobody sees a heap
-    /// outside their teams.
+    /// The runs that ended as reached in the last [`RESULTS_DAYS`] days, on turns the caller opened, on the items of
+    /// the caller's active heaps, newest first, [`RESULTS_PAGE_SIZE`] a page, starting after `after`. Any member may
+    /// ask; nobody sees a heap outside their teams.
     pub async fn list_results(
         &self,
         principal: Principal,
