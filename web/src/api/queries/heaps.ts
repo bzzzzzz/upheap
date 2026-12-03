@@ -56,7 +56,13 @@ export function useUpdateHeap(team: string) {
       patch,
     }: {
       heap: Heap;
-      patch: { name?: string; slug?: string; context?: string | null; agents_prepare?: boolean };
+      patch: {
+        name?: string;
+        slug?: string;
+        context?: string | null;
+        agents_prepare?: boolean;
+        parent_id?: string | null;
+      };
     }) =>
       unwrap(
         await api.PATCH("/api/v1/teams/{team}/heaps/{heap}", {

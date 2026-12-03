@@ -1,4 +1,5 @@
-import { type NavigateOptions } from "@tanstack/react-router";
+import { Link, type NavigateOptions } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -8,6 +9,7 @@ import { useUpdateItem } from "../api/queries/items";
 import { useRankedList } from "../api/queries/lists";
 import { isPrioritySort } from "../api/queries/placing";
 import { useMe } from "../api/queries/me";
+import { rowClass } from "../components/HeapSwitcher";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
 import {
@@ -434,6 +436,8 @@ function ListPage({
 
         {/* While another view loads, the previous one stays on screen, dimmed. */}
         <div aria-busy={list.isPlaceholderData} className={list.isPlaceholderData ? "opacity-60" : undefined}>
+          <HeapsUnder heapId={heap.id} team={heapRef.team} />
+
           {shown === 0 && (
             <p className="py-12 text-center text-stone-500">
               {listed === 0 && hidden_count === 0 && !narrowed
@@ -547,6 +551,37 @@ export function HiddenNote({
         {count === 1 ? "Show it" : "Show them"}
       </button>
     </p>
+  );
+}
+
+/**
+ * The heaps directly under this one, as rows that open them (ux.md, The list). Not filtered, sorted or selectable:
+ * they are places to go, not items.
+ */
+function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
+  const { data: me } = useMe();
+  const children =
+    me?.teams.find((t) => t.slug === team)?.heaps.filter((heap) => heap.parent_id === heapId && !heap.archived) ?? [];
+  if (children.length === 0) return null;
+  return (
+    <Section title="Heaps">
+      <ul className="flex flex-col">
+        {children.map((heap) => (
+          <li key={heap.id}>
+            <Link
+              to="/teams/$team/heaps/$heap"
+              params={{ team, heap: heap.slug }}
+              aria-label={`${heap.name}, heap, ${heap.open_count} open`}
+              className={rowClass}
+            >
+              <span className="min-w-0 flex-1 break-words">{heap.name}</span>
+              <span className="shrink-0 text-[13px] text-muted tabular-nums">{heap.open_count} open</span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted sm:hidden" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

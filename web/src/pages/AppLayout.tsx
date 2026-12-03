@@ -46,6 +46,7 @@ import { KeysHelp } from "../components/KeysHelp";
 import { ConnectionBanner } from "../components/ConnectionBanner";
 import { readRecentHeaps, recordRecentHeap } from "../components/heapSwitcherStorage";
 import { acrossLabel, useAcrossHeaps } from "../components/acrossHeaps";
+import { HeapPath } from "../components/HeapPath";
 import { HeapSwitcher, openItemCount } from "../components/HeapSwitcher";
 import { useListSearch, ListSearchProvider } from "../components/listSearch";
 import { Logo } from "../components/Logo";
@@ -148,6 +149,7 @@ export function AppLayout() {
               {me && <PhoneTopBar me={me} heapRef={shellHeap} onFind={openFind} />}
               {/* On a phone, room at the bottom for the tabs. */}
               <div className="mx-auto max-w-3xl px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-24 lg:mx-0 lg:max-w-none lg:has-[[data-item-pane]]:pr-0 lg:pointer-fine:has-[[data-hint-bar]]:flex lg:pointer-fine:has-[[data-hint-bar]]:flex-1 lg:pointer-fine:has-[[data-hint-bar]]:flex-col lg:pointer-fine:has-[[data-hint-bar]]:pb-0">
+                {me && heapRef && <HeapPath me={me} heapRef={heapRef} />}
                 {heapRef && <ArchivedNotice key={`${heapRef.team}/${heapRef.heap}`} heapRef={heapRef} />}
                 <Outlet />
               </div>
