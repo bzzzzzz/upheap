@@ -1742,8 +1742,9 @@ impl World {
         Ok(key)
     }
 
-    /// Creates an item as the admin with a context, and sends it to an agent. Returns its key.
-    async fn create_item_with_turn(&self, need: &str) -> Result<String> {
+    /// Creates an item as the admin with a context, and has `sender` (who puts the heap in their agent heaps) send it
+    /// to an agent: only its sender's agent takes it. Returns its key.
+    async fn create_item_with_turn(&self, sender: &str, need: &str) -> Result<String> {
         let created = self
             .app
             .send(
@@ -1754,12 +1755,17 @@ impl World {
             )
             .await?;
         let key = created.body["key"].as_str().context("item has no key")?.to_owned();
+        let joined = self
+            .app
+            .send(Method::PUT, &format!("{}/agent", self.heap_path()), Some(sender), None)
+            .await?;
+        anyhow::ensure!(joined.status == StatusCode::OK, "joining failed: {}", joined.body);
         let sent = self
             .app
             .send(
                 Method::POST,
                 &format!("{}/items/{key}/turn", self.heap_path()),
-                Some(&self.admin.session),
+                Some(sender),
                 Some(json!({ "reach": "one" })),
             )
             .await?;
@@ -1789,7 +1795,7 @@ impl World {
     /// Creates an item whose turn is stuck: three claims of it as the admin, each finished as failed. Returns its key.
     /// Creates an item with context, sends it to an agent and has a run reach the goal. Returns its key.
     async fn create_reached_item(&self) -> Result<String> {
-        let key = self.create_item_with_turn("critical").await?;
+        let key = self.create_item_with_turn(&self.admin.session, "critical").await?;
         let run = self.claim_item(&self.admin.session, &key).await?;
         let reached = self
             .app
@@ -1807,7 +1813,7 @@ impl World {
     /// Creates an item with context, sends it to an agent and has a run end by watching a pull request. Returns the
     /// turn's ID.
     async fn create_watching_turn(&self) -> Result<String> {
-        let key = self.create_item_with_turn("critical").await?;
+        let key = self.create_item_with_turn(&self.admin.session, "critical").await?;
         let run = self.claim_item(&self.admin.session, &key).await?;
         let watched = self
             .app
@@ -1838,7 +1844,7 @@ impl World {
     }
 
     async fn create_stuck_item(&self) -> Result<String> {
-        let key = self.create_item_with_turn("critical").await?;
+        let key = self.create_item_with_turn(&self.admin.session, "critical").await?;
         for _ in 0..3 {
             let run = self.claim_item(&self.admin.session, &key).await?;
             let finished = self
@@ -2287,7 +2293,12 @@ impl World {
             Target::AuthorizationCode => code = Some(self.app.approve_cli(&self.admin.session).await?),
             Target::Queue => path.push_str(&format!("?heaps={}/{}", self.team_slug, self.heap_slug)),
             Target::Claimable => {
-                self.create_item_with_turn("critical").await?;
+                // Only a member can take work, so an outsider's or anonymous call finds the admin's send.
+                let sender = match session.as_deref() {
+                    Some(session) if !matches!(caller, Caller::Outsider) => session,
+                    _ => &self.admin.session,
+                };
+                self.create_item_with_turn(sender, "critical").await?;
             }
             Target::StuckItem => path = path.replace("{item}", &self.create_stuck_item().await?),
             Target::WatchingTurn => path = path.replace("{turn}", &self.create_watching_turn().await?),
@@ -2297,7 +2308,7 @@ impl World {
                     // Only a member of the team can claim in its heap.
                     Some(_) if matches!(caller, Caller::Outsider) => "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned(),
                     Some(session) => {
-                        let key = self.create_item_with_turn("critical").await?;
+                        let key = self.create_item_with_turn(session, "critical").await?;
                         self.claim_item(session, &key).await?
                     }
                     None => "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned(),

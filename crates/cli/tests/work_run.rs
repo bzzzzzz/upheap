@@ -280,6 +280,7 @@ async fn the_loop_goes_on_to_the_next_item_then_says_it_is_idle_once_and_stops_o
     // Arrange: two prepared notes, and an agent that finishes each.
     let (server, ada, cli, first_added) = with_prepared_note().await?;
     let second_added = add_note(&server, &ada, "Tidy the wiki").await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let queue = cli.run(&["work", "next", "--quiet"]).await.stdout.trim().to_owned();
     let tool = context_writing_agent(&cli.agent(), 0.1);
     let (interrupt, interrupts) = unbounded_channel();
@@ -1059,6 +1060,7 @@ async fn several_workers_without_a_root_are_refused_before_any_request() -> Resu
 
     // Act
     let outcome = cli.run_work(&[ONCE, &["--workers", "2"]].concat(), &tool).await;
+    cli.run(&["work", "accept", HEAP]).await;
     let next = cli.run(&["work", "next", "--quiet"]).await;
 
     // Assert
@@ -1811,6 +1813,7 @@ async fn a_root_that_cannot_be_made_is_exit_6_and_nothing_is_claimed() -> Result
 
     // Act
     let outcome = cli.run_work(&[ONCE, &["--root", &root]].concat(), &tool).await;
+    cli.run(&["work", "accept", HEAP]).await;
     let next = cli.run(&["work", "next"]).await;
 
     // Assert
@@ -2035,6 +2038,7 @@ async fn a_bad_allow_rule_is_refused_before_any_request() -> Result<()> {
         for (rule, message) in cases {
             // Act
             let outcome = cli.run_work(&[ONCE, &[flag, rule]].concat(), &tool).await;
+            cli.run(&["work", "accept", HEAP]).await;
             let next = cli.run(&["work", "next", "--quiet"]).await;
 
             // Assert
@@ -2127,6 +2131,7 @@ async fn one_of_several_instructions_that_cannot_be_read_is_named_and_nothing_is
             &tool,
         )
         .await;
+    cli.run(&["work", "accept", HEAP]).await;
     let next = cli.run(&["work", "next"]).await;
 
     // Assert
@@ -2153,6 +2158,7 @@ async fn instructions_that_cannot_be_read_are_exit_6_and_nothing_is_claimed() ->
     let outcome = cli
         .run_work(&[ONCE, &["--instructions", &missing]].concat(), &tool)
         .await;
+    cli.run(&["work", "accept", HEAP]).await;
     let next = cli.run(&["work", "next"]).await;
 
     // Assert
@@ -2179,6 +2185,7 @@ async fn a_tool_that_is_not_installed_is_exit_6_and_nothing_is_claimed() -> Resu
 
     // Act
     let outcome = cli.run_work(ONCE, &StandIn::not_installed()).await;
+    cli.run(&["work", "accept", HEAP]).await;
     let next = cli.run(&["work", "next"]).await;
 
     // Assert
@@ -2205,6 +2212,7 @@ async fn inside_a_run_it_is_refused_before_any_request() -> Result<()> {
     // Act
     let outcome = cli.run_work(ONCE, &tool).await;
     cli.env.run = None;
+    cli.run(&["work", "accept", HEAP]).await;
     let next = cli.run(&["work", "next"]).await;
 
     // Assert
@@ -2258,6 +2266,7 @@ async fn quiet_prints_the_key_of_each_run_and_json_the_run_as_the_server_has_it(
     // Arrange: two notes in the queue, one for each run.
     let (server, ada, cli, _note) = with_prepared_note().await?;
     add_note(&server, &ada, "Tidy the wiki").await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let first = cli.run(&["work", "next", "--quiet"]).await.stdout.trim().to_owned();
     let tool = context_writing_agent(&cli.agent(), 0.05);
 
@@ -2386,6 +2395,65 @@ async fn change_heap_house(server: &TestServer, ada: &TestUser) -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn with_no_heap_flag_a_loop_works_in_all_the_agents_heaps() -> Result<()> {
+    // Arrange: two agent heaps, the default heap one of them, and no heap named.
+    let (server, ada, mut cli, _note) = with_prepared_note().await?;
+    add_house(&server, &ada).await?;
+    server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
+    cli.env.heap = None;
+    cli.run(&["heap", "use", "personal"]).await;
+    let tool = idle_agent(None);
+
+    // Act
+    let looped = cli.run_work(ONCE, &tool).await;
+
+    // Assert
+    expect_that!(looped.exited(0), eq(true));
+    expect_that!(
+        looped.stdout,
+        starts_with("Working in House and Personal with claude.\n")
+    );
+    expect_that!(lines_with(&looped.stdout, "Added"), is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_agents_heaps() -> Result<()> {
+    // Arrange: the agent's heaps hold House only, as after an upgrade that found an open turn there, and the default
+    // heap is Personal.
+    let (server, ada, mut cli, note) = with_prepared_note().await?;
+    add_house(&server, &ada).await?;
+    server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
+    server
+        .send(&ada, "DELETE", "/teams/ada/heaps/personal/agent", None)
+        .await?;
+    cli.env.heap = None;
+    cli.run(&["heap", "use", "personal"]).await;
+    let tool = idle_agent(None);
+
+    // Act
+    let looped = cli.run_work(ONCE, &tool).await;
+
+    // Assert: Personal joins, and its note is the one worked.
+    expect_that!(looped.exited(0), eq(true));
+    expect_that!(
+        looped.stdout,
+        starts_with("Working in House and Personal with claude.\n")
+    );
+    expect_that!(
+        lines_with(&looped.stdout, "Added"),
+        elements_are![eq(&"Added Personal to your agent's heaps.")]
+    );
+    expect_that!(looped.stdout, contains_substring(note.as_str()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn with_several_heaps_the_idle_line_says_where_the_items_wait() -> Result<()> {
     // Arrange: one item in each heap waits for Ada, and nothing else is in the queue.
     let (server, ada, cli, note) = with_prepared_note().await?;
@@ -2401,7 +2469,7 @@ async fn with_several_heaps_the_idle_line_says_where_the_items_wait() -> Result<
     let both = cli
         .run_work(&[ONCE, &["--heap", HEAP, "--heap", "ada/house"]].concat(), &tool)
         .await;
-    let one = cli.run_work(ONCE, &tool).await;
+    let one = cli.run_work(&[ONCE, &["--heap", HEAP]].concat(), &tool).await;
 
     // Assert
     expect_that!(

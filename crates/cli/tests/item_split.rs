@@ -169,6 +169,7 @@ async fn in_a_run_the_note_became_ends_the_turn_and_a_need_above_the_notes_is_re
             Some(json!({ "reach": "one" })),
         )
         .await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
 
@@ -288,6 +289,7 @@ async fn in_a_run_the_note_to_step_reaches_the_turn() -> Result<()> {
             Some(json!({ "reach": "one" })),
         )
         .await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
 

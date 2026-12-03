@@ -298,9 +298,9 @@ impl Services {
         Ok(rows)
     }
 
-    /// The runs that ended as reached in the last [`RESULTS_DAYS`] days, on the items of the caller's active heaps,
-    /// newest first, [`RESULTS_PAGE_SIZE`] a page, starting after `after`. Any member may ask; nobody sees a heap
-    /// outside their teams.
+    /// The runs that ended as reached in the last [`RESULTS_DAYS`] days, on turns the caller opened, on the items of
+    /// the caller's active heaps, newest first, [`RESULTS_PAGE_SIZE`] a page, starting after `after`. Any member may
+    /// ask; nobody sees a heap outside their teams.
     pub async fn list_results(
         &self,
         principal: Principal,
@@ -324,8 +324,15 @@ impl Services {
             .checked_sub(Duration::from_days(RESULTS_DAYS))
             .ok_or(domain::ValidationError::TimestampOutOfRange)?;
         // One extra run tells whether another page follows.
-        let mut found =
-            store::runs::list_reached_runs_in_heaps(&self.db, &heap_ids, since, after, page_size + 1).await?;
+        let mut found = store::runs::list_reached_runs_in_heaps(
+            &self.db,
+            &heap_ids,
+            principal.user_id,
+            since,
+            after,
+            page_size + 1,
+        )
+        .await?;
         let has_more = found.len() as u64 > page_size;
         found.truncate(usize::try_from(page_size).unwrap_or(usize::MAX));
         let next = has_more

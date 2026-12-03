@@ -771,6 +771,7 @@ async fn task_in_a_done_run() -> Result<(TestServer, TestUser, TestCli, String)>
         )
         .await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claimed = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claimed.stdout.trim().to_owned());
     Ok((server, ada, cli, task))

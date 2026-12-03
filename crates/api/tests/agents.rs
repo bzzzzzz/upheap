@@ -21,6 +21,7 @@ struct World {
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     Ok(World { app, session, heap })
 }
 
@@ -109,6 +110,7 @@ impl World {
 
     /// Claims the item sent to an agent in `heap` and returns the run's ID.
     async fn claim_in(&self, heap: &str) -> Result<String> {
+        self.app.accept_heap(&self.session, heap).await?;
         let claimed = self
             .app
             .send(
@@ -454,6 +456,7 @@ async fn results_leave_out_heaps_the_caller_cannot_view_and_read_an_unrecorded_r
             json!({ "title": "Bob's note", "description": "Why" }),
         )
         .await?;
+    w.app.accept_heap(&bob_session, &bob_heap).await?;
     w.send_turn_as(&bob_session, &bob_heap, key_of(&bobs)).await?;
     let claimed = w
         .app

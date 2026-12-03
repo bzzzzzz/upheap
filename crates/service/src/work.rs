@@ -25,7 +25,7 @@ use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, ValidationError};
+use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, find_item_locking_in};
@@ -134,11 +134,11 @@ struct Queue {
     waiting: Vec<WaitingInHeap>,
 }
 
-/// `refs` as `team/heap` pairs of handles, each once, in the order given. Fails with a validation error unless there
-/// are 1 to [`MAX_QUEUE_HEAPS`] well-formed entries.
+/// `refs` as `team/heap` pairs of handles, each once, in the order given. Empty when none are given. Fails with a
+/// validation error unless there are at most [`MAX_QUEUE_HEAPS`] well-formed entries.
 fn parse_heap_refs(refs: &[String]) -> Result<Vec<(Handle, Handle)>, ValidationError> {
     let invalid = || ValidationError::FieldInvalid { field: Field::Heaps };
-    if refs.is_empty() || refs.len() > MAX_QUEUE_HEAPS {
+    if refs.len() > MAX_QUEUE_HEAPS {
         return Err(invalid());
     }
     let mut parsed: Vec<(Handle, Handle)> = Vec::with_capacity(refs.len());
@@ -156,14 +156,15 @@ fn parse_heap_refs(refs: &[String]) -> Result<Vec<(Handle, Handle)>, ValidationE
 }
 
 impl Services {
-    /// The queue over `heaps` (each `team/heap` by slug), in the order a claim takes it, and how many items wait for
-    /// the person. Unpaged: the queue is at most the open items of the given heaps, which are few; past a few hundred
-    /// it would need a cap.
+    /// The queue over `heaps` (each `team/heap` by slug; none means all of the caller's agent heaps), in the order a
+    /// claim takes it, and how many items wait for the person. It holds only the turns the caller opened, in heaps of
+    /// the caller's agent heaps. Unpaged: the queue is at most the open items of the given heaps, which are few; past
+    /// a few hundred it would need a cap.
     /// A turn whose item is already at its goal is skipped, not ended. Writes nothing: a lapsed run counts as ended,
     /// failed, but isn't written (decision: lapses are written lazily).
     ///
-    /// Fails with a validation error unless `heaps` names 1 to 20 well-formed heaps, [`ServiceError::NotFound`] for a
-    /// heap outside the caller's teams, [`ServiceError::HeapArchived`] for an archived one, and
+    /// Fails with a validation error unless `heaps` names at most 20 well-formed heaps, [`ServiceError::NotFound`] for
+    /// a heap outside the caller's teams, [`ServiceError::HeapArchived`] for an archived one, and
     /// [`ServiceError::Forbidden`] where the caller can't edit items.
     pub async fn queue_for_agent(&self, principal: Principal, heaps: &[String]) -> Result<QueueView, ServiceError> {
         let heaps = self.resolve_queue_heaps(principal, heaps).await?;
@@ -178,7 +179,9 @@ impl Services {
                 lapsed.insert(run.turn_id);
             }
         }
-        let queue = self.read_queue(&self.db, &heaps, &live, &lapsed, now, false).await?;
+        let queue = self
+            .read_queue(&self.db, principal.user_id, &heaps, &live, &lapsed, now, false)
+            .await?;
         Ok(QueueView {
             items: queue.items,
             waiting_count: queue.waiting_count,
@@ -216,7 +219,9 @@ impl Services {
             }
         }
         // Every lapsed run was written above, so none is left to count.
-        let mut queue = self.read_queue(&txn, &heaps, &live, &HashSet::new(), now, true).await?;
+        let mut queue = self
+            .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
+            .await?;
         // Each pass ends at least one turn, and a follow-on goes past the stage, so it is never met itself.
         let person = Principal { run: None, ..principal };
         while !queue.met.is_empty() {
@@ -239,7 +244,9 @@ impl Services {
             if !opened {
                 break;
             }
-            queue = self.read_queue(&txn, &heaps, &live, &HashSet::new(), now, true).await?;
+            queue = self
+                .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
+                .await?;
         }
         let Some(QueuedItem { mut work, .. }) = queue.items.into_iter().next() else {
             // Lapsed runs written above stay written.
@@ -507,13 +514,15 @@ impl Services {
     }
 
     /// Every open watch on an open item of `heaps` (each `team/heap` by slug, as for the queue, with the heaps made
-    /// from their items). Writes nothing. Fails as [`queue_for_agent`](Self::queue_for_agent) does.
+    /// from their items), on a turn the caller opened. Writes nothing. Fails as
+    /// [`queue_for_agent`](Self::queue_for_agent) does.
     pub async fn list_watches(&self, principal: Principal, heaps: &[String]) -> Result<Vec<WatchView>, ServiceError> {
         let heaps = self.resolve_queue_heaps(principal, heaps).await?;
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let watching: Vec<(HeapId, Turn, Watch)> = store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false)
             .await?
             .into_iter()
+            .filter(|(_, turn)| turn.opened_by == Some(principal.user_id))
             .filter_map(|(heap_id, turn)| turn.watch.clone().map(|watch| (heap_id, turn, watch)))
             .collect();
         let item_ids: Vec<ItemId> = watching.iter().map(|(_, turn, _)| turn.item_id).collect();
@@ -880,14 +889,41 @@ impl Services {
         Ok(())
     }
 
-    /// The heaps of a queue request, found for the caller in the order given, and the heaps made from their items.
-    /// Checked outside any transaction: the caller locks them afterwards if it writes.
+    /// The heaps of a queue request, and the heaps made from their items. A request names heaps, and each must be one
+    /// the caller may take work from, but only those in the caller's agent heaps are kept; one outside gives no work.
+    /// One that names none takes every agent heap of the caller's teams that is active and where the caller may edit
+    /// items, skipping the others. Checked outside any transaction: the caller locks them afterwards if it writes.
     async fn resolve_queue_heaps(&self, principal: Principal, refs: &[String]) -> Result<Vec<QueueHeap>, ServiceError> {
+        let named = parse_heap_refs(refs)?;
+        let agent_heaps = store::agent_heaps::list_agent_heaps(&self.db, principal.user_id).await?;
         let mut heaps = Vec::new();
-        for (team, slug) in parse_heap_refs(refs)? {
+        if named.is_empty() {
+            for &heap_id in &agent_heaps {
+                let access = match authorize_heap(&self.db, principal, heap_id, Permission::EditItems).await {
+                    Ok(access) => access,
+                    Err(ServiceError::NotFound | ServiceError::Forbidden(_)) => continue,
+                    Err(error) => return Err(error),
+                };
+                if access.heap.is_archived() {
+                    continue;
+                }
+                let team = store::teams::find_team(&self.db, access.heap.team_id)
+                    .await?
+                    .ok_or(ServiceError::NotFound)?;
+                heaps.push(QueueHeap {
+                    heap: access.heap,
+                    team,
+                    priority: HeapPriority::DEFAULT,
+                });
+            }
+        }
+        for (team, slug) in named {
             let found = self.resolve_heap(principal, &team, &slug).await?;
             let access = authorize_heap(&self.db, principal, found.heap_id, Permission::EditItems).await?;
             ensure_active(&access.heap)?;
+            if !agent_heaps.contains(&found.heap_id) {
+                continue;
+            }
             let team = store::teams::find_team(&self.db, found.team_id)
                 .await?
                 .ok_or(ServiceError::NotFound)?;
@@ -932,17 +968,19 @@ impl Services {
         Ok(heaps)
     }
 
-    /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken. `live` holds the items that
-    /// have a live run, and `lapsed` the turns that have a lapsed run not written yet, which counts as failed
-    /// ([`Turn::counting_lapse`]). Ranks each heap that has something in the queue once. The candidates come best
-    /// first: those whose turn's latest run ended as limited (the agent tool's usage limit), so the work a limit cut
-    /// off is the one claimed once it resets; then the highest score
-    /// times the caller's priority for its heap, times [`STARTED_BOOST`] when a run has already worked on its send
-    /// (its turn, or an earlier stage of the same all-the-way send or the note it was split from), then by heap, then
-    /// by position.
+    /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken: the turns `holder` opened
+    /// are the candidates, and the waiting count is of every turn. `live` holds the items that have a live run, and
+    /// `lapsed` the turns that have a lapsed run not written yet, which counts as failed ([`Turn::counting_lapse`]).
+    /// Ranks each heap that has something in the queue once. The candidates come best first: those whose turn's latest
+    /// run ended as limited (the agent tool's usage limit), so the work a limit cut off is the one claimed once it
+    /// resets; then the highest score times the caller's priority for its heap, times [`STARTED_BOOST`] when a run has
+    /// already worked on its send (its turn, or an earlier stage of the same all-the-way send or the note it was split
+    /// from), then by heap, then by position.
+    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     async fn read_queue(
         &self,
         db: &impl ConnectionTrait,
+        holder: UserId,
         heaps: &[QueueHeap],
         live: &HashSet<ItemId>,
         lapsed: &HashSet<TurnId>,
@@ -985,7 +1023,8 @@ impl Services {
         // Items an agent could take: an open turn that isn't stuck or watching, no open question and no live run.
         let mut by_heap: HashMap<HeapId, HashMap<ItemId, Turn>> = HashMap::new();
         for (heap_id, turn) in turns {
-            if !turn.is_stuck()
+            if turn.opened_by == Some(holder)
+                && !turn.is_stuck()
                 && turn.watch.is_none()
                 && !with_question.contains(&turn.item_id)
                 && !live.contains(&turn.item_id)
