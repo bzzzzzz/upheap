@@ -91,7 +91,8 @@ What it is not:
    another team.
 4. A team owns its heaps, and can have more than one, and its own tags, used in all of them (Tags §2).
 5. A heap belongs to exactly one team, and only that team's members can access it. Everyone in the team sees the
-   same items and ranking in its heaps, and can add and edit items.
+   same items and ranking in its heaps, and can add and edit items, but for an item another member's agent has
+   (The agent loop §6).
 6. Users join a team in two ways: an admin picks an existing user, who is added directly, or the person comes
    through one of the team's invite links (Invite links). A group-managed team takes neither (Group-managed teams §1).
 7. A team admin can make any other member an admin, remove admin rights from another admin, and remove another admin
@@ -209,9 +210,9 @@ What it is not:
 3. The person sends an item on by telling the agent to go one stable state further, a note straight to a defined
    task, or all the way to done.
 4. A heap can be set so agents prepare what's added without being asked: each new item is taken one stable state
-   forward, or to a defined task when it is that clear. Preparing never includes doing a defined task; that always needs the person's word.
-5. Outside those two cases an agent never picks an item up. At any moment an item is with the person or with an
-   agent, and the list shows which.
+   forward, or to a defined task when it is that clear, by the agent of the person who added it. Preparing never includes doing a defined task; that always needs the person's word.
+5. Outside those two cases an agent never picks an item up. At any moment an item is with people or with one
+   person's agent, and the list shows which, and whose.
 6. An agent refines and does: it fills in context, turns a note into tasks, asks, adds steps, and does the work,
    ticking the steps as it goes.
 7. An agent that makes several tasks says which block which. A blocked task is never given to an agent.
@@ -232,15 +233,22 @@ What it is not:
 
 ## The agent loop
 
-1. The command-line client gives the next item for an agent by rules alone: the heaps' ranking, limited to items an
-   agent may pick up that aren't blocked and don't wait for the person. The same state gives the same answer, and
+1. The command-line client gives the next item for a person's agent by rules alone: the heaps' ranking, limited to
+   items that person sent that aren't blocked and don't wait for them. The same state gives the same answer, and
    no model is asked.
 2. It reads and writes everything an agent needs: both contexts, checklists, questions, and the moves between
    kinds.
 3. It runs the loop on the person's machine: finds what's next, starts the agent tool the person named with the
    item and its contexts, and waits when there is nothing or everything waits for the person.
-4. The person says which heaps it may work in, and it touches no other. A heap an agent makes out of an item in
-   one of those heaps is included.
+4. The person says which heaps their agent takes work from, and it takes work from no other. A heap an agent makes
+   out of an item in one of those heaps is included.
+5. An item sent to an agent goes to the agent of the person who sent it, whoever wrote or edited it before. No
+   other person's loop ever takes it.
+6. From the send until the agent's turn ends, only the person whose agent has the item, and that agent, change it:
+   its context, steps, fields and state, its comments, and the replies to its questions. Everyone else in the team
+   can still read all of it.
+7. Any member who may send an item can take it back from anyone's agent. That ends the turn and opens the item to
+   everyone, and what the agent changed stays.
 
 ## Custom parameters
 
@@ -356,10 +364,10 @@ The main view and the answer to "what should I work on?"
 | Register and create teams | ✓ | ✓ |
 | List own teams and heaps | ✓ | ✓ |
 | Leave a team | ✓ | ✓ (not the last admin) |
-| Add and edit items | ✓ | ✓ |
+| Add and edit items (not one another member's agent has) | ✓ | ✓ |
 | Add and edit tags, a heap's and the team's, and make a heap tag a team tag | ✓ | ✓ |
 | Edit a heap's context | ✓ | ✓ |
-| Send an item to an agent, take it back, answer a question | ✓ | ✓ |
+| Send an item to their own agent, take one back from anyone's, answer a question | ✓ | ✓ |
 | Set a heap so agents prepare what's added | | ✓ |
 | Rename the team | | ✓ |
 | Join a team through a working invite link | ✓ | ✓ |
