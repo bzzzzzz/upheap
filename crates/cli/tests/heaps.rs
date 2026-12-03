@@ -932,7 +932,7 @@ async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Res
     let stored = stored_heap(&server, &ada, "infra/ops").await?;
 
     // Assert
-    expect_that!(refused.exited(2), eq(true));
+    expect_that!(refused.exited(3), eq(true));
     expect_that!(
         refused.stderr,
         contains_substring("a heap's parent must be in its team, infra")
@@ -981,8 +981,8 @@ async fn heap_add_with_a_parent_goes_to_the_parents_team_or_the_notes() -> Resul
     );
     expect_that!(website["parent_id"], eq(&ops_id));
     expect_that!(kernel["parent_id"], eq(&ops_id));
-    expect_that!(other_team.exited(2), eq(true));
-    expect_that!(other_team_note.exited(2), eq(true));
+    expect_that!(other_team.exited(3), eq(true));
+    expect_that!(other_team_note.exited(3), eq(true));
     expect_that!(
         other_team.stderr,
         contains_substring("a heap's parent must be in its team, ada")

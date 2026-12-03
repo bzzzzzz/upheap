@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::config::SettingError;
-use crate::lookup::{HeapHandle, HeapName, find_heap, resolve_heap};
+use crate::lookup::{HeapHandle, HeapName, LookupError, find_heap, resolve_heap};
 use crate::{App, CliError};
 
 /// The calls under one heap's path, as one caller.
@@ -235,11 +235,11 @@ pub(crate) fn resolve_parent(typed: &str, me: &MeDto) -> Result<(HeapHandle, Uui
 }
 
 /// Refuses a parent that isn't in `team`, the team of the heap going under it, before the server says `not_found`.
-pub(crate) fn ensure_same_team(parent: &HeapHandle, team: &str) -> Result<(), UsageError> {
+pub(crate) fn ensure_same_team(parent: &HeapHandle, team: &str) -> Result<(), LookupError> {
     if parent.team == team {
         Ok(())
     } else {
-        Err(UsageError::ParentInOtherTeam { team: team.to_owned() })
+        Err(LookupError::ParentInOtherTeam { team: team.to_owned() })
     }
 }
 

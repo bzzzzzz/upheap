@@ -92,6 +92,8 @@ pub enum LookupError {
     UnknownDueChoice { typed: String, known: Vec<String> },
     #[error("you have no heap `{name}`; `upheap heap list` lists yours")]
     UnknownHeap { name: String },
+    #[error("--parent names a heap of another team; a heap's parent must be in its team, {team}")]
+    ParentInOtherTeam { team: String },
     #[error("you have no personal team: say which team with --team")]
     NoPersonalTeam,
     #[error("more than one of your teams has a heap `{slug}`: say which with {}", candidates.join(" or "))]
