@@ -160,6 +160,7 @@ impl CliError {
             ) => 2,
             Self::Lookup(
                 LookupError::UnknownHeap { .. }
+                | LookupError::ParentInOtherTeam { .. }
                 | LookupError::UnknownDueChoice { .. }
                 | LookupError::AmbiguousHeap { .. }
                 | LookupError::NoPersonalTeam

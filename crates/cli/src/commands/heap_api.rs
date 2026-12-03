@@ -4,11 +4,12 @@
 use api_types::me::MeDto;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::config::SettingError;
-use crate::lookup::{HeapHandle, HeapName, resolve_heap};
+use crate::lookup::{HeapHandle, HeapName, LookupError, find_heap, resolve_heap};
 use crate::{App, CliError};
 
 /// The calls under one heap's path, as one caller.
@@ -223,6 +224,23 @@ pub(crate) async fn resolve_heap_handle(
 pub(crate) fn named_heap<'a>(flag: Option<&'a str>, app: &'a App) -> Result<HeapName<'a>, CliError> {
     let typed = app.heap_name(flag).ok_or(SettingError::NoHeap)?;
     Ok(HeapName::parse(typed)?)
+}
+
+/// The heap `--parent` names, among the caller's, with its ID for the request. The caller checks its team against the
+/// child's with [`ensure_same_team`].
+pub(crate) fn resolve_parent(typed: &str, me: &MeDto) -> Result<(HeapHandle, Uuid), CliError> {
+    let (handle, heap) = find_heap(HeapName::parse(typed)?, me)?;
+    let id = heap.heap.id;
+    Ok((handle, id))
+}
+
+/// Refuses a parent that isn't in `team`, the team of the heap going under it, before the server says `not_found`.
+pub(crate) fn ensure_same_team(parent: &HeapHandle, team: &str) -> Result<(), LookupError> {
+    if parent.team == team {
+        Ok(())
+    } else {
+        Err(LookupError::ParentInOtherTeam { team: team.to_owned() })
+    }
 }
 
 /// The description a flag gives: its text, or all of stdin for `-`, less the newline that ends it.
