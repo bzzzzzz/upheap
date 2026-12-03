@@ -115,6 +115,8 @@ pub enum UsageError {
     WorkersWithoutRoot { workers: u8 },
     #[error("work {verb} runs inside a run: set UPHEAP_RUN")]
     NeedsRun { verb: &'static str },
+    #[error("A heap's parent must be in its team ({team}).")]
+    ParentInOtherTeam { team: String },
     #[error("{flag} {rule:?}: {reason}")]
     BadAllowRule {
         flag: &'static str,

@@ -7,7 +7,7 @@ use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::commands::heap_api::read_context;
+use crate::commands::heap_api::{ensure_same_team, read_context, resolve_parent};
 use crate::commands::item::add::item_id_of;
 use crate::commands::item::common::locate_item;
 use crate::lookup::{HeapHandle, ItemName, find_personal_team};
@@ -33,6 +33,10 @@ pub struct AddArgs {
     /// letter, 2 to 39 characters. Left out, the server makes one from the name
     #[arg(long, value_name = "SLUG")]
     pub slug: Option<String>,
+    /// Put the new heap under this heap of the same team: team/heap or its slug. With --from, give the note's heap to
+    /// put it there
+    #[arg(long, value_name = "HEAP")]
+    pub parent: Option<String>,
     #[command(flatten)]
     pub shared: SharedArgs,
 }
@@ -49,6 +53,13 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     };
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
+    let parent = match &args.parent {
+        Some(typed) => {
+            let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
+            Some(resolve_parent(typed, &me.value)?)
+        }
+        None => None,
+    };
     let (team, origin_id, from_key) = match (from_name, args.from.as_deref()) {
         (Some(name), Some(typed)) => {
             let at = locate_item(typed, name.clone(), None, app)?;
@@ -57,9 +68,10 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             (note_heap.team, Some(id), Some(at.key))
         }
         _ => {
-            let team = match args.team {
-                Some(team) => team,
-                None => {
+            let team = match (args.team, &parent) {
+                (Some(team), _) => team,
+                (None, Some((parent, _))) => parent.team.clone(),
+                (None, None) => {
                     let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
                     find_personal_team(&me.value)?.to_owned()
                 }
@@ -67,12 +79,15 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             (team, None, None)
         }
     };
+    if let Some((parent, _)) = &parent {
+        ensure_same_team(parent, &team)?;
+    }
     let body = CreateHeapDto {
         name: args.name,
         slug: args.slug,
         context,
         origin_id,
-        parent_id: None,
+        parent_id: parent.as_ref().map(|(_, id)| *id),
     };
     let added = client
         .post::<HeapDto>(&["teams", &team, "heaps"], &body, &token)
@@ -84,10 +99,12 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     match out.mode() {
         Mode::Json => out.json(&added.body)?,
         Mode::Quiet => out.line(&handle.to_string())?,
-        Mode::Human => match from_key {
-            Some(key) => out.line(&format!("Added heap {handle}, made from {key}."))?,
-            None => out.line(&format!("Added heap {handle}."))?,
-        },
+        Mode::Human => {
+            let comma = if from_key.is_some() { "," } else { "" };
+            let made_from = from_key.map_or_else(String::new, |key| format!(", made from {key}"));
+            let under = parent.map_or_else(String::new, |(parent, _)| format!("{comma} under {parent}"));
+            out.line(&format!("Added heap {handle}{made_from}{under}."))?;
+        }
     }
     Ok(())
 }
