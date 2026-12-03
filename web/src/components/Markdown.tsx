@@ -89,9 +89,10 @@ const components: Record<"pane" | "document", Components> = {
 const remarkPlugins = { pane: [remarkGfm, remarkBreaks], document: [remarkGfm] };
 
 /**
- * Markdown text written by people and agents (ux.md, Markdown text), read-only. GitHub-flavoured. `className` sets the text colour. Memoised
- * on the text, so a render that leaves the text alone doesn't parse it again. `variant` sets the headings and line
- * breaks: `"pane"` for text in the item's pane, with small headings, and `"document"` for a document's.
+ * Markdown text written by people and agents (ux.md, Markdown text), read-only. GitHub-flavoured. `className` sets
+ * the text colour. Memoised on the text, so a render that leaves the text alone doesn't parse it again. `variant` sets
+ * the headings and line breaks: `"pane"` for text in the item's pane, with small headings, and `"document"` for a
+ * document's.
  */
 export const Markdown = memo(function Markdown({
   text,
