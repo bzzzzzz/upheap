@@ -12,6 +12,8 @@ type Heap = Me["teams"][number]["heaps"][number];
 const MOST_ON_PHONE = 2;
 const MOST_ON_WIDE = 4;
 
+const archivedMark = <span className="rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-soft">Archived</span>;
+
 const linkClass =
   "rounded-sm outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -46,13 +48,14 @@ export function HeapPath({ me, heapRef }: { me: Me; heapRef: HeapRef }) {
       <Link {...open(heap)} className={linkClass}>
         {heap.name}
       </Link>
-      {heap.archived && <span className="rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-soft">Archived</span>}
+      {heap.archived && archivedMark}
       <span aria-hidden="true">›</span>
     </li>
   );
 
   return (
-    <nav aria-label="Parent heaps" className="mt-3 text-[13px] text-muted sm:-mb-4">
+    // Pulled close to the page's heading, which then overlaps its box: stacked above it, so its links stay clickable.
+    <nav aria-label="Parent heaps" className="relative z-[1] mt-3 text-[13px] text-muted sm:-mb-4">
       <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
         {heapLink(parents[0] as Heap)}
         {folds && (
@@ -66,6 +69,7 @@ export function HeapPath({ me, heapRef }: { me: Me; heapRef: HeapRef }) {
                   {folded.map((heap) => (
                     <MenuEntry key={heap.id} id={heap.id} onAction={() => void navigate(open(heap))}>
                       {heap.name}
+                      {heap.archived && archivedMark}
                     </MenuEntry>
                   ))}
                 </Menu>

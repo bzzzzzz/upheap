@@ -262,6 +262,8 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
             type="button"
             aria-haspopup="dialog"
             aria-expanded={open}
+            // Disabled until the save and its refetches are over, so a pick is never dropped while the last one lands.
+            disabled={update.isPending}
             aria-busy={update.isPending || undefined}
             onClick={() => setOpen(true)}
             className="mt-3 flex min-h-9 max-w-full items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-offset-2 hover:border-muted focus-visible:outline-2 focus-visible:outline-accent max-sm:w-full pointer-coarse:min-h-11"
@@ -285,12 +287,13 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
           >
             <ToggleButtonGroup
               aria-label="Parent"
+              orientation="vertical"
               selectionMode="single"
               disallowEmptySelection
               selectedKeys={[heap.parent_id ?? NO_PARENT]}
               onSelectionChange={(keys: Set<Key>) => {
                 const [picked] = [...keys];
-                if (picked === undefined || update.isPending) return;
+                if (picked === undefined) return;
                 pick(picked === NO_PARENT ? null : String(picked));
               }}
               className="flex min-h-0 flex-col overflow-y-auto"

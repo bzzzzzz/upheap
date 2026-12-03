@@ -127,6 +127,7 @@ test("an admin sets and clears a heap's parent in Settings, with Undo", async ({
   await expect(trigger).toHaveText(/None \(top level\)/);
 
   // Picked again, the heap shows in its parent's Heaps group.
+  await expect(trigger).toBeEnabled();
   await trigger.click();
   await page.getByRole("dialog", { name: "Parent" }).getByRole("radio", { name: "Infra" }).click();
   await expect(page.getByRole("status").filter({ hasText: "“Drivers” is under Infra now." })).toBeVisible();
@@ -147,4 +148,24 @@ test("the Parent card is read-only on an archived heap", async ({ page, heapPath
   await expect(card).toContainText("Under Kernel");
   await expect(card.getByRole("link", { name: "Kernel" })).toHaveAttribute("href", kernel.path);
   await expect(page.getByRole("button", { name: /^Parent: / })).toHaveCount(0);
+});
+
+test("a long path folds its middle into a menu that opens the heaps in it", async ({ page, heapPath }) => {
+  // Five parents fold at every width.
+  let parent: { id: string; path: string } | undefined;
+  const chain: { id: string; path: string }[] = [];
+  for (const name of ["Org", "Infra", "Kernel", "Drivers", "Storage", "Nvme"]) {
+    parent = await makeHeap(page, heapPath, name, parent);
+    chain.push(parent);
+  }
+  await page.goto((chain.at(-1) as { path: string }).path);
+
+  const path = page.getByRole("navigation", { name: "Parent heaps" });
+  await expect(path.getByRole("link")).toHaveText(["Org", "Storage"]);
+  await path.getByRole("button", { name: "More parent heaps" }).click();
+  const menu = page.getByRole("menu", { name: "More parent heaps" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["Infra", "Kernel", "Drivers"]);
+  await menu.getByRole("menuitem", { name: "Kernel" }).click();
+  await expect(page).toHaveURL(new RegExp(`${(chain[2] as { path: string }).path}$`));
+  await expect(page.getByRole("navigation", { name: "Parent heaps" }).getByRole("link")).toHaveText(["Org", "Infra"]);
 });
