@@ -37,6 +37,10 @@ pub struct Problem {
     /// write with `token` as `confirm_reach` to go on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_merge_reach: Option<ParameterMergeReachDto>,
+    /// The active heaps under the heap, at every depth, for `heap_has_descendants`: repeat the archive with
+    /// `with_descendants=true` to archive them with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descendants: Option<Vec<HeapSummaryDto>>,
     /// Why a token was revoked, on `token_revoked`, when the server knows: `password_changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<RevokeReasonDto>,

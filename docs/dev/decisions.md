@@ -665,3 +665,17 @@ the first or leaves the person to split their attention by hand.
 **Consequences.** The top of every heap gets attention, and one number moves a heap. It assumes scores from
 different heaps can be compared as they are, which holds while heaps keep similar factor weights. A heap with
 unusual weights or many custom parameters sits higher or lower than it should, and its priority is the correction.
+
+## 53. Heaps form a tree of groups; each keeps its own list
+
+**Context.** A project grows out of a heap, or a note becomes a heap, and related heaps have nowhere to sit together.
+
+**Decision.** A heap can sit under another heap of the same team, at any depth. The tree only groups heaps and
+navigates between them: each heap keeps its own ranking, tags, parameters and list.
+
+**Instead of.** A parent that ranks its descendants' items, a roll-up of the whole subtree; or a hierarchy of items,
+which §36 rejected for the same reason.
+
+**Consequences.** A roll-up mixes heaps with different weights, tags and parameters into one order that no policy
+describes. With a tree that only groups, nothing about ranking changes, and a heap moves under another without
+touching its items.

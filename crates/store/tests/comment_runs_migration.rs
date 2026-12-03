@@ -113,9 +113,21 @@ async fn existing_comments_get_the_run_of_their_audit_entry() -> Result<()> {
         agents_prepare: false,
         origin_id: None,
         archived_at: None,
+        parent_id: None,
+        archived_with_id: None,
         version: Version::INITIAL,
     };
-    store::heaps::insert_heap(&db, &heap, at(1_000)?).await?;
+    // As the schema before the migration holds it: `insert_heap` writes columns later migrations added.
+    run(
+        &db,
+        &format!(
+            "INSERT INTO heaps (id, team_id, slug, name, age_weight, deadline_weight, value_weight, need_weight, \
+             tags_weight, agents_prepare, created_at, version) \
+             VALUES ('{}', '{}', 'heap', 'Heap', 10, 10, 10, 10, 0, false, 1000, 1)",
+            heap.id, heap.team_id,
+        ),
+    )
+    .await?;
     let fields = NewItem {
         kind: Kind::Note,
         title: Title::parse("Rotate the certs")?,

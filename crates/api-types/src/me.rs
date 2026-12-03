@@ -63,6 +63,11 @@ pub struct HeapOverviewDto {
     /// Items the heap's list shows by default, before filters: open and in progress ones, as the list's
     /// `unfiltered_count` with the default view.
     pub open_count: u32,
+    /// The heap of the same team this one sits under; `null` at the top level.
+    // Defaults so this client reads a server older than heap trees, which has none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<Uuid>,
 }
 
 /// An action the caller can take on their account.

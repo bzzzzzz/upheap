@@ -612,6 +612,8 @@ mod tests {
             agents_prepare: false,
             origin_id: None,
             archived_at: archived.then_some(Timestamp::EPOCH),
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         }
     }
