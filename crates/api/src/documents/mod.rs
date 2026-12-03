@@ -121,7 +121,7 @@ async fn read_document(
     ClientTimeZone(tz): ClientTimeZone,
     ApiQuery(query): ApiQuery<DocumentVersionQueryDto>,
 ) -> Result<Json<DocumentVersionDto>, ApiError> {
-    let version = query.version.and_then(|number| VersionNumber::new(number.get()));
+    let version = query.version.map(VersionNumber::from);
     let view = state
         .services
         .read_document_version(path.principal, path.item_id, path.number, version)
@@ -167,7 +167,7 @@ fn to_version_dto(view: DocumentVersionView, as_of: Timestamp, tz: &TimeZone) ->
             .blocks
             .into_iter()
             .map(|block| DocumentBlockDto {
-                key: block.block.key,
+                key: block.block.key.to_string(),
                 kind: block.block.kind.into(),
                 text: block.text,
             })

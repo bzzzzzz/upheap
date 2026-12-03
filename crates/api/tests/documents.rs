@@ -203,6 +203,7 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
         )
         .await?;
     let no_document = get(&app, &session, &format!("{path}/9")).await?;
+    let too_big = get(&app, &session, &format!("{path}/3000000000")).await?;
     let not_a_number = get(&app, &session, &format!("{path}/abc")).await?;
     let no_version = get(&app, &session, &format!("{path}/1?version=9")).await?;
     let zero_version = get(&app, &session, &format!("{path}/1?version=0")).await?;
@@ -219,6 +220,7 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     expect_that!(untitled.body["field"], eq(&json!("title")));
     expect_that!(unknown_field.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(no_document.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(too_big.status, eq(StatusCode::NOT_FOUND));
     expect_that!(not_a_number.status, eq(StatusCode::NOT_FOUND));
     expect_that!(no_version.status, eq(StatusCode::NOT_FOUND));
     expect_that!(zero_version.status, eq(StatusCode::BAD_REQUEST));

@@ -1,7 +1,7 @@
 //! An item's documents, their versions and the blocks of each version. Every row is written once and never changed
 //! or deleted, so publishing never touches an existing row (architecture.md, Data model).
 
-use domain::document::{Block, BlockKind, Document, DocumentNumber, DocumentVersion, VersionNumber};
+use domain::document::{Block, BlockKey, BlockKind, Document, DocumentNumber, DocumentVersion, VersionNumber};
 use domain::item::Title;
 use domain::{DocumentId, DocumentVersionId, ItemId, RunId, UserId};
 use sea_orm::{
@@ -73,7 +73,10 @@ pub async fn find_document(
     item_id: ItemId,
     number: DocumentNumber,
 ) -> Result<Option<Document>, StoreError> {
-    let number = number_to_db(DOCUMENTS, "lookup", number.get())?;
+    // A number that doesn't fit the column can't be stored, so there is no such document.
+    let Ok(number) = i32::try_from(number.get()) else {
+        return Ok(None);
+    };
     item_documents::Entity::find()
         .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .filter(item_documents::Column::Number.eq(number))
@@ -226,7 +229,7 @@ fn block_to_row(version_id: &str, block: &Block) -> Result<document_blocks::Acti
         kind: Set(block.kind.code().to_owned()),
         start_offset: Set(offset(block.start)?),
         end_offset: Set(offset(block.end)?),
-        key: Set(block.key.clone()),
+        key: Set(block.key.as_str().to_owned()),
     })
 }
 
@@ -281,6 +284,6 @@ fn to_block(row: document_blocks::Model) -> Result<Block, StoreError> {
         kind: BlockKind::from_code(&row.kind).ok_or_else(|| read.corrupt(format!("unknown kind {:?}", row.kind)))?,
         start: offset(row.start_offset)?,
         end: offset(row.end_offset)?,
-        key: row.key,
+        key: BlockKey::new(row.key),
     })
 }

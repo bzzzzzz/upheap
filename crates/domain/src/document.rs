@@ -8,6 +8,8 @@
 //! once, when the version is published, and stored with it: a block's place in the source and its key never move,
 //! even if the Markdown parser is upgraded and would split the same source differently later.
 
+use std::collections::HashMap;
+
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use sha2::{Digest, Sha256};
 
@@ -48,6 +50,12 @@ macro_rules! number_type {
                     .into_iter()
                     .max()
                     .map_or(Self::FIRST, |highest| Self(highest.0.saturating_add(1)))
+            }
+        }
+
+        impl From<std::num::NonZeroU32> for $name {
+            fn from(value: std::num::NonZeroU32) -> Self {
+                Self(value.get())
             }
         }
 
@@ -106,6 +114,28 @@ coded_enum! {
     }
 }
 
+/// A block's key: 12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version.
+/// A block whose text didn't change keeps its key in the next version.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BlockKey(String);
+
+impl BlockKey {
+    /// A key as stored or computed; it isn't checked.
+    pub fn new(key: String) -> Self {
+        Self(key)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for BlockKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// A top-level block of a version's source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -115,9 +145,7 @@ pub struct Block {
     /// Byte offsets of the block's text in the version's source.
     pub start: usize,
     pub end: usize,
-    /// 12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version. A block
-    /// whose text didn't change keeps its key in the next version.
-    pub key: String,
+    pub key: BlockKey,
 }
 
 impl Block {
@@ -161,7 +189,7 @@ pub fn split_blocks(source: &str) -> Result<Vec<Block>, ValidationError> {
             Event::Start(Tag::Image { .. }) => return Err(ValidationError::ImagesNotSupported),
             Event::Start(tag) => {
                 if depth == 0 {
-                    open = Some((tag_kind(&tag), range.start));
+                    open = Some((tag_kind(&tag), line_start(source, range.start)));
                 }
                 depth += 1;
             }
@@ -173,14 +201,14 @@ pub fn split_blocks(source: &str) -> Result<Vec<Block>, ValidationError> {
                     ranges.push((kind, start, range.end));
                 }
             }
-            leaf if depth == 0 => ranges.push((leaf_kind(&leaf), range.start, range.end)),
+            Event::Rule if depth == 0 => ranges.push((BlockKind::Rule, line_start(source, range.start), range.end)),
             _ => {}
         }
     }
     if ranges.is_empty() {
         return Err(ValidationError::Empty { field: Field::Source });
     }
-    let mut seen: Vec<(String, u32)> = Vec::new();
+    let mut seen: HashMap<String, u32> = HashMap::new();
     Ok(ranges
         .into_iter()
         .zip(0..)
@@ -209,13 +237,10 @@ fn tag_kind(tag: &Tag<'_>) -> BlockKind {
     }
 }
 
-/// The kind of a block that is a single event at the top level.
-fn leaf_kind(event: &Event<'_>) -> BlockKind {
-    match event {
-        Event::Rule => BlockKind::Rule,
-        Event::Html(_) | Event::InlineHtml(_) => BlockKind::Html,
-        _ => BlockKind::Paragraph,
-    }
+/// The start of the line `start` is on. The parser's range for an indented code block starts after its first line's
+/// indent, which the block's text needs to render as code.
+fn line_start(source: &str, start: usize) -> usize {
+    source[..start].rfind('\n').map_or(0, |index| index + 1)
 }
 
 fn is_mermaid(info: &str) -> bool {
@@ -228,24 +253,16 @@ fn is_mermaid(info: &str) -> bool {
 fn hash_key(text: &str) -> String {
     Sha256::digest(text.trim_end().as_bytes())
         .iter()
-        .flat_map(|byte| [byte >> 4, byte & 0xf])
-        .take(KEY_HEX_CHARS)
-        .map(|nibble| char::from_digit(u32::from(nibble), 16).unwrap_or('0'))
+        .take(KEY_HEX_CHARS / 2)
+        .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
 /// `key`, or `key-2`, `key-3` for its second and third use among the keys `seen` so far.
-fn unique_key(seen: &mut Vec<(String, u32)>, key: String) -> String {
-    match seen.iter_mut().find(|(known, _)| *known == key) {
-        Some((_, count)) => {
-            *count += 1;
-            format!("{key}-{count}")
-        }
-        None => {
-            seen.push((key.clone(), 1));
-            key
-        }
-    }
+fn unique_key(seen: &mut HashMap<String, u32>, key: String) -> BlockKey {
+    let count = seen.entry(key.clone()).or_insert(0);
+    *count += 1;
+    BlockKey::new(if *count == 1 { key } else { format!("{key}-{count}") })
 }
 
 #[cfg(test)]
@@ -299,7 +316,7 @@ mod tests {
                 eq(&"```rust\nlet x = 1;\n```"),
                 eq(&"```mermaid\ngraph TD; A-->B\n```"),
                 eq(&"```Mermaid graph\nA-->C\n```"),
-                eq(&"indented"),
+                eq(&"    indented"),
                 eq(&"> quoted"),
                 eq(&"---"),
                 eq(&"<div>raw</div>"),
@@ -356,7 +373,7 @@ mod tests {
         let found = blocks("Hello\n");
 
         // sha256("Hello")
-        expect_that!(found[0].key, eq("185f8db32271"));
+        expect_that!(found[0].key.as_str(), eq("185f8db32271"));
     }
 
     #[gtest]
@@ -370,6 +387,26 @@ mod tests {
         expect_that!(keys[2], eq(&format!("{}-2", keys[0])));
         expect_that!(keys[3], eq(&format!("{}-2", keys[1])));
         expect_that!(keys[4], eq(&format!("{}-3", keys[0])));
+    }
+
+    #[gtest]
+    fn an_indented_code_block_keeps_its_indent_in_every_line() {
+        let source = "    code1\n    code2\n";
+
+        let found = blocks(source);
+
+        expect_that!(texts(source, &found), elements_are![eq(&"    code1\n    code2")]);
+    }
+
+    #[gtest]
+    fn many_distinct_blocks_get_distinct_keys_quickly() {
+        let source = (0..100_000).map(|n| n.to_string()).collect::<Vec<_>>().join("\n\n");
+
+        let found = blocks(&source);
+
+        let keys: std::collections::HashSet<&str> = found.iter().map(|block| block.key.as_str()).collect();
+        expect_that!(found.len(), eq(100_000));
+        expect_that!(keys.len(), eq(100_000));
     }
 
     #[gtest]
