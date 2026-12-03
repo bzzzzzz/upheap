@@ -35,6 +35,8 @@ pub async fn insert_heap(db: &impl ConnectionTrait, heap: &Heap, created_at: Tim
         origin_id: Set(heap.origin_id.map(|origin| id_to_db(origin.as_uuid()))),
         created_at: Set(created_at.as_millis()),
         archived_at: Set(heap.archived_at.map(Timestamp::as_millis)),
+        parent_id: Set(heap.parent_id.map(|id| id_to_db(id.as_uuid()))),
+        archived_with_id: Set(heap.archived_with_id.map(|id| id_to_db(id.as_uuid()))),
     };
     heaps::Entity::insert(row).exec_without_returning(db).await?;
     Ok(())
@@ -105,7 +107,7 @@ pub async fn lock_heap_shared(db: &impl ConnectionTrait, id: HeapId) -> Result<O
     row.map(to_heap).transpose()
 }
 
-/// Writes the slug, name, context, prepare setting, weights and archive time if the stored row still has version `expected`, and
+/// Writes the slug, name, context, prepare setting, weights, parent and archive state if the stored row still has version `expected`, and
 /// returns the heap with its new version. Returns `None` when the stored version differs, and fails with
 /// [`StoreError::Duplicate`] when another heap of the team has the slug.
 pub async fn update_heap(
@@ -130,6 +132,8 @@ pub async fn update_heap(
         context: Set(saved.context.as_ref().map(|c| c.as_str().to_owned())),
         agents_prepare: Set(saved.agents_prepare),
         archived_at: Set(saved.archived_at.map(Timestamp::as_millis)),
+        parent_id: Set(saved.parent_id.map(|id| id_to_db(id.as_uuid()))),
+        archived_with_id: Set(saved.archived_with_id.map(|id| id_to_db(id.as_uuid()))),
         version: Set(version_to_db(saved.version, TABLE, &id)?),
         ..Default::default()
     };
@@ -225,6 +229,16 @@ fn to_heap(row: heaps::Model) -> Result<Heap, StoreError> {
             .map(|raw| read.uuid(raw).map(ItemId::from_uuid))
             .transpose()?,
         archived_at: read.optional_timestamp(row.archived_at)?,
+        parent_id: row
+            .parent_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(HeapId::from_uuid))
+            .transpose()?,
+        archived_with_id: row
+            .archived_with_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(HeapId::from_uuid))
+            .transpose()?,
         version: read.version(row.version)?,
     })
 }

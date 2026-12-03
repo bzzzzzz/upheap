@@ -5,6 +5,7 @@ use crate::parameter::Weight;
 use crate::text::{Context, Name};
 use crate::validation::ValidationError;
 use crate::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
+use std::collections::BTreeSet;
 
 /// The heap's ranking weights. Each weight scales one factor's influence relative to the others; `0` turns the
 /// factor off. The custom parameters' weights count next to these.
@@ -87,6 +88,82 @@ impl HeapPolicyPatch {
     }
 }
 
+/// Why a heap can't sit under a parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum HeapParentError {
+    #[error("the parent heap is archived")]
+    Archived,
+    #[error("a heap can't sit under itself or under a heap below it")]
+    Cycle,
+}
+
+/// Whether `parent` may be the parent of the heap `heap_id` (`None` for a heap not made yet): not the heap itself or
+/// one below it, and active. `team_heaps` are all the heaps of the team.
+pub fn check_parent(heap_id: Option<HeapId>, parent: &Heap, team_heaps: &[Heap]) -> Result<(), HeapParentError> {
+    if let Some(heap_id) = heap_id
+        && (parent.id == heap_id
+            || descendants(heap_id, team_heaps)
+                .iter()
+                .any(|below| below.id == parent.id))
+    {
+        return Err(HeapParentError::Cycle);
+    }
+    if parent.is_archived() {
+        return Err(HeapParentError::Archived);
+    }
+    Ok(())
+}
+
+/// The heaps below `heap_id`, at every depth, depth-first: each heap before its own children, children by name.
+pub fn descendants(heap_id: HeapId, team_heaps: &[Heap]) -> Vec<&Heap> {
+    let mut found = Vec::new();
+    walk(
+        heap_id,
+        team_heaps,
+        &|_| true,
+        &mut BTreeSet::from([heap_id]),
+        &mut found,
+    );
+    found
+}
+
+/// The heaps that went into the archive with `heap_id` and come back with it: those below it, reached through heaps
+/// whose `archived_with_id` is `heap_id`. A heap archived on its own earlier is left out, and so is what is under it.
+pub fn archived_with(heap_id: HeapId, team_heaps: &[Heap]) -> Vec<&Heap> {
+    let mut found = Vec::new();
+    let with_it = |heap: &Heap| heap.archived_with_id == Some(heap_id);
+    walk(
+        heap_id,
+        team_heaps,
+        &with_it,
+        &mut BTreeSet::from([heap_id]),
+        &mut found,
+    );
+    found
+}
+
+/// Adds the children of `parent` that `enter` accepts to `found`, each followed by its own. The rules prevent a cycle
+/// in the stored parents; `seen` only keeps the walk from looping forever if one got in anyway.
+fn walk<'a>(
+    parent: HeapId,
+    team_heaps: &'a [Heap],
+    enter: &impl Fn(&Heap) -> bool,
+    seen: &mut BTreeSet<HeapId>,
+    found: &mut Vec<&'a Heap>,
+) {
+    let mut children: Vec<&Heap> = team_heaps
+        .iter()
+        .filter(|heap| heap.parent_id == Some(parent) && enter(heap))
+        .collect();
+    children.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()).then(a.id.cmp(&b.id)));
+    for child in children {
+        if seen.insert(child.id) {
+            found.push(child);
+            walk(child.id, team_heaps, enter, seen, found);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
@@ -132,6 +209,111 @@ mod tests {
         expect_that!(HeapPolicy::default().tags_weight, eq(weight(0)));
         expect_that!(HeapPolicyPatch::default().apply(&patched), eq(patched));
     }
+
+    fn heap(id: u128, name: &str, parent: Option<u128>) -> Heap {
+        Heap {
+            id: HeapId::from_uuid(uuid::Uuid::from_u128(id)),
+            team_id: TeamId::from_uuid(uuid::Uuid::from_u128(1000)),
+            slug: Handle::parse(&format!("heap-{id}"), crate::validation::Field::Slug).expect("valid"),
+            name: Name::parse(name).expect("valid"),
+            policy: HeapPolicy::default(),
+            tag_order: Vec::new(),
+            context: None,
+            agents_prepare: false,
+            origin_id: None,
+            archived_at: None,
+            parent_id: parent.map(|id| HeapId::from_uuid(uuid::Uuid::from_u128(id))),
+            archived_with_id: None,
+            version: Version::INITIAL,
+        }
+    }
+
+    fn id(raw: u128) -> HeapId {
+        HeapId::from_uuid(uuid::Uuid::from_u128(raw))
+    }
+
+    fn ids(heaps: &[&Heap]) -> Vec<u128> {
+        heaps.iter().map(|heap| heap.id.as_uuid().as_u128()).collect()
+    }
+
+    /// 1 > (2 "B", 3 "A" > 4 "C"), and 5 on its own.
+    fn tree() -> Vec<Heap> {
+        vec![
+            heap(1, "Root", None),
+            heap(2, "B", Some(1)),
+            heap(3, "A", Some(1)),
+            heap(4, "C", Some(3)),
+            heap(5, "Other", None),
+        ]
+    }
+
+    #[gtest]
+    fn descendants_go_depth_first_with_children_by_name() {
+        let heaps = tree();
+
+        expect_that!(ids(&descendants(id(1), &heaps)), elements_are![eq(&3), eq(&4), eq(&2)]);
+        expect_that!(ids(&descendants(id(3), &heaps)), elements_are![eq(&4)]);
+        expect_that!(descendants(id(5), &heaps), is_empty());
+    }
+
+    #[gtest]
+    fn descendants_stop_at_a_cycle_in_stored_data() {
+        let heaps = vec![heap(1, "A", Some(2)), heap(2, "B", Some(1))];
+
+        expect_that!(ids(&descendants(id(1), &heaps)), elements_are![eq(&2)]);
+    }
+
+    #[gtest]
+    fn a_parent_may_not_be_the_heap_or_below_it() {
+        let heaps = tree();
+
+        expect_that!(
+            check_parent(Some(id(1)), &heaps[0], &heaps),
+            err(eq(HeapParentError::Cycle))
+        );
+        expect_that!(
+            check_parent(Some(id(1)), &heaps[1], &heaps),
+            err(eq(HeapParentError::Cycle))
+        );
+        expect_that!(
+            check_parent(Some(id(1)), &heaps[3], &heaps),
+            err(eq(HeapParentError::Cycle))
+        );
+        expect_that!(check_parent(Some(id(4)), &heaps[1], &heaps), ok(eq(())));
+        expect_that!(check_parent(Some(id(4)), &heaps[4], &heaps), ok(eq(())));
+        expect_that!(check_parent(None, &heaps[3], &heaps), ok(eq(())));
+    }
+
+    #[gtest]
+    fn a_parent_may_not_be_archived() {
+        let mut heaps = tree();
+        heaps[4].archived_at = Some(Timestamp::from_millis(1).expect("valid"));
+
+        expect_that!(
+            check_parent(None, &heaps[4], &heaps),
+            err(eq(HeapParentError::Archived))
+        );
+        expect_that!(
+            check_parent(Some(id(2)), &heaps[4], &heaps),
+            err(eq(HeapParentError::Archived))
+        );
+    }
+
+    #[gtest]
+    fn archived_with_follows_only_the_heaps_that_went_with_it() {
+        let mut heaps = tree();
+        // 3 and 4 went with 1; 2 was archived on its own earlier.
+        heaps[2].archived_with_id = Some(id(1));
+        heaps[3].archived_with_id = Some(id(1));
+
+        expect_that!(ids(&archived_with(id(1), &heaps)), elements_are![eq(&3), eq(&4)]);
+        // Nothing went into the archive with 3 itself.
+        expect_that!(archived_with(id(3), &heaps), is_empty());
+        // Whatever is under a heap archived on its own stays where it is: 6 went with 1, but is under 2.
+        heaps.push(heap(6, "D", Some(2)));
+        heaps[5].archived_with_id = Some(id(1));
+        expect_that!(ids(&archived_with(id(1), &heaps)), elements_are![eq(&3), eq(&4)]);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +334,11 @@ pub struct Heap {
     pub origin_id: Option<ItemId>,
     /// `None` while the heap is active.
     pub archived_at: Option<Timestamp>,
+    /// The heap this one sits under, in the same team. An active heap's parent is active.
+    pub parent_id: Option<HeapId>,
+    /// The heap whose archiving archived this one with it, so unarchiving that heap brings this one back. `None` for
+    /// an active heap and for one archived on its own.
+    pub archived_with_id: Option<HeapId>,
     pub version: Version,
 }
 

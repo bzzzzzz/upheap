@@ -139,6 +139,8 @@ What it is not:
 6. Each person orders their own heaps: a priority they give each heap, theirs alone, decides how its items compare
    with their other heaps' wherever several heaps are shown together (all their items, what waits for them, and the
    agents' queue). Teammates in a shared heap each have their own.
+7. A heap can sit under another heap of the same team, at any depth, to group related heaps. Each heap keeps its own
+   list, ranking, tags and parameters: nothing from a heap under another is rolled up into it.
 
 ## Items
 
@@ -348,7 +350,8 @@ The main view and the answer to "what should I work on?"
 3. Tags can be renamed and their descriptions edited, but not deleted. A tag can be taken off an item, which is
    recorded in the audit log like any other item edit.
 4. Heaps are archived instead of removed, by an admin. An archived heap is read-only and keeps its audit history,
-   and an admin can unarchive it.
+   and an admin can unarchive it. Archiving a heap with heaps under it archives them with it, after the admin
+   confirms; unarchiving it brings back the ones that went with it, and leaves any archived earlier on their own.
 5. Custom parameters and their options are archived instead of removed:
    - Archiving an option requires the admin to pick a replacement option. Items in a non-terminal state (open, in
      progress, blocked) switch to the replacement. Items in a terminal state (done, won't do) keep the archived
@@ -374,7 +377,7 @@ The main view and the answer to "what should I work on?"
 | Add users to the team and remove them (a group-managed team: only remove) | | ✓ |
 | Make, see and revoke the team's invite links (not on a group-managed team) | | ✓ |
 | Make a member an admin, demote an admin | | ✓ |
-| Create, rename, archive and unarchive heaps | | ✓ |
+| Create, rename, archive and unarchive heaps, and set which heap one sits under | | ✓ |
 | Configure a heap's ranking: its weights, tag order, parameters and options, and which of the team's parameters it uses | | ✓ |
 | Define the team's parameters and options | | ✓ |
 | Archive parameters and options | | ✓ |

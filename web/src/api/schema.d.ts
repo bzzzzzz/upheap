@@ -1063,7 +1063,8 @@ export interface paths {
         /**
          * Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
          *     open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
-         *     heap must be made from the run's item, with a `context`, and the run goes on.
+         *     heap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under
+         *     that active heap of the team; in a run only under the heap of the note it is made from.
          */
         post: operations["create_heap"];
         delete?: never;
@@ -1086,8 +1087,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Renames the heap, changes its slug, writes its context or sets whether agents prepare new notes; send the heap's
-         *     `version` in `If-Match`. The name, slug and `agents_prepare` need an admin, the context any member. A body that sets a field the caller may not change is refused whole
+         * Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under
+         *     another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
+         *     need an admin, the context any member. A body that sets a field the caller may not change is refused whole
          *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version.
          */
         patch: operations["update_heap"];
@@ -1127,7 +1129,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. */
+        /**
+         * Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with
+         *     active heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with
+         *     `with_descendants=true` to archive them with it, each as one that came with this heap.
+         */
         post: operations["archive_heap"];
         delete?: never;
         options?: never;
@@ -1830,7 +1836,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes an archived heap writable again. Admins only. Unarchiving an active heap succeeds. */
+        /**
+         * Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an
+         *     active heap succeeds. A heap whose parent is archived is refused with `unarchive_parent_first`.
+         */
         post: operations["unarchive_heap"];
         delete?: never;
         options?: never;
@@ -2718,7 +2727,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -2971,6 +2980,12 @@ export interface components {
              *     in a run, where it must be the run's item.
              */
             origin_id?: string | null;
+            /**
+             * Format: uuid
+             * @description An active heap of this team to put the new heap under. In a run it must be the heap of the note the heap is
+             *     made from.
+             */
+            parent_id?: string | null;
             /**
              * @description Lowercase letters, digits and single dashes, starting with a letter, 2 to 39 characters. Leave it out to have
              *     one made from the name: "My Heap" gets `my-heap`, or `my-heap-2` if that is taken.
@@ -3266,6 +3281,11 @@ export interface components {
             open_count: number;
             origin: null | components["schemas"]["ItemOrigin"];
             /**
+             * Format: uuid
+             * @description The heap of the same team this one sits under; `null` at the top level. Set with `PATCH` and `parent_id`.
+             */
+            parent_id: string | null;
+            /**
              * Format: int32
              * @description Your priority for this heap, 1 to 10: how its items compare with your other heaps' in the lists across heaps.
              *     Each person has their own; nobody else sees it. Set with `PUT …/priority`.
@@ -3301,6 +3321,11 @@ export interface components {
              *     `unfiltered_count` with the default view.
              */
             open_count: number;
+            /**
+             * Format: uuid
+             * @description The heap of the same team this one sits under; `null` at the top level.
+             */
+            parent_id: string | null;
         };
         /** @description A change to a heap. Leave a field out to keep it. */
         HeapPatchRequest: {
@@ -3313,6 +3338,12 @@ export interface components {
             context?: string | null;
             /** @description 1 to 100 characters. */
             name?: string | null;
+            /**
+             * Format: uuid
+             * @description The heap of the same team to put this one under, or `null` to make it a top-level heap. Needs an admin. The
+             *     parent must be active, and not this heap or one under it.
+             */
+            parent_id?: string | null;
             /**
              * @description Lowercase letters, digits and single dashes, starting with a letter, 2 to 39 characters. Links with the old
              *     slug stop working.
@@ -4497,6 +4528,11 @@ export interface components {
         Problem: {
             /** @description Stable machine-readable error code, for example `version_conflict`. */
             code: string;
+            /**
+             * @description The active heaps under the heap, at every depth, for `heap_has_descendants`: repeat the archive with
+             *     `with_descendants=true` to archive them with it.
+             */
+            descendants?: components["schemas"]["HeapSummary"][] | null;
             /** @description The input field the error is about, when there is one. */
             field?: string | null;
             /** @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits. */
@@ -8414,7 +8450,7 @@ export interface operations {
                     "application/json": components["schemas"]["Heap"];
                 };
             };
-            /** @description A member, or from inside a run: `run_forbidden` (no `origin_id`), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`) */
+            /** @description A member, or from inside a run: `run_forbidden` (no `origin_id`, or a `parent_id` that is not the heap of the note), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8431,7 +8467,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), or from inside a run `run_over` */
+            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8540,7 +8576,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `heap_archived` or `handle_taken` (`field` `slug`) */
+            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8647,7 +8683,13 @@ export interface operations {
     };
     archive_heap: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Archive the heaps under it with it, at every depth. Without it, a heap with active heaps under it is refused
+                 *     with `heap_has_descendants`, which lists them. Defaults to false.
+                 */
+                with_descendants?: boolean;
+            };
             header?: never;
             path: {
                 /**
@@ -8682,6 +8724,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_has_descendants`, with `descendants` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11471,6 +11522,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unarchive_parent_first` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

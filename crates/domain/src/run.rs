@@ -845,6 +845,8 @@ mod tests {
             agents_prepare: false,
             origin_id: Some(ItemId::from_uuid(Uuid::from_u128(3))),
             archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         }
     }

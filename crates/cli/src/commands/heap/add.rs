@@ -72,6 +72,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         slug: args.slug,
         context,
         origin_id,
+        parent_id: None,
     };
     let added = client
         .post::<HeapDto>(&["teams", &team, "heaps"], &body, &token)

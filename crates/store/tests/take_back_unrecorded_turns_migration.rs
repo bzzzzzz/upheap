@@ -9,7 +9,7 @@ use store::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
 /// Migrations before the one that takes back unrecorded turns.
-const BEFORE_TAKE_BACK: u32 = 58;
+const BEFORE_TAKE_BACK: u32 = 59;
 
 async fn run(db: &DatabaseConnection, sql: &str) -> Result<()> {
     db.execute_unprepared(sql).await.with_context(|| sql.to_owned())?;

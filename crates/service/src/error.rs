@@ -1,6 +1,7 @@
 use domain::comment::CommentError;
 use domain::email_change::EmailChangeLinkError;
 use domain::handle::Handle;
+use domain::heap::{Heap, HeapParentError};
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
 use domain::oauth::{AuthorizationError, GrantError, RevokeReason};
@@ -101,6 +102,16 @@ pub enum ServiceError {
     PasswordSignInOff { label: String },
     #[error("heap {heap_id} is archived")]
     HeapArchived { heap_id: HeapId },
+    /// The heap asked to be a parent can't be one.
+    #[error(transparent)]
+    HeapParent(#[from] HeapParentError),
+    /// Archiving a heap without the request saying its active descendants go with it; `heaps` are those, in the
+    /// order of the walk below the heap.
+    #[error("This heap has heaps under it; archive them with it or move them first")]
+    HeapHasDescendants { heaps: Vec<Heap> },
+    /// Unarchiving a heap whose parent is still archived.
+    #[error("The heap this one is under is archived; unarchive that one first")]
+    HeapParentArchived,
     #[error("this changed since you loaded it (version {} expected, {} current)", expected.get(), current.get())]
     VersionConflict { expected: Version, current: Version },
     #[error(transparent)]
