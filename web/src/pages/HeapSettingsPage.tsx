@@ -262,10 +262,11 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
             type="button"
             aria-haspopup="dialog"
             aria-expanded={open}
-            // Disabled until the save and its refetches are over, so a pick is never dropped while the last one lands.
-            disabled={update.isPending}
+            // Shut until the save and its refetches are over, so a pick is never dropped while the last one lands. Not
+            // `disabled`, which would drop the focus the picker hands back to it.
+            aria-disabled={update.isPending || undefined}
             aria-busy={update.isPending || undefined}
-            onClick={() => setOpen(true)}
+            onClick={() => !update.isPending && setOpen(true)}
             className="mt-3 flex min-h-9 max-w-full items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-offset-2 hover:border-muted focus-visible:outline-2 focus-visible:outline-accent max-sm:w-full pointer-coarse:min-h-11"
           >
             <span className="sr-only">Parent: </span>

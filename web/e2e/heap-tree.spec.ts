@@ -127,7 +127,7 @@ test("an admin sets and clears a heap's parent in Settings, with Undo", async ({
   await expect(trigger).toHaveText(/None \(top level\)/);
 
   // Picked again, the heap shows in its parent's Heaps group.
-  await expect(trigger).toBeEnabled();
+  await expect(trigger).not.toHaveAttribute("aria-busy");
   await trigger.click();
   await page.getByRole("dialog", { name: "Parent" }).getByRole("radio", { name: "Infra" }).click();
   await expect(page.getByRole("status").filter({ hasText: "“Drivers” is under Infra now." })).toBeVisible();
