@@ -176,6 +176,9 @@ async fn reached_says_so_when_a_turn_sent_all_the_way_goes_on() -> Result<()> {
     // Arrange: a note sent all the way, in a heap that doesn't prepare.
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
     let note = server
         .add_item(&ada, HEAP, json!({ "title": "Rotate the certs" }))
         .await?;
@@ -292,10 +295,7 @@ async fn next_json_prints_the_servers_answer_and_a_heap_flag_names_the_heap() ->
     let (_server, _ada, mut cli, note) = with_prepared_note().await?;
     cli.env.heap = None;
 
-    // Act: with no agent heaps and no default heap there is nowhere to look.
-    cli.run(&["work", "leave", "ada/personal"]).await;
-    let no_default = cli.run(&["work", "next"]).await;
-    cli.run(&["work", "accept", "ada/personal"]).await;
+    // Act
     let json = cli.run(&["work", "next", "--heap", "ada/personal", "--json"]).await;
     let by_slug = cli
         .run(&["work", "next", "--heap", "personal", "--heap", "ada/personal", "-q"])
@@ -303,7 +303,6 @@ async fn next_json_prints_the_servers_answer_and_a_heap_flag_names_the_heap() ->
     let unknown = cli.run(&["work", "next", "--heap", "nowhere"]).await;
 
     // Assert
-    expect_that!(no_default.exited(2), eq(true));
     let body: Value = serde_json::from_str(&json.stdout)?;
     expect_that!(body["item"]["key"], eq(&json!(note)));
     expect_that!(body["waiting_count"], eq(&json!(0)));
@@ -631,8 +630,8 @@ async fn a_queued_item_in_progress_counts_among_the_items_in_progress() -> Resul
 #[gtest]
 #[tokio::test]
 async fn with_no_heap_flag_the_commands_look_in_all_the_agents_heaps() -> Result<()> {
-    // Arrange: a note in a heap that is not the default but is one of the agent's heaps.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
+    // Arrange: a note in a heap that is not the default but is one of the agent's heaps, and no `UPHEAP_HEAP`.
+    let (server, ada, mut cli, note) = with_prepared_note().await?;
     let house = server
         .send(&ada, "POST", "/teams/ada/heaps", Some(json!({ "name": "House" })))
         .await?;
@@ -654,13 +653,18 @@ async fn with_no_heap_flag_the_commands_look_in_all_the_agents_heaps() -> Result
         )
         .await?;
     let gutter = key(&gutter)?.to_owned();
+    let in_env = cli.run(&["work", "queue", "--json"]).await;
+    cli.env.heap = None;
 
     // Act
     let next = cli.run(&["work", "next", "-q"]).await;
     let queue = cli.run(&["work", "queue", "--json"]).await;
     let claim = cli.run(&["work", "claim", "--json"]).await;
 
-    // Assert
+    // Assert: `UPHEAP_HEAP` names the one heap to look in; without it, all of them.
+    let in_env: Value = serde_json::from_str(&in_env.stdout)?;
+    expect_that!(in_env["items"][0]["item"]["key"], eq(&json!(note)));
+    expect_that!(in_env["items"].as_array().map(Vec::len), some(eq(1)));
     expect_that!(next.stdout, eq(&format!("{gutter}\n")));
     let queue: Value = serde_json::from_str(&queue.stdout)?;
     expect_that!(queue["items"].as_array().map(Vec::len), some(eq(2)));
@@ -671,19 +675,21 @@ async fn with_no_heap_flag_the_commands_look_in_all_the_agents_heaps() -> Result
 
 #[gtest]
 #[tokio::test]
-async fn with_no_agent_heaps_the_commands_add_the_default_heap_first() -> Result<()> {
-    // Arrange: a prepared note, and an empty set.
-    let (server, ada, cli, note) = with_prepared_note().await?;
+async fn with_no_agent_heaps_and_no_heap_named_the_commands_find_no_work_and_change_nothing() -> Result<()> {
+    // Arrange: a prepared note, an empty set, and no heap named anywhere.
+    let (server, ada, mut cli, _note) = with_prepared_note().await?;
     server
         .send(&ada, "DELETE", "/teams/ada/heaps/personal/agent", None)
         .await?;
+    cli.env.heap = None;
 
     // Act
     let next = cli.run(&["work", "next", "-q"]).await;
     let heaps = cli.run(&["work", "heaps", "--quiet"]).await;
 
     // Assert
-    expect_that!(next.stdout, eq(&format!("{note}\n")));
-    expect_that!(heaps.stdout, eq("ada/personal\n"));
+    expect_that!(next.exited(0), eq(true));
+    expect_that!(next.stdout, eq(""));
+    expect_that!(heaps.stdout, eq(""));
     Ok(())
 }

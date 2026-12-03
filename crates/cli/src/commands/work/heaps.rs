@@ -6,7 +6,7 @@
 use api_types::work::{AgentHeapChangeDto, AgentHeapsDto};
 use clap::Args;
 
-use super::{HeapsArgs, NamedHeap, resolve_named_heaps};
+use super::{NamedHeap, find_heaps};
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::SharedArgs;
 use crate::lookup::{HeapHandle, LookupError};
@@ -109,10 +109,7 @@ pub async fn leave(args: LeaveArgs, app: &App, out: &mut Output) -> Result<(), C
 async fn change(typed: &str, shared: &SharedArgs, add: bool, app: &App, out: &mut Output) -> Result<(), CliError> {
     let client = app.client(app.server(shared)?)?;
     let token = app.access_token(&client).await?;
-    let named = HeapsArgs {
-        names: vec![typed.to_owned()],
-    };
-    let heaps = resolve_named_heaps(&named, app, &client, &token).await?;
+    let heaps = find_heaps(&[typed], &client, &token).await?;
     let NamedHeap { handle, path, name } = heaps
         .into_iter()
         .next()

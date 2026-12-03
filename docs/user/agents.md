@@ -23,8 +23,8 @@ When it starts, the loop runs `<tool> --version` and refuses to start, before it
 older than the oldest version it supports (step 1) or if it can't read a version in what the tool printed.
 `claude update` or `copilot update` brings the tool up to date.
 
-At start-up, the loop adds the heaps it was started for with `--heap` to your agent's heaps, and says so the first
-time (`Added Website to your agent's heaps.`).
+At start-up, the loop adds the heaps it was started for to your agent's heaps, or your default heap when it was
+started for none, and says so the first time (`Added Website to your agent's heaps.`).
 
 ## Your agent's heaps
 
@@ -42,10 +42,10 @@ and adding a heap that is already there, or taking out one that isn't, changes n
 left stays out of the list, and comes back if you rejoin. `upheap work run` adds the heaps it is started for, so
 you rarely need `work accept`.
 
-With no `--heap`, the loop, `work next`, `work queue` and `work claim` take work from your agent's heaps. If you have
-none yet, your default heap is added first. With `--heap`, they look in those heaps only, and `work run` adds them to
-your agent's heaps. A heap named with `--heap` that isn't one of your agent's heaps gives no work to `work next`,
-`work queue` and `work claim`: add it with `work accept`.
+With `--heap`, or `UPHEAP_HEAP` set, the loop, `work next`, `work queue` and `work claim` look in those heaps only,
+and `work run` adds them to your agent's heaps. Without either, they take work from all of your agent's heaps, and
+`work run` adds your default heap (`upheap heap use`) to them first. A heap named that isn't one of your agent's
+heaps gives no work to `work next`, `work queue` and `work claim`: add it with `work accept`.
 
 ## Items a teammate sent
 
@@ -56,9 +56,9 @@ start a loop. `work next`, `work queue` and `work log` show your own.
 ## What goes back and forth
 
 ```sh
-upheap work next                          # what an agent would work on next, without taking it
-upheap work queue                         # the agents' whole queue, in order, with why each is there
-upheap work log                           # what the agents reached in the last 30 days, newest first
+upheap work next                          # what your agent would work on next, without taking it
+upheap work queue                         # your agent's whole queue, in order, with why each is there
+upheap work log                           # what your agent reached in the last 30 days, newest first
 upheap item send k3x9a --line "Use the new CA."   # to the next stable state; --all-the-way goes on until done
 upheap item take-back k3x9a               # the agent's turn ends; what it changed stays
 upheap question reply k3x9a.q1 --pick Internal    # answer what the agent asked

@@ -124,13 +124,6 @@ struct QueueHeap {
     priority: HeapPriority,
 }
 
-/// The runs that matter to the queue: `live` holds the items that have a live run, and `lapsed` the turns that have a
-/// lapsed run not written yet.
-struct Runs<'a> {
-    live: &'a HashSet<ItemId>,
-    lapsed: &'a HashSet<TurnId>,
-}
-
 /// What the queue holds right now.
 struct Queue {
     items: Vec<QueuedItem>,
@@ -187,17 +180,7 @@ impl Services {
             }
         }
         let queue = self
-            .read_queue(
-                &self.db,
-                principal.user_id,
-                &heaps,
-                &Runs {
-                    live: &live,
-                    lapsed: &lapsed,
-                },
-                now,
-                false,
-            )
+            .read_queue(&self.db, principal.user_id, &heaps, &live, &lapsed, now, false)
             .await?;
         Ok(QueueView {
             items: queue.items,
@@ -237,17 +220,7 @@ impl Services {
         }
         // Every lapsed run was written above, so none is left to count.
         let mut queue = self
-            .read_queue(
-                &txn,
-                principal.user_id,
-                &heaps,
-                &Runs {
-                    live: &live,
-                    lapsed: &HashSet::new(),
-                },
-                now,
-                true,
-            )
+            .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
             .await?;
         // Each pass ends at least one turn, and a follow-on goes past the stage, so it is never met itself.
         let person = Principal { run: None, ..principal };
@@ -272,17 +245,7 @@ impl Services {
                 break;
             }
             queue = self
-                .read_queue(
-                    &txn,
-                    principal.user_id,
-                    &heaps,
-                    &Runs {
-                        live: &live,
-                        lapsed: &HashSet::new(),
-                    },
-                    now,
-                    true,
-                )
+                .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
                 .await?;
         }
         let Some(QueuedItem { mut work, .. }) = queue.items.into_iter().next() else {
@@ -1006,23 +969,24 @@ impl Services {
     }
 
     /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken: the turns `holder` opened
-    /// are the candidates, and the waiting count is of every turn. `runs` says which items have a live run, and which
-    /// turns have a lapsed run not written yet, which counts as failed ([`Turn::counting_lapse`]). Ranks each heap
+    /// are the candidates, and the waiting count is of every turn. `live` holds the items that have a live run, and
+    /// `lapsed` the turns that have a lapsed run not written yet, which counts as failed ([`Turn::counting_lapse`]). Ranks each heap
     /// that has something in the queue once. The candidates come best first: those whose turn's latest run ended as
     /// limited (the agent tool's usage limit), so the work a limit cut off is the one claimed once it resets; then the
     /// highest score times the caller's priority for its heap, times [`STARTED_BOOST`] when a run has already worked on its send
     /// (its turn, or an earlier stage of the same all-the-way send or the note it was split from), then by heap, then
     /// by position.
+    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     async fn read_queue(
         &self,
         db: &impl ConnectionTrait,
         holder: UserId,
         heaps: &[QueueHeap],
-        runs: &Runs<'_>,
+        live: &HashSet<ItemId>,
+        lapsed: &HashSet<TurnId>,
         now: Timestamp,
         lock: bool,
     ) -> Result<Queue, ServiceError> {
-        let Runs { live, lapsed } = runs;
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let turns: Vec<(HeapId, Turn)> = store::turns::list_open_turns_in_heaps(db, &heap_ids, lock)
             .await?
