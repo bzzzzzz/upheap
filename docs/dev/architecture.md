@@ -71,6 +71,9 @@ The tables and columns are in the migrations. These are the conventions they fol
 - **Timestamps** are UTC Unix milliseconds in `BIGINT`, which sidesteps the differences between the databases'
   date types. No timezone is stored anywhere ([Time and timezones](#time-and-timezones)).
 - **Structured data** (audit diffs, saved list views) is JSON in `TEXT`, never queried inside the database.
+- **A heap's place in the tree** is `heaps.parent_id`, a foreign key to another heap of the same team. A heap archived
+  with the ones above it also records which one in `archived_with_id`, so unarchiving that heap brings back those
+  and not the ones archived on their own earlier. An active heap's parent is always active; the service keeps it so.
 - **Archiving** is a nullable `archived_at`. There are no hard deletes, and foreign keys use `ON DELETE RESTRICT`,
   so even an accidental `DELETE` fails instead of removing related rows. Relationship rows follow the same rule:
   taking a tag off an item sets `item_tags.removed_at`, and clearing a parameter value sets its `option_id` to
@@ -338,8 +341,10 @@ a fixed time.
    parameter write first takes a shared lock on the team's lowest heap, so it meets a team-wide write there even in
    a heap made after that write read the team's heaps; heap IDs rise with time, so the lowest stays the lowest. A
    merge holds every heap lock of the team while it works, which is fine for merges of up to a few hundred items:
-   that is the size assumption. Name checks take no locking reads, which would take gap locks that deadlock the tag
-   writes of two teams. `service::access` has the details.
+   that is the size assumption. A parent change, an archive and an unarchive lock every heap of the team in the same
+   way, since they read the team's tree and write the heaps in it, and the cycle check runs under those locks. A
+   heap made under a parent locks the parent first, so it meets an archive of the parent there. Name checks take no
+   locking reads, which would take gap locks that deadlock the tag writes of two teams. `service::access` has the details.
 2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
    opposite directions can't wait for each other. The items that waited for the moved item keep it as their blocker,
    so they wait for the person (§3), and a move back makes it hold them again. A blocker in another team than the
@@ -529,6 +534,8 @@ registration and on every request.
    the heap is active under the heap lock.
 2. Unarchiving is the only write allowed on an archived heap, and only an admin can do it, so `allowed_actions`
    offers nothing else there.
+3. Archiving a heap archives the active heaps under it too, in the same transaction, and unarchiving it brings those
+   back, so an active heap never has an archived parent. A heap whose parent is archived can't be unarchived first.
 
 ### Rules that depend on state
 

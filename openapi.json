@@ -3701,7 +3701,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays\nopen until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the\nheap must be made from the run's item, with a `context`, and the run goes on.",
+        "summary": "Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays\nopen until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the\nheap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under\nthat active heap of the team; in a run only under the heap of the note it is made from.",
         "operationId": "create_heap",
         "parameters": [
           {
@@ -3737,7 +3737,7 @@
             }
           },
           "403": {
-            "description": "A member, or from inside a run: `run_forbidden` (no `origin_id`), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`)",
+            "description": "A member, or from inside a run: `run_forbidden` (no `origin_id`, or a `parent_id` that is not the heap of the note), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3757,7 +3757,7 @@
             }
           },
           "409": {
-            "description": "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), or from inside a run `run_over`",
+            "description": "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3850,7 +3850,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Renames the heap, changes its slug, writes its context or sets whether agents prepare new notes; send the heap's\n`version` in `If-Match`. The name, slug and `agents_prepare` need an admin, the context any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version.",
+        "summary": "Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`\nneed an admin, the context any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version.",
         "operationId": "update_heap",
         "parameters": [
           {
@@ -3925,7 +3925,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `heap_archived` or `handle_taken` (`field` `slug`)",
+            "description": "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `heap_parent_cycle`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4090,7 +4090,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds.",
+        "summary": "Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with\nactive heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with\n`with_descendants=true` to archive them with it, each as one that came with this heap.",
         "operationId": "archive_heap",
         "parameters": [
           {
@@ -4112,6 +4112,15 @@
               "type": "string"
             },
             "example": "backlog"
+          },
+          {
+            "name": "with_descendants",
+            "in": "query",
+            "description": "Archive the heaps under it with it, at every depth. Without it, a heap with active heaps under it is refused\nwith `heap_has_descendants`, which lists them. Defaults to false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4137,6 +4146,16 @@
           },
           "404": {
             "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_has_descendants`, with `descendants`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8664,7 +8683,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Makes an archived heap writable again. Admins only. Unarchiving an active heap succeeds.",
+        "summary": "Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an\nactive heap succeeds. A heap whose parent is archived is refused with `heap_parent_archived`.",
         "operationId": "unarchive_heap",
         "parameters": [
           {
@@ -8711,6 +8730,16 @@
           },
           "404": {
             "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_parent_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12488,6 +12517,7 @@
           "heap_context_updated",
           "heap_archived",
           "heap_unarchived",
+          "heap_parent_changed",
           "heap_priority_changed",
           "default_heap_changed",
           "agent_heap_added",
@@ -13169,6 +13199,14 @@
             "format": "uuid",
             "description": "The open note of this team the heap is made from. The note stays as it is; it closes with `became`. Required\nin a run, where it must be the run's item."
           },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An active heap of this team to put the new heap under. In a run it must be the heap of the note the heap is\nmade from."
+          },
           "slug": {
             "type": [
               "string",
@@ -13832,6 +13870,7 @@
           "weights",
           "priority",
           "version",
+          "parent_id",
           "origin",
           "allowed_actions"
         ],
@@ -13884,6 +13923,14 @@
                 "description": "The note this heap was made from (`POST /teams/{team}/heaps` with `origin_id`), in the heap's team. `null` for a\nheap that wasn't made from a note, and in lists, which don't look it up: one heap's own read does."
               }
             ]
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The heap of the same team this one sits under; `null` at the top level. Set with `PATCH` and `parent_id`."
           },
           "priority": {
             "type": "integer",
@@ -13941,7 +13988,8 @@
           {
             "type": "object",
             "required": [
-              "open_count"
+              "open_count",
+              "parent_id"
             ],
             "properties": {
               "open_count": {
@@ -13949,6 +13997,14 @@
                 "format": "int32",
                 "description": "Items the heap's list shows by default, before filters: open and in progress ones, as the list's\n`unfiltered_count` with the default view.",
                 "minimum": 0
+              },
+              "parent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The heap of the same team this one sits under; `null` at the top level."
               }
             }
           }
@@ -13979,6 +14035,14 @@
               "null"
             ],
             "description": "1 to 100 characters."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The heap of the same team to put this one under, or `null` to make it a top-level heap. Needs an admin. The\nparent must be active, and not this heap or one under it."
           },
           "slug": {
             "type": [
@@ -16890,6 +16954,16 @@
           "code": {
             "type": "string",
             "description": "Stable machine-readable error code, for example `version_conflict`."
+          },
+          "descendants": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HeapSummary"
+            },
+            "description": "The active heaps under the heap, at every depth, for `heap_has_descendants`: repeat the archive with\n`with_descendants=true` to archive them with it."
           },
           "field": {
             "type": [
