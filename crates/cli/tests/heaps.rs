@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer, TestUser};
+use common::{TestCli, TestServer, TestUser, key};
 use googletest::prelude::*;
 use serde_json::json;
 
@@ -73,6 +73,66 @@ async fn heap_list_shows_each_team_with_its_heaps() -> Result<()> {
     let me: serde_json::Value = serde_json::from_str(&json.stdout)?;
     expect_that!(me["user"]["username"].as_str(), some(eq("ada")));
     expect_that!(json.exited(0), eq(true));
+    Ok(())
+}
+
+/// The heap `team/slug` as the server has it.
+async fn stored_heap(server: &TestServer, ada: &TestUser, handle: &str) -> Result<serde_json::Value> {
+    let (team, slug) = handle.split_once('/').unwrap_or_default();
+    server
+        .send(ada, "GET", &format!("/teams/{team}/heaps/{slug}"), None)
+        .await
+}
+
+/// Adds a heap named `slug` to `team`, under the heap `parent` (a handle) when given.
+async fn add_heap(server: &TestServer, ada: &TestUser, team: &str, slug: &str, parent: Option<&str>) -> Result<()> {
+    let mut body = json!({ "name": slug, "slug": slug });
+    if let Some(parent) = parent {
+        body["parent_id"] = stored_heap(server, ada, parent).await?["id"].clone();
+    }
+    server
+        .send(ada, "POST", &format!("/teams/{team}/heaps"), Some(body))
+        .await?;
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_list_shows_heaps_under_their_parents_at_any_depth() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let ops = stored_heap(&server, &ada, "infra/ops").await?;
+    server
+        .send_with(
+            &ada,
+            "PATCH",
+            "/teams/infra/heaps/ops",
+            Some(json!({ "parent_id": stored_heap(&server, &ada, "infra/backlog").await?["id"] })),
+            &[("if-match", &ops["version"].to_string())],
+        )
+        .await?;
+    add_heap(&server, &ada, "infra", "kernel", Some("infra/ops")).await?;
+    add_heap(&server, &ada, "infra", "zeta", Some("infra/backlog")).await?;
+    server
+        .send(&ada, "POST", "/teams/infra/heaps/zeta/archive", None)
+        .await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let human = cli.run(&["heap", "list"]).await;
+
+    // Assert
+    expect_that!(
+        human.stdout,
+        ends_with(concat!(
+            "Infrastructure (infra)\n",
+            "  infra/backlog     backlog  0 open\n",
+            "    infra/ops       ops      0 open\n",
+            "      infra/kernel  kernel   0 open\n",
+            "    infra/zeta      zeta     0 open  archived\n"
+        ))
+    );
     Ok(())
 }
 
@@ -342,7 +402,7 @@ async fn heap_edit_does_nothing_without_a_flag_and_refuses_both_or_an_unreadable
     expect_that!(none.exited(0), eq(true));
     expect_that!(
         none.stdout,
-        eq("Nothing to change: give --context-file or --no-context.\n")
+        eq("Nothing to change: give --context-file, --no-context, --parent or --no-parent.\n")
     );
     expect_that!(both.exited(2), eq(true));
     expect_that!(missing.exited(2), eq(true));
@@ -781,5 +841,345 @@ async fn heap_priority_refuses_a_number_out_of_range_on_the_command_line() -> Re
     expect_that!(zero.exited(2), eq(true));
     expect_that!(eleven.exited(2), eq(true));
     expect_that!(eleven.stdout, eq(""));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_edit_puts_a_heap_under_another_and_back_to_the_top_level() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    add_heap(&server, &ada, "infra", "website", None).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+    let parent_id = stored_heap(&server, &ada, "infra/ops").await?["id"].clone();
+
+    // Act
+    let under = cli.run(&["heap", "edit", "infra/website", "--parent", "ops"]).await;
+    let stored_under = stored_heap(&server, &ada, "infra/website").await?;
+    let listed = cli.run(&["heap", "list"]).await;
+    let again = cli.run(&["heap", "edit", "infra/website", "--parent", "ops"]).await;
+    let top = cli.run(&["heap", "edit", "infra/website", "--no-parent"]).await;
+    let stored_top = stored_heap(&server, &ada, "infra/website").await?;
+    let quiet = cli
+        .run(&["heap", "edit", "infra/website", "--parent", "ops", "-q"])
+        .await;
+
+    // Assert
+    expect_that!(under.stdout, eq("Put infra/website under infra/ops.\n"));
+    expect_that!(stored_under["parent_id"], eq(&parent_id));
+    expect_that!(listed.stdout, contains_substring("    infra/website"));
+    expect_that!(again.stdout, eq("No change to infra/website.\n"));
+    expect_that!(top.stdout, eq("Moved infra/website to the top level.\n"));
+    expect_that!(stored_top["parent_id"].is_null(), eq(true));
+    expect_that!(quiet.stdout, eq(""));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    add_heap(&server, &ada, "infra", "website", None).await?;
+    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    cli.stdin = b"The public site\n".to_vec();
+
+    // Act
+    let both = cli
+        .run(&[
+            "heap",
+            "edit",
+            "infra/website",
+            "--context-file",
+            "-",
+            "--parent",
+            "ops",
+        ])
+        .await;
+    let stored = stored_heap(&server, &ada, "infra/website").await?;
+    let parent_only = cli.run(&["heap", "edit", "infra/website", "--no-parent"]).await;
+    let kept = stored_heap(&server, &ada, "infra/website").await?;
+    let conflict = cli
+        .run(&["heap", "edit", "infra/website", "--parent", "ops", "--no-parent"])
+        .await;
+
+    // Assert
+    expect_that!(
+        both.stdout,
+        eq("Updated the context of infra/website.\nPut infra/website under infra/ops.\n")
+    );
+    expect_that!(stored["context"].as_str(), some(eq("The public site")));
+    expect_that!(parent_only.stdout, eq("Moved infra/website to the top level.\n"));
+    expect_that!(kept["context"].as_str(), some(eq("The public site")));
+    expect_that!(conflict.exited(2), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let refused = cli
+        .run(&["heap", "edit", "infra/ops", "--parent", "ada/backlog", "--no-context"])
+        .await;
+    let stored = stored_heap(&server, &ada, "infra/ops").await?;
+
+    // Assert
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(
+        refused.stderr,
+        contains_substring("a heap's parent must be in its team, infra")
+    );
+    expect_that!(stored["version"].as_u64(), some(eq(1)));
+    expect_that!(stored["parent_id"].is_null(), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_add_with_a_parent_goes_to_the_parents_team_or_the_notes() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+    let note = server
+        .add_item(&ada, "infra/ops", json!({ "title": "Kernel work is big" }))
+        .await?;
+    let note = key(&note)?.to_owned();
+    let note_at = format!("infra/ops/{note}");
+
+    // Act
+    let by_parent = cli.run(&["heap", "add", "Website", "--parent", "ops"]).await;
+    let from_note = cli
+        .run(&["heap", "add", "Kernel", "--from", &note_at, "--parent", "infra/ops"])
+        .await;
+    let other_team = cli
+        .run(&["heap", "add", "Plans", "--team", "ada", "--parent", "infra/ops"])
+        .await;
+    let other_team_note = cli
+        .run(&["heap", "add", "Plans", "--from", &note_at, "--parent", "ada/backlog"])
+        .await;
+    let ops_id = stored_heap(&server, &ada, "infra/ops").await?["id"].clone();
+    let website = stored_heap(&server, &ada, "infra/website").await?;
+    let kernel = stored_heap(&server, &ada, "infra/kernel").await?;
+    let listed = cli.run(&["heap", "list", "-q"]).await;
+
+    // Assert
+    expect_that!(by_parent.stdout, eq("Added heap infra/website under infra/ops.\n"));
+    expect_that!(
+        from_note.stdout,
+        eq(&format!(
+            "Added heap infra/kernel, made from {note}, under infra/ops.\n"
+        ))
+    );
+    expect_that!(website["parent_id"], eq(&ops_id));
+    expect_that!(kernel["parent_id"], eq(&ops_id));
+    expect_that!(other_team.exited(3), eq(true));
+    expect_that!(other_team_note.exited(3), eq(true));
+    expect_that!(
+        other_team.stderr,
+        contains_substring("a heap's parent must be in its team, ada")
+    );
+    expect_that!(listed.stdout, not(contains_substring("plans")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_show_names_the_parent_and_the_heaps_under_it() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    add_heap(&server, &ada, "infra", "kernel", Some("infra/backlog")).await?;
+    add_heap(&server, &ada, "infra", "old-kernel", Some("infra/backlog")).await?;
+    server
+        .send(&ada, "POST", "/teams/infra/heaps/old-kernel/archive", None)
+        .await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let parent = cli.run(&["heap", "show", "infra/backlog"]).await;
+    let child = cli.run(&["heap", "show", "infra/kernel"]).await;
+    let lone = cli.run(&["heap", "show", "infra/ops"]).await;
+
+    // Assert
+    expect_that!(
+        parent.stdout,
+        starts_with(
+            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\nHeaps under it: infra/kernel, infra/old-kernel (archived)\n\nWeights\n"
+        )
+    );
+    expect_that!(
+        child.stdout,
+        starts_with(
+            "kernel · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/backlog (backlog)\n\nWeights\n"
+        )
+    );
+    expect_that!(lone.stdout, not(contains_substring("Under:")));
+    expect_that!(lone.stdout, not(contains_substring("Heaps under it:")));
+    Ok(())
+}
+
+/// Whether the heap `handle` is archived on the server.
+async fn is_archived(server: &TestServer, ada: &TestUser, handle: &str) -> Result<bool> {
+    Ok(!stored_heap(server, ada, handle).await?["archived_at"].is_null())
+}
+
+/// `infra/backlog` with `infra/ops` under it and `infra/kernel` under that.
+async fn ada_with_a_tree(server: &TestServer) -> Result<TestUser> {
+    let ada = ada_with_teams(server).await?;
+    let ops = stored_heap(server, &ada, "infra/ops").await?;
+    server
+        .send_with(
+            &ada,
+            "PATCH",
+            "/teams/infra/heaps/ops",
+            Some(json!({ "parent_id": stored_heap(server, &ada, "infra/backlog").await?["id"] })),
+            &[("if-match", &ops["version"].to_string())],
+        )
+        .await?;
+    add_heap(server, &ada, "infra", "kernel", Some("infra/ops")).await?;
+    Ok(ada)
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_with_active_heaps_under_it_is_refused_naming_them() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_a_tree(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let refused = cli.run(&["heap", "archive", "infra/backlog"]).await;
+
+    // Assert
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(
+        refused.stderr,
+        contains_substring(
+            "error: archiving infra/backlog archives these heaps under it too (heap_has_descendants):\n  \
+infra/ops     ops\n  \
+infra/kernel  kernel\n\
+Unarchiving infra/backlog brings them back. To go ahead, run:\n  \
+upheap heap archive infra/backlog --with-descendants\n"
+        )
+    );
+    expect_that!(is_archived(&server, &ada, "infra/backlog").await?, eq(false));
+    expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_with_descendants_takes_the_heaps_under_it_and_unarchive_brings_them_back() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_a_tree(&server).await?;
+    add_heap(&server, &ada, "infra", "old", Some("infra/ops")).await?;
+    server
+        .send(&ada, "POST", "/teams/infra/heaps/old/archive", None)
+        .await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let archived = cli
+        .run(&["heap", "archive", "infra/backlog", "--with-descendants"])
+        .await;
+    let all_archived = [
+        is_archived(&server, &ada, "infra/backlog").await?,
+        is_archived(&server, &ada, "infra/ops").await?,
+        is_archived(&server, &ada, "infra/kernel").await?,
+    ];
+    let unarchived = cli.run(&["heap", "unarchive", "infra/backlog"]).await;
+
+    // Assert
+    expect_that!(
+        archived.stdout,
+        eq("Archived infra/backlog, with infra/kernel and infra/ops.\n")
+    );
+    expect_that!(all_archived, eq([true, true, true]));
+    expect_that!(
+        unarchived.stdout,
+        eq("Unarchived infra/backlog, with infra/kernel and infra/ops.\n")
+    );
+    expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
+    expect_that!(is_archived(&server, &ada, "infra/kernel").await?, eq(false));
+    expect_that!(is_archived(&server, &ada, "infra/old").await?, eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_and_unarchive_of_a_lone_heap_say_when_nothing_changed() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let archived = cli.run(&["heap", "archive", "infra/ops"]).await;
+    let again = cli.run(&["heap", "archive", "infra/ops"]).await;
+    let unarchived = cli.run(&["heap", "unarchive", "infra/ops"]).await;
+    let unarchived_again = cli.run(&["heap", "unarchive", "infra/ops"]).await;
+    let json = cli.run(&["heap", "archive", "infra/ops", "--json"]).await;
+    let quiet = cli.run(&["heap", "unarchive", "infra/ops", "--quiet"]).await;
+
+    // Assert
+    expect_that!(archived.stdout, eq("Archived infra/ops.\n"));
+    expect_that!(again.stdout, eq("infra/ops was archived already.\n"));
+    expect_that!(unarchived.stdout, eq("Unarchived infra/ops.\n"));
+    expect_that!(unarchived_again.stdout, eq("infra/ops wasn't archived.\n"));
+    let body: serde_json::Value = serde_json::from_str(&json.stdout)?;
+    expect_that!(body["archived_at"].is_null(), eq(false));
+    expect_that!(quiet.stdout, eq(""));
+    expect_that!(quiet.exited(0), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_unarchive_of_a_child_whose_parent_is_archived_is_refused() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_a_tree(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+    cli.run(&["heap", "archive", "infra/backlog", "--with-descendants"])
+        .await;
+
+    // Act
+    let refused = cli.run(&["heap", "unarchive", "infra/ops"]).await;
+
+    // Assert
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(refused.stderr, contains_substring("unarchive_parent_first"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_archive_by_a_member_is_refused() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let bob = server.register("bob", "Bob").await?;
+    let me = server.send(&bob, "GET", "/me", None).await?;
+    let join = json!({ "user_id": me["user"]["id"] });
+    server.send(&ada, "POST", "/teams/infra/members", Some(join)).await?;
+    let cli = TestCli::signed_in(&server, &bob).await?;
+
+    // Act
+    let refused = cli.run(&["heap", "archive", "infra/ops"]).await;
+
+    // Assert
+    expect_that!(refused.exited(4), eq(true));
+    expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
     Ok(())
 }
