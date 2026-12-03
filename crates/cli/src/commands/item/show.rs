@@ -10,6 +10,7 @@ use clap::Args;
 
 use super::common::{locate_item, with_agent_text};
 use crate::commands::comment::comment_lines;
+use crate::commands::doc::document_rows;
 use crate::commands::heap_api::{HeapApi, indented_context};
 use crate::commands::work::end_word;
 use crate::commands::work::run::format_duration;
@@ -125,6 +126,7 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, out: &mut Output) -> std::i
             out.line(&line)?;
         }
     }
+    render_documents(item, out)?;
     render_comments(item, out)?;
     render_steps(item, out)?;
     render_questions(item, out)?;
@@ -207,6 +209,20 @@ fn made_step_text(step: &MadeStepDto) -> String {
         "step {}.{} \"{}\" of {} \"{}\" ({state})",
         step.task.key, step.number, step.title, step.task.key, step.task.title
     )
+}
+
+/// The item's documents, when it has any: a heading and a row for each, as `doc list` prints them.
+fn render_documents(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+    let documents = item.documents.as_deref().unwrap_or_default();
+    if documents.is_empty() {
+        return Ok(());
+    }
+    out.line("")?;
+    out.line_toned("Documents", Tone::Strong)?;
+    for line in out.render_table(&document_rows(&item.key, documents)) {
+        out.table_line("  ", &line)?;
+    }
+    Ok(())
 }
 
 /// The item's comments, when it has any: a heading and then the thread as `comment list` prints it.

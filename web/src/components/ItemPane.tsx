@@ -20,6 +20,7 @@ import { itemProblem } from "./itemProblems";
 import { ItemActions } from "./ItemMore";
 import { SplitNoteDialog } from "./SplitNote";
 import { ItemComments } from "./ItemComments";
+import { ItemDocuments } from "./ItemDocuments";
 import { ItemBecame } from "./ItemBecame";
 import { ItemQuestions, useItemWaits, WaitsForYou } from "./ItemQuestions";
 import { ItemRuns } from "./ItemRuns";
@@ -594,6 +595,8 @@ function ItemFields({
       <ContextDraft.Provider value={setFlushDraft}>
         <ItemContext item={item} canEdit={canEdit} onSave={saveContext} />
       </ContextDraft.Provider>
+
+      <ItemDocuments heapRef={heapRef} item={item} />
 
       <ItemComments heapRef={heapRef} item={item} />
 

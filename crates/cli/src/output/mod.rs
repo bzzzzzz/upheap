@@ -128,6 +128,18 @@ impl Output {
         writeln!(self.stdout, "{body}")
     }
 
+    /// Writes `text` to stdout exactly as it is when stdout isn't a terminal, so a script reads every byte of it.
+    /// On a terminal it goes line by line, tabs as four spaces and other control characters made harmless.
+    pub fn verbatim(&mut self, text: &str) -> std::io::Result<()> {
+        if !self.stdout_is_terminal {
+            return self.stdout.write_all(text.as_bytes());
+        }
+        for line in text.lines() {
+            self.line(&line.replace('\t', "    "))?;
+        }
+        Ok(())
+    }
+
     /// Writes a line to stderr, with any control characters in it made harmless.
     pub fn note(&mut self, text: &str) -> std::io::Result<()> {
         writeln!(self.stderr, "{}", defuse(text))
