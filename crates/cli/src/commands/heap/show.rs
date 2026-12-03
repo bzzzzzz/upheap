@@ -1,4 +1,5 @@
-//! `upheap heap show [<heap>]`: a heap's name, where it sits in its team's tree, your priority for it, its ranking weights and its context.
+//! `upheap heap show [<heap>]`: a heap's name, where it sits in its team's tree, your priority for it, its ranking
+//! weights and its context.
 
 use api_types::heaps::{HeapDto, HeapWeightsDto};
 use api_types::me::MeDto;

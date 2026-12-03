@@ -47,11 +47,11 @@ upheap heap add "Website"        # in your personal team; --team infra for a sha
 upheap heap use website          # the default for the commands that follow
 ```
 
-A heap can sit under another heap of its team: `upheap heap add "Website" --parent infra/backlog`, or
-`upheap heap edit website --parent infra/backlog` for one that exists (`--no-parent` takes it back to the top level).
-`upheap heap list` shows each heap under its parent.
-
 That default is the command line's own. The web app has its own default heap, which you set in the heap's Settings.
+
+A heap can sit under another heap of its team, at any depth: `upheap heap add "Runbooks" --parent infra/ops`, or
+`upheap heap edit infra/runbooks --parent infra/ops` for one that exists (`--no-parent` takes it back to the top
+level). `upheap heap list` shows each heap under its parent, and `upheap heap show` names its parent and the heaps under it.
 
 ## 4. Put everything in
 

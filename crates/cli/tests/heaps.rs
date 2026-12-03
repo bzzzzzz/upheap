@@ -935,7 +935,7 @@ async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Res
     expect_that!(refused.exited(2), eq(true));
     expect_that!(
         refused.stderr,
-        contains_substring("A heap's parent must be in its team (infra).")
+        contains_substring("a heap's parent must be in its team, infra")
     );
     expect_that!(stored["version"].as_u64(), some(eq(1)));
     expect_that!(stored["parent_id"].is_null(), eq(true));
@@ -985,7 +985,7 @@ async fn heap_add_with_a_parent_goes_to_the_parents_team_or_the_notes() -> Resul
     expect_that!(other_team_note.exited(2), eq(true));
     expect_that!(
         other_team.stderr,
-        contains_substring("A heap's parent must be in its team (ada).")
+        contains_substring("a heap's parent must be in its team, ada")
     );
     expect_that!(listed.stdout, not(contains_substring("plans")));
     Ok(())
