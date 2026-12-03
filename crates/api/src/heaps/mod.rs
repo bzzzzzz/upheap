@@ -5,6 +5,7 @@ use api_types::heaps::{
     HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto, HeapWeightsPatchDto,
     HeapWeightsResultDto,
 };
+use api_types::work::AgentHeapChangeDto;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -15,12 +16,13 @@ use domain::text::{Context, Name};
 use domain::validation::Field;
 use domain::{ParameterId, TagId, Version};
 use service::ServiceError;
+use service::agent_heaps::AgentHeapChange;
 use service::heaps::{HeapPatch, HeapWeightsView, ParameterWeightChange, WeightsChange};
 use service::teams::HeapView;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::dto::{IfMatchHeader, to_item_origin_dto};
+use crate::dto::{IfMatchHeader, to_agent_heap_dtos, to_item_origin_dto};
 use crate::error::Problem;
 use crate::extract::{ApiJson, IfMatch};
 use crate::parameters::to_parameter_dto;
@@ -33,6 +35,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(update_weights))
         .routes(routes!(set_heap_priority))
         .routes(routes!(set_default_heap, clear_default_heap))
+        .routes(routes!(add_agent_heap, remove_agent_heap))
         .routes(routes!(archive_heap))
         .routes(routes!(unarchive_heap))
 }
@@ -223,6 +226,40 @@ async fn clear_default_heap(State(state): State<AppState>, path: HeapPath) -> Re
         .clear_default_heap(path.principal, path.heap.heap_id)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Adds the heap to your agent's heaps, the ones it takes work from. Any role that may view the heap may do it, on an
+/// active or an archived heap; nobody else sees it. `changed` is false when the heap was already in. Answers with the
+/// whole set.
+#[utoipa::path(put, path = "/teams/{team}/heaps/{heap}/agent", tag = "heaps", security(("session" = [])),
+    params(HeapParams),
+    responses((status = 200, body = AgentHeapChangeDto), (status = 404, body = Problem)))]
+async fn add_agent_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<AgentHeapChangeDto>, ApiError> {
+    let change = state.services.add_agent_heap(path.principal, path.heap.heap_id).await?;
+    Ok(Json(to_agent_heap_change_dto(&change)))
+}
+
+/// Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers
+/// with the whole set.
+#[utoipa::path(delete, path = "/teams/{team}/heaps/{heap}/agent", tag = "heaps", security(("session" = [])),
+    params(HeapParams),
+    responses((status = 200, body = AgentHeapChangeDto), (status = 404, body = Problem)))]
+async fn remove_agent_heap(
+    State(state): State<AppState>,
+    path: HeapPath,
+) -> Result<Json<AgentHeapChangeDto>, ApiError> {
+    let change = state
+        .services
+        .remove_agent_heap(path.principal, path.heap.heap_id)
+        .await?;
+    Ok(Json(to_agent_heap_change_dto(&change)))
+}
+
+fn to_agent_heap_change_dto(change: &AgentHeapChange) -> AgentHeapChangeDto {
+    AgentHeapChangeDto {
+        changed: change.changed,
+        heaps: to_agent_heap_dtos(&change.heaps),
+    }
 }
 
 /// Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds.

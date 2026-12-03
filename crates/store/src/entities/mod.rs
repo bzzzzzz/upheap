@@ -1,5 +1,6 @@
 //! SeaORM entities, one per table. Rows only: conversion to domain types happens in the repository modules.
 
+pub mod agent_heaps;
 pub mod audit_log;
 pub mod email_change_links;
 pub mod email_confirmation_links;

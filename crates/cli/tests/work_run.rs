@@ -252,6 +252,30 @@ async fn with_once_and_nothing_to_do_it_says_so_and_never_starts_the_tool() -> R
 
 #[gtest]
 #[tokio::test]
+async fn a_loop_adds_its_heap_to_the_agents_heaps_and_says_so_only_the_first_time() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let tool = idle_agent(None);
+
+    // Act
+    let first = cli.run_work(ONCE, &tool).await;
+    let second = cli.run_work(ONCE, &tool).await;
+    let heaps = cli.run(&["work", "heaps", "--quiet"]).await;
+
+    // Assert
+    expect_that!(first.exited(0), eq(true));
+    expect_that!(
+        lines_with(&first.stdout, "Added"),
+        elements_are![eq(&"Added Personal to your agent's heaps.")]
+    );
+    expect_that!(second.exited(0), eq(true));
+    expect_that!(lines_with(&second.stdout, "Added"), is_empty());
+    expect_that!(heaps.stdout, eq("ada/personal\n"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_loop_goes_on_to_the_next_item_then_says_it_is_idle_once_and_stops_on_ctrl_c() -> Result<()> {
     // Arrange: two prepared notes, and an agent that finishes each.
     let (server, ada, cli, first_added) = with_prepared_note().await?;
@@ -317,7 +341,8 @@ async fn an_agent_that_does_nothing_fails_with_the_servers_text_and_a_failed_too
 
     // Assert
     expect_that!(did_nothing.exited(0), eq(true));
-    let lines: Vec<&str> = did_nothing.stdout.lines().skip(1).collect();
+    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
+    let lines: Vec<&str> = did_nothing.stdout.lines().skip(2).collect();
     expect_that!(
         lines[0],
         matches_regex(format!(
@@ -809,7 +834,8 @@ async fn a_second_ctrl_c_stops_the_tool_and_the_run_counts_as_failed() -> Result
     // Assert
     pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
+    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
+    let lines: Vec<&str> = outcome.stdout.lines().skip(2).collect();
     expect_that!(lines[0], contains_substring(format!("  {note}  ")));
     expect_that!(lines[0], contains_substring("  failed  "));
     expect_that!(lines[1], eq("       Stopped by the person."));
@@ -1013,7 +1039,8 @@ async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
     // Assert
     pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
+    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
+    let lines: Vec<&str> = outcome.stdout.lines().skip(2).collect();
     expect_that!(lines.len(), eq(4));
     for pair in lines.chunks(2) {
         expect_that!(pair[0], contains_substring("  failed  "));
@@ -1311,7 +1338,8 @@ async fn a_run_that_showed_no_activity_fails_with_that_text_and_points_to_its_lo
         .path()
         .join("runs")
         .join(format!("{}.jsonl", run_id_of(&silent.starts()[0])));
-    let lines: Vec<&str> = with_log.stdout.lines().skip(1).collect();
+    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
+    let lines: Vec<&str> = with_log.stdout.lines().skip(2).collect();
     expect_that!(lines[0], contains_substring("failed"));
     expect_that!(lines[1], eq("       The agent showed no activity for 30 minutes."));
     expect_that!(lines[2], eq(&format!("       Log: {}", path.display())));

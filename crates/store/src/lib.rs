@@ -4,6 +4,7 @@
 //! decides transaction boundaries. Rows are converted to domain types here, and rows that break a domain rule
 //! are rejected as [`StoreError::CorruptRow`] rather than passed on.
 
+pub mod agent_heaps;
 pub mod audit;
 mod codes;
 pub mod comments;

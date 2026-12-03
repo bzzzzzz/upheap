@@ -19,6 +19,7 @@ use api_types::waiting::{
     WaitingBlockerDto, WaitingDto, WaitingItemDto, WaitingLeftTeamDto, WaitingRowDto, WaitingRowKindDto,
     WaitingStuckDto,
 };
+use api_types::work::AgentHeapsDto;
 use axum::Json;
 use axum::extract::State;
 use domain::due::{describe_ago, describe_date};
@@ -40,7 +41,8 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::dto::{
-    IfMatchHeader, to_blocker_gone_dto, to_item_dto, to_item_heap_dto, to_question_dto, to_ranked_dto, to_turn_dto,
+    IfMatchHeader, to_agent_heap_dtos, to_blocker_gone_dto, to_item_dto, to_item_heap_dto, to_question_dto,
+    to_ranked_dto, to_turn_dto,
 };
 use crate::error::Problem;
 use crate::extract::{ApiJson, ApiQuery, ClientTimeZone, CurrentUser, IfMatch, TimeZoneHeader};
@@ -50,6 +52,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_me, update_me))
         .routes(routes!(get_waiting))
+        .routes(routes!(get_agent_heaps))
         .routes(routes!(get_decisions))
         .routes(routes!(get_results))
         .routes(routes!(get_items))
@@ -199,6 +202,20 @@ fn to_waiting_row_dto(row: WaitingRow, as_of: Timestamp, tz: &TimeZone) -> Waiti
         left_team,
         step_title: row.step_title.map(|title| title.as_str().to_owned()),
     }
+}
+
+/// The heaps your agent takes work from: those in your set that are of teams you are a member of now, archived ones
+/// included, ordered by team slug then heap slug. Read-only.
+#[utoipa::path(get, path = "/me/agent-heaps", tag = "me", security(("session" = [])),
+    responses((status = 200, body = AgentHeapsDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
+async fn get_agent_heaps(
+    State(state): State<AppState>,
+    CurrentUser(principal): CurrentUser,
+) -> Result<Json<AgentHeapsDto>, ApiError> {
+    let heaps = state.services.list_agent_heaps(principal).await?;
+    Ok(Json(AgentHeapsDto {
+        heaps: to_agent_heap_dtos(&heaps),
+    }))
 }
 
 /// What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is

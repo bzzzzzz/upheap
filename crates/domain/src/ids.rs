@@ -139,6 +139,8 @@ mod tests {
                 "heap_unarchived",
                 "heap_priority_changed",
                 "default_heap_changed",
+                "agent_heap_added",
+                "agent_heap_removed",
                 "item_created",
                 "item_updated",
                 "item_moved",

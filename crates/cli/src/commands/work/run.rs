@@ -28,6 +28,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use super::brief::{BriefParts, KnownGoal, build_brief};
+use super::heaps::change_agent_heap;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
 use super::watches::what_came;
@@ -200,9 +201,13 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
     work.tools.check(args.tool).await?;
     let root = args.root.as_deref().map(make_root).transpose()?;
     let instructions = read_instructions(args.instructions).await?;
+    let added = add_to_agent_heaps(&heaps, &client, &token).await?;
     let mode = out.mode();
     if mode == Mode::Human {
         out.line(&header(&heaps, args.tool, args.once, args.workers))?;
+        for name in added {
+            out.line(&format!("Added {name} to your agent's heaps."))?;
+        }
         if let Some(config_dir) = &app.env.config_dir {
             let note = format!(
                 "Each run's {} output is saved in {}, as <run id>.jsonl.",
@@ -267,6 +272,25 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
 
 /// The most runs `--workers` allows at once.
 const MAX_WORKERS: u8 = 8;
+
+/// Puts each heap the loop works in among your agent's heaps, and returns the names of those it added now. A server
+/// that doesn't know agent heaps answers `404`: the loop carries on without adding, as it did before they existed.
+async fn add_to_agent_heaps<'a>(
+    heaps: &'a [NamedHeap],
+    client: &ApiClient,
+    token: &Credential,
+) -> Result<Vec<&'a str>, CliError> {
+    let mut added = Vec::new();
+    for heap in heaps {
+        match change_agent_heap(client, token, &heap.path, true).await {
+            Ok(done) if done.value.changed => added.push(heap.name.as_str()),
+            Ok(_) => {}
+            Err(ClientError::Problem { problem, .. }) if problem.status == 404 => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(added)
+}
 
 /// `Working in Work and House with claude, 3 runs at a time. Ctrl-C stops after the current runs.`
 fn header(heaps: &[NamedHeap], tool: Tool, once: bool, workers: u8) -> String {
@@ -1708,10 +1732,18 @@ mod tests {
         let heaps = vec![
             NamedHeap {
                 handle: "ada/work".to_owned(),
+                path: HeapHandle {
+                    team: "ada".to_owned(),
+                    heap: "work".to_owned(),
+                },
                 name: "Work".to_owned(),
             },
             NamedHeap {
                 handle: "ada/house".to_owned(),
+                path: HeapHandle {
+                    team: "ada".to_owned(),
+                    heap: "house".to_owned(),
+                },
                 name: "House".to_owned(),
             },
         ];

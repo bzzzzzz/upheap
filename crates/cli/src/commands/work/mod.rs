@@ -1,6 +1,7 @@
 //! The work commands, for the agent's queue and its runs: their args and flows, and what they share.
 //!
-//! `next`, `queue` and `claim` look for work in some heaps, and `log` lists what the agents reached; `reached`,
+//! `next`, `queue` and `claim` look for work in some heaps, `log` lists what the agents reached, and `heaps`, `accept` and
+//! `leave` keep the set of heaps your agent takes work from; `reached`,
 //! `hand-back`, `watch` and `finish` belong to a run, named by `UPHEAP_RUN`, which `claim` prints for a script to export, and
 //! `run` is the loop that does all of it for an agent tool.
 
@@ -8,6 +9,7 @@ mod brief;
 pub mod claim;
 pub mod finish;
 pub mod hand_back;
+pub mod heaps;
 mod kept;
 pub mod log;
 mod logs;
@@ -26,7 +28,7 @@ use clap::Args;
 
 use crate::client::{ApiClient, ClientError, Credential, NO_QUERY};
 use crate::commands::UsageError;
-use crate::lookup::{HeapName, resolve_heap};
+use crate::lookup::{HeapHandle, HeapName, resolve_heap};
 use crate::{App, CliError};
 
 /// The flag of the commands that look for work: repeatable.
@@ -42,6 +44,7 @@ pub struct HeapsArgs {
 /// A heap a command looks for work in: its handle as `team/heap`, and its name as the server gives it.
 pub(super) struct NamedHeap {
     pub handle: String,
+    pub path: HeapHandle,
     pub name: String,
 }
 
@@ -87,7 +90,11 @@ pub(super) async fn resolve_named_heaps(
             .flat_map(|team| &team.heaps)
             .find(|heap| heap.heap.slug == found.heap)
             .map_or_else(|| found.heap.clone(), |heap| heap.heap.name.clone());
-        heaps.push(NamedHeap { handle, name });
+        heaps.push(NamedHeap {
+            handle,
+            path: found,
+            name,
+        });
     }
     Ok(heaps)
 }

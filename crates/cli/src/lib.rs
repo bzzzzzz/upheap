@@ -326,6 +326,12 @@ enum WorkCommand {
     Log(commands::work::log::LogArgs),
     /// Take the next item and start a run on it
     Claim(commands::work::claim::ClaimArgs),
+    /// The heaps your agent takes work from
+    Heaps(commands::work::heaps::HeapsListArgs),
+    /// Add a heap to the heaps your agent takes work from
+    Accept(commands::work::heaps::AcceptArgs),
+    /// Take a heap out of the heaps your agent takes work from
+    Leave(commands::work::heaps::LeaveArgs),
     /// Work the queue: claim an item, start an agent tool on it, record how the run ended, and go on
     Run(commands::work::run::RunArgs),
     /// Say the run reached the turn's goal (needs UPHEAP_RUN)
@@ -423,6 +429,9 @@ impl Command {
             Self::Work(WorkCommand::Queue(args)) => &args.shared,
             Self::Work(WorkCommand::Log(args)) => &args.shared,
             Self::Work(WorkCommand::Claim(args)) => &args.shared,
+            Self::Work(WorkCommand::Heaps(args)) => &args.shared,
+            Self::Work(WorkCommand::Accept(args)) => &args.shared,
+            Self::Work(WorkCommand::Leave(args)) => &args.shared,
             Self::Work(WorkCommand::Run(args)) => &args.shared,
             Self::Work(WorkCommand::Reached(args)) => &args.shared,
             Self::Work(WorkCommand::HandBack(args)) => &args.shared,
@@ -628,6 +637,9 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Work(WorkCommand::Queue(args)) => commands::work::queue::run(args, app, out).await,
         Command::Work(WorkCommand::Log(args)) => commands::work::log::run(args, app, out).await,
         Command::Work(WorkCommand::Claim(args)) => commands::work::claim::run(args, app, out).await,
+        Command::Work(WorkCommand::Heaps(args)) => commands::work::heaps::list(args, app, out).await,
+        Command::Work(WorkCommand::Accept(args)) => commands::work::heaps::accept(args, app, out).await,
+        Command::Work(WorkCommand::Leave(args)) => commands::work::heaps::leave(args, app, out).await,
         Command::Work(WorkCommand::Run(args)) => commands::work::run::run(args, app, work, out).await,
         Command::Work(WorkCommand::Reached(args)) => commands::work::reached::run(args, app, out).await,
         Command::Work(WorkCommand::HandBack(args)) => commands::work::hand_back::run(args, app, out).await,

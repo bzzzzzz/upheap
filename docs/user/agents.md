@@ -23,6 +23,28 @@ When it starts, the loop runs `<tool> --version` and refuses to start, before it
 older than the oldest version it supports (step 1) or if it can't read a version in what the tool printed.
 `claude update` or `copilot update` brings the tool up to date.
 
+At start-up, the loop adds the heaps it works in to your agent's heaps, and says so the first time (`Added
+Website to your agent's heaps.`).
+
+## Your agent's heaps
+
+Your agent's heaps are the heaps your agent takes work from. They are kept with your account, so every machine sees
+the same ones.
+
+```sh
+upheap work heaps                  # the heaps your agent takes work from
+upheap work accept acme/website    # add a heap: team/heap, or a heap slug only one of your teams has
+upheap work leave acme/website     # take a heap out
+```
+
+`work heaps` lists them as `team/heap` and the heap's name. Any member of a heap's team may add it, archived or not,
+and adding a heap that is already there, or taking out one that isn't, changes nothing. A heap of a team you have
+left stays out of the list, and comes back if you rejoin. `upheap work run` adds the heaps it is started for, so
+you rarely need `work accept`.
+
+For now the set only records them: the loop still takes work from the heaps it is started for (`--heap`, or your
+default heap), and `work next`, `work queue` and `work claim` look where they always did.
+
 ## What goes back and forth
 
 ```sh

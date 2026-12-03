@@ -329,3 +329,21 @@ pub struct FinishRequestDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
+
+/// The heaps a person's agent takes work from.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentHeaps)]
+pub struct AgentHeapsDto {
+    /// Heaps of the teams the person is in now, archived ones included, by team slug then heap slug.
+    pub heaps: Vec<ItemHeapDto>,
+}
+
+/// What adding a heap to the agent's heaps, or taking one out, did.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentHeapChange)]
+pub struct AgentHeapChangeDto {
+    /// Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out).
+    pub changed: bool,
+    /// The whole set after the request, as `GET /me/agent-heaps` gives it.
+    pub heaps: Vec<ItemHeapDto>,
+}
