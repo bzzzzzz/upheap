@@ -43,21 +43,23 @@ upheap doc add k3x9a --file plan.md       # publish it: prints k3x9a.d1 and its 
 upheap doc revise k3x9a.d1 --file -       # the next version, from stdin
 upheap doc show k3x9a.d1                  # the latest version; --version 1 for an earlier one, --blocks for its blocks
 upheap doc list k3x9a                     # the item's documents
-upheap doc comments k3x9a.d1              # the comments, in threads; --since-version 2 for those on v2 or later
-upheap doc comment k3x9a.d1 --file -      # comment on the whole document; --block <KEY> for one block
-upheap doc reply k3x9a.d1 c3 --file -     # reply in the thread of c3
+upheap doc comments k3x9a.d1              # the comments, in threads; --since-version 2 for those since v2 was published
+upheap doc comment k3x9a.d1 "Looks good"  # comment on the whole document; --block <KEY> for one block
+upheap doc reply k3x9a.d1 c3 --file -     # reply in the thread of c3; the text is an argument or --file
 ```
 
 The title is `--title`, or else the rest of the first `# ` line of the file. A published version never changes, so
 `revise` adds a version and the earlier ones stay readable. A document can't have images yet. With `--quiet`, `add` and
 `revise` print the document's name, and `show` prints the source alone, byte for byte when piped, to use as a script's
 input. `upheap item show` and `doc list` list an item's documents, each with its comments: `3 comments, 1 new`, new
-meaning since its latest version was published.
+meaning since its latest version was published. The text of `doc comment` and `doc reply` is an argument or `--file`
+(`-` for stdin), as for `comment add`.
 
 Anyone in the heap's team comments on a document. A block's key comes from `doc show --blocks`. A comment is made on a
 version, the latest unless `--version N` says (the block must be one of that version's), and is named `c3` in its
 document. A reply goes in its comment's thread; a reply to a reply goes in the same thread. `doc comments` prints each
-thread with its block quoted and its replies indented; with `--quiet` it prints the threads' numbers, `c3` one per
+thread with its block quoted and its replies indented (`--since-version N` keeps the threads with a comment made at or after
+the time version N was published, a reply included, whatever version it was made on); with `--quiet` it prints the threads' numbers, `c3` one per
 line, and `comment` and `reply` print the new comment's number. Comments are never
 changed or deleted.
 

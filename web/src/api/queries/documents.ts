@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
-import type { AddDocumentCommentRequest, DocumentCommentList } from "../schema";
+import type { AddDocumentCommentRequest, DocumentCommentAdded } from "../schema";
 import { apiKey, heapPath, itemKey } from "./keys";
 
 const DOCUMENT = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}";
@@ -41,8 +41,10 @@ export function useDocumentComments(heap: HeapRef, key: string, number: number) 
  */
 function useCommentsWritten(heap: HeapRef, key: string, number: number) {
   const queryClient = useQueryClient();
-  return (list: DocumentCommentList) => {
-    queryClient.setQueryData(apiKey(COMMENTS, { path: commentsPath(heap, key, number) }), list);
+  return (answer: DocumentCommentAdded) => {
+    queryClient.setQueryData(apiKey(COMMENTS, { path: commentsPath(heap, key, number) }), {
+      comments: answer.comments,
+    });
     void queryClient.invalidateQueries({ queryKey: itemKey(heap, key) });
   };
 }

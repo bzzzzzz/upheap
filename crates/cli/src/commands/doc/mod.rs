@@ -9,13 +9,15 @@ pub mod revise;
 pub mod show;
 
 use api_types::common::UserRefDto;
-use api_types::documents::{DocumentCommentListDto, DocumentDto, DocumentVersionDto, PublishDocumentDto};
+use api_types::documents::{
+    DocumentCommentAddedDto, DocumentCommentListDto, DocumentDto, DocumentVersionDto, PublishDocumentDto,
+};
 use reqwest::Url;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
-use crate::client::{ClientError, Fetched, NO_QUERY};
+use crate::client::{ClientError, Fetched};
 use crate::commands::UsageError;
 use crate::commands::heap_api::{HeapApi, is_not_found, read_text_file};
 use crate::lookup::HeapHandle;
@@ -80,19 +82,20 @@ impl HeapApi<'_> {
         }
     }
 
-    /// `GET` of the comments of document `document` of the item with `key`. A `404` is the item or the document not
-    /// being there.
+    /// `GET` of the comments of document `document` of the item with `key`, or with `since_version` only the threads
+    /// the server finds new since that version. A `404` is the item, the document or that version not being there.
     pub async fn get_document_comments(
         &self,
         key: &str,
         document: u32,
+        since_version: Option<u32>,
     ) -> Result<Fetched<DocumentCommentListDto>, CliError> {
         let number = document.to_string();
         let path = self.path(&["items", key, "documents", &number, "comments"]);
-        match self.client.get(&path, NO_QUERY, self.token).await {
+        match self.client.get(&path, &SinceQuery { since_version }, self.token).await {
             Ok(fetched) => Ok(fetched),
             Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => {
-                Err(self.no_such_document(key, document, None))
+                Err(self.no_such_document(key, document, since_version))
             }
             Err(err) => Err(err.into()),
         }
@@ -107,7 +110,7 @@ impl HeapApi<'_> {
         document: u32,
         reply_to: Option<u32>,
         body: &(impl Serialize + ?Sized),
-    ) -> Result<Fetched<DocumentCommentListDto>, CliError> {
+    ) -> Result<Fetched<DocumentCommentAddedDto>, CliError> {
         let number = document.to_string();
         let comment = reply_to.map(|comment| comment.to_string());
         let mut resource = vec!["items", key, "documents", number.as_str(), "comments"];
@@ -142,6 +145,13 @@ impl HeapApi<'_> {
 struct VersionQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u32>,
+}
+
+/// The query of reading comments: the version to count from, when one is asked for.
+#[derive(Serialize)]
+struct SinceQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since_version: Option<u32>,
 }
 
 /// The title and Markdown to publish from `--file` and `--title`: the title is `--title`, else the rest of the first

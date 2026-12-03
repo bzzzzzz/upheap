@@ -1,7 +1,7 @@
 //! Comments on documents: adding one on a block or on the whole document, replying in a thread, and reading them.
 //!
 //! Like an item's comments, a comment is its own append-only row: adding one changes neither the item's version nor
-//! the document, and it needs no `If-Match`. Every add answers with the document's whole list, so a client re-renders
+//! the document, and it needs no `If-Match`. Every add answers with the new comment's number and the document's whole list, so a client re-renders
 //! from one response.
 
 use std::collections::{BTreeSet, HashMap};
@@ -38,6 +38,13 @@ pub struct DocumentCommentView {
     pub block_text: Option<String>,
 }
 
+/// What adding a comment answers: the new comment's number and every comment of the document.
+#[derive(Debug)]
+pub struct AddedDocumentComment {
+    pub added: DocumentCommentNumber,
+    pub comments: Vec<DocumentCommentView>,
+}
+
 /// What a comment is added to.
 enum Placement {
     /// A new thread on `block` (or on the whole document) of `version`.
@@ -53,8 +60,9 @@ enum Placement {
 }
 
 impl Services {
-    /// Every comment of document `number` of an item in number order. [`ServiceError::NotFound`] if the item has no
-    /// such document.
+    /// Every comment of document `number` of an item in number order, or with `since` only the threads (a root and all
+    /// its replies) with a comment created at or after the time version `since` was published. [`ServiceError::NotFound`]
+    /// if the item has no such document, or the document no such version.
     ///
     /// Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.
     /// Revisit if one ever carries thousands.
@@ -63,17 +71,35 @@ impl Services {
         principal: Principal,
         item_id: ItemId,
         number: DocumentNumber,
+        since: Option<VersionNumber>,
     ) -> Result<Vec<DocumentCommentView>, ServiceError> {
         self.authorize_item_read(principal, item_id).await?;
         let document = store::documents::find_document(&self.db, item_id, number)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        build_comment_views(&self.db, &document).await
+        let views = build_comment_views(&self.db, &document).await?;
+        let Some(since) = since else {
+            return Ok(views);
+        };
+        let from = store::documents::list_versions(&self.db, document.id)
+            .await?
+            .into_iter()
+            .find(|version| version.number == since)
+            .ok_or(ServiceError::NotFound)?
+            .created_at;
+        let threads: BTreeSet<DocumentCommentNumber> = views
+            .iter()
+            .filter(|view| view.comment.created_at >= from)
+            .map(|view| view.comment.reply_to.unwrap_or(view.comment.number))
+            .collect();
+        Ok(views
+            .into_iter()
+            .filter(|view| threads.contains(&view.comment.reply_to.unwrap_or(view.comment.number)))
+            .collect())
     }
 
     /// Adds a comment on version `version` of document `number`, or its latest when `version` is `None`, on `block`
-    /// of that version or on the whole document when `block` is `None`. The new comment is the one with the highest
-    /// number in the returned list. Fails with [`ValidationError::UnknownVersion`] or
+    /// of that version or on the whole document when `block` is `None`. The answer names the new comment. Fails with [`ValidationError::UnknownVersion`] or
     /// [`ValidationError::UnknownBlock`] when the document or the version doesn't have what is named.
     pub async fn add_document_comment(
         &self,
@@ -83,7 +109,7 @@ impl Services {
         body: CommentBody,
         version: Option<VersionNumber>,
         block: Option<BlockKey>,
-    ) -> Result<Vec<DocumentCommentView>, ServiceError> {
+    ) -> Result<AddedDocumentComment, ServiceError> {
         self.add_to_document(principal, item_id, number, body, |versions, _| {
             let version = match version {
                 Some(number) => versions
@@ -107,7 +133,7 @@ impl Services {
         number: DocumentNumber,
         comment: DocumentCommentNumber,
         body: CommentBody,
-    ) -> Result<Vec<DocumentCommentView>, ServiceError> {
+    ) -> Result<AddedDocumentComment, ServiceError> {
         self.add_to_document(principal, item_id, number, body, |versions, existing| {
             let target = existing
                 .iter()
@@ -131,7 +157,7 @@ impl Services {
         number: DocumentNumber,
         body: CommentBody,
         place: impl FnOnce(Vec<DocumentVersion>, &[DocumentComment]) -> Result<Placement, ServiceError>,
-    ) -> Result<Vec<DocumentCommentView>, ServiceError> {
+    ) -> Result<AddedDocumentComment, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -147,7 +173,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let existing = store::documents::list_document_comments_locking(&txn, document.id).await?;
-        let versions = store::documents::list_versions(&txn, document.id).await?;
+        let versions = store::documents::list_versions_locking(&txn, document.id).await?;
         let placement = place(versions, &existing)?;
         let comment = self
             .write_document_comment(
@@ -173,7 +199,11 @@ impl Services {
             "document comment added"
         );
         // Read after the commit, as publishing does.
-        build_comment_views(&self.db, &document).await
+        let comments = build_comment_views(&self.db, &document).await?;
+        Ok(AddedDocumentComment {
+            added: comment.number,
+            comments,
+        })
     }
 
     /// Numbers and inserts a comment on `document` by the caller, with its audit entry. The caller holds the lock of

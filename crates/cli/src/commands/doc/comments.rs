@@ -1,6 +1,7 @@
 //! `upheap doc comments <doc> [--since-version <N>]`: the comments on a document, in threads.
 //!
-//! One `GET` of the document's comments. The server sends them flat, in number order; threads are grouped here.
+//! One `GET` of the document's comments, which with `--since-version` the server limits to the threads with a comment
+//! made since that version was published. It sends them flat, in number order; threads are grouped here.
 
 use api_types::documents::{DocumentCommentDto, DocumentCommentListDto};
 use clap::Args;
@@ -21,7 +22,7 @@ pub struct CommentsArgs {
     /// The document: k3x9a.d1 or team/heap/k3x9a.d1
     #[arg(value_name = "DOCUMENT")]
     pub document: String,
-    /// Only the threads with a comment, a reply included, made on this version or a later one; each in full
+    /// Only the threads with a comment, a reply included, made since this version was published; each in full
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub since_version: Option<u32>,
     #[command(flatten)]
@@ -48,8 +49,10 @@ pub async fn run(args: CommentsArgs, app: &App, out: &mut Output) -> Result<(), 
         token: &token,
         heap: &heap,
     };
-    let list = api.get_document_comments(&at.key, name.number).await?;
-    let threads = threads(&list.value, args.since_version);
+    let list = api
+        .get_document_comments(&at.key, name.number, args.since_version)
+        .await?;
+    let threads = threads(&list.value);
     let document = format!("{}.d{}", at.key, name.number);
     match out.mode() {
         Mode::Json => out.json(&list.body)?,
@@ -78,8 +81,8 @@ pub async fn run(args: CommentsArgs, app: &App, out: &mut Output) -> Result<(), 
     Ok(())
 }
 
-/// The threads of `list` in the order of their roots, leaving out those with no comment made on `since` or later.
-fn threads(list: &DocumentCommentListDto, since: Option<u32>) -> Vec<Thread<'_>> {
+/// The threads of `list` in the order of their roots.
+fn threads(list: &DocumentCommentListDto) -> Vec<Thread<'_>> {
     list.comments
         .iter()
         .filter(|comment| comment.reply_to.is_none())
@@ -90,13 +93,6 @@ fn threads(list: &DocumentCommentListDto, since: Option<u32>) -> Vec<Thread<'_>>
                 .iter()
                 .filter(|reply| reply.reply_to == Some(root.number))
                 .collect(),
-        })
-        .filter(|thread| {
-            since.is_none_or(|since| {
-                std::iter::once(thread.root)
-                    .chain(thread.replies.iter().copied())
-                    .any(|comment| comment.version >= since)
-            })
         })
         .collect()
 }

@@ -263,14 +263,20 @@ async fn doc_comments_shows_threads_with_the_quote_and_the_replies_indented() ->
     let whole_file = cli
         .run(&["doc", "comment", &doc, "--file", &on_document, "--json"])
         .await;
+    let both = cli.run(&["doc", "comment", &doc, "Text", "--file", &on_document]).await;
+    let neither = cli.run(&["doc", "comment", &doc]).await;
     let replied = cli.run(&["doc", "reply", &doc, "c1", "--file", &reply]).await;
     let to_reply = cli.run(&["doc", "reply", &doc, "4", "--file", &reply, "-q"]).await;
+    let positional = cli.run(&["doc", "comment", &doc, "Said inline.", "--quiet"]).await;
     let shown = cli.run(&["doc", "comments", &doc]).await;
     let quiet = cli.run(&["doc", "comments", &doc, "-q"]).await;
 
     // Assert
     expect_that!(block.stdout, eq(&format!("Commented on {doc} (c1).\n")));
     expect_that!(whole.stdout, eq("c2\n"));
+    expect_that!(positional.stdout, eq("c6\n"));
+    expect_that!(both.exited(0), eq(false));
+    expect_that!(neither.exited(0), eq(false));
     let body: Value = serde_json::from_str(&whole_file.stdout)?;
     expect_that!(body["comments"].as_array().map(Vec::len), some(eq(3)));
     expect_that!(replied.stdout, eq(&format!("Replied on {doc} (c4, in c1's thread).\n")));
@@ -289,26 +295,35 @@ async fn doc_comments_shows_threads_with_the_quote_and_the_replies_indented() ->
         shown.stdout,
         contains_substring("\n\nc2  on the document · v1\nc2  Ada, ")
     );
-    expect_that!(quiet.stdout, eq("c1\nc2\nc3\n"));
+    expect_that!(quiet.stdout, eq("c1\nc2\nc3\nc6\n"));
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
-async fn doc_comments_since_a_version_shows_the_threads_with_a_comment_made_on_it() -> Result<()> {
+async fn doc_comments_since_a_version_shows_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (server, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     let doc = format!("{item}.d1");
     cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
         .await;
     let text = file(&dir, "c.md", "A comment.\n")?;
     cli.run(&["doc", "comment", &doc, "--file", &text]).await;
+    server.advance(domain::Duration::from_millis(1));
     cli.run(&["doc", "revise", &doc, "--file", &file(&dir, "two.md", BLOCKS_V2)?])
         .await;
+    server.advance(domain::Duration::from_millis(1));
     cli.run(&["doc", "comment", &doc, "--file", &text, "--version", "2"])
         .await;
+    cli.run(&["doc", "comment", &doc, "--file", &text, "--version", "1"])
+        .await;
+    server.advance(domain::Duration::from_millis(1));
+    cli.run(&["doc", "revise", &doc, "--file", &file(&dir, "three.md", BLOCKS_V1)?])
+        .await;
+    server.advance(domain::Duration::from_millis(1));
     let none = cli.run(&["doc", "comments", &doc, "--since-version", "3"]).await;
+    let no_version = cli.run(&["doc", "comments", &doc, "--since-version", "4"]).await;
 
     // Act
     let since = cli.run(&["doc", "comments", &doc, "--since-version", "2"]).await;
@@ -323,8 +338,11 @@ async fn doc_comments_since_a_version_shows_the_threads_with_a_comment_made_on_i
     // Assert
     expect_that!(since.stdout, starts_with("c2  on the document · v2\n"));
     expect_that!(since.stdout, not(contains_substring("c1 ")));
-    expect_that!(quiet.stdout, eq("c2\n"));
+    expect_that!(since.stdout, contains_substring("\n\nc3  on the document · v1\n"));
+    expect_that!(quiet.stdout, eq("c2\nc3\n"));
     expect_that!(none.stdout, eq(&format!("No comments on {doc} since v3.\n")));
+    expect_that!(no_version.exited(0), eq(false));
+    expect_that!(no_version.stderr, contains_substring("v4"));
     expect_that!(unknown_version.stderr, contains_substring("no such version"));
     expect_that!(unknown_block.stderr, contains_substring("no block"));
     Ok(())

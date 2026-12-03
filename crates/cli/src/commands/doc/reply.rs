@@ -1,14 +1,14 @@
 //! `upheap doc reply <doc> <comment> --file <FILE|->`: reply in the thread of a comment on a document.
 //!
-//! One `POST`, with no read before it. The server answers with every comment of the document, whose newest, the one
-//! with the highest number, is the reply; a reply to a reply goes in the root's thread, which the new comment's
-//! `reply_to` says.
+//! One `POST`, with no read before it. The server answers with the number of the reply and every comment of the document;
+//! a reply to a reply goes in the root's thread, which the new comment's `reply_to` says.
 
 use api_types::documents::AddDocumentReplyDto;
 use clap::Args;
 
+use super::comment::comment_text;
 use super::parse_comment_number;
-use crate::commands::heap_api::{HeapApi, read_text_file};
+use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs};
 use crate::lookup::DocumentName;
@@ -23,9 +23,12 @@ pub struct ReplyArgs {
     /// The comment to reply to: c3 or 3. A reply to a reply goes in the same thread
     #[arg(value_name = "COMMENT", value_parser = parse_comment_number)]
     pub comment: u32,
-    /// Read the reply from this file, or from stdin for `-`: Markdown, up to 20,000 characters
+    /// The reply: Markdown, up to 20,000 characters. Or use --file
+    #[arg(value_name = "TEXT", conflicts_with = "file", required_unless_present = "file")]
+    pub text: Option<String>,
+    /// Read the reply from this file, or from stdin for `-`
     #[arg(long, value_name = "FILE")]
-    pub file: String,
+    pub file: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -36,7 +39,7 @@ pub struct ReplyArgs {
 pub async fn run(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = DocumentName::parse(&args.document)?;
     let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let body = read_text_file(&args.file, "--file", app).await?;
+    let body = comment_text(args.text, args.file.as_deref(), app).await?;
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let heap = at.heap.resolve(&client, &token).await?;
@@ -48,18 +51,17 @@ pub async fn run(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(), Cli
     let added = api
         .post_document_comment(&at.key, name.number, Some(args.comment), &AddDocumentReplyDto { body })
         .await?;
-    let reply = added.value.comments.iter().max_by_key(|comment| comment.number);
-    match (out.mode(), reply) {
-        (Mode::Json, _) => out.json(&added.body)?,
-        (Mode::Quiet, Some(reply)) => out.line(&format!("c{}", reply.number))?,
-        (Mode::Human, Some(reply)) => out.line(&format!(
-            "Replied on {}.d{} (c{}, in c{}'s thread).",
+    let number = added.value.added;
+    let reply = added.value.comments.iter().find(|comment| comment.number == number);
+    match out.mode() {
+        Mode::Json => out.json(&added.body)?,
+        Mode::Quiet => out.line(&format!("c{number}"))?,
+        Mode::Human => out.line(&format!(
+            "Replied on {}.d{} (c{number}, in c{}'s thread).",
             at.key,
             name.number,
-            reply.number,
-            reply.reply_to.unwrap_or(reply.number)
+            reply.and_then(|reply| reply.reply_to).unwrap_or(number)
         ))?,
-        (Mode::Quiet | Mode::Human, None) => {}
     }
     Ok(())
 }

@@ -1,11 +1,10 @@
-//! `upheap doc comment <doc> [--block <KEY>] [--version <N>] --file <FILE|->`: comment on a document, on one of its
+//! `upheap doc comment <doc> [--block <KEY>] [--version <N>] (<TEXT> | --file <FILE|->)`: comment on a document, on one of its
 //! blocks or on the whole of it.
 //!
 //! One `POST`, with no read before it: the server owns every rule (the text, the version and the block existing, an
-//! unarchived heap), and it answers with every comment of the document, whose newest, the one with the highest
-//! number, is the one added.
+//! unarchived heap), and it answers with the number of the comment added and every comment of the document.
 
-use api_types::documents::{AddDocumentCommentDto, DocumentCommentListDto};
+use api_types::documents::{AddDocumentCommentDto, DocumentCommentAddedDto};
 use clap::Args;
 
 use crate::commands::heap_api::{HeapApi, read_text_file};
@@ -26,9 +25,12 @@ pub struct CommentArgs {
     /// The version the comment is made on, which the block must be of. The latest without it
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(std::num::NonZeroU32))]
     pub version: Option<std::num::NonZeroU32>,
-    /// Read the comment from this file, or from stdin for `-`: Markdown, up to 20,000 characters
+    /// The comment: Markdown, up to 20,000 characters. Or use --file
+    #[arg(value_name = "TEXT", conflicts_with = "file", required_unless_present = "file")]
+    pub text: Option<String>,
+    /// Read the comment from this file, or from stdin for `-`
     #[arg(long, value_name = "FILE")]
-    pub file: String,
+    pub file: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -39,7 +41,7 @@ pub struct CommentArgs {
 pub async fn run(args: CommentArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = DocumentName::parse(&args.document)?;
     let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let body = read_text_file(&args.file, "--file", app).await?;
+    let body = comment_text(args.text, args.file.as_deref(), app).await?;
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let heap = at.heap.resolve(&client, &token).await?;
@@ -57,14 +59,22 @@ pub async fn run(args: CommentArgs, app: &App, out: &mut Output) -> Result<(), C
     report(&added.value, &added.body, &format!("{}.d{}", at.key, name.number), out)
 }
 
-/// Says what was added, which has the highest number, since numbers only grow.
-fn report(list: &DocumentCommentListDto, body: &str, document: &str, out: &mut Output) -> Result<(), CliError> {
-    let number = list.comments.iter().map(|comment| comment.number).max();
-    match (out.mode(), number) {
-        (Mode::Json, _) => out.json(body)?,
-        (Mode::Quiet, Some(number)) => out.line(&format!("c{number}"))?,
-        (Mode::Human, Some(number)) => out.line(&format!("Commented on {document} (c{number})."))?,
-        (Mode::Quiet | Mode::Human, None) => {}
+/// The text from the argument, else from `--file`; clap requires one of the two.
+pub(super) async fn comment_text(text: Option<String>, file: Option<&str>, app: &App) -> Result<String, CliError> {
+    match (text, file) {
+        (Some(text), _) => Ok(text),
+        (None, Some(path)) => read_text_file(path, "--file", app).await,
+        (None, None) => Ok(String::new()),
+    }
+}
+
+/// Says what was added.
+fn report(added: &DocumentCommentAddedDto, body: &str, document: &str, out: &mut Output) -> Result<(), CliError> {
+    let number = added.added;
+    match out.mode() {
+        Mode::Json => out.json(body)?,
+        Mode::Quiet => out.line(&format!("c{number}"))?,
+        Mode::Human => out.line(&format!("Commented on {document} (c{number})."))?,
     }
     Ok(())
 }

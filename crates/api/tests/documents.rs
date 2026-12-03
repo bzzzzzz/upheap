@@ -474,7 +474,11 @@ async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() ->
     expect_that!(reply.status, eq(StatusCode::CREATED));
     expect_that!(reply_to_reply.status, eq(StatusCode::CREATED));
     expect_that!(listed.status, eq(StatusCode::OK));
-    expect_that!(listed.body, eq(&reply_to_reply.body));
+    expect_that!(listed.body["comments"], eq(&reply_to_reply.body["comments"]));
+    expect_that!(on_block.body["added"], eq(&json!(1)));
+    expect_that!(on_document.body["added"], eq(&json!(2)));
+    expect_that!(reply.body["added"], eq(&json!(3)));
+    expect_that!(reply_to_reply.body["added"], eq(&json!(4)));
     let all = listed.body["comments"].as_array().context("no comments")?;
     expect_that!(all.len(), eq(4));
     expect_that!(all[0]["number"], eq(&json!(1)));
@@ -673,5 +677,93 @@ async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry()
         comment_entries[1],
         eq(&json!({ "document": 1, "comment": 2, "document_version": 1 }))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn comments_since_a_version_are_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let comments = format!("{path}/1/comments");
+    post(&app, &session, &comments, json!({ "body": "Before v2" })).await?;
+    post(&app, &session, &comments, json!({ "body": "Old thread" })).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+    // A reply makes its whole thread new, and a comment on the stale v1 is new too.
+    post(
+        &app,
+        &session,
+        &format!("{comments}/2/replies"),
+        json!({ "body": "Reply" }),
+    )
+    .await?;
+    post(&app, &session, &comments, json!({ "body": "Stale page", "version": 1 })).await?;
+
+    // Act
+    let since_2 = get(&app, &session, &format!("{comments}?since_version=2")).await?;
+    let since_1 = get(&app, &session, &format!("{comments}?since_version=1")).await?;
+    let unknown = get(&app, &session, &format!("{comments}?since_version=3")).await?;
+    let zero = get(&app, &session, &format!("{comments}?since_version=0")).await?;
+
+    // Assert
+    expect_that!(since_2.status, eq(StatusCode::OK));
+    let numbers: Vec<u64> = since_2.body["comments"]
+        .as_array()
+        .context("no comments")?
+        .iter()
+        .filter_map(|comment| comment["number"].as_u64())
+        .collect();
+    expect_that!(numbers, eq(&vec![2, 3, 4]));
+    expect_that!(since_1.body["comments"].as_array().map(Vec::len), some(eq(4)));
+    expect_that!(unknown.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(zero.status, eq(StatusCode::BAD_REQUEST));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_comments_on_its_own_item_only() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let other = app
+        .new_item(&session, &heap, json!({ "title": "Another item" }))
+        .await?;
+    let other_key = other["key"].as_str().context("no key")?.to_owned();
+    let path = documents_path(&app, &heap, &key).await?;
+    let other_path = documents_path(&app, &heap, &other_key).await?;
+    publish(&app, &session, &path, "Plan", "One.\n").await?;
+    publish(&app, &session, &other_path, "Plan", "One.\n").await?;
+    let other_comments = format!("{other_path}/1/comments");
+    post(&app, &session, &other_comments, json!({ "body": "First" })).await?;
+    let run = claim_run(&app, &session, &heap, &key).await?;
+
+    // Act
+    let own = send(
+        &app,
+        &session,
+        &run,
+        &format!("{path}/1/comments"),
+        json!({ "body": "Mine" }),
+    )
+    .await?;
+    let comment = send(&app, &session, &run, &other_comments, json!({ "body": "Theirs" })).await?;
+    let reply = send(
+        &app,
+        &session,
+        &run,
+        &format!("{other_comments}/1/replies"),
+        json!({ "body": "Theirs" }),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(own.status, eq(StatusCode::CREATED));
+    expect_that!(own.body["comments"][0]["run_id"], eq(&json!(run)));
+    expect_that!(comment.body["code"], eq(&json!("run_wrong_item")));
+    expect_that!(reply.body["code"], eq(&json!("run_wrong_item")));
     Ok(())
 }

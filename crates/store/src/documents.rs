@@ -173,6 +173,16 @@ pub async fn list_versions(
     read_headers(db, query).await
 }
 
+/// [`list_versions`] with a locking read, as [`list_version_numbers_locking`] reads: on MySQL a plain read inside a
+/// transaction sees the snapshot of its first read, not a version published while it waited for the lock.
+pub async fn list_versions_locking(
+    db: &impl ConnectionTrait,
+    document_id: DocumentId,
+) -> Result<Vec<DocumentVersion>, StoreError> {
+    let query = version_headers().filter(document_versions::Column::DocumentId.eq(id_to_db(document_id.as_uuid())));
+    read_headers_in(db, query, true).await
+}
+
 fn version_headers() -> sea_orm::Select<document_versions::Entity> {
     document_versions::Entity::find().select_only().columns([
         document_versions::Column::Id,
@@ -189,8 +199,15 @@ async fn read_headers(
     db: &impl ConnectionTrait,
     query: sea_orm::Select<document_versions::Entity>,
 ) -> Result<Vec<DocumentVersion>, StoreError> {
-    let rows = query
-        .order_by_asc(document_versions::Column::Number)
+    read_headers_in(db, query, false).await
+}
+
+async fn read_headers_in(
+    db: &impl ConnectionTrait,
+    query: sea_orm::Select<document_versions::Entity>,
+    lock: bool,
+) -> Result<Vec<DocumentVersion>, StoreError> {
+    let rows = crate::items::shared_if(query.order_by_asc(document_versions::Column::Number), lock)
         .into_model::<VersionHeader>()
         .all(db)
         .await?;

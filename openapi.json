@@ -5659,7 +5659,7 @@
           "items"
         ],
         "summary": "The comments of a document, every one in number order. `{document}` is the document's number.",
-        "description": "Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.\nRevisit if one ever carries thousands.",
+        "description": "Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.\nRevisit if one ever carries thousands.\n\nWith `since_version`, only the threads with a comment created at or after the time that version was published.",
         "operationId": "list_document_comments",
         "parameters": [
           {
@@ -5703,6 +5703,17 @@
             "example": 1
           },
           {
+            "name": "since_version",
+            "in": "query",
+            "description": "A version's number, from 1: only the threads (a root and all its replies) with a comment created at or after\nthe time that version was published, whatever version the comment was made on. Every thread when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
             "name": "Time-Zone",
             "in": "header",
             "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
@@ -5726,8 +5737,18 @@
               }
             }
           },
+          "400": {
+            "description": "A `since_version` that isn't a positive integer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such item or document",
+            "description": "No such item, document or `since_version`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5750,7 +5771,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with every\ncomment of the document. The new comment is the one with the highest `number`. Comments are never changed or\ndeleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.",
+        "summary": "Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with the new\ncomment's `number` and every comment of the document. Comments are never changed or\ndeleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.",
         "operationId": "add_document_comment",
         "parameters": [
           {
@@ -5822,7 +5843,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DocumentCommentList"
+                  "$ref": "#/components/schemas/DocumentCommentAdded"
                 }
               }
             }
@@ -5883,7 +5904,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Adds a reply in the thread of a comment, on the document's latest version, and answers with every comment of the\ndocument. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.",
+        "summary": "Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's\n`number` and every comment of the document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.",
         "operationId": "add_document_reply",
         "parameters": [
           {
@@ -5965,7 +5986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DocumentCommentList"
+                  "$ref": "#/components/schemas/DocumentCommentAdded"
                 }
               }
             }
@@ -14666,6 +14687,29 @@
             "format": "int32",
             "description": "The number of the version it was made on. A reply's is the document's latest when it was posted.",
             "minimum": 0
+          }
+        }
+      },
+      "DocumentCommentAdded": {
+        "type": "object",
+        "description": "What adding a comment answers.",
+        "required": [
+          "added",
+          "comments"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The `number` of the comment just added.",
+            "minimum": 0
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentComment"
+            },
+            "description": "Every comment of the document in number order, the new one included."
           }
         }
       },

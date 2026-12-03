@@ -1342,12 +1342,14 @@ export interface paths {
          * The comments of a document, every one in number order. `{document}` is the document's number.
          * @description Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.
          *     Revisit if one ever carries thousands.
+         *
+         *     With `since_version`, only the threads with a comment created at or after the time that version was published.
          */
         get: operations["list_document_comments"];
         put?: never;
         /**
-         * Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with every
-         *     comment of the document. The new comment is the one with the highest `number`. Comments are never changed or
+         * Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with the new
+         *     comment's `number` and every comment of the document. Comments are never changed or
          *     deleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.
          */
         post: operations["add_document_comment"];
@@ -1367,8 +1369,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Adds a reply in the thread of a comment, on the document's latest version, and answers with every comment of the
-         *     document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.
+         * Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's
+         *     `number` and every comment of the document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.
          */
         post: operations["add_document_reply"];
         delete?: never;
@@ -3355,6 +3357,16 @@ export interface components {
              * @description The number of the version it was made on. A reply's is the document's latest when it was posted.
              */
             version: number;
+        };
+        /** @description What adding a comment answers. */
+        DocumentCommentAdded: {
+            /**
+             * Format: int32
+             * @description The `number` of the comment just added.
+             */
+            added: number;
+            /** @description Every comment of the document in number order, the new one included. */
+            comments: components["schemas"]["DocumentComment"][];
         };
         /** @description The comments of a document. */
         DocumentCommentList: {
@@ -6031,6 +6043,7 @@ export type Document = components['schemas']['Document'];
 export type DocumentBlock = components['schemas']['DocumentBlock'];
 export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
 export type DocumentComment = components['schemas']['DocumentComment'];
+export type DocumentCommentAdded = components['schemas']['DocumentCommentAdded'];
 export type DocumentCommentList = components['schemas']['DocumentCommentList'];
 export type DocumentList = components['schemas']['DocumentList'];
 export type DocumentVersion = components['schemas']['DocumentVersion'];
@@ -9868,7 +9881,13 @@ export interface operations {
     };
     list_document_comments: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description A version's number, from 1: only the threads (a root and all its replies) with a comment created at or after
+                 *     the time that version was published, whatever version the comment was made on. Every thread when left out.
+                 */
+                since_version?: number;
+            };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
                 "Time-Zone"?: string | null;
@@ -9907,7 +9926,16 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentCommentList"];
                 };
             };
-            /** @description No such item or document */
+            /** @description A `since_version` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or `since_version` */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -9960,7 +9988,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentCommentList"];
+                    "application/json": components["schemas"]["DocumentCommentAdded"];
                 };
             };
             /** @description `invalid_body`, such as an unknown field */
@@ -10048,7 +10076,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentCommentList"];
+                    "application/json": components["schemas"]["DocumentCommentAdded"];
                 };
             };
             /** @description `invalid_body`, such as an unknown field */

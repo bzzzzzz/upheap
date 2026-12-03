@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
-import type { DocumentBlock, DocumentComment, DocumentCommentList } from "../api/schema";
+import type { DocumentBlock, DocumentComment, DocumentCommentAdded } from "../api/schema";
 import { useAddDocumentComment, useAddDocumentReply } from "../api/queries/documents";
 import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
@@ -61,8 +61,6 @@ export function useCommentsUi(args: {
 /** The element a thread is, which the margin's count button and a new thread take focus to. */
 const threadId = (number: number) => `thread-${number}`;
 
-const newestNumber = (list: DocumentCommentList) => Math.max(...list.comments.map((comment) => comment.number));
-
 /** A comment: its author (an agent's tinted and named as on an item), when, the version when it isn't the shown one, and its text. */
 function CommentCard({
   comment,
@@ -113,9 +111,9 @@ function CommentForm({
   submitLabel: string;
   pending: boolean;
   error: Error | null;
-  post: (body: string, onSuccess: (list: DocumentCommentList) => void) => void;
+  post: (body: string, onSuccess: (added: DocumentCommentAdded) => void) => void;
   /** The id of what takes focus once the comment is in. */
-  afterAdding: (list: DocumentCommentList) => string;
+  afterAdding: (added: DocumentCommentAdded) => string;
 }) {
   // The draft is this form's own, so a refetch of the comments never touches what is typed. It goes with the form once
   // the server has taken the comment.
@@ -123,10 +121,10 @@ function CommentForm({
   const send = () => {
     if (draft.trim() === "" || pending) return;
     ui.say("");
-    post(draft, (list) => {
+    post(draft, (added) => {
       ui.closeForm(name);
       ui.say("Comment added");
-      ui.focusId(afterAdding(list));
+      ui.focusId(afterAdding(added));
     });
   };
   return (
@@ -193,15 +191,15 @@ function NewThreadForm({ ui, block }: { ui: CommentsUi; block: string | null }) 
         add.mutate(
           { body, version: ui.version, block },
           {
-            onSuccess: (list) => {
+            onSuccess: (added) => {
               // A narrow screen shows a block's threads only when opened, and the new one takes focus.
               if (block !== null) ui.setExpanded(block, true);
-              onSuccess(list);
+              onSuccess(added);
             },
           },
         );
       }}
-      afterAdding={(list) => threadId(newestNumber(list))}
+      afterAdding={(added) => threadId(added.added)}
     />
   );
 }

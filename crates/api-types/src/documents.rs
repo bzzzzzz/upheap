@@ -199,6 +199,26 @@ pub struct DocumentCommentListDto {
     pub comments: Vec<DocumentCommentDto>,
 }
 
+/// What adding a comment answers.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentCommentAdded)]
+pub struct DocumentCommentAddedDto {
+    /// The `number` of the comment just added.
+    pub added: u32,
+    /// Every comment of the document in number order, the new one included.
+    pub comments: Vec<DocumentCommentDto>,
+}
+
+/// Which comments of a document to list.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentCommentsQueryDto {
+    /// A version's number, from 1: only the threads (a root and all its replies) with a comment created at or after
+    /// the time that version was published, whatever version the comment was made on. Every thread when left out.
+    #[param(value_type = Option<u32>, minimum = 1)]
+    pub since_version: Option<std::num::NonZeroU32>,
+}
+
 /// One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = DocumentComment)]

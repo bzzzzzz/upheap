@@ -1,7 +1,10 @@
 //! Comments on a document, on a block or on the whole of it, and replies in their threads.
 
 use api_types::common::UserRefDto;
-use api_types::documents::{AddDocumentCommentDto, AddDocumentReplyDto, DocumentCommentDto, DocumentCommentListDto};
+use api_types::documents::{
+    AddDocumentCommentDto, AddDocumentReplyDto, DocumentCommentAddedDto, DocumentCommentDto, DocumentCommentListDto,
+    DocumentCommentsQueryDto,
+};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -10,12 +13,12 @@ use domain::document::{BlockKey, VersionNumber};
 use domain::due::describe_since;
 use jiff::tz::TimeZone;
 use service::ServiceError;
-use service::document_comments::DocumentCommentView;
+use service::document_comments::{AddedDocumentComment, DocumentCommentView};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::Problem;
-use crate::extract::{ApiJson, ClientTimeZone, TimeZoneHeader};
+use crate::extract::{ApiJson, ApiQuery, ClientTimeZone, TimeZoneHeader};
 use crate::paths::{DocumentCommentParams, DocumentCommentPath, DocumentParams, DocumentPath};
 use crate::{ApiError, AppState};
 
@@ -29,31 +32,40 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 ///
 /// Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.
 /// Revisit if one ever carries thousands.
+///
+/// With `since_version`, only the threads with a comment created at or after the time that version was published.
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments", tag = "items", security(("session" = [])),
-    params(DocumentParams, TimeZoneHeader),
+    params(DocumentParams, DocumentCommentsQueryDto, TimeZoneHeader),
     responses(
         (status = 200, body = DocumentCommentListDto),
-        (status = 404, description = "No such item or document", body = Problem),
+        (status = 400, description = "A `since_version` that isn't a positive integer", body = Problem),
+        (status = 404, description = "No such item, document or `since_version`", body = Problem),
     ))]
 async fn list_document_comments(
     State(state): State<AppState>,
     path: DocumentPath,
     ClientTimeZone(tz): ClientTimeZone,
+    ApiQuery(query): ApiQuery<DocumentCommentsQueryDto>,
 ) -> Result<Json<DocumentCommentListDto>, ApiError> {
     let views = state
         .services
-        .list_document_comments(path.principal, path.item_id, path.number)
+        .list_document_comments(
+            path.principal,
+            path.item_id,
+            path.number,
+            query.since_version.map(VersionNumber::from),
+        )
         .await?;
     Ok(Json(to_list_dto(views, state.services.now(), &tz)))
 }
 
-/// Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with every
-/// comment of the document. The new comment is the one with the highest `number`. Comments are never changed or
+/// Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with the new
+/// comment's `number` and every comment of the document. Comments are never changed or
 /// deleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments", tag = "items", security(("session" = [])),
     params(DocumentParams, TimeZoneHeader), request_body = AddDocumentCommentDto,
     responses(
-        (status = 201, body = DocumentCommentListDto),
+        (status = 201, body = DocumentCommentAddedDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item or document", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
@@ -64,9 +76,9 @@ async fn add_document_comment(
     path: DocumentPath,
     ClientTimeZone(tz): ClientTimeZone,
     ApiJson(body): ApiJson<AddDocumentCommentDto>,
-) -> Result<(StatusCode, Json<DocumentCommentListDto>), ApiError> {
+) -> Result<(StatusCode, Json<DocumentCommentAddedDto>), ApiError> {
     let text = body.to_body().map_err(ServiceError::from)?;
-    let views = state
+    let added = state
         .services
         .add_document_comment(
             path.principal,
@@ -77,15 +89,18 @@ async fn add_document_comment(
             body.block.map(BlockKey::new),
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(to_list_dto(views, state.services.now(), &tz))))
+    Ok((
+        StatusCode::CREATED,
+        Json(to_added_dto(added, state.services.now(), &tz)),
+    ))
 }
 
-/// Adds a reply in the thread of a comment, on the document's latest version, and answers with every comment of the
-/// document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.
+/// Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's
+/// `number` and every comment of the document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies", tag = "items", security(("session" = [])),
     params(DocumentCommentParams, TimeZoneHeader), request_body = AddDocumentReplyDto,
     responses(
-        (status = 201, body = DocumentCommentListDto),
+        (status = 201, body = DocumentCommentAddedDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item, document or comment", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
@@ -96,13 +111,23 @@ async fn add_document_reply(
     path: DocumentCommentPath,
     ClientTimeZone(tz): ClientTimeZone,
     ApiJson(body): ApiJson<AddDocumentReplyDto>,
-) -> Result<(StatusCode, Json<DocumentCommentListDto>), ApiError> {
+) -> Result<(StatusCode, Json<DocumentCommentAddedDto>), ApiError> {
     let text = body.to_body().map_err(ServiceError::from)?;
-    let views = state
+    let added = state
         .services
         .add_document_reply(path.principal, path.item_id, path.number, path.comment, text)
         .await?;
-    Ok((StatusCode::CREATED, Json(to_list_dto(views, state.services.now(), &tz))))
+    Ok((
+        StatusCode::CREATED,
+        Json(to_added_dto(added, state.services.now(), &tz)),
+    ))
+}
+
+fn to_added_dto(added: AddedDocumentComment, as_of: Timestamp, tz: &TimeZone) -> DocumentCommentAddedDto {
+    DocumentCommentAddedDto {
+        added: added.added.get(),
+        comments: to_list_dto(added.comments, as_of, tz).comments,
+    }
 }
 
 fn to_list_dto(views: Vec<DocumentCommentView>, as_of: Timestamp, tz: &TimeZone) -> DocumentCommentListDto {
