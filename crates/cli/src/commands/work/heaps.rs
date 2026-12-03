@@ -6,7 +6,7 @@
 use api_types::work::{AgentHeapChangeDto, AgentHeapsDto};
 use clap::Args;
 
-use super::{HeapsArgs, NamedHeap, missing_agents, resolve_named_heaps};
+use super::{HeapsArgs, NamedHeap, resolve_named_heaps};
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::SharedArgs;
 use crate::lookup::{HeapHandle, LookupError};
@@ -60,7 +60,7 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
     let set = client
         .get::<AgentHeapsDto>(&["me", "agent-heaps"], NO_QUERY, &token)
         .await
-        .map_err(|err| missing_agents(err, None))?;
+        .map_err(missing_agent_heaps)?;
     match out.mode() {
         Mode::Json => out.json(&set.body)?,
         Mode::Quiet => {
@@ -112,7 +112,7 @@ async fn change(typed: &str, shared: &SharedArgs, add: bool, app: &App, out: &mu
     // The heap was found among the caller's, so a `404` here is a server without agent heaps.
     let done = change_agent_heap(&client, &token, &path, add)
         .await
-        .map_err(|err| missing_agents(err, None))?;
+        .map_err(missing_agent_heaps)?;
     match out.mode() {
         Mode::Json => out.json(&done.body)?,
         Mode::Quiet => out.line(&handle)?,
@@ -127,4 +127,12 @@ async fn change(typed: &str, shared: &SharedArgs, add: bool, app: &App, out: &mu
         }
     }
     Ok(())
+}
+
+/// A `404` from an agent heaps route: a server older than agent heaps.
+fn missing_agent_heaps(err: ClientError) -> CliError {
+    match err {
+        ClientError::Problem { ref problem, .. } if problem.status == 404 => CliError::NoAgentHeaps,
+        other => other.into(),
+    }
 }

@@ -90,7 +90,9 @@ impl Services {
         }
         let heaps = self.load_agent_heaps(&txn, principal).await?;
         txn.commit().await.map_err(StoreError::from)?;
-        tracing::info!(user_id = %principal.user_id, heap_id = %heap_id, added = add, changed, "agent heaps changed");
+        if changed {
+            tracing::info!(user_id = %principal.user_id, %heap_id, added = add, "agent heaps changed");
+        }
         Ok(AgentHeapChange { changed, heaps })
     }
 

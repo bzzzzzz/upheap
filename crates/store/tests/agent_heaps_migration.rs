@@ -78,7 +78,7 @@ async fn insert_turn(
         &format!(
             "INSERT INTO item_turns (id, send_id, item_id, reach, goal, opened_by, source, opened_at, ended_at, \
              end_kind, failed_runs) \
-             VALUES ('{}', '{}', '{}', 'one_stage', 'prepared', {opener}, 'send', 100, {ended_at}, {end_kind}, 0)",
+             VALUES ('{}', '{}', '{}', 'one', 'with_context', {opener}, 'go_ahead', 100, {ended_at}, {end_kind}, 0)",
             id(n),
             id(n),
             id(item)

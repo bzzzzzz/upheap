@@ -42,9 +42,6 @@ and adding a heap that is already there, or taking out one that isn't, changes n
 left stays out of the list, and comes back if you rejoin. `upheap work run` adds the heaps it is started for, so
 you rarely need `work accept`.
 
-When this was added, your agent's heaps started as the heaps where you had sent items to an agent that were still with
-it.
-
 For now the set only records them: the loop still takes work from the heaps it is started for (`--heap`, or your
 default heap), and `work next`, `work queue` and `work claim` look where they always did.
 

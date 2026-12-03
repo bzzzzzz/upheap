@@ -4,10 +4,8 @@
 //! Rows outlive a team membership, so the set is the same when the person rejoins.
 //!
 //! The migration fills the table in the same step: for each distinct person and heap where the person opened a turn
-//! that is still open (`item_turns.opened_by`, the heap through the turn's item), one row added at the migration's
-//! time. A turn with no recorded opener adds nothing.
-
-use std::time::{SystemTime, UNIX_EPOCH};
+//! that is still open (`item_turns.opened_by`, the heap through the turn's item), one row, added when the first of
+//! those turns opened. A turn with no recorded opener adds nothing.
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{big_integer, big_integer_null, char_len};
@@ -70,18 +68,15 @@ impl MigrationTrait for Migration {
             )
             .await?;
 
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| DbErr::Custom(e.to_string()))?
-            .as_millis();
         manager
             .get_connection()
-            .execute_unprepared(&format!(
+            .execute_unprepared(
                 "INSERT INTO agent_heaps (user_id, heap_id, added_at) \
-                 SELECT DISTINCT item_turns.opened_by, items.heap_id, {now} \
+                 SELECT item_turns.opened_by, items.heap_id, MIN(item_turns.opened_at) \
                  FROM item_turns JOIN items ON items.id = item_turns.item_id \
-                 WHERE item_turns.ended_at IS NULL AND item_turns.opened_by IS NOT NULL"
-            ))
+                 WHERE item_turns.ended_at IS NULL AND item_turns.opened_by IS NOT NULL \
+                 GROUP BY item_turns.opened_by, items.heap_id",
+            )
             .await?;
         Ok(())
     }

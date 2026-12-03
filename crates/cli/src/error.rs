@@ -101,6 +101,9 @@ pub enum CliError {
     /// A `/work` route answered `404`: an older server without the `/work` routes.
     #[error("This server doesn't run agents.")]
     NoAgents,
+    /// An agent heaps route answered `404` for a heap found among the caller's: a server older than agent heaps.
+    #[error("This server doesn't keep agent heaps yet: it needs upgrading.")]
+    NoAgentHeaps,
     /// A command that told of its failures itself, such as `item move` with several items, and only has the exit code
     /// of the first left to give.
     #[error("some of the items weren't moved")]
@@ -146,6 +149,7 @@ impl CliError {
             Self::NoSuchStep { .. }
             | Self::NoSuchQuestion { .. }
             | Self::NoAgents
+            | Self::NoAgentHeaps
             | Self::NoSuchRun { .. }
             | Self::SignInEnded { .. } => 4,
             Self::Lookup(
@@ -812,6 +816,17 @@ mod tests {
         expect_that!(
             missed.to_message(),
             contains(eq("hint: Fix what's missing, then run the same command again."))
+        );
+    }
+
+    #[gtest]
+    fn a_server_without_agent_heaps_is_exit_4() {
+        expect_that!(CliError::NoAgentHeaps.exit_code(), eq(4));
+        expect_that!(
+            CliError::NoAgentHeaps.to_message(),
+            elements_are![eq(
+                "error: This server doesn't keep agent heaps yet: it needs upgrading."
+            )]
         );
     }
 
