@@ -108,7 +108,7 @@ pub(crate) async fn find_item_locking_in(
     Ok(item)
 }
 
-/// Begins a write to a team's tags or parameters: a transaction holding the lock of every heap of the team, in heap
+/// Begins a write that reaches every heap of a team (its tags, its parameters, or its heap tree): a transaction holding the lock of every heap of the team, in heap
 /// ID order, with the caller's membership and the heaps as read under those locks.
 ///
 /// The heap IDs are read before the transaction, so the locks come before every other read in it (on MySQL a
@@ -168,7 +168,7 @@ pub(crate) async fn lower_team_heap(
     Ok(lowest.filter(|lowest| *lowest != heap_id))
 }
 
-/// For a write to a team's tags or parameters: locks each heap of the team (`heap_ids`, from [`team_heap_ids`]) in
+/// For a write that reaches every heap of a team (its tags, its parameters, or its heap tree): locks each heap of the team (`heap_ids`, from [`team_heap_ids`]) in
 /// heap ID order, then checks the caller holds `permission`. Returns the heaps as read under their locks.
 ///
 /// A merge writes items, parameters, views and heaps in every heap of the team, so it waits for the item writes in

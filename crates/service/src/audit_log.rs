@@ -675,6 +675,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::HeapContextUpdated, _) => ("changed the context of heap", true),
         (AuditAction::HeapArchived, _) => ("archived heap", true),
         (AuditAction::HeapUnarchived, _) => ("unarchived heap", true),
+        (AuditAction::HeapParentChanged, _) => ("moved heap", true),
         (AuditAction::ItemCreated, _) => ("added item", true),
         (AuditAction::ItemUpdated, _) => ("edited item", true),
         (AuditAction::ItemMoved, _) => ("moved item", true),
@@ -778,6 +779,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::HeapContextUpdated
         | AuditAction::HeapArchived
         | AuditAction::HeapUnarchived
+        | AuditAction::HeapParentChanged
         | AuditAction::HeapPriorityChanged
         | AuditAction::DefaultHeapChanged
         | AuditAction::AgentHeapAdded
@@ -989,6 +991,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Email => "Email",
         AuditField::Url => "Pull request",
         AuditField::Used => "Used in the heap",
+        AuditField::Parent => "Under heap",
+        AuditField::ArchivedWith => "Archived with",
         // Never shown as changes of their own (see `reading`): the phrase names the groups.
         AuditField::Groups => "Groups",
         AuditField::By => "By",
@@ -1024,6 +1028,8 @@ enum Form {
     Step,
     /// A question or comment, by its number after a prefix: `q2`, `c3`.
     Numbered(char),
+    /// A heap recorded as `{"id", "name"}`: its name as it was then.
+    HeapByName,
     /// A list of strings, joined.
     Joined,
     /// A recorded due date.
@@ -1093,6 +1099,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Merged if entity_type == EntityType::Parameter => shown(Form::MergedParameters),
         AuditField::Merged => shown(Form::MergedTags),
         AuditField::ListView => shown(Form::NoShort),
+        AuditField::Parent | AuditField::ArchivedWith => shown(Form::HeapByName),
         AuditField::Title | AuditField::Description | AuditField::StepTitle | AuditField::StepContext => {
             Reading::Shown {
                 form: Form::Plain,
@@ -1160,6 +1167,7 @@ fn describe_value(form: Form, value: &Value, names: &Names, tz: &TimeZone) -> Op
             number => format!("after step {number}"),
         },
         Form::Step => value.get("title")?.as_str()?.to_owned(),
+        Form::HeapByName => value.get("name")?.as_str()?.to_owned(),
         Form::Numbered(prefix) => format!("{prefix}{}", value.as_u64()?),
         Form::Joined => join(value.as_array()?.iter().filter_map(Value::as_str).map(str::to_owned))?,
         Form::Due => describe_recorded_due(value, tz)?,
@@ -1374,6 +1382,54 @@ mod tests {
 
         expect_that!(left, elements_are![eq(&change("role", "Role", Some("Admin"), None))]);
         expect_that!(archived, is_empty());
+    }
+
+    #[gtest]
+    fn a_parent_change_and_an_archive_with_another_heap_name_the_heaps() {
+        let names = Names::default();
+        let moved_under = describe_changes(
+            &entry(
+                AuditAction::HeapParentChanged,
+                EntityType::Heap,
+                json!({ "parent": { "before": null, "after": { "id": "a", "name": "Home" } } }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+        let moved_out = describe_changes(
+            &entry(
+                AuditAction::HeapParentChanged,
+                EntityType::Heap,
+                json!({ "parent": { "before": { "id": "a", "name": "Home" }, "after": null } }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+        let archived = describe_changes(
+            &entry(
+                AuditAction::HeapArchived,
+                EntityType::Heap,
+                json!({
+                    "archived_at": { "before": null, "after": 5 },
+                    "archived_with": { "id": "a", "name": "Home" },
+                }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            moved_under,
+            elements_are![eq(&change("parent", "Under heap", None, Some("Home")))]
+        );
+        expect_that!(
+            moved_out,
+            elements_are![eq(&change("parent", "Under heap", Some("Home"), None))]
+        );
+        expect_that!(
+            archived,
+            elements_are![eq(&change("archived_with", "Archived with", None, Some("Home")))]
+        );
     }
 
     #[gtest]

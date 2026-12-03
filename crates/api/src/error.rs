@@ -3,6 +3,7 @@
 //! Every [`ServiceError`] variant is matched exhaustively, so a new variant doesn't compile until it has a
 //! status and a code. Clients branch on `code`, never on `title` or `detail`.
 
+use api_types::common::HeapSummaryDto;
 use api_types::oauth::RevokeReasonDto;
 use api_types::problem::{MergeReachDto, ParameterMergeReachDto};
 use axum::Json;
@@ -12,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use domain::ValidationError;
 use domain::comment::CommentError;
 use domain::email_change::EmailChangeLinkError;
+use domain::heap::HeapParentError;
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
 use domain::oauth::AuthorizationError;
@@ -111,6 +113,7 @@ struct Classified {
     highest: Option<String>,
     merge_reach: Option<MergeReachDto>,
     parameter_merge_reach: Option<ParameterMergeReachDto>,
+    descendants: Option<Vec<HeapSummaryDto>>,
     /// Why a token was revoked, on `token_revoked`.
     reason: Option<RevokeReasonDto>,
     category: Category,
@@ -127,6 +130,7 @@ fn classify(err: &ApiError) -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category,
     };
@@ -177,6 +181,7 @@ fn classify_service(err: &ServiceError) -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category,
     };
@@ -240,6 +245,17 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::FORBIDDEN, "password_sign_in_off", Category::Permission)
         }
         ServiceError::HeapArchived { .. } => simple(StatusCode::CONFLICT, "heap_archived", Category::Conflict),
+        ServiceError::HeapParent(HeapParentError::Archived) => {
+            simple(StatusCode::CONFLICT, "parent_archived", Category::Conflict)
+        }
+        ServiceError::HeapParent(HeapParentError::Cycle) => {
+            simple(StatusCode::CONFLICT, "parent_cycle", Category::Conflict)
+        }
+        ServiceError::HeapHasDescendants { heaps } => Classified {
+            descendants: Some(heaps.iter().map(HeapSummaryDto::from).collect()),
+            ..simple(StatusCode::CONFLICT, "heap_has_descendants", Category::Conflict)
+        },
+        ServiceError::HeapParentArchived => simple(StatusCode::CONFLICT, "unarchive_parent_first", Category::Conflict),
         ServiceError::VersionConflict { .. } => simple(StatusCode::CONFLICT, "version_conflict", Category::Conflict),
         ServiceError::Item(ItemError::Closed { .. }) => simple(StatusCode::CONFLICT, "item_closed", Category::Conflict),
         ServiceError::Item(ItemError::ReopenWindowExpired { .. }) => {
@@ -515,6 +531,7 @@ fn classify_service(err: &ServiceError) -> Classified {
                 highest: None,
                 merge_reach: None,
                 parameter_merge_reach: None,
+                descendants: None,
                 reason: None,
                 category: Category::Dependency,
             },
@@ -640,6 +657,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category: Category::Caller,
     }
@@ -656,6 +674,7 @@ fn unexpected() -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category: Category::Unexpected,
     }
@@ -689,6 +708,7 @@ pub(crate) fn problem_of(err: &ApiError) -> (StatusCode, Problem) {
         highest: classified.highest,
         merge_reach: classified.merge_reach,
         parameter_merge_reach: classified.parameter_merge_reach,
+        descendants: classified.descendants,
         reason: classified.reason,
         request_id,
     };

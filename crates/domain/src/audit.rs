@@ -22,6 +22,7 @@ coded_enum! {
         HeapContextUpdated = "heap_context_updated",
         HeapArchived = "heap_archived",
         HeapUnarchived = "heap_unarchived",
+        HeapParentChanged = "heap_parent_changed",
         HeapPriorityChanged = "heap_priority_changed",
         DefaultHeapChanged = "default_heap_changed",
         AgentHeapAdded = "agent_heap_added",
@@ -175,5 +176,9 @@ coded_enum! {
         Url = "url",
         /// Whether a heap uses a team parameter.
         Used = "used",
+        /// The heap a heap sits under, as `{"id", "name"}`.
+        Parent = "parent",
+        /// On a heap archived or unarchived with another: the heap it came with, as `{"id", "name"}`.
+        ArchivedWith = "archived_with",
     }
 }

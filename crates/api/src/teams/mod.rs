@@ -9,10 +9,10 @@ use api_types::teams::{CreateHeapDto, CreateNamedDto, MemberActionDto, MemberDto
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use domain::ItemId;
 use domain::handle::Handle;
 use domain::text::{Context, Name};
 use domain::validation::Field;
+use domain::{HeapId, ItemId};
 use service::ServiceError;
 use service::teams::{MemberView, TeamDetail};
 use utoipa_axum::router::OpenApiRouter;
@@ -96,14 +96,15 @@ async fn get_team(State(state): State<AppState>, path: TeamPath) -> Result<Json<
 
 /// Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
 /// open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
-/// heap must be made from the run's item, with a `context`, and the run goes on.
+/// heap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under
+/// that active heap of the team; in a run only under the heap of the note it is made from.
 #[utoipa::path(post, path = "/teams/{team}/heaps", tag = "heaps", security(("session" = [])),
     params(TeamParams), request_body = CreateHeapDto,
     responses(
         (status = 201, body = HeapDto),
-        (status = 403, description = "A member, or from inside a run: `run_forbidden` (no `origin_id`), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`)", body = Problem),
+        (status = 403, description = "A member, or from inside a run: `run_forbidden` (no `origin_id`, or a `parent_id` that is not the heap of the note), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over`", body = Problem),
         (status = 422, description = "Invalid fields, or `invalid_handle` with a `hint`", body = Problem),
     ))]
 async fn create_heap(
@@ -121,6 +122,7 @@ async fn create_heap(
             slug,
             context,
             body.origin_id.map(ItemId::from_uuid),
+            body.parent_id.map(HeapId::from_uuid),
         )
         .await?;
     Ok((StatusCode::CREATED, Json(to_heap_dto(view))))

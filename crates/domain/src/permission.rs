@@ -78,7 +78,8 @@ pub const fn audit_permission(action: AuditAction) -> Permission {
         AuditAction::HeapCreated
         | AuditAction::HeapUpdated
         | AuditAction::HeapArchived
-        | AuditAction::HeapUnarchived => Permission::ManageHeaps,
+        | AuditAction::HeapUnarchived
+        | AuditAction::HeapParentChanged => Permission::ManageHeaps,
         AuditAction::ItemCreated
         | AuditAction::ItemUpdated
         | AuditAction::ItemMoved
@@ -672,6 +673,8 @@ mod tests {
             agents_prepare: false,
             origin_id: None,
             archived_at: archived.then_some(Timestamp::EPOCH),
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         }
     }
