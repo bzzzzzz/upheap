@@ -4,6 +4,7 @@
 use api_types::heaps::HeapDto;
 use api_types::me::MeDto;
 use clap::Args;
+use uuid::Uuid;
 
 use crate::client::{ClientError, NO_QUERY};
 use crate::commands::SharedArgs;
@@ -46,6 +47,7 @@ pub async fn run(args: ArchiveArgs, app: &App, out: &mut Output) -> Result<(), C
     let before = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
     let (handle, overview) = find_heap(name, &before.value)?;
     let was_archived = overview.heap.archived;
+    let overview_id = overview.heap.id;
     let api = HeapApi {
         client: &client,
         token: &token,
@@ -65,8 +67,11 @@ pub async fn run(args: ArchiveArgs, app: &App, out: &mut Output) -> Result<(), C
         Mode::Quiet => {}
         Mode::Human if was_archived => out.line(&format!("{handle} was archived already."))?,
         Mode::Human => {
-            let after = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-            let others = changed_heaps(&before.value, &after.value, &handle, true);
+            // The heap is archived by now, so a failed read only loses the list of heaps that went with it.
+            let others = match client.get::<MeDto>(&["me"], NO_QUERY, &token).await {
+                Ok(after) => changed_heaps(&before.value, &after.value, overview_id, &handle, true),
+                Err(_) => Vec::new(),
+            };
             out.line(&done_line("Archived", &handle, &others))?;
         }
     }
@@ -82,6 +87,7 @@ pub async fn run_unarchive(args: UnarchiveArgs, app: &App, out: &mut Output) -> 
     let before = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
     let (handle, overview) = find_heap(name, &before.value)?;
     let was_archived = overview.heap.archived;
+    let overview_id = overview.heap.id;
     let api = HeapApi {
         client: &client,
         token: &token,
@@ -93,21 +99,25 @@ pub async fn run_unarchive(args: UnarchiveArgs, app: &App, out: &mut Output) -> 
         Mode::Quiet => {}
         Mode::Human if !was_archived => out.line(&format!("{handle} wasn't archived."))?,
         Mode::Human => {
-            let after = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-            let others = changed_heaps(&before.value, &after.value, &handle, false);
+            // The heap is unarchived by now, so a failed read only loses the list of heaps that went with it.
+            let others = match client.get::<MeDto>(&["me"], NO_QUERY, &token).await {
+                Ok(after) => changed_heaps(&before.value, &after.value, overview_id, &handle, false),
+                Err(_) => Vec::new(),
+            };
             out.line(&done_line("Unarchived", &handle, &others))?;
         }
     }
     Ok(())
 }
 
-/// The handles of the heaps of `heap`'s team, other than it, that were not `archived` in `before` and are in `after`,
-/// in `after`'s order.
-fn changed_heaps(before: &MeDto, after: &MeDto, heap: &HeapHandle, archived: bool) -> Vec<HeapHandle> {
+/// The handles of the heaps under the heap `id`, at any depth in `after`'s tree, that were not `archived` in `before`
+/// and are in `after`, in `after`'s order. Only heaps under it, so another admin's change elsewhere in the team isn't
+/// reported as this one's.
+fn changed_heaps(before: &MeDto, after: &MeDto, id: Uuid, heap: &HeapHandle, archived: bool) -> Vec<HeapHandle> {
     let Some(team) = after.teams.iter().find(|team| team.slug == heap.team) else {
         return Vec::new();
     };
-    let was: Vec<_> = before
+    let was: Vec<Uuid> = before
         .teams
         .iter()
         .filter(|team| team.slug == heap.team)
@@ -115,9 +125,22 @@ fn changed_heaps(before: &MeDto, after: &MeDto, heap: &HeapHandle, archived: boo
         .filter(|was| was.heap.archived != archived)
         .map(|was| was.heap.id)
         .collect();
+    let mut under = vec![id];
+    while let Some(child) = team
+        .heaps
+        .iter()
+        .find(|h| !under.contains(&h.heap.id) && h.parent_id.is_some_and(|parent| under.contains(&parent)))
+    {
+        under.push(child.heap.id);
+    }
     team.heaps
         .iter()
-        .filter(|now| now.heap.archived == archived && now.heap.slug != heap.heap && was.contains(&now.heap.id))
+        .filter(|now| {
+            now.heap.archived == archived
+                && now.heap.id != id
+                && was.contains(&now.heap.id)
+                && under.contains(&now.heap.id)
+        })
         .map(|now| HeapHandle {
             team: heap.team.clone(),
             heap: now.heap.slug.clone(),

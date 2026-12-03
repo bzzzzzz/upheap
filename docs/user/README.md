@@ -55,7 +55,8 @@ level). `upheap heap list` shows each heap under its parent, and `upheap heap sh
 
 `upheap heap archive infra/ops` makes a heap read-only. One with active heaps under it is refused, naming them, until
 you add `--with-descendants`, which archives them too. `upheap heap unarchive` makes it writable again, with the heaps
-that went with it. Only a team's admins can do either.
+that went with it. Only a team's admins can do either. Archiving takes back any turn an agent has in those heaps,
+and unarchiving doesn't hand it back.
 
 ## 4. Put everything in
 
