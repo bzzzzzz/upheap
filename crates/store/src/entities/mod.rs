@@ -2,6 +2,8 @@
 
 pub mod agent_heaps;
 pub mod audit_log;
+pub mod document_blocks;
+pub mod document_versions;
 pub mod email_change_links;
 pub mod email_confirmation_links;
 pub mod heap_parameter_tags;
@@ -10,6 +12,7 @@ pub mod heap_priorities;
 pub mod heaps;
 pub mod invite_links;
 pub mod item_comments;
+pub mod item_documents;
 pub mod item_former_handles;
 pub mod item_parameter_values;
 pub mod item_questions;

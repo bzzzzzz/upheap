@@ -3,7 +3,7 @@
 
 use api_types::common::{DueInputDto, ItemDto};
 use api_types::due_choices::DueChoicesDto;
-use api_types::me::MeDto;
+use api_types::me::{HeapOverviewDto, MeDto};
 use api_types::parameters::{
     ArchivedOptionDto, OptionDto, ParameterDto, ParameterListDto, TeamParameterDto, TeamParameterListDto,
 };
@@ -92,6 +92,8 @@ pub enum LookupError {
     UnknownDueChoice { typed: String, known: Vec<String> },
     #[error("you have no heap `{name}`; `upheap heap list` lists yours")]
     UnknownHeap { name: String },
+    #[error("--parent names a heap of another team; a heap's parent must be in its team, {team}")]
+    ParentInOtherTeam { team: String },
     #[error("you have no personal team: say which team with --team")]
     NoPersonalTeam,
     #[error("more than one of your teams has a heap `{slug}`: say which with {}", candidates.join(" or "))]
@@ -360,7 +362,12 @@ fn normalize_label(label: &str) -> String {
 /// The caller's heap that `name` names, among the teams and heaps of `me`. A bare slug works when only one of the
 /// caller's teams has a heap by it.
 pub fn resolve_heap(name: HeapName<'_>, me: &MeDto) -> Result<HeapHandle, LookupError> {
-    let found: Vec<HeapHandle> = me
+    find_heap(name, me).map(|(handle, _)| handle)
+}
+
+/// The heap `name` names among the caller's, as [`resolve_heap`] finds it, with its overview from `me`.
+pub fn find_heap<'m>(name: HeapName<'_>, me: &'m MeDto) -> Result<(HeapHandle, &'m HeapOverviewDto), LookupError> {
+    let found: Vec<(HeapHandle, &HeapOverviewDto)> = me
         .teams
         .iter()
         .flat_map(|team| team.heaps.iter().map(move |heap| (team, heap)))
@@ -368,21 +375,24 @@ pub fn resolve_heap(name: HeapName<'_>, me: &MeDto) -> Result<HeapHandle, Lookup
             HeapName::Full { team: t, heap: h } => team.slug == t && heap.heap.slug == h,
             HeapName::Bare(h) => heap.heap.slug == h,
         })
-        .map(|(team, heap)| HeapHandle {
-            team: team.slug.clone(),
-            heap: heap.heap.slug.clone(),
+        .map(|(team, heap)| {
+            let handle = HeapHandle {
+                team: team.slug.clone(),
+                heap: heap.heap.slug.clone(),
+            };
+            (handle, heap)
         })
         .collect();
     let typed = || match name {
         HeapName::Full { team, heap } => format!("{team}/{heap}"),
         HeapName::Bare(heap) => heap.to_owned(),
     };
-    match <[HeapHandle; 1]>::try_from(found) {
-        Ok([handle]) => Ok(handle),
+    match <[(HeapHandle, &HeapOverviewDto); 1]>::try_from(found) {
+        Ok([found]) => Ok(found),
         Err(found) if found.is_empty() => Err(LookupError::UnknownHeap { name: typed() }),
         Err(found) => Err(LookupError::AmbiguousHeap {
             slug: typed(),
-            candidates: found.iter().map(ToString::to_string).collect(),
+            candidates: found.iter().map(|(handle, _)| handle.to_string()).collect(),
         }),
     }
 }

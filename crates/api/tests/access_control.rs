@@ -74,6 +74,8 @@ enum Target {
     ItemWithQuestion,
     /// An open note with a task made from it, in `{item}`.
     NoteWithTaskMade,
+    /// An item with one published document, in `{item}` and `{document}`.
+    ItemWithDocument,
     /// An open note in `{item}`, and an open task of the heap, whose ID the body names.
     NoteAndTask,
     /// An open note of the heap, whose ID the body names as the origin of a new heap.
@@ -183,6 +185,8 @@ enum RequestBody {
     ReplyToQuestion,
     /// A comment to add.
     NewComment,
+    /// A document, or a version of one, to publish.
+    NewDocument,
     /// Sending an item to an agent, one state.
     SendToAgent,
     /// Asking for changes to a reached turn.
@@ -980,6 +984,38 @@ fn endpoints() -> Vec<Endpoint> {
             StatusCode::CREATED,
         ),
         row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents",
+            edit,
+            Target::OpenItem,
+            RequestBody::NewDocument,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions",
+            edit,
+            Target::ItemWithDocument,
+            RequestBody::NewDocument,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::GET,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents",
+            view,
+            Target::OpenItem,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::GET,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}",
+            view,
+            Target::ItemWithDocument,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
             Method::PATCH,
             "/teams/{team}/heaps/{heap}/items/{item}/questions/{question}",
             edit,
@@ -1686,6 +1722,26 @@ impl World {
         Ok((key, asked.body["questions"][0]["version"].to_string()))
     }
 
+    /// Creates an item as the admin and publishes a document on it. Returns its key.
+    async fn create_item_with_document(&self) -> Result<String> {
+        let (key, _) = self.create_item(false).await?;
+        let published = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/items/{key}/documents", self.heap_path()),
+                Some(&self.admin.session),
+                Some(json!({ "title": "Plan", "source": "# Plan\n\nDo it.\n" })),
+            )
+            .await?;
+        anyhow::ensure!(
+            published.status == StatusCode::CREATED,
+            "publish failed: {}",
+            published.body
+        );
+        Ok(key)
+    }
+
     /// Creates an item as the admin with a context, and has `sender` (who puts the heap in their agent heaps) send it
     /// to an agent: only its sender's agent takes it. Returns its key.
     async fn create_item_with_turn(&self, sender: &str, need: &str) -> Result<String> {
@@ -2092,6 +2148,7 @@ impl World {
             RequestBody::NewQuestion => Some(json!({ "kind": "question", "text": "Which CA?" })),
             RequestBody::ReplyToQuestion => Some(json!({ "reply": { "comment": "Internal" } })),
             RequestBody::NewComment => Some(json!({ "body": "Use the internal CA." })),
+            RequestBody::NewDocument => Some(json!({ "title": "Plan", "source": "# Plan\n\nDo it.\n" })),
             RequestBody::SendToAgent => Some(json!({ "reach": "one" })),
             RequestBody::RedoTurn => Some(json!({ "line": "Use the new CA." })),
             RequestBody::Claim => Some(json!({ "heaps": [format!("{}/{}", self.team_slug, self.heap_slug)] })),
@@ -2315,6 +2372,10 @@ impl World {
             Target::NoteWithTaskMade => {
                 let key = self.create_note_with_task_made().await?;
                 path = path.replace("{item}", &key);
+            }
+            Target::ItemWithDocument => {
+                let key = self.create_item_with_document().await?;
+                path = path.replace("{item}", &key).replace("{document}", "1");
             }
             Target::ItemWithQuestion => {
                 let (key, version) = self.create_item_with_question().await?;

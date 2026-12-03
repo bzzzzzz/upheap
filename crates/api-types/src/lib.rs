@@ -17,6 +17,7 @@ pub mod auth;
 pub mod comments;
 pub mod common;
 pub mod data;
+pub mod documents;
 pub mod due_choices;
 pub mod heaps;
 pub mod invite_links;

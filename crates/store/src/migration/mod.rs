@@ -63,6 +63,7 @@ mod m20261228_000057_default_heap;
 mod m20261229_000058_agent_heaps;
 mod m20261230_000059_heap_parents;
 mod m20261231_000060_take_back_unrecorded_turns;
+mod m20270101_000061_documents;
 
 pub struct Migrator;
 
@@ -130,6 +131,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000058_agent_heaps::Migration),
             Box::new(m20261230_000059_heap_parents::Migration),
             Box::new(m20261231_000060_take_back_unrecorded_turns::Migration),
+            Box::new(m20270101_000061_documents::Migration),
         ]
     }
 }

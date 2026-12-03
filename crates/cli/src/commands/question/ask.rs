@@ -196,6 +196,7 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
     let name = ItemName::parse(&asking.item)?;
     let step = asking.step.as_deref().map(StepRef::parse).transpose()?;
     let at = locate_item(&asking.item, name, asking.heap.name.as_deref(), app)?;
+    let step = step.map(|step| step.number_in(&asking.item, &at)).transpose()?;
     let details = match &asking.details_file {
         Some(path) => Some(read_context(path, app).await?),
         None => None,
@@ -203,9 +204,6 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
     let client = app.client(app.server(&asking.shared)?)?;
     let token = app.access_token(&client).await?;
     let heap = at.heap.resolve(&client, &token).await?;
-    let step = step
-        .map(|step| step.number_in(&asking.item, &at.key, &heap))
-        .transpose()?;
     let api = HeapApi {
         client: &client,
         token: &token,

@@ -1,4 +1,5 @@
-//! `upheap heap show [<heap>]`: a heap's name, your priority for it, its ranking weights and its context.
+//! `upheap heap show [<heap>]`: a heap's name, where it sits in its team's tree, your priority for it, its ranking
+//! weights and its context.
 
 use api_types::heaps::{HeapDto, HeapWeightsDto};
 use api_types::me::MeDto;
@@ -48,8 +49,10 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
                 .map_or(handle.team.as_str(), |team| team.name.as_str());
             let parameters = api.get::<ParameterListDto>(&["parameters"], NO_QUERY).await?;
             let tag_order = tag_order_names(&heap.value, &api).await?;
+            let tree = tree_lines(&heap.value, &handle.team, &me.value);
             render(
                 &heap.value,
+                &tree,
                 &tag_order,
                 &parameters.value.parameters,
                 team,
@@ -81,8 +84,37 @@ pub(super) async fn tag_order_names(heap: &HeapDto, api: &HeapApi<'_>) -> Result
         .collect())
 }
 
+/// The lines that place the heap in its team's tree: `Under:` its parent, and `Heaps under it:` its children, archived
+/// ones marked. Each is left out when there is nothing to say.
+fn tree_lines(heap: &HeapDto, team: &str, me: &MeDto) -> Vec<String> {
+    let heaps = me
+        .teams
+        .iter()
+        .filter(|candidate| candidate.slug == team)
+        .flat_map(|team| &team.heaps)
+        .collect::<Vec<_>>();
+    let mut lines = Vec::new();
+    let parent = heaps.iter().find(|other| Some(other.heap.id) == heap.parent_id);
+    if let Some(parent) = parent {
+        lines.push(format!("Under: {team}/{} ({})", parent.heap.slug, parent.heap.name));
+    }
+    let children: Vec<String> = heaps
+        .iter()
+        .filter(|other| other.parent_id == Some(heap.id))
+        .map(|child| {
+            let archived = if child.heap.archived { " (archived)" } else { "" };
+            format!("{team}/{}{archived}", child.heap.slug)
+        })
+        .collect();
+    if !children.is_empty() {
+        lines.push(format!("Heaps under it: {}", children.join(", ")));
+    }
+    lines
+}
+
 fn render(
     heap: &HeapDto,
+    tree: &[String],
     tag_order: &[String],
     parameters: &[ParameterDto],
     team: &str,
@@ -98,6 +130,9 @@ fn render(
         ),
         Tone::Strong,
     )?;
+    for line in tree {
+        out.line(line)?;
+    }
     out.line("")?;
     render_weights(&heap.weights, tag_order, parameters, out)?;
     out.line("")?;
