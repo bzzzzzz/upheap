@@ -124,7 +124,7 @@ test("comments on a document show beside their block, among the other versions' 
   }
 
   // The page at v2: the kept block has its count, and the other comment is among the other versions', with v1's text.
-  const wide = (page.viewportSize()?.width ?? 0) >= 1024;
+  const wide = (page.viewportSize()?.width ?? 0) >= 1280;
   await page.goto(`${heapPath}/items/${key}/d1`);
   const count = page.getByRole("button", { name: "1 comment on this block", exact: true });
   await expect(count).toHaveCount(1);

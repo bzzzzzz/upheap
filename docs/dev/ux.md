@@ -742,7 +742,7 @@ A document is an item's published Markdown, read on a page of its own, a version
    block), **on a block** (the root's block key is one of the version's, whatever version it was made on), or **on other
    versions** (the key isn't in the version): those show under their own heading with the version they were made on and
    the block's text there, quoted as plain text clamped to three lines.
-8. On a wide screen (`lg` and up) a rail about 20rem wide sits beside the column and scrolls with the page: the heading
+8. On a wide screen (`xl`, 1280px, and up) a rail about 20rem wide sits beside the column and scrolls with the page: the heading
    `Comments` with the count, **Comment on the document**, the document's threads, the block threads each headed by a
    one-line quote of the block, then On other versions. Nothing is highlighted between the rail and the blocks. On a
    narrower screen it is one column: the threads of a block are under it, behind its count, and after the document come
