@@ -23,6 +23,7 @@ struct World {
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     Ok(World { app, session, heap })
 }
 

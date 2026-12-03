@@ -46,7 +46,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct NextQuery {
-    /// One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+    /// Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+    /// your agent's heaps; a named heap outside them gives no work.
     #[param(example = "ops/backlog,ops/infra")]
     #[serde(default)]
     heaps: String,
@@ -130,13 +131,13 @@ fn parse_tool_time(millis: i64) -> Result<Timestamp, ServiceError> {
     Timestamp::from_millis(millis).ok_or_else(|| ValidationError::TimestampOutOfRange.into())
 }
 
-/// The first item of the queue over some heaps, and how many items wait for the person. Read-only: nothing is
-/// claimed. An item is in the queue when it is open and not blocked, in an active heap, has an open turn that isn't
-/// stuck, has no open question, and has no live run. Items come by their score in their own heap's ranking times your
-/// priority for that heap, times 3 when a run has already worked on this send of the item: its open turn, or an
-/// earlier stage of the same all-the-way send or the note it was split from (started work goes on first), highest
-/// first, then by heap name and the item's position. Any member who may edit items in every given heap may
-/// ask.
+/// The first item of the queue over some heaps (none means your agent's heaps), and how many items wait for the person.
+/// Read-only: nothing is claimed. The queue holds only turns you opened, in your agent's heaps. An item is in the queue
+/// when it is open and not blocked, in an active heap, has an open turn that isn't stuck, has no open question, and has
+/// no live run. Items come by their score in their own heap's ranking times your priority for that heap, times 3 when a
+/// run has already worked on this send of the item: its open turn, or an earlier stage of the same all-the-way send or
+/// the note it was split from (started work goes on first), highest first, then by heap name and the item's position.
+/// Any member who may edit items in every given heap may ask.
 #[utoipa::path(get, path = "/work/next", tag = "work", security(("session" = [])),
     params(NextQuery),
     responses(
@@ -145,7 +146,7 @@ fn parse_tool_time(millis: i64) -> Result<Timestamp, ServiceError> {
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`", body = Problem),
     ))]
 async fn next_item(
     State(state): State<AppState>,
@@ -161,10 +162,10 @@ async fn next_item(
     }))
 }
 
-/// The whole queue `GET /work/next` takes the first of, in the same order, with why each item stands where it does:
-/// its position in its heap's list, your priority for that heap, whether it is started work, and whether its last run
-/// was cut off by the usage limit. Read-only: nothing is claimed. Any member who may edit items in every given heap
-/// may ask.
+/// The whole queue `GET /work/next` takes the first of (only turns you opened, in your agent's heaps), in the same
+/// order, with why each item stands where it does: its position in its heap's list, your priority for that heap,
+/// whether it is started work, and whether its last run was cut off by the usage limit. Read-only: nothing is claimed.
+/// Any member who may edit items in every given heap may ask.
 #[utoipa::path(get, path = "/work/queue", tag = "work", security(("session" = [])),
     params(NextQuery),
     responses(
@@ -173,7 +174,7 @@ async fn next_item(
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`", body = Problem),
     ))]
 async fn queue_items(
     State(state): State<AppState>,
@@ -207,10 +208,11 @@ fn split_heaps(raw: &str) -> Vec<String> {
     raw.split(',').map(|heap| heap.trim().to_owned()).collect()
 }
 
-/// Claims the next item of the queue over some heaps and starts a run on it, as `GET /work/next` chooses, under the
-/// locks of every given heap. Before choosing, it writes every run on those heaps that nobody has heard from for 30
-/// minutes as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or
-/// `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record.
+/// Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET
+/// /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
+/// nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
+/// `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
+/// are their own record.
 #[utoipa::path(post, path = "/work/runs", tag = "work", security(("session" = [])),
     request_body = ClaimRequestDto,
     responses(
@@ -340,9 +342,9 @@ async fn watch(
     Ok(Json(run_dto(&view)))
 }
 
-/// Every open watch on an open item in the given heaps, and the heaps made from their items, as `GET /work/queue`
-/// reads them: the turn, the item's key, title and heap, the pull request and when the watch began. What the loop
-/// checks. Read-only. Any member who may edit items in every given heap may ask.
+/// Every open watch on a turn you opened, on an open item in the given heaps, and the heaps made from their items, as
+/// `GET /work/queue` reads them: the turn, the item's key, title and heap, the pull request and when the watch began.
+/// What the loop checks. Read-only. Any member who may edit items in every given heap may ask.
 #[utoipa::path(get, path = "/work/watches", tag = "work", security(("session" = [])),
     params(NextQuery),
     responses(
@@ -351,7 +353,7 @@ async fn watch(
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`", body = Problem),
     ))]
 async fn list_watches(
     State(state): State<AppState>,

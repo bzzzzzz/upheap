@@ -511,8 +511,8 @@ async fn get_decisions(
     }))
 }
 
-/// The history of agent runs that ended as reached, newest first, in the active heaps of the signed-in user's teams:
-/// the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it is `null` when no more
+/// The history of agent runs that ended as reached on turns you opened, newest first, in the active heaps of the
+/// signed-in user's teams: the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it is `null` when no more
 /// runs are in the last 30 days. Read-only, for any member.
 #[utoipa::path(get, path = "/me/results", tag = "me", security(("session" = [])),
     params(ResultsQuery, TimeZoneHeader),

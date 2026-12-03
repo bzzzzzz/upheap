@@ -223,7 +223,9 @@ pub struct ClaimDto {
 #[serde(deny_unknown_fields)]
 #[schema(as = ClaimRequest)]
 pub struct ClaimRequestDto {
-    /// One to 20 heaps, each `team/heap` by slug. A heap named twice counts once.
+    /// Up to 20 heaps, each `team/heap` by slug. A heap named twice counts once. None means all your agent's heaps; a
+    /// named heap outside them gives no work.
+    #[serde(default)]
     pub heaps: Vec<String>,
 }
 

@@ -2386,6 +2386,31 @@ async fn change_heap_house(server: &TestServer, ada: &TestUser) -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn with_no_heap_flag_a_loop_works_in_all_the_agents_heaps() -> Result<()> {
+    // Arrange: two agent heaps, and no `--heap`.
+    let (server, ada, cli, _note) = with_prepared_note().await?;
+    add_house(&server, &ada).await?;
+    server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
+    let tool = idle_agent(None);
+
+    // Act
+    let looped = cli.run_work(ONCE, &tool).await;
+
+    // Assert
+    expect_that!(looped.exited(0), eq(true));
+    expect_that!(
+        looped.stdout,
+        starts_with("Working in House and Personal with claude.\n")
+    );
+    expect_that!(lines_with(&looped.stdout, "Added"), is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn with_several_heaps_the_idle_line_says_where_the_items_wait() -> Result<()> {
     // Arrange: one item in each heap waits for Ada, and nothing else is in the queue.
     let (server, ada, cli, note) = with_prepared_note().await?;
@@ -2401,7 +2426,7 @@ async fn with_several_heaps_the_idle_line_says_where_the_items_wait() -> Result<
     let both = cli
         .run_work(&[ONCE, &["--heap", HEAP, "--heap", "ada/house"]].concat(), &tool)
         .await;
-    let one = cli.run_work(ONCE, &tool).await;
+    let one = cli.run_work(&[ONCE, &["--heap", HEAP]].concat(), &tool).await;
 
     // Assert
     expect_that!(

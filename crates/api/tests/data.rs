@@ -46,6 +46,7 @@ async fn team() -> Result<Team> {
             .strip_prefix("/api/v1/teams/")
             .context("heap url")?
             .replace("/heaps/", "/");
+        app.accept_heap(&session, &id).await?;
         heaps.push((id, reference));
     }
     let heaps = heaps.try_into().map_err(|_| anyhow::anyhow!("two heaps"))?;

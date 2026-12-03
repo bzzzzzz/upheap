@@ -23,8 +23,8 @@ When it starts, the loop runs `<tool> --version` and refuses to start, before it
 older than the oldest version it supports (step 1) or if it can't read a version in what the tool printed.
 `claude update` or `copilot update` brings the tool up to date.
 
-At start-up, the loop adds the heaps it works in to your agent's heaps, and says so the first time (`Added
-Website to your agent's heaps.`).
+At start-up, the loop adds the heaps it was started for with `--heap` to your agent's heaps, and says so the first
+time (`Added Website to your agent's heaps.`).
 
 ## Your agent's heaps
 
@@ -42,8 +42,16 @@ and adding a heap that is already there, or taking out one that isn't, changes n
 left stays out of the list, and comes back if you rejoin. `upheap work run` adds the heaps it is started for, so
 you rarely need `work accept`.
 
-For now the set only records them: the loop still takes work from the heaps it is started for (`--heap`, or your
-default heap), and `work next`, `work queue` and `work claim` look where they always did.
+With no `--heap`, the loop, `work next`, `work queue` and `work claim` take work from your agent's heaps. If you have
+none yet, your default heap is added first. With `--heap`, they look in those heaps only, and `work run` adds them to
+your agent's heaps. A heap named with `--heap` that isn't one of your agent's heaps gives no work to `work next`,
+`work queue` and `work claim`: add it with `work accept`.
+
+## Items a teammate sent
+
+Your loop takes only what you sent, or what was prepared when you added it. A teammate's sends wait for their own
+agent. To get one done by yours, take it back (`upheap item take-back <key>`) and send it yourself, or ask them to
+start a loop. `work next`, `work queue` and `work log` show your own.
 
 ## What goes back and forth
 
