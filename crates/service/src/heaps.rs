@@ -1,14 +1,16 @@
-//! Heap use cases: creating, renaming, archiving and unarchiving. Heaps are never deleted.
+//! Heap use cases: creating, renaming, moving under another heap, archiving and unarchiving. Heaps are never deleted.
 //!
 //! Every write locks the heap row, like item and tag writes do, so archiving waits for writes in flight and writes
-//! that come after it see the heap archived ([`crate::access::authorize_heap_write`]).
+//! that come after it see the heap archived ([`crate::access::authorize_heap_write`]). A parent change, an archive and
+//! an unarchive read the tree they act on, so they lock every heap of the team ([`crate::access::begin_team_write`]).
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
-use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch, HeapPriority};
+use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch, HeapPriority, archived_with, check_parent, descendants};
 use domain::item::{Item, Kind};
 use domain::parameter::{ParameterPatch, Weight};
 use domain::permission::{Permission, allowed_heap_actions};
+use domain::run::{RunError, RunForbidden};
 use domain::text::{Context, Name};
 use domain::turn::TakeBackWhy;
 use domain::validation::Field;
@@ -18,7 +20,7 @@ use std::collections::BTreeSet;
 use store::audit::NewAuditEntry;
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, authorize_team, ensure_active};
+use crate::access::{authorize_heap, authorize_heap_write, authorize_team, begin_team_write, ensure_active};
 use crate::audit::{diff_parameters, diff_policies};
 use crate::error::handle_taken_on_duplicate;
 use crate::handles::{free_heap_slug, retry_derived_slug};
@@ -27,8 +29,8 @@ use crate::parameters::{ParameterEntry, list_parameters_in_use, lock_listed};
 use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_heap_view, to_heap_view, with_origin};
 use crate::{Principal, ServiceError, Services};
 
-/// A change to a heap's name, slug, context and prepare setting. `None` leaves a field as it is; `Some(None)` clears
-/// the context.
+/// A change to a heap's name, slug, context, prepare setting and parent. `None` leaves a field as it is; `Some(None)`
+/// clears the context, or puts the heap at the top level.
 #[derive(Clone, Debug, Default)]
 pub struct HeapPatch {
     pub name: Option<Name>,
@@ -36,6 +38,7 @@ pub struct HeapPatch {
     pub context: Option<Option<Context>>,
     /// Whether agents prepare every new item (product.md, Working with agents §4).
     pub agents_prepare: Option<bool>,
+    pub parent: Option<Option<HeapId>>,
 }
 
 /// New weights for a heap and its parameters, saved together. `None` and unlisted parameters keep their weights.
@@ -73,9 +76,14 @@ impl Services {
     /// ([`ServiceError::OriginNotANote`]) and open ([`ServiceError::OriginClosed`]).
     /// Each person's priority for the note's heap is copied to the new heap.
     ///
+    /// With a `parent_id`, the heap sits under that heap, which must be an active heap of this team
+    /// ([`ServiceError::NotFound`] otherwise, [`HeapParentError::Archived`] if archived).
+    ///
     /// In a run the heap must be made from the run's item, with a context, and the run must be live; it goes on
     /// afterwards. Without an origin that is [`RunForbidden::Person`], without a context
-    /// [`RunForbidden::AddNeedsContext`], from another item [`RunError::WrongItem`].
+    /// [`RunForbidden::AddNeedsContext`], from another item [`RunError::WrongItem`]. A parent other than the heap of
+    /// the item is [`RunForbidden::Person`].
+    #[allow(clippy::too_many_arguments)] // Every one is a field of the new heap.
     pub async fn create_heap(
         &self,
         principal: Principal,
@@ -84,14 +92,24 @@ impl Services {
         slug: Option<Handle>,
         context: Option<Context>,
         origin: Option<ItemId>,
+        parent_id: Option<HeapId>,
     ) -> Result<HeapView, ServiceError> {
         let derived = slug.is_none();
         retry_derived_slug(derived, || {
-            self.try_create_heap(principal, team_id, name.clone(), slug.clone(), context.clone(), origin)
+            self.try_create_heap(
+                principal,
+                team_id,
+                name.clone(),
+                slug.clone(),
+                context.clone(),
+                origin,
+                parent_id,
+            )
         })
         .await
     }
 
+    #[allow(clippy::too_many_arguments)] // Every one is a field of the new heap.
     async fn try_create_heap(
         &self,
         principal: Principal,
@@ -100,6 +118,7 @@ impl Services {
         slug: Option<Handle>,
         context: Option<Context>,
         origin: Option<ItemId>,
+        parent_id: Option<HeapId>,
     ) -> Result<HeapView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let membership = authorize_team(&txn, principal, team_id, Permission::ManageHeaps).await?;
@@ -110,6 +129,21 @@ impl Services {
             Some(item_id) => Some(find_note_in_team(&txn, team_id, item_id).await?),
             None => None,
         };
+        if principal.run.is_some()
+            && let Some(parent_id) = parent_id
+            && origin_item.as_ref().map(|note| note.heap_id) != Some(parent_id)
+        {
+            return Err(RunError::Forbidden(RunForbidden::Person).into());
+        }
+        // The parent is locked, so an archive of it (which holds every heap of the team) comes before this heap or
+        // after it, and in the second case finds the new heap under it.
+        if let Some(parent_id) = parent_id {
+            let parent = store::heaps::lock_heap(&txn, parent_id)
+                .await?
+                .filter(|parent| parent.team_id == team_id)
+                .ok_or(ServiceError::NotFound)?;
+            check_parent(None, &parent, &[])?;
+        }
         let slug = match slug {
             Some(slug) => slug,
             None => free_heap_slug(&txn, team_id, &name).await?,
@@ -125,6 +159,8 @@ impl Services {
             agents_prepare: false,
             origin_id: origin_item.as_ref().map(|note| note.id),
             archived_at: None,
+            parent_id,
+            archived_with_id: None,
             version: Version::INITIAL,
         };
         store::heaps::insert_heap(&txn, &heap, now)
@@ -185,13 +221,17 @@ impl Services {
         .await
     }
 
-    /// Changes the heap's name, slug, context or prepare setting if it is still at version `expected`. The name and
-    /// slug need [`Permission::ManageHeaps`], the prepare setting [`Permission::ConfigureHeap`] and the context
-    /// [`Permission::EditItems`]; a patch that sets a field the caller may not change fails with [`ServiceError::Forbidden`] and saves nothing. An archived heap is read-only, so
+    /// Changes the heap's name, slug, context, prepare setting or parent if it is still at version `expected`. The
+    /// name, slug and parent need [`Permission::ManageHeaps`], the prepare setting [`Permission::ConfigureHeap`] and
+    /// the context [`Permission::EditItems`]; a patch that sets a field the caller may not change fails with
+    /// [`ServiceError::Forbidden`] and saves nothing. An archived heap is read-only, so
     /// this fails with [`ServiceError::HeapArchived`]. A patch that changes nothing succeeds without an audit entry
-    /// or a new version. A save moves the version once; a name, slug or prepare change writes `heap_updated` and a context
-    /// change `heap_context_updated`, both when both change. A slug another heap of the team has fails with
-    /// [`ServiceError::HandleTaken`].
+    /// or a new version. A save moves the version once; a name, slug or prepare change writes `heap_updated`, a context
+    /// change `heap_context_updated` and a parent change `heap_parent_changed`, each when it changes. A slug another
+    /// heap of the team has fails with [`ServiceError::HandleTaken`].
+    ///
+    /// A new parent must be an active heap of the same team ([`ServiceError::NotFound`] otherwise), and not the heap
+    /// or one under it ([`HeapParentError`]). A parent change reads the whole tree, so it locks every heap of the team.
     pub async fn update_heap(
         &self,
         principal: Principal,
@@ -199,20 +239,26 @@ impl Services {
         patch: HeapPatch,
         expected: Version,
     ) -> Result<HeapView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
-        let role = access.membership.role;
-        let renames = patch.name.is_some() || patch.slug.is_some();
-        if renames || (patch.context.is_none() && patch.agents_prepare.is_none()) {
-            require(role, Permission::ManageHeaps)?;
-        }
-        if patch.agents_prepare.is_some() {
-            require(role, Permission::ConfigureHeap)?;
-        }
-        if patch.context.is_some() {
-            require(role, Permission::EditItems)?;
-        }
-        let current = lock(&txn, heap_id).await?;
+        let (txn, role, current, team_heaps) = if patch.parent.is_some() {
+            let heap = store::heaps::find_heap(&self.db, heap_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+            let (txn, membership, team_heaps) =
+                begin_team_write(&self.db, principal, heap.team_id, Permission::ManageHeaps).await?;
+            check_patch_roles(membership.role, &patch)?;
+            let current = team_heaps
+                .iter()
+                .find(|heap| heap.id == heap_id)
+                .cloned()
+                .ok_or(ServiceError::NotFound)?;
+            (txn, membership.role, current, team_heaps)
+        } else {
+            let txn = self.db.begin().await.map_err(StoreError::from)?;
+            let access = authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
+            check_patch_roles(access.membership.role, &patch)?;
+            let current = lock(&txn, heap_id).await?;
+            (txn, access.membership.role, current, Vec::new())
+        };
         ensure_active(&current)?;
         if current.version != expected {
             return Err(ServiceError::VersionConflict {
@@ -226,9 +272,37 @@ impl Services {
         let agents_prepare = patch
             .agents_prepare
             .filter(|prepare| *prepare != current.agents_prepare);
-        if name.is_none() && slug.is_none() && context.is_none() && agents_prepare.is_none() {
+        let parent = patch.parent.filter(|parent| *parent != current.parent_id);
+        if name.is_none() && slug.is_none() && context.is_none() && agents_prepare.is_none() && parent.is_none() {
             return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
         }
+
+        let heap_named = |id: Option<HeapId>| {
+            id.map(|id| {
+                team_heaps
+                    .iter()
+                    .find(|heap| heap.id == id)
+                    .ok_or(ServiceError::NotFound)
+            })
+            .transpose()
+        };
+        // A parent in another team, or none at all, isn't in the team's heaps, which are locked and read.
+        let parent_diff = match parent {
+            Some(after) => {
+                let after = heap_named(after)?;
+                if let Some(after) = after {
+                    check_parent(Some(heap_id), after, &team_heaps)?;
+                }
+                let reference = |heap: Option<&Heap>| {
+                    heap.map(|heap| json!({ "id": heap.id.to_string(), "name": heap.name.as_str() }))
+                };
+                Some(json!({ AuditField::Parent.code(): {
+                    "before": reference(heap_named(current.parent_id)?),
+                    "after": reference(after),
+                } }))
+            }
+            None => None,
+        };
 
         let mut diff = serde_json::Map::new();
         if let Some(name) = &name {
@@ -260,44 +334,28 @@ impl Services {
             slug: slug.unwrap_or_else(|| current.slug.clone()),
             context: context.unwrap_or_else(|| current.context.clone()),
             agents_prepare: agents_prepare.unwrap_or(current.agents_prepare),
+            parent_id: parent.unwrap_or(current.parent_id),
             ..current.clone()
         };
         // Counted before the commit, so a saved change is never reported as failed. Renaming doesn't change it.
         let open_count = count_heap_open_items(&txn, heap_id, self.now()).await?;
         let now = self.now();
-        // The heap's row is written once, with the first entry; a second entry for the context joins it.
-        let (saved, context_diff) = if diff.is_empty() {
-            let Some(context_diff) = context_diff else {
-                return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
-            };
-            let saved = self
-                .write_heap(
-                    &txn,
-                    principal,
-                    &edited,
-                    expected,
-                    AuditAction::HeapContextUpdated,
-                    context_diff,
-                    now,
-                )
-                .await?;
-            (saved, None)
-        } else {
-            let saved = self
-                .write_heap(
-                    &txn,
-                    principal,
-                    &edited,
-                    expected,
-                    AuditAction::HeapUpdated,
-                    diff.into(),
-                    now,
-                )
-                .await?;
-            (saved, context_diff)
+        // The heap's row is written once, with the first entry; the others join it.
+        let mut entries = Vec::new();
+        if !diff.is_empty() {
+            entries.push((AuditAction::HeapUpdated, serde_json::Value::from(diff)));
+        }
+        entries.extend(context_diff.map(|diff| (AuditAction::HeapContextUpdated, diff)));
+        entries.extend(parent_diff.map(|diff| (AuditAction::HeapParentChanged, diff)));
+        let mut entries = entries.into_iter();
+        let Some((action, first)) = entries.next() else {
+            return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
         };
-        if let Some(context_diff) = context_diff {
-            let entry = self.heap_audit_entry(principal, &saved, AuditAction::HeapContextUpdated, context_diff, now);
+        let saved = self
+            .write_heap(&txn, principal, &edited, expected, action, first, now)
+            .await?;
+        for (action, diff) in entries {
+            let entry = self.heap_audit_entry(principal, &saved, action, diff, now);
             store::audit::insert_audit_entry(&txn, &entry).await?;
         }
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
@@ -525,44 +583,118 @@ impl Services {
     }
 
     /// Makes the heap read-only for everyone. Archiving an archived heap succeeds and changes nothing.
-    pub async fn archive_heap(&self, principal: Principal, heap_id: HeapId) -> Result<HeapView, ServiceError> {
-        self.set_archived(principal, heap_id, true).await
+    ///
+    /// A heap with active heaps under it is refused with [`ServiceError::HeapHasDescendants`], which lists them,
+    /// unless `with_descendants`: then they are archived with it, each as one that came with this heap.
+    pub async fn archive_heap(
+        &self,
+        principal: Principal,
+        heap_id: HeapId,
+        with_descendants: bool,
+    ) -> Result<HeapView, ServiceError> {
+        self.set_archived(principal, heap_id, true, with_descendants).await
     }
 
-    /// Makes an archived heap writable again. Unarchiving an active heap succeeds and changes nothing.
+    /// Makes an archived heap writable again, with the heaps that were archived with it. Unarchiving an active heap
+    /// succeeds and changes nothing. A heap whose parent is archived is refused with
+    /// [`ServiceError::HeapParentArchived`].
     pub async fn unarchive_heap(&self, principal: Principal, heap_id: HeapId) -> Result<HeapView, ServiceError> {
-        self.set_archived(principal, heap_id, false).await
+        self.set_archived(principal, heap_id, false, false).await
     }
 
-    /// No `If-Match` here: both requests say what the heap should end up as, so repeating or racing them is safe.
+    /// No `If-Match` here: both requests say what the heap should end up as, so repeating or racing them are safe.
+    ///
+    /// Locks every heap of the team, since the heaps below this one are read and written with it.
     async fn set_archived(
         &self,
         principal: Principal,
         heap_id: HeapId,
         archived: bool,
+        with_descendants: bool,
     ) -> Result<HeapView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap(&txn, principal, heap_id, Permission::ManageHeaps).await?;
-        let current = lock(&txn, heap_id).await?;
-        let role = access.membership.role;
+        let heap = store::heaps::find_heap(&self.db, heap_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let (txn, membership, team_heaps) =
+            begin_team_write(&self.db, principal, heap.team_id, Permission::ManageHeaps).await?;
+        let role = membership.role;
+        let current = team_heaps
+            .iter()
+            .find(|heap| heap.id == heap_id)
+            .cloned()
+            .ok_or(ServiceError::NotFound)?;
         if current.is_archived() == archived {
             return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
+        }
+
+        // The heaps that change with this one: the active ones below it to archive, or those that went with it.
+        let others: Vec<Heap> = if archived {
+            descendants(heap_id, &team_heaps)
+                .into_iter()
+                .filter(|heap| !heap.is_archived())
+                .cloned()
+                .collect()
+        } else {
+            let parent_archived = current
+                .parent_id
+                .is_some_and(|parent| team_heaps.iter().any(|heap| heap.id == parent && heap.is_archived()));
+            if parent_archived {
+                return Err(ServiceError::HeapParentArchived);
+            }
+            archived_with(heap_id, &team_heaps).into_iter().cloned().collect()
+        };
+        if archived && !others.is_empty() && !with_descendants {
+            return Err(ServiceError::HeapHasDescendants { heaps: others });
         }
 
         // Counted before the commit, as in `update_heap`. Archiving doesn't change it.
         let open_count = count_heap_open_items(&txn, heap_id, self.now()).await?;
         let now = self.now();
+        let (saved, mut turns_taken_back) = self
+            .change_archived(&txn, principal, &current, None, archived, now)
+            .await?;
+        for heap in &others {
+            let (_, taken_back) = self
+                .change_archived(&txn, principal, heap, Some(&current), archived, now)
+                .await?;
+            turns_taken_back += taken_back;
+        }
+        let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(
+            %heap_id,
+            user_id = %principal.user_id,
+            archived,
+            heaps_below = others.len(),
+            turns_taken_back,
+            "heap archive state changed"
+        );
+        with_origin(&self.db, to_heap_view(saved, role, open_count, priority)).await
+    }
+
+    /// Archives or unarchives `heap` and writes its entry, without committing, and returns it with the number of
+    /// turns taken back. A heap archived with another (`came_with`) records it, and unarchiving clears it.
+    async fn change_archived(
+        &self,
+        txn: &store::DatabaseTransaction,
+        principal: Principal,
+        heap: &Heap,
+        came_with: Option<&Heap>,
+        archived: bool,
+        now: Timestamp,
+    ) -> Result<(Heap, usize), ServiceError> {
         let changed = Heap {
             archived_at: archived.then_some(now),
-            ..current.clone()
+            archived_with_id: came_with.filter(|_| archived).map(|with| with.id),
+            ..heap.clone()
         };
         // Archiving takes back every open turn of the heap, one entry each: nothing is done in an archived heap, so
         // no agent keeps an item in it. Unarchiving opens nothing.
         let mut turns_taken_back = 0_usize;
         if archived {
-            for turn in store::turns::list_open_turns_in_heap_locking(&txn, heap_id).await? {
+            for turn in store::turns::list_open_turns_in_heap_locking(txn, heap.id).await? {
                 if self
-                    .take_back_turn(&txn, &current, principal, &turn, TakeBackWhy::HeapArchived, now)
+                    .take_back_turn(txn, heap, principal, &turn, TakeBackWhy::HeapArchived, now)
                     .await?
                 {
                     turns_taken_back += 1;
@@ -574,35 +706,17 @@ impl Services {
         } else {
             AuditAction::HeapUnarchived
         };
-        let diff = json!({ AuditField::ArchivedAt.code(): {
-            "before": current.archived_at.map(Timestamp::as_millis),
+        let mut diff = json!({ AuditField::ArchivedAt.code(): {
+            "before": heap.archived_at.map(Timestamp::as_millis),
             "after": changed.archived_at.map(Timestamp::as_millis),
         } });
-        let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
+        if let Some(with) = came_with {
+            diff[AuditField::ArchivedWith.code()] = json!({ "id": with.id.to_string(), "name": with.name.as_str() });
+        }
         let saved = self
-            .save_heap(txn, principal, &changed, current.version, action, diff, now)
+            .write_heap(txn, principal, &changed, heap.version, action, diff, now)
             .await?;
-        tracing::info!(%heap_id, user_id = %principal.user_id, archived, turns_taken_back, "heap archive state changed");
-        with_origin(&self.db, to_heap_view(saved, role, open_count, priority)).await
-    }
-
-    /// [`Self::write_heap`], then commits.
-    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
-    async fn save_heap(
-        &self,
-        txn: store::DatabaseTransaction,
-        principal: Principal,
-        heap: &Heap,
-        expected: Version,
-        action: AuditAction,
-        diff: serde_json::Value,
-        now: Timestamp,
-    ) -> Result<Heap, ServiceError> {
-        let saved = self
-            .write_heap(&txn, principal, heap, expected, action, diff, now)
-            .await?;
-        txn.commit().await.map_err(StoreError::from)?;
-        Ok(saved)
+        Ok((saved, turns_taken_back))
     }
 
     /// Writes `heap` and its audit entry, without committing. The caller holds the heap lock.
@@ -681,6 +795,21 @@ async fn lock(txn: &store::DatabaseTransaction, heap_id: HeapId) -> Result<Heap,
     store::heaps::lock_heap(txn, heap_id)
         .await?
         .ok_or(ServiceError::NotFound)
+}
+
+/// `Forbidden` unless `role` may change each field `patch` sets. A patch that sets nothing needs the name's permission.
+fn check_patch_roles(role: domain::team::Role, patch: &HeapPatch) -> Result<(), ServiceError> {
+    let renames = patch.name.is_some() || patch.slug.is_some() || patch.parent.is_some();
+    if renames || (patch.context.is_none() && patch.agents_prepare.is_none()) {
+        require(role, Permission::ManageHeaps)?;
+    }
+    if patch.agents_prepare.is_some() {
+        require(role, Permission::ConfigureHeap)?;
+    }
+    if patch.context.is_some() {
+        require(role, Permission::EditItems)?;
+    }
+    Ok(())
 }
 
 /// `Forbidden` unless `role` has `permission`.

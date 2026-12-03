@@ -137,6 +137,7 @@ mod tests {
                 "heap_context_updated",
                 "heap_archived",
                 "heap_unarchived",
+                "heap_parent_changed",
                 "heap_priority_changed",
                 "default_heap_changed",
                 "agent_heap_added",
@@ -263,7 +264,9 @@ mod tests {
                 "merged",
                 "email",
                 "url",
-                "used"
+                "used",
+                "parent",
+                "archived_with"
             ]
         );
         pinned!(

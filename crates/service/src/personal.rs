@@ -73,6 +73,8 @@ impl Services {
             agents_prepare: false,
             origin_id: None,
             archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         };
 

@@ -61,6 +61,7 @@ mod m20261226_000055_item_placement;
 mod m20261227_000056_comment_runs;
 mod m20261228_000057_default_heap;
 mod m20261229_000058_agent_heaps;
+mod m20261230_000059_heap_parents;
 
 pub struct Migrator;
 
@@ -126,6 +127,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000056_comment_runs::Migration),
             Box::new(m20261228_000057_default_heap::Migration),
             Box::new(m20261229_000058_agent_heaps::Migration),
+            Box::new(m20261230_000059_heap_parents::Migration),
         ]
     }
 }

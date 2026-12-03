@@ -2,7 +2,7 @@
 //! (`POST /teams/{team}/heaps`).
 
 use api_types::heaps::{
-    HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto, HeapWeightsPatchDto,
+    ArchiveQuery, HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto, HeapWeightsPatchDto,
     HeapWeightsResultDto,
 };
 use api_types::work::AgentHeapChangeDto;
@@ -14,7 +14,7 @@ use domain::heap::{HeapPolicyPatch, HeapPriority};
 use domain::parameter::Weight;
 use domain::text::{Context, Name};
 use domain::validation::Field;
-use domain::{ParameterId, TagId, Version};
+use domain::{HeapId, ParameterId, TagId, Version};
 use service::ServiceError;
 use service::agent_heaps::AgentHeapChange;
 use service::heaps::{HeapPatch, HeapWeightsView, ParameterWeightChange, WeightsChange};
@@ -24,7 +24,7 @@ use utoipa_axum::routes;
 
 use crate::dto::{IfMatchHeader, to_agent_heap_dtos, to_item_origin_dto};
 use crate::error::Problem;
-use crate::extract::{ApiJson, IfMatch};
+use crate::extract::{ApiJson, ApiQuery, IfMatch};
 use crate::parameters::to_parameter_dto;
 use crate::paths::{HeapParams, HeapPath};
 use crate::{ApiError, AppState};
@@ -55,6 +55,7 @@ pub(crate) fn to_heap_dto(view: HeapView) -> HeapDto {
         weights: HeapWeightsDto::from(&heap.policy),
         priority: view.priority.get(),
         version: heap.version.get(),
+        parent_id: heap.parent_id.map(|id| *id.as_uuid()),
         origin: view.origin.map(to_item_origin_dto),
         allowed_actions: view.allowed_actions.into_iter().map(HeapActionDto::from).collect(),
     }
@@ -74,6 +75,7 @@ fn to_heap_patch(body: &HeapPatchDto) -> Result<HeapPatch, ServiceError> {
             Some(Some(raw)) => Some(Context::parse(raw)?),
         },
         agents_prepare: body.agents_prepare,
+        parent: body.parent_id.map(|parent| parent.map(HeapId::from_uuid)),
     })
 }
 
@@ -126,8 +128,9 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
     Ok(Json(to_heap_dto(view)))
 }
 
-/// Renames the heap, changes its slug, writes its context or sets whether agents prepare new notes; send the heap's
-/// `version` in `If-Match`. The name, slug and `agents_prepare` need an admin, the context any member. A body that sets a field the caller may not change is refused whole
+/// Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under
+/// another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
+/// need an admin, the context any member. A body that sets a field the caller may not change is refused whole
 /// with 403, and saves nothing. A save that changes nothing succeeds and keeps the version.
 #[utoipa::path(patch, path = "/teams/{team}/heaps/{heap}", tag = "heaps", security(("session" = [])),
     params(HeapParams, IfMatchHeader), request_body = HeapPatchDto,
@@ -135,7 +138,7 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `heap_archived` or `handle_taken` (`field` `slug`)", body = Problem),
+        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `heap_parent_cycle`", body = Problem),
         (status = 422, description = "Invalid fields, or `invalid_handle` with a `hint`", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]
@@ -262,19 +265,39 @@ fn to_agent_heap_change_dto(change: &AgentHeapChange) -> AgentHeapChangeDto {
     }
 }
 
-/// Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds.
+/// Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with
+/// active heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with
+/// `with_descendants=true` to archive them with it, each as one that came with this heap.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/archive", tag = "heaps", security(("session" = [])),
-    params(HeapParams),
-    responses((status = 200, body = HeapDto), (status = 403, body = Problem), (status = 404, body = Problem)))]
-async fn archive_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<HeapDto>, ApiError> {
-    let view = state.services.archive_heap(path.principal, path.heap.heap_id).await?;
+    params(HeapParams, ArchiveQuery),
+    responses(
+        (status = 200, body = HeapDto),
+        (status = 403, body = Problem),
+        (status = 404, body = Problem),
+        (status = 409, description = "`heap_has_descendants`, with `descendants`", body = Problem),
+    ))]
+async fn archive_heap(
+    State(state): State<AppState>,
+    path: HeapPath,
+    ApiQuery(query): ApiQuery<ArchiveQuery>,
+) -> Result<Json<HeapDto>, ApiError> {
+    let view = state
+        .services
+        .archive_heap(path.principal, path.heap.heap_id, query.with_descendants)
+        .await?;
     Ok(Json(to_heap_dto(view)))
 }
 
-/// Makes an archived heap writable again. Admins only. Unarchiving an active heap succeeds.
+/// Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an
+/// active heap succeeds. A heap whose parent is archived is refused with `heap_parent_archived`.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/unarchive", tag = "heaps", security(("session" = [])),
     params(HeapParams),
-    responses((status = 200, body = HeapDto), (status = 403, body = Problem), (status = 404, body = Problem)))]
+    responses(
+        (status = 200, body = HeapDto),
+        (status = 403, body = Problem),
+        (status = 404, body = Problem),
+        (status = 409, description = "`heap_parent_archived`", body = Problem),
+    ))]
 async fn unarchive_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<HeapDto>, ApiError> {
     let view = state.services.unarchive_heap(path.principal, path.heap.heap_id).await?;
     Ok(Json(to_heap_dto(view)))

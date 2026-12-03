@@ -675,6 +675,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::HeapContextUpdated, _) => ("changed the context of heap", true),
         (AuditAction::HeapArchived, _) => ("archived heap", true),
         (AuditAction::HeapUnarchived, _) => ("unarchived heap", true),
+        (AuditAction::HeapParentChanged, _) => ("moved heap", true),
         (AuditAction::ItemCreated, _) => ("added item", true),
         (AuditAction::ItemUpdated, _) => ("edited item", true),
         (AuditAction::ItemMoved, _) => ("moved item", true),
@@ -776,6 +777,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::HeapContextUpdated
         | AuditAction::HeapArchived
         | AuditAction::HeapUnarchived
+        | AuditAction::HeapParentChanged
         | AuditAction::HeapPriorityChanged
         | AuditAction::DefaultHeapChanged
         | AuditAction::AgentHeapAdded
@@ -985,6 +987,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Email => "Email",
         AuditField::Url => "Pull request",
         AuditField::Used => "Used in the heap",
+        AuditField::Parent => "Under heap",
+        AuditField::ArchivedWith => "Archived with",
         // Never shown as changes of their own (see `reading`): the phrase names the groups.
         AuditField::Groups => "Groups",
         AuditField::By => "By",
@@ -1020,6 +1024,8 @@ enum Form {
     Step,
     /// A question or comment, by its number after a prefix: `q2`, `c3`.
     Numbered(char),
+    /// A heap recorded as `{"id", "name"}`: its name as it was then.
+    HeapByName,
     /// A list of strings, joined.
     Joined,
     /// A recorded due date.
@@ -1088,6 +1094,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Merged if entity_type == EntityType::Parameter => shown(Form::MergedParameters),
         AuditField::Merged => shown(Form::MergedTags),
         AuditField::ListView => shown(Form::NoShort),
+        AuditField::Parent | AuditField::ArchivedWith => shown(Form::HeapByName),
         AuditField::Title | AuditField::Description | AuditField::StepTitle | AuditField::StepContext => {
             Reading::Shown {
                 form: Form::Plain,
@@ -1154,6 +1161,7 @@ fn describe_value(form: Form, value: &Value, names: &Names, tz: &TimeZone) -> Op
             number => format!("after step {number}"),
         },
         Form::Step => value.get("title")?.as_str()?.to_owned(),
+        Form::HeapByName => value.get("name")?.as_str()?.to_owned(),
         Form::Numbered(prefix) => format!("{prefix}{}", value.as_u64()?),
         Form::Joined => join(value.as_array()?.iter().filter_map(Value::as_str).map(str::to_owned))?,
         Form::Due => describe_recorded_due(value, tz)?,

@@ -3,7 +3,7 @@
 use domain::heap::HeapPolicy;
 use domain::permission::HeapAction;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::common::double_option;
@@ -117,6 +117,12 @@ pub struct HeapDto {
     pub priority: u8,
     /// Send back in `If-Match` when renaming or changing the context or weights.
     pub version: u32,
+    /// The heap of the same team this one sits under; `null` at the top level. Set with `PATCH` and `parent_id`.
+    // Decoding tolerates an older server that doesn't send it (as top level); every response of this server does, so
+    // the schema says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<Uuid>,
     /// The note this heap was made from (`POST /teams/{team}/heaps` with `origin_id`), in the heap's team. `null` for a
     /// heap that wasn't made from a note, and in lists, which don't look it up: one heap's own read does.
     #[serde(default)]
@@ -146,6 +152,21 @@ pub struct HeapPatchDto {
     /// Whether agents prepare new notes. Needs an admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_prepare: Option<bool>,
+    /// The heap of the same team to put this one under, or `null` to make it a top-level heap. Needs an admin. The
+    /// parent must be active, and not this heap or one under it.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Uuid>, nullable)]
+    pub parent_id: Option<Option<Uuid>>,
+}
+
+/// Archiving a heap that has heaps under it.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ArchiveQuery {
+    /// Archive the heaps under it with it, at every depth. Without it, a heap with active heaps under it is refused
+    /// with `heap_has_descendants`, which lists them. Defaults to false.
+    #[serde(default)]
+    pub with_descendants: bool,
 }
 
 /// New weights for the heap and its parameters, saved together. Leave a weight out to keep it.

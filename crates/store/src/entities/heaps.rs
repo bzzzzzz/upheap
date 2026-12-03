@@ -22,6 +22,10 @@ pub struct Model {
     pub origin_id: Option<String>,
     pub created_at: i64,
     pub archived_at: Option<i64>,
+    /// The heap this one sits under.
+    pub parent_id: Option<String>,
+    /// The heap whose archiving archived this one with it; `NULL` for a heap archived on its own.
+    pub archived_with_id: Option<String>,
     pub version: i32,
 }
 
