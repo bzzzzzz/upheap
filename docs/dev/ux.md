@@ -708,8 +708,8 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
     with the placing.
 25. **Documents**, between the context and the comments at every width, lists the item's documents in number order,
     one row each: the title of the latest version as a link to the document's page (opening its latest version), and,
-    quiet after it, the document's name and that version, such as `k3x9a.d1 · v2`. The heading is Documents. It is
-    absent when the item has none. Nothing is fetched for it: the item carries them. The links are plain links,
+    quiet after it, the document's name, that version and, when it has comments, their number, such as
+    `k3x9a.d1 · v2 · 3 comments`. The heading is Documents. It is absent when the item has none. Nothing is fetched for it: the item carries them. The links are plain links,
     reached by Tab.
 
 ## Documents
@@ -736,6 +736,32 @@ A document is an item's published Markdown, read on a page of its own, a version
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
 6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than
    not-found shows its message and request ID, in place of the text only when no text was shown yet.
+7. Comments sit with the blocks they are on. Each thread is a root comment and its replies, oldest first; a comment
+   shows its author (an agent's tinted and named as on an item), when, `· v2` when it was made on another version than
+   the one shown, and its text as Markdown. For the version shown, a thread is **on the document** (its root has no
+   block), **on a block** (the root's block key is one of the version's, whatever version it was made on), or **on other
+   versions** (the key isn't in the version): those show under their own heading with the version they were made on and
+   the block's text there, quoted as plain text clamped to three lines.
+8. On a wide screen (`lg` and up) a rail about 20rem wide sits beside the column and scrolls with the page: the heading
+   `Comments` with the count, **Comment on the document**, the document's threads, the block threads each headed by a
+   one-line quote of the block, then On other versions. Nothing is highlighted between the rail and the blocks. On a
+   narrower screen it is one column: the threads of a block are under it, behind its count, and after the document come
+   its own threads with **Comment on the document**, then On other versions.
+9. Each block has a control at its right edge, inside the column. With threads on it, a small button shows how many
+   comments they hold (`2`, named "2 comments on this block"), always: on a wide screen it scrolls its first thread in
+   the rail into view and focuses it, on a narrow one it opens or closes the threads under the block. Without threads
+   it has a `+` ("Comment on this block"), shown on hover or focus within the block for a mouse and always, quietly,
+   for a finger; Tab reaches it. A block with threads offers the `+` beside its count on a wide screen, and
+   **Comment on this block** inside its opened threads on a narrow one. The field for a new thread on a block opens
+   under the block at every width.
+10. A form is the Markdown editor with **Comment** (or **Reply**) and **Cancel**. Every thread has a **Reply** button.
+    Forms are offered when the item allows comments; nothing offers one in an archived heap, and the threads still
+    read. One form is open per thread or block, several in different places, and a draft survives a refetch. A sent
+    comment closes its form and is in the thread from the server's answer, with the polite status "Comment added", and
+    focus goes to the thread's Reply button, or to a new thread. Cancel returns focus to the control that opened the
+    form. A refusal keeps the form and the text, and shows the message and request ID.
+11. Comments load after the document. Until then the rail shows only its heading; if they can't be read, a line with
+    the message and request ID stands in their place and the document still reads.
 
 ## Adding an item
 
