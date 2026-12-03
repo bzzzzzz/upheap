@@ -162,7 +162,7 @@ pub(super) async fn add_to_agent_heaps<'a>(
 ) -> Result<Vec<&'a str>, CliError> {
     let mut added = Vec::new();
     for heap in heaps {
-        match change_agent_heap(client, token, &heap.path, true).await {
+        match change_agent_heap(client, token, &heap.path, true, false).await {
             Ok(done) if done.value.changed => added.push(heap.name.as_str()),
             Ok(_) => {}
             Err(ClientError::Problem { problem, .. }) if problem.status == 404 => {}

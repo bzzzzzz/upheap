@@ -583,6 +583,7 @@ async fn decisions_are_ordered_by_score_times_heap_priority_and_the_cap_keeps_th
     // Arrange: a critical note in the personal heap, an expected one in the shared heap, which the person values more.
     let w = world().await?;
     let (_team, shared) = w.app.shared_heap(&w.session).await?;
+    w.app.accept_heap(&w.session, &shared).await?;
     let critical = w.add_in(&w.heap, "Critical, personal", "critical").await?;
     w.reach_in(&w.heap, key_of(&critical)).await?;
     let idea = w.add_in(&shared, "Idea, shared", "expected").await?;

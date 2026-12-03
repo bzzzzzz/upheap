@@ -2192,6 +2192,10 @@ impl World {
 
     /// Prepares what `endpoint` needs, then calls it as `caller`, with the heap archived for the call when asked.
     async fn call(&self, endpoint: &Endpoint, caller: Caller, archived: bool) -> Result<TestResponse> {
+        // A send is refused in a heap outside the sender's agent heaps, and an earlier call may have taken it out.
+        for session in [&self.admin.session, &self.member.session] {
+            self.app.accept_heap(session, &self.heap).await?;
+        }
         let account = self.account(caller);
         let mut session = account.map(|a| a.session.clone());
         let mut path = endpoint

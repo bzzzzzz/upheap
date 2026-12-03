@@ -412,6 +412,8 @@ impl Services {
         locked.team.ensure_shared()?;
         ensure_admin_remains(team_id, &locked.members, target.user_id, None)?;
         store::teams::delete_membership(&txn, team_id, target.user_id).await?;
+        self.release_lost_access(&txn, target.user_id, Some(team_id), principal, self.now())
+            .await?;
         let entry = self.team_audit_entry(
             principal,
             team_id,

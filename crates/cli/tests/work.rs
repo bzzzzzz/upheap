@@ -679,7 +679,7 @@ async fn with_no_agent_heaps_and_no_heap_named_the_commands_find_no_work_and_cha
     // Arrange: a prepared note, an empty set, and no heap named anywhere.
     let (server, ada, mut cli, _note) = with_prepared_note().await?;
     server
-        .send(&ada, "DELETE", "/teams/ada/heaps/personal/agent", None)
+        .send(&ada, "DELETE", "/teams/ada/heaps/personal/agent?take_back=true", None)
         .await?;
     cli.env.heap = None;
 

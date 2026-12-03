@@ -97,7 +97,26 @@ impl HeapApi<'_> {
             .client
             .post(&self.path(&["items", key, "turn"]), body, self.token)
             .await;
+        let hint = format!(
+            "run the same command again with --accept-heap to add {} to your agent's heaps and send",
+            self.heap
+        );
         self.named_if_missing(typed, sent)
+            .map_err(|err| self.not_agents(err, hint))
+    }
+
+    /// `err` as [`CliError::HeapNotAgents`] for this heap, with `hint`, when it is the server's `heap_not_agents`.
+    pub(in crate::commands) fn not_agents(&self, err: CliError, hint: String) -> CliError {
+        match err {
+            CliError::Client(refused) if matches!(&refused, ClientError::Problem { problem, .. } if problem.code == "heap_not_agents") => {
+                CliError::HeapNotAgents {
+                    heap: self.heap.to_string(),
+                    hint,
+                    refused,
+                }
+            }
+            other => other,
+        }
     }
 
     /// `DELETE` of the item with `key`'s `turn`: take it back from the agent that has it. It takes no version. A `404`

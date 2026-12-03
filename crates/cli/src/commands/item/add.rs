@@ -5,7 +5,7 @@ use api_types::heaps::HeapDto;
 use api_types::items::{AgeDto, CreateItemDto, ItemPatchDto, OriginInputDto, RankedListDto, RankedQuery};
 use api_types::steps::{AddStepDto, NewStepDto};
 use api_types::tags::TagListDto;
-use api_types::turns::{ReachDto, SendToAgentDto};
+use api_types::turns::{NotSentDto, ReachDto, SendToAgentDto};
 use clap::Args;
 use domain::item::Title;
 use domain::step::MAX_STEPS;
@@ -136,6 +136,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
                 Some(raw) => Some(read_text_flag(raw, "--line", app).await?),
                 None => None,
             },
+            accept_heap: false,
         }),
         false => None,
     };
@@ -234,7 +235,10 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             })
             .collect(),
     };
-    let mut added = api.post::<ItemDto>(&["items"], &body).await?;
+    let mut added = api
+        .post::<ItemDto>(&["items"], &body)
+        .await
+        .map_err(|err| api.not_agents(err, format!("upheap work accept {heap}")))?;
     if needs_task_patch(args.task, &added.value) {
         // A server from before `kind` on create ignored it and added a note.
         let patch = ItemPatchDto {
@@ -309,6 +313,11 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
                 out.note(&format!("warning: couldn't read where it landed: {err}"))?;
             }
         }
+    }
+    if added.value.not_sent == Some(NotSentDto::HeapNotAgents) && out.mode() != Mode::Json {
+        out.note(&format!(
+            "warning: not sent to an agent: your agent doesn't take work from {heap}"
+        ))?;
     }
     Ok(())
 }

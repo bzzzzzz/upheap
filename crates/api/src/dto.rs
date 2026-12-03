@@ -9,7 +9,7 @@ use api_types::common::{
     ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto, QuestionDto,
     QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto, StepProgressDto, UserRefDto,
 };
-use api_types::turns::{GoalDto, TurnDto};
+use api_types::turns::{GoalDto, NotSentDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
 use api_types::work::ItemRunDto;
 use domain::Timestamp;
@@ -21,7 +21,8 @@ use domain::turn::goal_choices;
 use jiff::tz::TimeZone;
 use service::agent_heaps::AgentHeap;
 use service::items::{
-    CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemView, ParameterValue, QuestionView, RankedEntry, TurnView,
+    CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemView, NotSent, ParameterValue, QuestionView, RankedEntry,
+    TurnView,
 };
 use utoipa::IntoParams;
 
@@ -139,6 +140,9 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         agent_state: view.agent_state.into(),
         origin: view.origin.map(to_item_origin_dto),
         added_in_run: item.created_run_id.is_some(),
+        not_sent: view.not_sent.map(|not_sent| match not_sent {
+            NotSent::HeapNotAgents => NotSentDto::HeapNotAgents,
+        }),
         version: item.version.get(),
         allowed_actions: allowance.actions.into_iter().map(ItemActionDto::from).collect(),
     }

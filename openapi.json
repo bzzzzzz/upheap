@@ -4030,6 +4030,7 @@
           "heaps"
         ],
         "summary": "Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers\nwith the whole set.",
+        "description": "Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and\nlists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`\nthe heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its\nlast run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the\nset reached only through it.",
         "operationId": "remove_agent_heap",
         "parameters": [
           {
@@ -4051,6 +4052,15 @@
               "type": "string"
             },
             "example": "backlog"
+          },
+          {
+            "name": "take_back",
+            "in": "query",
+            "description": "Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a\nheap where your agent holds items is not taken out. Defaults to false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4752,7 +4762,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again)",
+            "description": "`heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7079,7 +7089,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first) or `turn_open` (an agent already has the item)",
+            "description": "`heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7293,7 +7303,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `turn_item_blocked` or `nothing_to_redo`",
+            "description": "`heap_archived`, `item_closed`, `turn_item_blocked`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12788,12 +12798,26 @@
             "type": "boolean",
             "description": "Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out)."
           },
+          "finishing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldItem"
+            },
+            "description": "The items whose turns have a run going: they stay open until their last run ends, and are taken back then\nunless the run ended the turn. Always present, and empty when adding."
+          },
           "heaps": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ItemHeap"
             },
             "description": "The whole set after the request, as `GET /me/agent-heaps` gives it."
+          },
+          "taken_back": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldItem"
+            },
+            "description": "The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its\nitems that the set reached only through it. With `changed` false, what would be. Always present, and empty\nwhen adding."
           }
         }
       },
@@ -14906,6 +14930,30 @@
           "tags"
         ]
       },
+      "HeldItem": {
+        "type": "object",
+        "description": "An item the agent holds, with where it is.",
+        "required": [
+          "key",
+          "title",
+          "team_slug",
+          "heap_slug"
+        ],
+        "properties": {
+          "heap_slug": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "team_slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "Invitation": {
         "type": "object",
         "description": "What someone holding an invite link sees of it. Nothing else of the team or the maker is given: no IDs, no\nmembers, no maker username or email.",
@@ -15385,6 +15433,17 @@
               {
                 "$ref": "#/components/schemas/Goal",
                 "description": "The goal a turn of reach `one` opened now would have (`GoalDto` says what each is), so a client can show it\nbefore the item is sent. A note as written sent `all_the_way` opens at `defined` instead. `null` on a closed\nitem and on a reminder (no turn opens on one)."
+              }
+            ]
+          },
+          "not_sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NotSent",
+                "description": "Only in the answer to adding an item: why the heap's agents didn't prepare it."
               }
             ]
           },
@@ -16577,6 +16636,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "NotSent": {
+        "type": "string",
+        "description": "Why an item added to a heap that prepares was not sent to an agent.\n\n- `heap_not_agents`: the adder's agent doesn't take work from the heap.",
+        "enum": [
+          "heap_not_agents"
+        ]
       },
       "OAuthApproval": {
         "type": "object",
@@ -18340,6 +18406,10 @@
           "line"
         ],
         "properties": {
+          "accept_heap": {
+            "type": "boolean",
+            "description": "Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it changes asked in\nsuch a heap are `heap_not_agents`."
+          },
           "line": {
             "type": "string",
             "description": "What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required."
@@ -18860,6 +18930,10 @@
           "reach"
         ],
         "properties": {
+          "accept_heap": {
+            "type": "boolean",
+            "description": "Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it a send in such a\nheap is `heap_not_agents`."
+          },
           "goal": {
             "oneOf": [
               {
