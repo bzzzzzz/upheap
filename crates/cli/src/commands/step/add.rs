@@ -8,9 +8,9 @@ use clap::Args;
 use domain::step::StepNumber;
 
 use crate::commands::heap_api::read_context;
-use crate::commands::item::common::locate_item;
+use crate::commands::item::common::{HeapSpot, ItemLocation, is_other_heap, locate_item};
 use crate::commands::{HeapArgs, SharedArgs, UsageError};
-use crate::lookup::{HeapHandle, ItemName, LookupError, StepName};
+use crate::lookup::{ItemName, LookupError, StepName};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -54,17 +54,25 @@ impl StepRef {
         })
     }
 
-    /// The step's number, once it's known to be a step of the item `item` (as typed) with `key` in `heap`.
-    pub(crate) fn number_in(&self, item: &str, key: &str, heap: &HeapHandle) -> Result<u32, UsageError> {
+    /// The step's number, once it's known to be a step of the item `item` (as typed), found at `at`. Checked from the
+    /// command line alone, before any request, as `locate_item` checks `--heap`: a bare heap slug is the same heap
+    /// if the slugs match.
+    pub(in crate::commands) fn number_in(&self, item: &str, at: &ItemLocation<'_>) -> Result<u32, UsageError> {
         match self {
             Self::Number(number) => Ok(*number),
             Self::Step { typed, name } => {
                 let same_item = match &name.item {
-                    ItemName::Key(other) => other == key,
+                    ItemName::Key(other) => *other == at.key,
                     ItemName::Full {
                         heap: other_heap,
                         key: other,
-                    } => other == key && other_heap == heap,
+                    } => {
+                        *other == at.key
+                            && match &at.heap {
+                                HeapSpot::Known(heap) => other_heap == heap,
+                                HeapSpot::Named(named) => !is_other_heap(other_heap, *named),
+                            }
+                    }
                 };
                 if same_item {
                     Ok(name.number)
@@ -84,6 +92,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     let name = ItemName::parse(&args.item)?;
     let after = args.after.as_deref().map(StepRef::parse).transpose()?;
     let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
+    let after = after.map(|after| after.number_in(&args.item, &at)).transpose()?;
     let context = match &args.context_file {
         Some(path) => Some(read_context(path, app).await?),
         None => None,
@@ -91,9 +100,6 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let heap = at.heap.resolve(&client, &token).await?;
-    let after = after
-        .map(|after| after.number_in(&args.item, &at.key, &heap))
-        .transpose()?;
     let api = crate::commands::heap_api::HeapApi {
         client: &client,
         token: &token,
