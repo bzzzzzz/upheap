@@ -394,3 +394,56 @@ async fn the_team_activity_says_the_groups_in_words() -> Result<()> {
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_member_removed_by_the_groups_loses_their_turns_and_the_heaps_of_the_team_from_their_agent_heaps()
+-> Result<()> {
+    // Arrange: Sam is in Ops, and their agent holds an item in a heap of Ops.
+    let h = harness().await?;
+    let session = first_sign_in(&h, json!(["engineering"])).await?;
+    let user_id = user_id_of(&me(&h.app, &session).await?)?;
+    let made = h
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/heaps", h.team_url),
+            Some(&h.ana),
+            Some(json!({ "name": "Work" })),
+        )
+        .await?;
+    let heap = made.body["id"].as_str().context("no heap id")?.to_owned();
+    let accepted = h.app.accept_heap(&session, &heap).await?;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    let item = h
+        .app
+        .create_item(
+            &session,
+            &heap,
+            json!({ "title": "Rotate the certs", "send": { "reach": "one" } }),
+        )
+        .await?;
+    assert_eq!(item.status, StatusCode::CREATED, "{}", item.body);
+    let item_url = h.app.item_url(item.body["id"].as_str().context("no item id")?).await?;
+
+    // Act
+    let session = sign_in_again(&h, json!(["unrelated"])).await?;
+    let read = h.app.send(Method::GET, &item_url, Some(&h.ana), None).await?;
+    let listed = h
+        .app
+        .send(Method::GET, "/api/v1/me/agent-heaps", Some(&session), None)
+        .await?;
+
+    // Assert
+    expect_that!(read.body["turn"], eq(&Value::Null));
+    expect_that!(listed.body["heaps"], eq(&json!([])));
+    let entries = h.app.audit_entries(&user_id).await?;
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, _)| action == "agent_heap_removed")
+            .count(),
+        eq(1)
+    );
+    Ok(())
+}

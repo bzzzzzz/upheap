@@ -154,6 +154,20 @@ impl TryFrom<AgentStateDto> for AgentState {
     }
 }
 
+/// Why an item added to a heap that prepares was not sent to an agent.
+///
+/// - `heap_not_agents`: the adder's agent doesn't take work from the heap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = NotSent)]
+pub enum NotSentDto {
+    HeapNotAgents,
+    /// A reason this client doesn't know: one the server added later. Only read, never sent, so it isn't in the
+    /// API's schema.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
 const fn unknown_goal() -> GoalDto {
     GoalDto::Unknown
 }
@@ -288,6 +302,10 @@ impl TurnDto {
 pub struct RedoTurnDto {
     /// What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required.
     pub line: String,
+    /// Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it changes asked in
+    /// such a heap are `heap_not_agents`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accept_heap: bool,
 }
 
 impl RedoTurnDto {
@@ -313,15 +331,19 @@ pub struct SendToAgentDto {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
+    /// Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it a send in such a
+    /// heap is `heap_not_agents`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accept_heap: bool,
 }
 
 impl SendToAgentDto {
-    /// The reach, the requested goal and the line. Fails on a reach or goal this server doesn't know, and on a line
-    /// that is too long.
-    pub fn to_turn_fields(&self) -> Result<(Reach, Option<Goal>, Option<TurnLine>), ValidationError> {
+    /// The reach, the requested goal, the line and `accept_heap`. Fails on a reach or goal this server doesn't know,
+    /// and on a line that is too long.
+    pub fn to_turn_fields(&self) -> Result<(Reach, Option<Goal>, Option<TurnLine>, bool), ValidationError> {
         let line = self.line.as_deref().map(TurnLine::parse).transpose()?.flatten();
         let goal = self.goal.map(Goal::try_from).transpose()?;
-        Ok((Reach::try_from(self.reach)?, goal, line))
+        Ok((Reach::try_from(self.reach)?, goal, line, self.accept_heap))
     }
 }
 

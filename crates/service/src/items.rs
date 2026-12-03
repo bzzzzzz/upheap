@@ -32,6 +32,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 pub use store::items::ClosedCursor;
 
 use crate::access::{authorize_heap, authorize_heap_write};
+use crate::agent_heaps::takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
 };
@@ -106,6 +107,15 @@ pub struct ItemView {
     /// The note each of the steps was made from, by step number, for the steps whose note the caller may see. Empty
     /// where `steps` is `None`.
     pub step_origins: HashMap<StepNumber, ItemOrigin>,
+    /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
+    pub not_sent: Option<NotSent>,
+}
+
+/// Why an item added to a heap that prepares was not sent to an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotSent {
+    /// The adder's agent doesn't take work from the heap.
+    HeapNotAgents,
 }
 
 /// A heap a note became, with its team.
@@ -465,6 +475,7 @@ impl Services {
                 agent_state: AgentState::None,
                 origin: None,
                 step_origins: HashMap::new(),
+                not_sent: None,
             }
         };
 
@@ -742,6 +753,7 @@ impl Services {
                     agent_state: AgentState::None,
                     origin: None,
                     step_origins: HashMap::new(),
+                    not_sent: None,
                 }
             })
             .collect();
@@ -762,9 +774,11 @@ impl Services {
     /// the run's own item, with a need up to its own. It may wait only for an item a run of the same turn made from
     /// that item (Runs). It gets no prepare turn, and is never sent at add ([`RunForbidden::AddSent`]).
     ///
-    /// With `send` (the reach, goal and line of a send, as [`Self::send_to_agent`] takes them) a turn opens on the new
+    /// With `send` (the reach, goal, line and `accept_heap` of a send, as [`Self::send_to_agent`] takes them) a turn opens on the new
     /// item in the same transaction, as a go-ahead from the creator, and the heap's prepare turn doesn't open: an item
-    /// never gets two. A reminder can't be sent ([`TurnError::NeedsNoteOrTask`]), and a goal the new item can't be sent
+    /// never gets two. A send in a heap the creator's agent doesn't take work from fails with
+    /// [`ServiceError::HeapNotAgents`], or adds the heap to their agent heaps with `accept_heap`. A heap that prepares
+    /// opens its turn only when the creator's agent takes work from it; otherwise the answer has [`NotSent`]. A reminder can't be sent ([`TurnError::NeedsNoteOrTask`]), and a goal the new item can't be sent
     /// to is a validation error on the goal ([`pick_goal`]). Any refusal adds nothing.
     ///
     /// `new_steps` are written in the same transaction, in the order given (their `after` is ignored), each with its
@@ -778,7 +792,7 @@ impl Services {
         heap_id: HeapId,
         mut fields: NewItem,
         new_steps: Vec<NewStep>,
-        send: Option<(Reach, Option<Goal>, Option<TurnLine>)>,
+        send: Option<(Reach, Option<Goal>, Option<TurnLine>, bool)>,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let now = self.now();
@@ -834,7 +848,12 @@ impl Services {
             return Err(TurnError::NeedsNoteOrTask { item_id: item.id }.into());
         }
         let send = match send {
-            Some((reach, goal, line)) => Some((reach, pick_goal(&item, reach, goal)?, line, TurnSource::GoAhead)),
+            Some((reach, goal, line, accept_heap)) => {
+                let goal = pick_goal(&item, reach, goal)?;
+                self.require_agent_heap(&txn, principal, heap_id, accept_heap, now)
+                    .await?;
+                Some((reach, goal, line, TurnSource::GoAhead))
+            }
             None => None,
         };
         let item = match &run {
@@ -878,10 +897,13 @@ impl Services {
         // every new item a turn of one state, whoever added it (product.md, Working with agents §4). A new task's turn
         // goes to defined, never to done. It acts only here, on create, so it never opens a second turn on an item.
         // A reminder gets none: no turn opens on one. Nor does an item a run adds: it is already prepared.
-        let wanted = send.or_else(|| {
-            (access.heap.agents_prepare && item.kind != Kind::Reminder && run.is_none())
-                .then(|| (Reach::One, goal_for(&item), None, TurnSource::Prepare))
-        });
+        // Only where the adder's agent takes work from the heap; otherwise the item is added unsent, and the answer
+        // says so.
+        let prepares = access.heap.agents_prepare && item.kind != Kind::Reminder && run.is_none();
+        let takes_work = send.is_some() || !prepares || takes_work_from(&txn, principal.user_id, heap_id).await?;
+        let not_sent = (prepares && !takes_work).then_some(NotSent::HeapNotAgents);
+        let wanted =
+            send.or_else(|| (prepares && takes_work).then(|| (Reach::One, goal_for(&item), None, TurnSource::Prepare)));
         let opened = if let Some((reach, goal, line, source)) = wanted {
             let turn = Turn::open(
                 TurnId::from_uuid(self.new_id(now)),
@@ -970,6 +992,7 @@ impl Services {
             turn,
             origin,
             step_origins: HashMap::new(),
+            not_sent,
         })
     }
 
@@ -1507,6 +1530,7 @@ pub(crate) async fn build_item_view(
         became_steps: Some(became_steps),
         became_heaps: Some(became_heaps),
         step_origins,
+        not_sent: None,
         created_by,
         closed_by,
         allowance,

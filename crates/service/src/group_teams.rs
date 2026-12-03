@@ -166,6 +166,8 @@ impl Services {
                 }
                 (true, Some(member)) => {
                     store::teams::delete_membership(txn, team_id, user_id).await?;
+                    self.release_lost_access(txn, user_id, Some(team_id), principal, now)
+                        .await?;
                     let mut mapped: Vec<&String> = mapped.iter().collect();
                     mapped.sort();
                     let diff = json!({

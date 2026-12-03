@@ -199,6 +199,10 @@ async fn an_agent_in_a_run_given_one_heap_is_refused_a_team_tag_rename_naming_th
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
     change_heap(&server, &ada, HEAP, json!({ "agents_prepare": true })).await?;
+    // A heap prepares only for an adder whose agent takes work from it.
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
     add_heap(&server, &ada, "Beta").await?;
     let cli = cli_in_heap(&server, &ada).await?;
     let made = cli.run(&["tag", "add", "ops", "--team", "ada"]).await;

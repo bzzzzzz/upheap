@@ -562,7 +562,7 @@ async fn send_to_agent(app: &TestApp, session: &str, item: &str, reach: &str) ->
             Method::POST,
             &format!("{}/turn", app.item_url(item).await?),
             Some(session),
-            Some(json!({ "reach": reach })),
+            Some(json!({ "reach": reach, "accept_heap": true })),
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);

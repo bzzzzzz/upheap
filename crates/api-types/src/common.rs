@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::comments::CommentDto;
 use crate::tags::TagColorDto;
-use crate::turns::{AgentStateDto, GoalDto, TurnDto};
+use crate::turns::{AgentStateDto, GoalDto, NotSentDto, TurnDto};
 use crate::work::ItemRunDto;
 
 /// Effort or impact.
@@ -1029,6 +1029,9 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub added_in_run: bool,
+    /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_sent: Option<NotSentDto>,
     /// Send back in `If-Match` when editing.
     pub version: u32,
     #[serde(deserialize_with = "crate::common::known_values")]

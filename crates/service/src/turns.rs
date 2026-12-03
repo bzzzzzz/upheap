@@ -18,6 +18,7 @@ use domain::{ItemId, Timestamp, TurnId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_goal_met, describe_new_turn, describe_reached, describe_redone, describe_retry,
     describe_take_back, describe_withdrawal,
@@ -33,7 +34,8 @@ impl Services {
     /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::NeedsNoteOrTask`] on a reminder, to come or
     /// not (it must become a task first), [`TurnError::Blocked`] on a blocked item (it must be unblocked first),
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::AlreadyOpen`] when an agent already has
-    /// the item. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
+    /// the item. A heap the sender's agent doesn't take work from fails with [`ServiceError::HeapNotAgents`], or,
+    /// with `accept_heap`, is added to the sender's agent heaps in the same transaction. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
     /// item can't be sent to fails with a validation error on the goal, after those refusals.
     pub async fn send_to_agent(
         &self,
@@ -42,6 +44,7 @@ impl Services {
         reach: Reach,
         goal: Option<Goal>,
         line: Option<TurnLine>,
+        accept_heap: bool,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
@@ -66,6 +69,8 @@ impl Services {
         let goal = pick_goal(&item, reach, goal)?;
 
         let now = self.now();
+        self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
+            .await?;
         let turn = Turn::open(
             TurnId::from_uuid(self.new_id(now)),
             &item,
@@ -211,12 +216,15 @@ impl Services {
     ///
     /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::Blocked`] on a blocked one,
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::NothingToRedo`] when the item is a
-    /// reminder, has an open turn, or its latest turn wasn't reached or is redone already.
+    /// reminder, has an open turn, or its latest turn wasn't reached or is redone already. As for
+    /// [`Self::send_to_agent`], a heap the asker's agent doesn't take work from fails with
+    /// [`ServiceError::HeapNotAgents`] unless `accept_heap` adds it.
     pub async fn redo_turn(
         &self,
         principal: Principal,
         item_id: ItemId,
         line: TurnLine,
+        accept_heap: bool,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
@@ -231,6 +239,8 @@ impl Services {
         })?;
 
         let now = self.now();
+        self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
+            .await?;
         let earliest = store::runs::find_earliest_run_for_turn_locking(&txn, reached.id).await?;
         let before = item.stage;
         let after = redo_stage(&item, earliest.as_ref());
@@ -387,7 +397,12 @@ impl Services {
         store::audit::insert_audit_entry(txn, &entry).await?;
         self.release_turn_work(txn, heap, principal, turn, TakeBackWhy::GoalMet, now)
             .await?;
-        let next = turn.follow_on(TurnId::from_uuid(self.new_id(now)), item_after, now);
+        // The next stage opens only where the holder's agent takes work.
+        let next = if holder_takes_work_from(txn, turn.opened_by, heap.id).await? {
+            turn.follow_on(TurnId::from_uuid(self.new_id(now)), item_after, now)
+        } else {
+            None
+        };
         if let Some(next) = &next {
             store::turns::insert_turn(txn, next).await?;
             let entry = self.item_audit_entry(

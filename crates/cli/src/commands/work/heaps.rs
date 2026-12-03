@@ -33,6 +33,10 @@ pub struct LeaveArgs {
     /// team/heap, or a heap slug only one of your teams has
     #[arg(value_name = "HEAP")]
     pub heap: String,
+    /// Take back the items your agent holds in the heap, and go on. Without it, a heap where it holds items is not
+    /// left: the command lists them and exits 3
+    #[arg(long)]
+    pub take_back: bool,
     #[command(flatten)]
     pub shared: SharedArgs,
 }
@@ -43,10 +47,13 @@ pub(super) async fn change_agent_heap(
     token: &Credential,
     heap: &HeapHandle,
     add: bool,
+    take_back: bool,
 ) -> Result<Fetched<AgentHeapChangeDto>, ClientError> {
     let path = ["teams", heap.team.as_str(), "heaps", heap.heap.as_str(), "agent"];
     if add {
         client.put(&path, &(), token).await
+    } else if take_back {
+        client.delete_with_query(&path, &[("take_back", "true")], token).await
     } else {
         client.delete(&path, token).await
     }
@@ -98,15 +105,34 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
 /// Adds a heap to your agent's heaps and says so, or says it already was one. `--quiet` prints the heap as
 /// `team/heap`; `--json` the server's answer. Exit 0 either way. Refused inside a run.
 pub async fn accept(args: AcceptArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    change(&args.heap, &args.shared, true, app, out).await
+    change(&args.heap, &args.shared, Change::Add, app, out).await
 }
 
 /// Takes a heap out of your agent's heaps and says so, or says it wasn't one. Output as for `accept`.
 pub async fn leave(args: LeaveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    change(&args.heap, &args.shared, false, app, out).await
+    change(
+        &args.heap,
+        &args.shared,
+        Change::Leave {
+            take_back: args.take_back,
+        },
+        app,
+        out,
+    )
+    .await
 }
 
-async fn change(typed: &str, shared: &SharedArgs, add: bool, app: &App, out: &mut Output) -> Result<(), CliError> {
+#[derive(Clone, Copy)]
+enum Change {
+    Add,
+    Leave { take_back: bool },
+}
+
+async fn change(typed: &str, shared: &SharedArgs, kind: Change, app: &App, out: &mut Output) -> Result<(), CliError> {
+    let (add, take_back) = match kind {
+        Change::Add => (true, false),
+        Change::Leave { take_back } => (false, take_back),
+    };
     let client = app.client(app.server(shared)?)?;
     let token = app.access_token(&client).await?;
     let heaps = find_heaps(&[typed], &client, &token).await?;
@@ -115,23 +141,65 @@ async fn change(typed: &str, shared: &SharedArgs, add: bool, app: &App, out: &mu
         .next()
         .ok_or_else(|| LookupError::UnknownHeap { name: typed.to_owned() })?;
     // The heap was found among the caller's, so a `404` here is a server without agent heaps.
-    let done = change_agent_heap(&client, &token, &path, add)
+    let done = change_agent_heap(&client, &token, &path, add, take_back)
         .await
         .map_err(missing_agent_heaps)?;
+    // Held items and nothing changed: the preview. Nothing was written, so the command didn't do what was asked.
+    let held = !done.value.taken_back.is_empty() || !done.value.finishing.is_empty();
+    if !add && !done.value.changed && held {
+        match out.mode() {
+            Mode::Json => out.json(&done.body)?,
+            Mode::Quiet => {}
+            Mode::Human => {
+                for line in preview_lines(&done.value, &name, &handle) {
+                    out.line(&line)?;
+                }
+            }
+        }
+        return Err(CliError::Reported { exit_code: 3 });
+    }
     match out.mode() {
         Mode::Json => out.json(&done.body)?,
         Mode::Quiet => out.line(&handle)?,
         Mode::Human => {
-            let text = match (add, done.value.changed) {
+            let mut text = match (add, done.value.changed) {
                 (true, true) => format!("Your agent now takes work from {name} ({handle})."),
                 (true, false) => format!("Your agent already takes work from {name} ({handle})."),
                 (false, true) => format!("Your agent no longer takes work from {name} ({handle})."),
                 (false, false) => format!("Your agent didn't take work from {name} ({handle})."),
             };
+            if held {
+                let (back, finishing) = (done.value.taken_back.len(), done.value.finishing.len());
+                text = format!(
+                    "{text} Took back {back} {}; {finishing} {} first.",
+                    if back == 1 { "item" } else { "items" },
+                    if finishing == 1 { "run finishes" } else { "runs finish" },
+                );
+            }
             out.line(&text)?;
         }
     }
     Ok(())
+}
+
+/// What taking the heap out would do, as the lines `work leave` prints before it stops.
+fn preview_lines(change: &AgentHeapChangeDto, name: &str, handle: &str) -> Vec<String> {
+    let total = change.taken_back.len() + change.finishing.len();
+    let mut lines = vec![format!(
+        "Your agent holds {total} {} in {name} ({handle}):",
+        if total == 1 { "item" } else { "items" }
+    )];
+    for (label, items) in [
+        ("taken back now:", &change.taken_back),
+        ("finishes its run first:", &change.finishing),
+    ] {
+        for (index, held) in items.iter().enumerate() {
+            let label = if index == 0 { label } else { "" };
+            lines.push(format!("  {label:<24}{}  {}", held.key, held.title));
+        }
+    }
+    lines.push("Nothing changed. Run again with --take-back to go on.".to_owned());
+    lines
 }
 
 /// A `404` from an agent heaps route: a server older than agent heaps.

@@ -29,6 +29,7 @@ use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, find_item_locking_in};
+use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
 use crate::items::{OpenRanking, rank_open_items};
 use crate::waiting::list_gone_blockers;
@@ -380,7 +381,11 @@ impl Services {
         store::audit::insert_audit_entry(&txn, &entry).await?;
         // A turn sent all the way goes on: the next one opens under the same lock, so the item is never the
         // person's in between.
-        let next = turn.follow_on(TurnId::from_uuid(self.new_id(now)), &item, now);
+        let next = if holder_takes_work_from(&txn, turn.opened_by, heap.id).await? {
+            turn.follow_on(TurnId::from_uuid(self.new_id(now)), &item, now)
+        } else {
+            None
+        };
         if let Some(next) = &next {
             store::turns::insert_turn(&txn, next).await?;
             let entry = self.item_audit_entry(
@@ -499,6 +504,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        self.release_if_outside_agent_heaps(&txn, &heap, &turn, now).await?;
         let view = self.run_view(&txn, ended_run).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -617,7 +623,7 @@ impl Services {
         limited: bool,
     ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let (mut run, heap) = self.lock_run(&txn, principal, run_id).await?;
         if cost_micro_usd.is_some() && run.cost_micro_usd.is_some() {
             return Err(RunError::CostRecorded.into());
         }
@@ -626,7 +632,7 @@ impl Services {
             let turn = store::turns::find_open_turn_locking(&txn, run.item_id)
                 .await?
                 .filter(|turn| turn.id == run.turn_id);
-            run = match turn {
+            run = match turn.clone() {
                 // The turn ended without ending the run: not a thing that happens, but nothing is lost by closing it.
                 None => run.ended_as(RunEnd::TakenBack, now, None, Vec::new(), None),
                 Some(turn) if run.is_lapsed(now) => {
@@ -645,6 +651,10 @@ impl Services {
                 }
             };
             store::runs::end_run(&txn, &run).await?;
+            // Every end here but the run's own turn being gone leaves the turn open.
+            if let Some(turn) = &turn {
+                self.release_if_outside_agent_heaps(&txn, &heap, turn, now).await?;
+            }
         }
         if let Some(cost) = cost_micro_usd {
             store::runs::set_run_cost(&txn, run.id, cost).await?;

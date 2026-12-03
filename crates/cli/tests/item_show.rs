@@ -76,7 +76,7 @@ async fn item_show_says_an_agent_has_the_item_and_where_it_is_going() -> Result<
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{key}/turn"),
-            Some(json!({ "reach": "all_the_way", "line": "Use the new CA." })),
+            Some(json!({ "accept_heap": true, "reach": "all_the_way", "line": "Use the new CA." })),
         )
         .await?;
 
@@ -111,7 +111,7 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{worked}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     cli.run(&["work", "accept", HEAP]).await;
@@ -390,7 +390,12 @@ async fn item_show_marks_a_reply_changed_since_the_last_run() -> Result<()> {
     let worked = key(&items[0])?.to_owned();
     let path = format!("/teams/ada/heaps/personal/items/{worked}");
     server
-        .send(&ada, "POST", &format!("{path}/turn"), Some(json!({ "reach": "one" })))
+        .send(
+            &ada,
+            "POST",
+            &format!("{path}/turn"),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
+        )
         .await?;
     cli.run(&["work", "accept", HEAP]).await;
     let claimed = cli.run(&["work", "claim", "--quiet"]).await;
