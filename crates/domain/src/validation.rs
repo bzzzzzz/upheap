@@ -79,6 +79,9 @@ pub enum ValidationError {
     /// A field names a value the server doesn't know, such as an enum value from a newer client.
     #[error("{field} is not a value this server knows")]
     ValueUnknown { field: Field },
+    /// A document's Markdown has image syntax, which documents don't take yet.
+    #[error("documents can't have images yet")]
+    ImagesNotSupported,
 }
 
 /// The input field a [`ValidationError`] is about.
@@ -163,6 +166,8 @@ pub enum Field {
     Url,
     /// What came while a pull request was watched.
     What,
+    /// A document's Markdown.
+    Source,
 }
 
 impl Field {
@@ -212,6 +217,7 @@ impl Field {
             Self::ToolEndedAt => "tool_ended_at",
             Self::Url => "url",
             Self::What => "what",
+            Self::Source => "source",
         }
     }
 }

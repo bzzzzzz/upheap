@@ -1,0 +1,462 @@
+//! Documents of an item: Markdown that an agent publishes for the team to read.
+//!
+//! A document is named by its item's key and its number, as `k3x9a.d1`, and has versions numbered from 1. Both are
+//! append-only: a version is its title and its source as sent, and nothing about a document is changed or deleted
+//! after it is published, so there is no `version` to check (architecture.md, Data model).
+//!
+//! A version's source is split into its top-level blocks, each with a key from a hash of its text. The split is done
+//! once, when the version is published, and stored with it: a block's place in the source and its key never move,
+//! even if the Markdown parser is upgraded and would split the same source differently later.
+
+use std::collections::HashMap;
+
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+use sha2::{Digest, Sha256};
+
+use crate::ids::coded_enum;
+use crate::item::Title;
+use crate::text::parse_positive;
+use crate::validation::Field;
+use crate::{DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId, ValidationError};
+
+/// Declares a number that is given when a row is added, never changes or repeats, and starts at 1.
+macro_rules! number_type {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(u32);
+
+        impl $name {
+            pub const FIRST: Self = Self(1);
+
+            /// `None` for zero.
+            pub const fn new(value: u32) -> Option<Self> {
+                if value == 0 { None } else { Some(Self(value)) }
+            }
+
+            /// `None` unless `raw` is a positive integer written in digits.
+            pub fn parse(raw: &str) -> Option<Self> {
+                parse_positive(raw).and_then(Self::new)
+            }
+
+            pub const fn get(self) -> u32 {
+                self.0
+            }
+
+            /// The number after the highest of `existing`, or the first when there are none, so numbers are never
+            /// reused. Saturates instead of wrapping, which nothing real reaches.
+            pub fn after(existing: impl IntoIterator<Item = Self>) -> Self {
+                existing
+                    .into_iter()
+                    .max()
+                    .map_or(Self::FIRST, |highest| Self(highest.0.saturating_add(1)))
+            }
+        }
+
+        impl From<std::num::NonZeroU32> for $name {
+            fn from(value: std::num::NonZeroU32) -> Self {
+                Self(value.get())
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+number_type!(
+    /// A document's number within its item, as in `k3x9a.d1`.
+    DocumentNumber
+);
+number_type!(
+    /// A version's number within its document.
+    VersionNumber
+);
+
+/// A document of an item. Who made it and when are its first version's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Document {
+    pub id: DocumentId,
+    pub item_id: ItemId,
+    pub number: DocumentNumber,
+}
+
+/// What a version has besides its source and blocks, which are read and written apart from it: they can be large.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentVersion {
+    pub id: DocumentVersionId,
+    pub document_id: DocumentId,
+    pub number: VersionNumber,
+    pub title: Title,
+    pub created_by: UserId,
+    pub created_at: Timestamp,
+    /// The run an agent published it in. `None` for a version a person published themselves.
+    pub run_id: Option<RunId>,
+}
+
+coded_enum! {
+    /// What a top-level block of a document is.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum BlockKind {
+        Heading = "heading",
+        Paragraph = "paragraph",
+        List = "list",
+        Table = "table",
+        Code = "code",
+        /// A fenced code block whose info string starts with `mermaid`.
+        Mermaid = "mermaid",
+        Quote = "quote",
+        Rule = "rule",
+        Html = "html",
+    }
+}
+
+/// A block's key: 12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version.
+/// A block whose text didn't change keeps its key in the next version.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BlockKey(String);
+
+impl BlockKey {
+    /// A key as stored or computed; it isn't checked.
+    pub fn new(key: String) -> Self {
+        Self(key)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for BlockKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A top-level block of a version's source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// The block's index in the version, from 0.
+    pub place: u32,
+    pub kind: BlockKind,
+    /// Byte offsets of the block's text in the version's source.
+    pub start: usize,
+    pub end: usize,
+    pub key: BlockKey,
+}
+
+impl Block {
+    /// The block's slice of `source`, the source it was split from. `None` if the range doesn't fit it.
+    pub fn text<'a>(&self, source: &'a str) -> Option<&'a str> {
+        source.get(self.start..self.end)
+    }
+}
+
+/// A version to publish: its title, its source as sent, and the blocks the source splits into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewDocumentVersion {
+    pub title: Title,
+    pub source: String,
+    pub blocks: Vec<Block>,
+}
+
+impl NewDocumentVersion {
+    /// Checks the title, then the source ([`split_blocks`]). The source is kept exactly as sent.
+    pub fn parse(title: &str, source: &str) -> Result<Self, ValidationError> {
+        Ok(Self {
+            title: Title::parse(title)?,
+            blocks: split_blocks(source)?,
+            source: source.to_owned(),
+        })
+    }
+}
+
+const KEY_HEX_CHARS: usize = 12;
+
+/// Splits `source` into its top-level blocks, in source order. Fails with [`ValidationError::Empty`] when there are
+/// none, as for a source that is blank, and with [`ValidationError::ImagesNotSupported`] when it has image syntax
+/// anywhere.
+pub fn split_blocks(source: &str) -> Result<Vec<Block>, ValidationError> {
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut ranges: Vec<(BlockKind, usize, usize)> = Vec::new();
+    let mut open: Option<(BlockKind, usize)> = None;
+    let mut depth = 0_usize;
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Image { .. }) => return Err(ValidationError::ImagesNotSupported),
+            Event::Start(tag) => {
+                if depth == 0 {
+                    open = Some((tag_kind(&tag), line_start(source, range.start)));
+                }
+                depth += 1;
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0
+                    && let Some((kind, start)) = open.take()
+                {
+                    ranges.push((kind, start, range.end));
+                }
+            }
+            Event::Rule if depth == 0 => ranges.push((BlockKind::Rule, line_start(source, range.start), range.end)),
+            _ => {}
+        }
+    }
+    if ranges.is_empty() {
+        return Err(ValidationError::Empty { field: Field::Source });
+    }
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    Ok(ranges
+        .into_iter()
+        .zip(0..)
+        .map(|((kind, start, end), place)| Block {
+            place,
+            kind,
+            start,
+            end,
+            key: unique_key(&mut seen, hash_key(&source[start..end])),
+        })
+        .collect())
+}
+
+/// The kind of the block a top-level `tag` opens. The parser options in [`split_blocks`] leave out the tags that
+/// aren't listed, so none of them starts a block.
+fn tag_kind(tag: &Tag<'_>) -> BlockKind {
+    match tag {
+        Tag::Heading { .. } => BlockKind::Heading,
+        Tag::List(_) => BlockKind::List,
+        Tag::Table(_) => BlockKind::Table,
+        Tag::BlockQuote(_) => BlockKind::Quote,
+        Tag::HtmlBlock => BlockKind::Html,
+        Tag::CodeBlock(CodeBlockKind::Fenced(info)) if is_mermaid(info) => BlockKind::Mermaid,
+        Tag::CodeBlock(_) => BlockKind::Code,
+        _ => BlockKind::Paragraph,
+    }
+}
+
+/// The start of the line `start` is on. The parser's range for an indented code block starts after its first line's
+/// indent, which the block's text needs to render as code.
+fn line_start(source: &str, start: usize) -> usize {
+    source[..start].rfind('\n').map_or(0, |index| index + 1)
+}
+
+fn is_mermaid(info: &str) -> bool {
+    info.split_whitespace()
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("mermaid"))
+}
+
+/// The first [`KEY_HEX_CHARS`] hex characters of the SHA-256 of `text` without its trailing whitespace.
+fn hash_key(text: &str) -> String {
+    Sha256::digest(text.trim_end().as_bytes())
+        .iter()
+        .take(KEY_HEX_CHARS / 2)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `key`, or `key-2`, `key-3` for its second and third use among the keys `seen` so far.
+fn unique_key(seen: &mut HashMap<String, u32>, key: String) -> BlockKey {
+    let count = seen.entry(key.clone()).or_insert(0);
+    *count += 1;
+    BlockKey::new(if *count == 1 { key } else { format!("{key}-{count}") })
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+
+    const EVERY_KIND: &str = "# Title\n\nA paragraph.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\
+        ```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```Mermaid graph\nA-->C\n```\n\n    indented\n\n\
+        > quoted\n\n---\n\n<div>raw</div>\n";
+
+    fn blocks(source: &str) -> Vec<Block> {
+        split_blocks(source).expect("valid source")
+    }
+
+    fn texts<'a>(source: &'a str, blocks: &[Block]) -> Vec<&'a str> {
+        blocks
+            .iter()
+            .map(|block| block.text(source).expect("in range").trim_end())
+            .collect()
+    }
+
+    #[gtest]
+    fn every_kind_is_found_in_source_order() {
+        let found = blocks(EVERY_KIND);
+
+        expect_that!(
+            found.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            elements_are![
+                eq(&BlockKind::Heading),
+                eq(&BlockKind::Paragraph),
+                eq(&BlockKind::List),
+                eq(&BlockKind::Table),
+                eq(&BlockKind::Code),
+                eq(&BlockKind::Mermaid),
+                eq(&BlockKind::Mermaid),
+                eq(&BlockKind::Code),
+                eq(&BlockKind::Quote),
+                eq(&BlockKind::Rule),
+                eq(&BlockKind::Html),
+            ]
+        );
+        expect_that!(
+            texts(EVERY_KIND, &found),
+            elements_are![
+                eq(&"# Title"),
+                eq(&"A paragraph."),
+                eq(&"- one\n- two"),
+                eq(&"| a | b |\n|---|---|\n| 1 | 2 |"),
+                eq(&"```rust\nlet x = 1;\n```"),
+                eq(&"```mermaid\ngraph TD; A-->B\n```"),
+                eq(&"```Mermaid graph\nA-->C\n```"),
+                eq(&"    indented"),
+                eq(&"> quoted"),
+                eq(&"---"),
+                eq(&"<div>raw</div>"),
+            ]
+        );
+        expect_that!(
+            found.iter().map(|block| block.place).collect::<Vec<_>>(),
+            elements_are![
+                eq(&0),
+                eq(&1),
+                eq(&2),
+                eq(&3),
+                eq(&4),
+                eq(&5),
+                eq(&6),
+                eq(&7),
+                eq(&8),
+                eq(&9),
+                eq(&10)
+            ]
+        );
+    }
+
+    #[gtest]
+    fn a_nested_list_or_a_code_block_in_a_quote_is_one_block() {
+        let source = "- one\n  - nested\n- two\n\n> quoted\n>\n> ```\n> code\n> ```\n";
+
+        let found = blocks(source);
+
+        expect_that!(
+            found.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            elements_are![eq(&BlockKind::List), eq(&BlockKind::Quote)]
+        );
+    }
+
+    #[gtest]
+    fn an_unchanged_block_keeps_its_key_when_others_change() {
+        let before = blocks("One.\n\nTwo.\n\nThree.\n");
+
+        let edited = blocks("One.\n\nTwo, edited.\n\nThree.\n");
+        let inserted = blocks("New.\n\nOne.\n\nTwo.\n\nThree.\n");
+        let removed = blocks("One.\n\nThree.\n");
+
+        expect_that!(edited[0].key, eq(&before[0].key));
+        expect_that!(edited[1].key, not(eq(&before[1].key)));
+        expect_that!(edited[2].key, eq(&before[2].key));
+        expect_that!(inserted[1].key, eq(&before[0].key));
+        expect_that!(inserted[3].key, eq(&before[2].key));
+        expect_that!(removed[1].key, eq(&before[2].key));
+    }
+
+    #[gtest]
+    fn a_key_is_twelve_hex_characters_of_the_trimmed_text() {
+        let found = blocks("Hello\n");
+
+        // sha256("Hello")
+        expect_that!(found[0].key.as_str(), eq("185f8db32271"));
+    }
+
+    #[gtest]
+    fn identical_blocks_get_a_numbered_suffix() {
+        let found = blocks("---\n\nSame.\n\n---\n\nSame.\n\n---\n");
+
+        let keys: Vec<&str> = found.iter().map(|block| block.key.as_str()).collect();
+
+        expect_that!(keys[0], not(contains_substring("-")));
+        expect_that!(keys[1], not(contains_substring("-")));
+        expect_that!(keys[2], eq(&format!("{}-2", keys[0])));
+        expect_that!(keys[3], eq(&format!("{}-2", keys[1])));
+        expect_that!(keys[4], eq(&format!("{}-3", keys[0])));
+    }
+
+    #[gtest]
+    fn an_indented_code_block_keeps_its_indent_in_every_line() {
+        let source = "    code1\n    code2\n";
+
+        let found = blocks(source);
+
+        expect_that!(texts(source, &found), elements_are![eq(&"    code1\n    code2")]);
+    }
+
+    #[gtest]
+    fn many_distinct_blocks_get_distinct_keys_quickly() {
+        let source = (0..100_000).map(|n| n.to_string()).collect::<Vec<_>>().join("\n\n");
+
+        let found = blocks(&source);
+
+        let keys: std::collections::HashSet<&str> = found.iter().map(|block| block.key.as_str()).collect();
+        expect_that!(found.len(), eq(100_000));
+        expect_that!(keys.len(), eq(100_000));
+    }
+
+    #[gtest]
+    fn image_syntax_is_refused_anywhere() {
+        let inline = split_blocks("A paragraph with ![a](x.png) in it.\n");
+        let in_list = split_blocks("- one\n- ![a](x.png)\n");
+
+        expect_that!(inline, err(eq(&ValidationError::ImagesNotSupported)));
+        expect_that!(in_list, err(eq(&ValidationError::ImagesNotSupported)));
+    }
+
+    #[gtest]
+    fn a_source_without_blocks_is_empty() {
+        let empty = ValidationError::Empty { field: Field::Source };
+
+        expect_that!(split_blocks(" \n\t\n"), err(eq(&empty)));
+        expect_that!(split_blocks("[ref]: https://example.test\n"), err(eq(&empty)));
+    }
+
+    #[gtest]
+    fn a_version_keeps_its_source_as_sent_and_its_title_is_checked_first() {
+        let version = NewDocumentVersion::parse("  A title ", "Text\r\n\r\n").expect("valid");
+
+        expect_that!(version.title.as_str(), eq("A title"));
+        expect_that!(version.source, eq("Text\r\n\r\n"));
+        expect_that!(
+            NewDocumentVersion::parse(" ", " "),
+            err(eq(&ValidationError::Empty { field: Field::Title }))
+        );
+        expect_that!(
+            NewDocumentVersion::parse("Title", " "),
+            err(eq(&ValidationError::Empty { field: Field::Source }))
+        );
+    }
+
+    #[gtest]
+    fn the_first_number_is_one_and_the_next_follows_the_highest() {
+        let number = |value| DocumentNumber::new(value).expect("positive");
+
+        expect_that!(DocumentNumber::after([]), eq(DocumentNumber::FIRST));
+        expect_that!(DocumentNumber::after([number(1), number(2)]).get(), eq(3));
+        expect_that!(DocumentNumber::after([number(5), number(2)]).get(), eq(6));
+        expect_that!(VersionNumber::after([]).get(), eq(1));
+    }
+
+    #[gtest]
+    fn a_number_is_a_positive_integer_in_digits() {
+        expect_that!(DocumentNumber::parse("12").map(DocumentNumber::get), some(eq(12)));
+        expect_that!(DocumentNumber::parse("0"), none());
+        expect_that!(DocumentNumber::parse("-1"), none());
+        expect_that!(DocumentNumber::parse("abc"), none());
+    }
+}

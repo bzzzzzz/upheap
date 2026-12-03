@@ -5334,6 +5334,458 @@
         ]
       }
     },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The item's documents in number order, each with a summary of every version.",
+        "description": "Size assumption: an item has a few documents and a document a few dozen versions, so this returns every\ndocument with every version summary, without paging. Revisit if an item ever carries hundreds.",
+        "operationId": "list_documents",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Publishes the item's next document as its version 1, on an open or a closed item. Documents and versions are never\nchanged or deleted, so publishing needs no `If-Match` and the item's `version` doesn't change.",
+        "operationId": "publish_document",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_body`, such as an unknown field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "A version of a document in full: its source and its blocks. `{document}` is the document's number. The latest\nversion when `version` is left out.",
+        "operationId": "read_document",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "description": "The document's number within its item: a positive integer, given when the document was published.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 1
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "The version's number, from 1. The latest when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `version` that isn't a positive integer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item, document or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Publishes the next version of a document. `{document}` is the document's number.",
+        "operationId": "publish_document_version",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "description": "The document's number within its item: a positive integer, given when the document was published.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 1
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_body`, such as an unknown field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/move": {
       "post": {
         "tags": [
@@ -12533,6 +12985,7 @@
           "reply_changed",
           "question_withdrawn",
           "comment_added",
+          "document_published",
           "turn_opened",
           "turn_taken_back",
           "turn_reached",
@@ -13646,6 +14099,198 @@
               "$ref": "#/components/schemas/DecisionRow"
             },
             "description": "Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap\nname, then the item's position in its heap. A note that became other items takes the best score of what was\nmade from it that is ranked, or 0."
+          }
+        }
+      },
+      "Document": {
+        "type": "object",
+        "description": "A document of an item, named by its item's key and its number, as `k3x9a.d1`.",
+        "required": [
+          "number",
+          "versions"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The document's number within its item, given when it was published and never changed or reused.",
+            "minimum": 0
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentVersionSummary"
+            },
+            "description": "Its versions, oldest first. Who made the document and when is the first version's."
+          }
+        }
+      },
+      "DocumentBlock": {
+        "type": "object",
+        "description": "A top-level block of a version's source.",
+        "required": [
+          "key",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version. A block\nwhose text didn't change has the same key in the next version."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DocumentBlockKind"
+          },
+          "text": {
+            "type": "string",
+            "description": "The block's slice of the source."
+          }
+        }
+      },
+      "DocumentBlockKind": {
+        "type": "string",
+        "description": "What a top-level block is.",
+        "enum": [
+          "heading",
+          "paragraph",
+          "list",
+          "table",
+          "code",
+          "mermaid",
+          "quote",
+          "rule",
+          "html"
+        ]
+      },
+      "DocumentList": {
+        "type": "object",
+        "description": "The documents of an item.",
+        "required": [
+          "documents"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Document"
+            },
+            "description": "In number order, oldest first."
+          }
+        }
+      },
+      "DocumentVersion": {
+        "type": "object",
+        "description": "One version of a document, in full.",
+        "required": [
+          "document",
+          "number",
+          "title",
+          "source",
+          "created_at",
+          "created_label",
+          "blocks"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentBlock"
+            },
+            "description": "The top-level blocks of the source, in source order."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds."
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who published it. `null` only if they can't be found."
+              }
+            ]
+          },
+          "created_label": {
+            "type": "string",
+            "description": "When it was published, ready to show in the request's timezone."
+          },
+          "document": {
+            "$ref": "#/components/schemas/Document",
+            "description": "The document it is a version of, with a summary of every version."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version's number within its document, from 1.",
+            "minimum": 0
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run an agent published it in; `null` for a version a person published themselves."
+          },
+          "source": {
+            "type": "string",
+            "description": "The whole Markdown, exactly as published."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DocumentVersionSummary": {
+        "type": "object",
+        "description": "A version of a document without its source.",
+        "required": [
+          "number",
+          "title",
+          "created_at",
+          "created_label"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds."
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who published it. `null` only if they can't be found."
+              }
+            ]
+          },
+          "created_label": {
+            "type": "string",
+            "description": "When it was published, ready to show in the request's timezone: the time (\"14:02\") for today, else the date\n(\"yesterday\", \"3 Nov\")."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version's number within its document, from 1.",
+            "minimum": 0
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run an agent published it in; `null` for a version a person published themselves."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -17099,6 +17744,25 @@
             "description": "Where Sign out sends the browser, when the operator set it."
           }
         }
+      },
+      "PublishDocumentRequest": {
+        "type": "object",
+        "description": "A title and Markdown source to publish, as a document's first version or as its next one.",
+        "required": [
+          "title",
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "The Markdown, kept exactly as sent, line endings included. It can't be blank or have image syntax. Raw HTML is\nallowed and becomes a block of kind `html`, which clients render as text."
+          },
+          "title": {
+            "type": "string",
+            "description": "The version's title: trimmed, 1 to 300 characters."
+          }
+        },
+        "additionalProperties": false
       },
       "Question": {
         "type": "object",

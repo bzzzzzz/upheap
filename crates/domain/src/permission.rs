@@ -92,6 +92,7 @@ pub const fn audit_permission(action: AuditAction) -> Permission {
         | AuditAction::ReplyChanged
         | AuditAction::QuestionWithdrawn
         | AuditAction::CommentAdded
+        | AuditAction::DocumentPublished
         | AuditAction::TurnOpened
         | AuditAction::TurnTakenBack
         | AuditAction::TurnReached

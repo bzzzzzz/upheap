@@ -1,0 +1,289 @@
+//! An item's documents, their versions and the blocks of each version. Every row is written once and never changed
+//! or deleted, so publishing never touches an existing row (architecture.md, Data model).
+
+use domain::document::{Block, BlockKey, BlockKind, Document, DocumentNumber, DocumentVersion, VersionNumber};
+use domain::item::Title;
+use domain::{DocumentId, DocumentVersionId, ItemId, RunId, UserId};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
+    QuerySelect,
+};
+
+use crate::StoreError;
+use crate::codes::{RowReader, id_to_db};
+use crate::entities::{document_blocks, document_versions, item_documents};
+
+const DOCUMENTS: &str = "item_documents";
+const VERSIONS: &str = "document_versions";
+const BLOCKS: &str = "document_blocks";
+
+/// Rows per statement when inserting blocks: well under the bind-parameter limit of SQLite at 6 columns a row.
+const BLOCK_CHUNK: usize = 500;
+
+/// Inserts a new document.
+pub async fn insert_document(db: &impl ConnectionTrait, document: &Document) -> Result<(), StoreError> {
+    let id = id_to_db(document.id.as_uuid());
+    let number = number_to_db(DOCUMENTS, &id, document.number.get())?;
+    item_documents::Entity::insert(item_documents::ActiveModel {
+        id: Set(id),
+        item_id: Set(id_to_db(document.item_id.as_uuid())),
+        number: Set(number),
+    })
+    .exec_without_returning(db)
+    .await?;
+    Ok(())
+}
+
+/// Inserts a new version of a document with its `source` and the `blocks` the source was split into.
+pub async fn insert_version(
+    db: &impl ConnectionTrait,
+    version: &DocumentVersion,
+    source: &str,
+    blocks: &[Block],
+) -> Result<(), StoreError> {
+    let id = id_to_db(version.id.as_uuid());
+    let number = number_to_db(VERSIONS, &id, version.number.get())?;
+    document_versions::Entity::insert(document_versions::ActiveModel {
+        id: Set(id.clone()),
+        document_id: Set(id_to_db(version.document_id.as_uuid())),
+        number: Set(number),
+        title: Set(version.title.as_str().to_owned()),
+        source: Set(source.to_owned()),
+        created_by: Set(id_to_db(version.created_by.as_uuid())),
+        created_at: Set(version.created_at.as_millis()),
+        run_id: Set(version.run_id.map(|run| id_to_db(run.as_uuid()))),
+    })
+    .exec_without_returning(db)
+    .await?;
+    let rows = blocks
+        .iter()
+        .map(|block| block_to_row(&id, block))
+        .collect::<Result<Vec<_>, _>>()?;
+    for chunk in rows.chunks(BLOCK_CHUNK) {
+        document_blocks::Entity::insert_many(chunk.to_vec())
+            .exec_without_returning(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The document of `item_id` with `number`, if it has one.
+pub async fn find_document(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    number: DocumentNumber,
+) -> Result<Option<Document>, StoreError> {
+    // A number that doesn't fit the column can't be stored, so there is no such document.
+    let Ok(number) = i32::try_from(number.get()) else {
+        return Ok(None);
+    };
+    item_documents::Entity::find()
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(item_documents::Column::Number.eq(number))
+        .one(db)
+        .await?
+        .map(to_document)
+        .transpose()
+}
+
+/// The documents of `item_id` in number order.
+pub async fn list_documents(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Document>, StoreError> {
+    read_documents(db, item_id, false).await
+}
+
+/// The documents of `item_id` in number order, read with a locking read (`FOR SHARE` on MySQL and Postgres), which
+/// sees the latest committed rows rather than the transaction's snapshot. Publishing calls it after
+/// [`crate::heaps::lock_heap`], as adding a comment does with [`crate::comments::list_comments_locking`], so two
+/// racing publishes can't pick the same number.
+pub async fn list_documents_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Document>, StoreError> {
+    read_documents(db, item_id, true).await
+}
+
+async fn read_documents(db: &impl ConnectionTrait, item_id: ItemId, lock: bool) -> Result<Vec<Document>, StoreError> {
+    let query = item_documents::Entity::find()
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .order_by_asc(item_documents::Column::Number);
+    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    rows.into_iter().map(to_document).collect()
+}
+
+/// The numbers of the versions of `document_id`, in no particular order, with a locking read, as
+/// [`list_documents_locking`] reads. Only the numbers: a version's source can be large.
+pub async fn list_version_numbers_locking(
+    db: &impl ConnectionTrait,
+    document_id: DocumentId,
+) -> Result<Vec<VersionNumber>, StoreError> {
+    let query = document_versions::Entity::find()
+        .select_only()
+        .column(document_versions::Column::Number)
+        .filter(document_versions::Column::DocumentId.eq(id_to_db(document_id.as_uuid())));
+    let numbers = crate::items::shared_if(query, true).into_tuple::<i32>().all(db).await?;
+    numbers
+        .into_iter()
+        .map(|raw| {
+            u32::try_from(raw)
+                .ok()
+                .and_then(VersionNumber::new)
+                .ok_or_else(|| StoreError::corrupt(VERSIONS, "numbers", format!("number {raw} is not positive")))
+        })
+        .collect()
+}
+
+/// A version row without its source.
+#[derive(FromQueryResult)]
+struct VersionHeader {
+    id: String,
+    document_id: String,
+    number: i32,
+    title: String,
+    created_by: String,
+    created_at: i64,
+    run_id: Option<String>,
+}
+
+/// The versions of every document of `item_id` without their sources, by document and then number.
+pub async fn list_versions_in_item(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+) -> Result<Vec<DocumentVersion>, StoreError> {
+    let query = version_headers()
+        .join(
+            JoinType::InnerJoin,
+            document_versions::Entity::belongs_to(item_documents::Entity)
+                .from(document_versions::Column::DocumentId)
+                .to(item_documents::Column::Id)
+                .into(),
+        )
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .order_by_asc(item_documents::Column::Number);
+    read_headers(db, query).await
+}
+
+/// The versions of `document_id` without their sources, in number order.
+pub async fn list_versions(
+    db: &impl ConnectionTrait,
+    document_id: DocumentId,
+) -> Result<Vec<DocumentVersion>, StoreError> {
+    let query = version_headers().filter(document_versions::Column::DocumentId.eq(id_to_db(document_id.as_uuid())));
+    read_headers(db, query).await
+}
+
+fn version_headers() -> sea_orm::Select<document_versions::Entity> {
+    document_versions::Entity::find().select_only().columns([
+        document_versions::Column::Id,
+        document_versions::Column::DocumentId,
+        document_versions::Column::Number,
+        document_versions::Column::Title,
+        document_versions::Column::CreatedBy,
+        document_versions::Column::CreatedAt,
+        document_versions::Column::RunId,
+    ])
+}
+
+async fn read_headers(
+    db: &impl ConnectionTrait,
+    query: sea_orm::Select<document_versions::Entity>,
+) -> Result<Vec<DocumentVersion>, StoreError> {
+    let rows = query
+        .order_by_asc(document_versions::Column::Number)
+        .into_model::<VersionHeader>()
+        .all(db)
+        .await?;
+    rows.into_iter().map(to_version).collect()
+}
+
+/// The source of a version, exactly as it was published. `None` if there is no such version.
+pub async fn find_source(
+    db: &impl ConnectionTrait,
+    version_id: DocumentVersionId,
+) -> Result<Option<String>, StoreError> {
+    let source = document_versions::Entity::find_by_id(id_to_db(version_id.as_uuid()))
+        .select_only()
+        .column(document_versions::Column::Source)
+        .into_tuple::<String>()
+        .one(db)
+        .await?;
+    Ok(source)
+}
+
+/// The blocks of a version in source order.
+pub async fn list_blocks(db: &impl ConnectionTrait, version_id: DocumentVersionId) -> Result<Vec<Block>, StoreError> {
+    let rows = document_blocks::Entity::find()
+        .filter(document_blocks::Column::VersionId.eq(id_to_db(version_id.as_uuid())))
+        .order_by_asc(document_blocks::Column::Place)
+        .all(db)
+        .await?;
+    rows.into_iter().map(to_block).collect()
+}
+
+fn number_to_db(table: &'static str, id: &str, number: u32) -> Result<i32, StoreError> {
+    i32::try_from(number).map_err(|_| StoreError::corrupt(table, id, "number overflow"))
+}
+
+fn block_to_row(version_id: &str, block: &Block) -> Result<document_blocks::ActiveModel, StoreError> {
+    let offset =
+        |value: usize| i32::try_from(value).map_err(|_| StoreError::corrupt(BLOCKS, version_id, "offset overflow"));
+    Ok(document_blocks::ActiveModel {
+        version_id: Set(version_id.to_owned()),
+        place: Set(number_to_db(BLOCKS, version_id, block.place)?),
+        kind: Set(block.kind.code().to_owned()),
+        start_offset: Set(offset(block.start)?),
+        end_offset: Set(offset(block.end)?),
+        key: Set(block.key.as_str().to_owned()),
+    })
+}
+
+fn to_document(row: item_documents::Model) -> Result<Document, StoreError> {
+    let read = RowReader {
+        table: DOCUMENTS,
+        id: &row.id,
+    };
+    let number = u32::try_from(row.number)
+        .ok()
+        .and_then(DocumentNumber::new)
+        .ok_or_else(|| read.corrupt(format!("number {} is not positive", row.number)))?;
+    Ok(Document {
+        id: DocumentId::from_uuid(read.uuid(&row.id)?),
+        item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
+        number,
+    })
+}
+
+fn to_version(row: VersionHeader) -> Result<DocumentVersion, StoreError> {
+    let read = RowReader {
+        table: VERSIONS,
+        id: &row.id,
+    };
+    let number = u32::try_from(row.number)
+        .ok()
+        .and_then(VersionNumber::new)
+        .ok_or_else(|| read.corrupt(format!("number {} is not positive", row.number)))?;
+    Ok(DocumentVersion {
+        id: DocumentVersionId::from_uuid(read.uuid(&row.id)?),
+        document_id: DocumentId::from_uuid(read.uuid(&row.document_id)?),
+        number,
+        title: Title::parse(&row.title).map_err(|error| read.corrupt(format!("title: {error}")))?,
+        created_by: UserId::from_uuid(read.uuid(&row.created_by)?),
+        created_at: read.timestamp(row.created_at)?,
+        run_id: row
+            .run_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
+            .transpose()?,
+    })
+}
+
+fn to_block(row: document_blocks::Model) -> Result<Block, StoreError> {
+    let read = RowReader {
+        table: BLOCKS,
+        id: &row.version_id,
+    };
+    let offset = |value: i32| usize::try_from(value).map_err(|_| read.corrupt(format!("offset {value} is negative")));
+    Ok(Block {
+        place: u32::try_from(row.place).map_err(|_| read.corrupt(format!("place {} is negative", row.place)))?,
+        kind: BlockKind::from_code(&row.kind).ok_or_else(|| read.corrupt(format!("unknown kind {:?}", row.kind)))?,
+        start: offset(row.start_offset)?,
+        end: offset(row.end_offset)?,
+        key: BlockKey::new(row.key),
+    })
+}

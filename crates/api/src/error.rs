@@ -641,6 +641,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::ChoiceCount { .. } => ("choice_count_invalid", Some(Field::Choices.as_str())),
         ValidationError::ChoiceDuplicate => ("choice_duplicate", Some(Field::Choices.as_str())),
         ValidationError::NotAllowed { field } => ("field_not_allowed", Some(field.as_str())),
+        ValidationError::ImagesNotSupported => ("images_not_supported", Some(Field::Source.as_str())),
         ValidationError::PickOutOfRange
         | ValidationError::PickRepeated
         | ValidationError::PickNone

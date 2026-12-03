@@ -8,6 +8,7 @@ pub mod agent_heaps;
 pub mod audit;
 mod codes;
 pub mod comments;
+pub mod documents;
 pub mod email_changes;
 pub mod email_confirmations;
 mod entities;

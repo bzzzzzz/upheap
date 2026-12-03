@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use domain::audit::AuditField;
 use domain::comment::Comment;
+use domain::document::{Document, DocumentVersion};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Due, Item, Kind, Placement, PlacementDirection, Stage};
 use domain::list_view::ListView;
@@ -161,6 +162,16 @@ pub(crate) fn describe_new_comment(comment: &Comment) -> Value {
     json!({
         AuditField::Comment.code(): comment.number.get(),
         AuditField::CommentText.code(): comment.body.as_str(),
+    })
+}
+
+/// A newly published version of a document, for its `document_published` entry: the document's number, the version's
+/// number and its title.
+pub(crate) fn describe_new_document_version(document: &Document, version: &DocumentVersion) -> Value {
+    json!({
+        AuditField::Document.code(): document.number.get(),
+        AuditField::DocumentVersion.code(): version.number.get(),
+        AuditField::Title.code(): version.title.as_str(),
     })
 }
 

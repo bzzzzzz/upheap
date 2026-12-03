@@ -74,6 +74,8 @@ id_type!(ItemId);
 id_type!(StepId);
 id_type!(QuestionId);
 id_type!(CommentId);
+id_type!(DocumentId);
+id_type!(DocumentVersionId);
 id_type!(TurnId);
 id_type!(RunId);
 id_type!(TagId);
@@ -153,6 +155,7 @@ mod tests {
                 "reply_changed",
                 "question_withdrawn",
                 "comment_added",
+                "document_published",
                 "turn_opened",
                 "turn_taken_back",
                 "turn_reached",
@@ -203,6 +206,8 @@ mod tests {
                 "question_step",
                 "comment",
                 "comment_text",
+                "document",
+                "document_version",
                 "reply",
                 "reply_comment",
                 "reach",

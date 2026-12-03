@@ -9,6 +9,7 @@ mod audit;
 mod auth;
 mod comments;
 mod data;
+mod documents;
 mod dto;
 mod due_choices;
 mod email_changes;
@@ -176,6 +177,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(items::routes())
         .merge(questions::routes())
         .merge(comments::routes())
+        .merge(documents::routes())
         .merge(steps::routes())
         .merge(tags::routes())
         .merge(teams::routes())
