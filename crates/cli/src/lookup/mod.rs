@@ -59,16 +59,6 @@ pub struct QuestionName {
     pub number: u32,
 }
 
-/// A document as the user named it: an item and the document's number, as `k3x9a.d1`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocumentName {
-    /// The item part as typed, which messages name the item by.
-    pub item_typed: String,
-    pub item: ItemName,
-    /// The document's number: a positive integer.
-    pub number: u32,
-}
-
 /// A due time as the user typed it for `--due`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DueWhen {
@@ -88,8 +78,6 @@ pub enum LookupError {
     MalformedStep { name: String },
     #[error("`{name}` isn't a question: give its item and number, such as k3x9a.q2")]
     MalformedQuestion { name: String },
-    #[error("`{name}` isn't a document: give its item and number, such as k3x9a.d1")]
-    MalformedDocument { name: String },
     #[error("{question} has no choice `{typed}`; its choices: {}", known.join(", "))]
     UnknownChoice {
         question: String,
@@ -271,19 +259,6 @@ impl QuestionName {
     pub fn parse(raw: &str) -> Result<Self, LookupError> {
         let (item_typed, item, number) =
             split_numbered(raw, ".q").ok_or_else(|| LookupError::MalformedQuestion { name: raw.to_owned() })?;
-        Ok(Self {
-            item_typed,
-            item,
-            number,
-        })
-    }
-}
-
-impl DocumentName {
-    /// Reads `<item>.d<number>`; see [`split_numbered`].
-    pub fn parse(raw: &str) -> Result<Self, LookupError> {
-        let (item_typed, item, number) =
-            split_numbered(raw, ".d").ok_or_else(|| LookupError::MalformedDocument { name: raw.to_owned() })?;
         Ok(Self {
             item_typed,
             item,

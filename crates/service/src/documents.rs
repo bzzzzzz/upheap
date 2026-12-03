@@ -176,7 +176,20 @@ impl Services {
         item_id: ItemId,
     ) -> Result<Vec<DocumentView>, ServiceError> {
         self.authorize_item_read(principal, item_id).await?;
-        build_document_views(&self.db, item_id).await
+        let documents = store::documents::list_documents(&self.db, item_id).await?;
+        let versions = store::documents::list_versions_in_item(&self.db, item_id).await?;
+        let users = load_users(&self.db, &versions).await?;
+        let mut by_document: HashMap<DocumentId, Vec<DocumentVersion>> = HashMap::new();
+        for version in versions {
+            by_document.entry(version.document_id).or_default().push(version);
+        }
+        Ok(documents
+            .into_iter()
+            .map(|document| DocumentView {
+                versions: summaries(by_document.remove(&document.id).unwrap_or_default(), &users),
+                document,
+            })
+            .collect())
     }
 
     /// Version `version` of document `number` of an item, or its latest when `version` is `None`.
@@ -203,28 +216,6 @@ impl Services {
         authorize_heap(&self.db, principal, item.heap_id, Permission::ViewHeap).await?;
         Ok(())
     }
-}
-
-/// The documents of an item in number order, each with a summary of every version and its publisher. Plain reads:
-/// documents are append-only.
-pub(crate) async fn build_document_views(
-    db: &impl ConnectionTrait,
-    item_id: ItemId,
-) -> Result<Vec<DocumentView>, ServiceError> {
-    let documents = store::documents::list_documents(db, item_id).await?;
-    let versions = store::documents::list_versions_in_item(db, item_id).await?;
-    let users = load_users(db, &versions).await?;
-    let mut by_document: HashMap<DocumentId, Vec<DocumentVersion>> = HashMap::new();
-    for version in versions {
-        by_document.entry(version.document_id).or_default().push(version);
-    }
-    Ok(documents
-        .into_iter()
-        .map(|document| DocumentView {
-            versions: summaries(by_document.remove(&document.id).unwrap_or_default(), &users),
-            document,
-        })
-        .collect())
 }
 
 /// Version `number` of `document`, or its latest, in full.

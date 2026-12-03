@@ -35,7 +35,6 @@ use crate::access::{authorize_heap, authorize_heap_write};
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
 };
-use crate::documents::{DocumentView, build_document_views};
 use crate::work::split_in_turn;
 use crate::{Principal, RandomSource, ServiceError, Services};
 
@@ -90,8 +89,6 @@ pub struct ItemView {
     pub questions: Option<Vec<QuestionView>>,
     /// The item's comments in number order, or `None` in a list, which doesn't carry them.
     pub comments: Option<Vec<CommentView>>,
-    /// The item's documents in number order, or `None` in a list, which doesn't carry them.
-    pub documents: Option<Vec<DocumentView>>,
     /// The item's runs, newest first, or `None` in a list, which doesn't carry them.
     pub runs: Option<Vec<ItemRunView>>,
     /// Whether the item is open, in an active heap, and has an open question, a stuck turn or a gone blocker (see
@@ -460,7 +457,6 @@ impl Services {
                 step_progress: None,
                 questions: None,
                 comments: None,
-                documents: None,
                 runs: None,
                 // Set below, from one count for the entries that are listed.
                 waits_for_you: false,
@@ -738,7 +734,6 @@ impl Services {
                     step_progress,
                     questions: None,
                     comments: None,
-                    documents: None,
                     runs: None,
                     // Closed items never wait, and no agent has them.
                     waits_for_you: false,
@@ -963,7 +958,6 @@ impl Services {
             steps: Some(steps),
             questions: Some(Vec::new()),
             comments: Some(Vec::new()),
-            documents: Some(Vec::new()),
             runs: Some(Vec::new()),
             waits_for_you: false,
             // A new item has no questions, so an open turn is an agent having it.
@@ -1500,7 +1494,6 @@ pub(crate) async fn build_item_view(
         .max();
     let questions = build_question_views(db, heap, role, &item, questions, last_ended_run_start).await?;
     let comments = build_comment_views(db, comments).await?;
-    let documents = build_document_views(db, item.id).await?;
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, membership.user_id, &item).await?;
     Ok(ItemView {
@@ -1521,7 +1514,6 @@ pub(crate) async fn build_item_view(
         steps: Some(steps),
         questions: Some(questions),
         comments: Some(comments),
-        documents: Some(documents),
         runs: Some(runs),
         waits_for_you,
         agent_state: agent_state(

@@ -184,45 +184,6 @@ async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> 
 
 #[gtest]
 #[tokio::test]
-async fn the_item_carries_its_documents_and_the_list_rows_do_not() -> Result<()> {
-    // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let item_path = format!("{}/items/{key}", app.heap_url(&heap).await?);
-    let fresh = get(&app, &session, &item_path).await?;
-    publish(&app, &session, &path, "First", "One.\n").await?;
-    publish(&app, &session, &path, "Second", "Two.\n").await?;
-    publish(
-        &app,
-        &session,
-        &format!("{path}/1/versions"),
-        "First again",
-        "One, again.\n",
-    )
-    .await?;
-
-    // Act
-    let item = get(&app, &session, &item_path).await?;
-    let listed = get(&app, &session, &format!("{}/items", app.heap_url(&heap).await?)).await?;
-
-    // Assert
-    expect_that!(fresh.body["documents"], eq(&json!([])));
-    let documents = item.body["documents"].as_array().context("no documents")?;
-    expect_that!(documents.len(), eq(2));
-    expect_that!(documents[0]["number"], eq(&json!(1)));
-    expect_that!(documents[0]["versions"][0]["title"], eq(&json!("First")));
-    expect_that!(documents[0]["versions"][1]["title"], eq(&json!("First again")));
-    expect_that!(documents[1]["versions"].as_array().map(Vec::len), some(eq(1)));
-    let rows = listed.body["ranked"].as_array().context("no rows")?;
-    expect_that!(rows.is_empty(), eq(false));
-    for row in rows {
-        expect_that!(row["item"]["documents"], eq(&Value::Null));
-    }
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
 async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;

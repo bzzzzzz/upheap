@@ -573,37 +573,6 @@ fn anything_else_names_no_question() {
     }
 }
 
-#[gtest]
-fn a_document_is_named_by_its_item_and_number() -> googletest::Result<()> {
-    verify_that!(
-        DocumentName::parse("k3x9a.d1")?,
-        eq(&DocumentName {
-            item_typed: "k3x9a".to_owned(),
-            item: ItemName::Key("k3x9a".to_owned()),
-            number: 1,
-        })
-    )?;
-    verify_that!(
-        DocumentName::parse("t/h/k3x9a.d12")?,
-        eq(&DocumentName {
-            item_typed: "t/h/k3x9a".to_owned(),
-            item: item_in("t", "h", "k3x9a"),
-            number: 12,
-        })
-    )
-}
-
-#[gtest]
-fn anything_else_names_no_document() {
-    for bad in ["", "k3x9a", "k3x9a.d0", "k3x9a.d", "k3x9a.q1", "k3x9a.D1", ".d1"] {
-        expect_that!(
-            DocumentName::parse(bad),
-            err(matches_pattern!(LookupError::MalformedDocument { .. })),
-            "{bad:?}"
-        );
-    }
-}
-
 fn picks(typed: &[&str], choices: &[&str]) -> Result<Vec<u32>, LookupError> {
     let strings = |texts: &[&str]| texts.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
     match_choices("k3x9a.q2", &strings(typed), &strings(choices))

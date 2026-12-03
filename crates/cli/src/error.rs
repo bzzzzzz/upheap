@@ -47,9 +47,6 @@ pub enum CliError {
     /// The item a command named has no question by the number it gave.
     #[error("no question `{name}` in {heap}")]
     NoSuchQuestion { name: String, heap: String },
-    /// The item a command named has no document, or no version of it, by the number it gave.
-    #[error("no document `{name}` in {heap}")]
-    NoSuchDocument { name: String, heap: String },
     /// A question that, by the item just read, takes no reply from this command: it was withdrawn, or it is answered
     /// already with another reply.
     #[error("{}", .refusal.message(.name))]
@@ -151,7 +148,6 @@ impl CliError {
             Self::Setting(_) | Self::Usage(_) => 2,
             Self::NoSuchStep { .. }
             | Self::NoSuchQuestion { .. }
-            | Self::NoSuchDocument { .. }
             | Self::NoAgents
             | Self::NoAgentHeaps
             | Self::NoSuchRun { .. }
@@ -160,8 +156,7 @@ impl CliError {
                 LookupError::MalformedHeap { .. }
                 | LookupError::MalformedItem { .. }
                 | LookupError::MalformedStep { .. }
-                | LookupError::MalformedQuestion { .. }
-                | LookupError::MalformedDocument { .. },
+                | LookupError::MalformedQuestion { .. },
             ) => 2,
             Self::Lookup(
                 LookupError::UnknownHeap { .. }
@@ -435,10 +430,6 @@ impl CliError {
             (Self::NoSuchQuestion { name, .. }, _) => Some(format!(
                 "`upheap item show {}` lists its questions",
                 name.rsplit_once(".q").map_or(name.as_str(), |(item, _)| item)
-            )),
-            (Self::NoSuchDocument { name, .. }, _) => Some(format!(
-                "`upheap doc list {}` lists its documents",
-                name.rsplit_once(".d").map_or(name.as_str(), |(item, _)| item)
             )),
             (_, Some(404)) => Some("`upheap heap list` lists the heaps you can use".to_owned()),
             (Self::ItemRefused { name, .. }, _) => match self.problem().map(|problem| problem.code.as_str()) {

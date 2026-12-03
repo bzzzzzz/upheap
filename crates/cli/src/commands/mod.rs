@@ -3,7 +3,6 @@
 
 pub mod auth;
 pub mod comment;
-pub mod doc;
 pub mod guide;
 pub mod heap;
 pub(crate) mod heap_api;
@@ -104,8 +103,6 @@ pub enum UsageError {
         "`{name}` is a parameter of the team {team}, so it is changed with --team {team}; its weight in a heap is set with `upheap heap weights`"
     )]
     TeamParameterInHeap { name: String, team: String },
-    #[error("--file has no `# ` heading to take the title from; add one or give --title")]
-    NoDocumentTitle,
     #[error("give the reply: --pick a choice, or --comment")]
     EmptyReply,
     #[error("UPHEAP_RUN isn't a run ID")]

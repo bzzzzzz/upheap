@@ -15322,16 +15322,6 @@
               "null"
             ]
           },
-          "documents": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/Document"
-            },
-            "description": "The item's documents in number order, each with a summary of every version. `null` in the ranked list and the\nclosed list: read the item for its documents."
-          },
           "due": {
             "oneOf": [
               {

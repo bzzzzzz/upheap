@@ -3756,11 +3756,6 @@ export interface components {
              */
             created_label: string;
             description?: string | null;
-            /**
-             * @description The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
-             *     closed list: read the item for its documents.
-             */
-            documents?: components["schemas"]["Document"][] | null;
             due?: null | components["schemas"]["Due"];
             effort?: null | components["schemas"]["Size"];
             /**
