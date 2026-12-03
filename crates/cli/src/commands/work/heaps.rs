@@ -1,12 +1,12 @@
 //! `upheap work heaps`, `work accept <heap>` and `work leave <heap>`: the heaps your agent takes work from.
 //!
-//! The set is kept with your account, so every machine sees the same one. For now it only records the heaps:
-//! `work run` still takes work from the heaps it is started for.
+//! The set is kept with your account, so every machine sees the same one. It is where `work run`, `next`, `queue` and
+//! `claim` look for work when no `--heap` is given.
 
 use api_types::work::{AgentHeapChangeDto, AgentHeapsDto};
 use clap::Args;
 
-use super::{HeapsArgs, NamedHeap, resolve_named_heaps};
+use super::{NamedHeap, find_heaps};
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::SharedArgs;
 use crate::lookup::{HeapHandle, LookupError};
@@ -52,15 +52,23 @@ pub(super) async fn change_agent_heap(
     }
 }
 
+/// The heaps your agent takes work from, as the server gives them.
+pub(super) async fn read_agent_heaps(
+    client: &ApiClient,
+    token: &Credential,
+) -> Result<Fetched<AgentHeapsDto>, CliError> {
+    client
+        .get::<AgentHeapsDto>(&["me", "agent-heaps"], NO_QUERY, token)
+        .await
+        .map_err(missing_agent_heaps)
+}
+
 /// Lists the heaps your agent takes work from, by team and heap, as `team/heap` and the heap's name. An empty set
 /// says how to add one. `--quiet` prints one `team/heap` per line; `--json` the server's answer. Exit 0 either way.
 pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
-    let set = client
-        .get::<AgentHeapsDto>(&["me", "agent-heaps"], NO_QUERY, &token)
-        .await
-        .map_err(missing_agent_heaps)?;
+    let set = read_agent_heaps(&client, &token).await?;
     match out.mode() {
         Mode::Json => out.json(&set.body)?,
         Mode::Quiet => {
@@ -101,10 +109,7 @@ pub async fn leave(args: LeaveArgs, app: &App, out: &mut Output) -> Result<(), C
 async fn change(typed: &str, shared: &SharedArgs, add: bool, app: &App, out: &mut Output) -> Result<(), CliError> {
     let client = app.client(app.server(shared)?)?;
     let token = app.access_token(&client).await?;
-    let named = HeapsArgs {
-        names: vec![typed.to_owned()],
-    };
-    let heaps = resolve_named_heaps(&named, app, &client, &token).await?;
+    let heaps = find_heaps(&[typed], &client, &token).await?;
     let NamedHeap { handle, path, name } = heaps
         .into_iter()
         .next()

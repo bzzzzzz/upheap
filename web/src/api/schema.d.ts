@@ -624,9 +624,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The history of agent runs that ended as reached, newest first, in the active heaps of the signed-in user's teams:
-         *     the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it is `null` when no more
-         *     runs are in the last 30 days. Read-only, for any member.
+         * The history of agent runs that ended as reached on turns you opened, newest first, in the active heaps of the
+         *     signed-in user's teams: the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it
+         *     is `null` when no more runs are in the last 30 days. Read-only, for any member.
          */
         get: operations["get_results"];
         put?: never;
@@ -2317,13 +2317,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The first item of the queue over some heaps, and how many items wait for the person. Read-only: nothing is
-         *     claimed. An item is in the queue when it is open and not blocked, in an active heap, has an open turn that isn't
-         *     stuck, has no open question, and has no live run. Items come by their score in their own heap's ranking times your
-         *     priority for that heap, times 3 when a run has already worked on this send of the item: its open turn, or an
-         *     earlier stage of the same all-the-way send or the note it was split from (started work goes on first), highest
-         *     first, then by heap name and the item's position. Any member who may edit items in every given heap may
-         *     ask.
+         * The first item of the queue over some heaps (none means your agent's heaps), and how many items wait for the person.
+         *     Read-only: nothing is claimed. The queue holds only turns you opened, in your agent's heaps. An item is in the queue
+         *     when it is open and not blocked, in an active heap, has an open turn that isn't stuck, has no open question, and has
+         *     no live run. Items come by their score in their own heap's ranking times your priority for that heap, times 3 when a
+         *     run has already worked on this send of the item: its open turn, or an earlier stage of the same all-the-way send or
+         *     the note it was split from (started work goes on first), highest first, then by heap name and the item's position.
+         *     Any member who may edit items in every given heap may ask.
          */
         get: operations["next_item"];
         put?: never;
@@ -2342,10 +2342,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The whole queue `GET /work/next` takes the first of, in the same order, with why each item stands where it does:
-         *     its position in its heap's list, your priority for that heap, whether it is started work, and whether its last run
-         *     was cut off by the usage limit. Read-only: nothing is claimed. Any member who may edit items in every given heap
-         *     may ask.
+         * The whole queue `GET /work/next` takes the first of (only turns you opened, in your agent's heaps), in the same
+         *     order, with why each item stands where it does: its position in its heap's list, your priority for that heap,
+         *     whether it is started work, and whether its last run was cut off by the usage limit. Read-only: nothing is claimed.
+         *     Any member who may edit items in every given heap may ask.
          */
         get: operations["queue_items"];
         put?: never;
@@ -2366,10 +2366,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Claims the next item of the queue over some heaps and starts a run on it, as `GET /work/next` chooses, under the
-         *     locks of every given heap. Before choosing, it writes every run on those heaps that nobody has heard from for 30
-         *     minutes as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or
-         *     `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record.
+         * Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET
+         *     /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
+         *     nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
+         *     `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
+         *     are their own record.
          */
         post: operations["claim_run"];
         delete?: never;
@@ -2502,9 +2503,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every open watch on an open item in the given heaps, and the heaps made from their items, as `GET /work/queue`
-         *     reads them: the turn, the item's key, title and heap, the pull request and when the watch began. What the loop
-         *     checks. Read-only. Any member who may edit items in every given heap may ask.
+         * Every open watch on a turn you opened, on an open item in the given heaps, and the heaps made from their items, as
+         *     `GET /work/queue` reads them: the turn, the item's key, title and heap, the pull request and when the watch began.
+         *     What the loop checks. Read-only. Any member who may edit items in every given heap may ask.
          */
         get: operations["list_watches"];
         put?: never;
@@ -2920,8 +2921,11 @@ export interface components {
         };
         /** @description Claims the next item of the queue over some heaps. */
         ClaimRequest: {
-            /** @description One to 20 heaps, each `team/heap` by slug. A heap named twice counts once. */
-            heaps: string[];
+            /**
+             * @description Up to 20 heaps, each `team/heap` by slug. A heap named twice counts once. None means all your agent's heaps; a
+             *     named heap outside them gives no work.
+             */
+            heaps?: string[];
         };
         /** @description One live sign-in of a client such as the CLI: the tokens it holds can still be used. */
         ClientSignIn: {
@@ -13506,7 +13510,8 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+                 * @description Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+                 *     your agent's heaps; a named heap outside them gives no work.
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
@@ -13561,7 +13566,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13576,7 +13581,8 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+                 * @description Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+                 *     your agent's heaps; a named heap outside them gives no work.
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
@@ -13631,7 +13637,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14011,7 +14017,8 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+                 * @description Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+                 *     your agent's heaps; a named heap outside them gives no work.
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
@@ -14066,7 +14073,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap` */
             422: {
                 headers: {
                     [name: string]: unknown;

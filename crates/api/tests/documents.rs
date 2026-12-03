@@ -356,6 +356,7 @@ async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Resul
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
+    app.accept_heap(session, heap).await?;
     let claimed = app
         .send(
             Method::POST,

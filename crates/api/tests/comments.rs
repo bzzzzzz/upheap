@@ -297,6 +297,7 @@ async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> 
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
+    app.accept_heap(&session, &heap).await?;
     let claimed = app
         .send(
             Method::POST,

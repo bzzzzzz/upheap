@@ -609,6 +609,7 @@ async fn a_claimed_item_is_running_and_no_longer_queued() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     let sent = note(&app, &session, &heap, "Sent").await?;
     send_to_agent(&app, &session, &sent, "one").await?;
     let heap_url = app.heap_url(&heap).await?;
