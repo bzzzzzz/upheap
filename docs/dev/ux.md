@@ -121,9 +121,9 @@ top-level heap has none. An archived parent carries the Archived mark. When the 
 on a phone, more than four wider) the middle folds into a … button that opens a menu of the folded heaps; the top
 heap and the direct parent always show.
 
-An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may. It names the heaps
-that came back, as Settings does. When the heap's parent is archived, the button is replaced by "Unarchive Infra
-first.", the parent a link.
+An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may.
+Unarchiving there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the
+button is replaced by "Unarchive Infra first.", the parent a link.
 
 **Find** on a phone is a search button at the end of the top bar, before Select, which a screen reader hears as
 "Find in all heaps", on every page with the top bar: one tap opens it
@@ -552,11 +552,11 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
    heaps. Tasks and a heap's first items are rows of title, need and age, with nothing preselected and the needs above
    the note's need off; age is the note's, or starts new. Into a step lists the heap's open tasks with a filter and
    takes the note's title and context as they are, at the end of the task's steps. Into a heap starts with the note's
-   title as its name and its context, both editable, a checkbox "Put it under <the note's heap>" (off: the heap is made
-   at the top level), and first items that are each a task or a note; agents don't prepare what's added. Items are made one at a time and the note is closed last; after a failure what was made
-   stays, locked, the note stays open, and the rest can be made. A note closed meanwhile says so and offers only
-   Close. Leaving a draft asks first. The toast says what the note became, with no Undo, as Reopen is the way back,
-   and focus goes to Reopen.
+   title as its name and its context, both editable, a checkbox "Put it under <the note's heap>" (off: the heap is
+   made at the top level), and first items that are each a task or a note; agents don't prepare what's added. Items
+   are made one at a time and the note is closed last; after a failure what was made stays, locked, the note stays
+   open, and the rest can be made. A note closed meanwhile says so and offers only Close. Leaving a draft asks first.
+   The toast says what the note became, with no Undo, as Reopen is the way back, and focus goes to Reopen.
    A reminder has an exact Date in place of Due (point 16), which can be moved, also back into the future, and not
    cleared; it has no steps and can't be sent to an agent. Stage lists as written and with context, and defined on a
    task only (a note says defined needs a task); picking one saves silently, like every change in the item.

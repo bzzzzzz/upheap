@@ -208,10 +208,16 @@ test("archiving a heap with heaps under it asks first, and unarchiving names the
   await page.goto(`${drivers.path}/settings`);
   await expect(page.getByRole("button", { name: "Archive heap" })).toBeVisible();
 
-  await page.goto(`${infra.path}/settings`);
-  await page.getByRole("button", { name: "Archive heap" }).click();
+  // From the Team page's row menu: the same confirmation.
+  const teamPath = infra.path.replace(/\/heaps\/[^/]+$/, "");
+  await page.goto(teamPath);
+  await page.getByRole("button", { name: "Actions for Infra" }).click();
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveText(["Kernel", "Drivers"]);
   await dialog.getByRole("button", { name: "Archive 3 heaps" }).click();
-  await expect(page.getByRole("button", { name: "Unarchive heap" })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "“Infra” and 2 heaps under it are archived." }),
+  ).toBeVisible();
 
   // A heap under an archived parent points to it, on its Settings and above its pages.
   await page.goto(`${kernel.path}/settings`);
@@ -222,13 +228,20 @@ test("archiving a heap with heaps under it asks first, and unarchiving names the
   const notice = page.getByRole("status").filter({ hasText: "This heap is archived and read-only." });
   await expect(notice.getByRole("button", { name: "Unarchive" })).toHaveCount(0);
   await expect(notice).toContainText("Unarchive Infra first.");
-  await expect(notice.getByRole("link", { name: "Infra" })).toHaveAttribute("href", infra.path);
 
-  // Unarchiving the parent from the Team page names the heaps that came back with it.
-  await page.goto(infra.path.replace(/\/heaps\/[^/]+$/, ""));
-  await page.getByRole("button", { name: "Actions for Infra" }).click();
-  await page.getByRole("menuitem", { name: "Unarchive", exact: true }).click();
+  // Unarchiving the parent from the notice above its page names the heaps that came back with it.
+  await notice.getByRole("link", { name: "Infra" }).click();
+  await expect(page).toHaveURL(new RegExp(`${infra.path}$`));
+  await notice.getByRole("button", { name: "Unarchive" }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "“Infra” is unarchived, with Drivers and Kernel." }),
+    page.getByRole("status").filter({ hasText: "“Infra” is unarchived, with Kernel and Drivers." }),
   ).toBeVisible();
+
+  // Kernel, seen archived a moment ago, is not archived now when reached by a link rather than a fresh load.
+  await page
+    .getByRole("region", { name: "Heaps", exact: true })
+    .getByRole("link", { name: /^Kernel, heap/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`${kernel.path}$`));
+  await expect(notice).toHaveCount(0);
 });

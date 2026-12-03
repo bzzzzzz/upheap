@@ -13,7 +13,7 @@ import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
 import { LazyMarkdownEditor } from "../components/LazyMarkdownEditor";
 import { Markdown } from "../components/Markdown";
-import { treeOrder } from "../components/heapTree";
+import { heapsUnder, treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
@@ -236,14 +236,9 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
   const parent = heaps.find((h) => h.id === heap.parent_id);
   const children = heaps.filter((h) => h.parent_id === heap.id && !h.archived);
 
-  // The tree without this heap and the rows under it, which follow it with a greater depth.
-  const choices: { heap: (typeof heaps)[number]; depth: number }[] = [];
-  let skipping: number | null = null;
-  for (const row of treeOrder(heaps.filter((h) => !h.archived))) {
-    if (skipping !== null && row.depth > skipping) continue;
-    skipping = row.heap.id === heap.id ? row.depth : null;
-    if (skipping === null) choices.push(row);
-  }
+  // The tree without this heap and the heaps under it.
+  const under = heapsUnder(heaps, heap.id);
+  const choices = treeOrder(heaps.filter((h) => !h.archived && h.id !== heap.id && !under.has(h.id)));
 
   const pick = (parentId: string | null) => {
     setOpen(false);

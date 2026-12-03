@@ -13,6 +13,9 @@ import {
   waitingKey,
   invalidateHeap,
   invalidateTeam,
+  acrossHeapsKey,
+  acrossClosedKey,
+  everyItemKey,
 } from "./keys";
 
 export function useHeap(heap: HeapRef) {
@@ -40,6 +43,25 @@ function invalidateHeapRecord(queryClient: QueryClient, heap: HeapRef) {
     invalidateHeap(queryClient, heap),
     queryClient.invalidateQueries({ queryKey: tagsKey(heap) }),
     queryClient.invalidateQueries({ queryKey: parametersKey(heap) }),
+  ]);
+}
+
+/**
+ * What `invalidateHeapRecord` covers, for every heap of the team: an archive that takes heaps under the heap with it, or
+ * an unarchive that brings back those archived with it, changes records, lists, tags and parameters beyond the heap's.
+ */
+function invalidateTeamHeapRecords(queryClient: QueryClient, team: string) {
+  const path = { team };
+  return Promise.all([
+    ...heapRecordKeys({ team }).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    invalidateTeam(queryClient, team),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/items", { path }) }),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/items/closed", { path }) }),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/tags", { path }) }),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/parameters", { path }) }),
+    queryClient.invalidateQueries({ queryKey: acrossHeapsKey }),
+    queryClient.invalidateQueries({ queryKey: acrossClosedKey }),
+    queryClient.invalidateQueries({ queryKey: everyItemKey }),
   ]);
 }
 
@@ -160,7 +182,11 @@ export function useSetHeapArchived(team: string) {
           : await api.POST("/api/v1/teams/{team}/heaps/{heap}/unarchive", { params: { path } }),
       );
     },
-    onSettled: (_data, _error, { heap }) => invalidateHeapRecord(queryClient, { team, heap: heap.slug }),
+    // An archive with its descendants, and any unarchive, may reach other heaps of the team.
+    onSettled: (_data, _error, { heap, archived, withDescendants }) =>
+      archived && !withDescendants
+        ? invalidateHeapRecord(queryClient, { team, heap: heap.slug })
+        : invalidateTeamHeapRecords(queryClient, team),
   });
 }
 

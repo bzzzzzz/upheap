@@ -7,6 +7,7 @@ import { useSetHeapArchived } from "../api/queries/heaps";
 import { meQuery } from "../api/queries/me";
 import { meKey } from "../api/queries/keys";
 import { ArchiveConfirm } from "./ArchiveConfirm";
+import { heapsUnder, treeOrder } from "./heapTree";
 import { problemMessage } from "./ProblemText";
 import { useToast } from "./UndoToast";
 import { listOf, plural } from "./words";
@@ -23,17 +24,11 @@ function cameBack(before: Me | undefined, after: Me, team: string, id: string): 
       .map((h) => h.id),
   );
   const heaps = after.teams.find((t) => t.slug === team)?.heaps ?? [];
-  const under = new Set([id]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const h of heaps) {
-      if (!under.has(h.id) && h.parent_id !== null && under.has(h.parent_id)) {
-        under.add(h.id);
-        grew = true;
-      }
-    }
-  }
-  return heaps.filter((h) => !h.archived && h.id !== id && under.has(h.id) && was.has(h.id)).map((h) => h.name);
+  const under = heapsUnder(heaps, id);
+  return treeOrder(heaps)
+    .map((row) => row.heap)
+    .filter((h) => !h.archived && under.has(h.id) && was.has(h.id))
+    .map((h) => h.name);
 }
 
 /** The archived heap `heap` sits under, if any: it can't be unarchived before that one is. */
