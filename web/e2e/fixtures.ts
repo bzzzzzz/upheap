@@ -418,6 +418,12 @@ export async function heapTagOnNewItem(page: Page, path: string, title: string, 
 
 const apiHeaders = { "x-csrf-protection": "1" };
 
+/** Adds the heap to the account's agent heaps, so a claim that names it finds the turns the account sent there. */
+export async function addToAgentHeaps(page: Page, heapPath: string) {
+  const added = await page.request.put(`/api/v1${heapPath}/agent`, { headers: apiHeaders });
+  expect(added.status()).toBe(200);
+}
+
 /** Adds a note through the API and returns its key and its address in the API. */
 export async function seed(page: Page, heapPath: string, title: string, sendToAgent = false) {
   const created = await page.request.post(`/api/v1${heapPath}/items`, {

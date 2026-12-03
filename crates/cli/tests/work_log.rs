@@ -49,6 +49,7 @@ async fn a_reached_run_shows_its_result_and_links() -> Result<()> {
     let context = dir.path().join("context.md");
     std::fs::write(&context, "The certs expire on Friday.\n")?;
     let context = context.to_string_lossy().into_owned();
+    cli.run(&["work", "accept", HEAP]).await;
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
     cli.run(&["item", "edit", &note, "--context-file", &context, "-q"])

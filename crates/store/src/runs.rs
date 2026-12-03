@@ -283,13 +283,14 @@ struct RunWithGoal {
     goal: String,
 }
 
-/// Up to `limit` runs that ended as reached on or after `since`, on the items of `heap_ids`, each with the goal of
-/// its turn, newest first (by end, then id), starting after `after`. Each comes with how it ended, which a run that
+/// Up to `limit` runs that ended as reached on or after `since`, on turns `holder` opened, on the items of `heap_ids`,
+/// each with the goal of its turn, newest first (by end, then id), starting after `after`. Each comes with how it ended, which a run that
 /// ended as reached always has. Runs of `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each as far as
 /// `limit`, and merged.
 pub async fn list_reached_runs_in_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
+    holder: UserId,
     since: Timestamp,
     after: Option<ReachedCursor>,
     limit: u64,
@@ -314,6 +315,7 @@ pub async fn list_reached_runs_in_heaps(
             )
             .column_as(item_turns::Column::Goal, "goal")
             .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
+            .filter(item_turns::Column::OpenedBy.eq(id_to_db(holder.as_uuid())))
             .filter(item_runs::Column::EndKind.eq(RunEnd::Reached.code()))
             .filter(item_runs::Column::EndedAt.gte(since.as_millis()));
         if let Some(cursor) = after {

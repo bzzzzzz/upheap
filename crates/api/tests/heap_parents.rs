@@ -338,6 +338,8 @@ async fn a_run_makes_a_heap_only_under_the_heap_of_its_note() -> Result<()> {
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let accepted = ada.app.accept_heap(&ada.session, &note_heap).await?;
+    anyhow::ensure!(accepted.status.is_success(), "accept failed: {}", accepted.body);
     let heap_ref = ada
         .app
         .heap_url(&note_heap)

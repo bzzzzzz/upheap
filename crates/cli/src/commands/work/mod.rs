@@ -29,6 +29,8 @@ use clap::Args;
 use crate::client::{ApiClient, ClientError, Credential, NO_QUERY};
 use crate::commands::UsageError;
 use crate::lookup::{HeapHandle, HeapName, resolve_heap};
+
+use self::heaps::{change_agent_heap, read_agent_heaps};
 use crate::{App, CliError};
 
 /// The flag of the commands that look for work: repeatable.
@@ -36,7 +38,8 @@ use crate::{App, CliError};
 pub struct HeapsArgs {
     /// A heap to look for work in: team/heap, or a heap slug only one of your teams has. Repeat for more: one
     /// queue, by each item's score times your priority for its heap (`upheap heap priority`), times 3 for an item an
-    /// agent already had a run on in its current turn. Left out, the default heap (UPHEAP_HEAP, or `upheap heap use`)
+    /// agent already had a run on in its current turn. Left out, UPHEAP_HEAP; without it, the heaps your agent takes
+    /// work from (`upheap work heaps`)
     #[arg(long = "heap", value_name = "HEAP")]
     pub names: Vec<String>,
 }
@@ -48,34 +51,85 @@ pub(super) struct NamedHeap {
     pub name: String,
 }
 
-/// The heaps `args` names, each once as `team/heap`, found among the caller's. With none named, the default heap.
+/// The heaps a work command is given: `--heap`, or else `UPHEAP_HEAP`. None means all of your agent's heaps.
+fn given_heaps<'a>(args: &'a HeapsArgs, app: &'a App) -> Vec<&'a str> {
+    if args.names.is_empty() {
+        app.env.heap.as_deref().into_iter().collect()
+    } else {
+        args.names.iter().map(String::as_str).collect()
+    }
+}
+
+/// The heaps a request to the work routes names, each once as `team/heap`, found among the caller's. Empty when none
+/// is given: the server then takes all of the person's agent heaps.
 pub(super) async fn resolve_heaps(
     args: &HeapsArgs,
     app: &App,
     client: &ApiClient,
     token: &Credential,
 ) -> Result<Vec<String>, CliError> {
-    let heaps = resolve_named_heaps(args, app, client, token).await?;
+    let given = given_heaps(args, app);
+    if given.is_empty() {
+        return Ok(Vec::new());
+    }
+    let heaps = find_heaps(&given, client, token).await?;
     Ok(heaps.into_iter().map(|heap| heap.handle).collect())
 }
 
-/// [`resolve_heaps`], with each heap's name.
+/// [`resolve_heaps`], with each heap's name; when none is given, the default heap (`upheap heap use`) instead, which a
+/// loop started with no heap adds to your agent's heaps. Returns the heaps and whether they were given.
 pub(super) async fn resolve_named_heaps(
     args: &HeapsArgs,
     app: &App,
     client: &ApiClient,
     token: &Credential,
+) -> Result<(Vec<NamedHeap>, bool), CliError> {
+    let given = given_heaps(args, app);
+    if !given.is_empty() {
+        return Ok((find_heaps(&given, client, token).await?, true));
+    }
+    let default: Vec<&str> = app.config.heap.as_deref().into_iter().collect();
+    Ok((find_heaps(&default, client, token).await?, false))
+}
+
+/// The heaps your agent takes work from, as the loop names them. Fails with [`SettingError::NoHeap`] when there are
+/// none.
+///
+/// [`SettingError::NoHeap`]: crate::config::SettingError::NoHeap
+pub(super) async fn agent_heaps(client: &ApiClient, token: &Credential) -> Result<Vec<NamedHeap>, CliError> {
+    let set = read_agent_heaps(client, token).await?;
+    if set.value.heaps.is_empty() {
+        return Err(crate::config::SettingError::NoHeap.into());
+    }
+    Ok(set
+        .value
+        .heaps
+        .into_iter()
+        .map(|heap| NamedHeap {
+            handle: format!("{}/{}", heap.team_slug, heap.slug),
+            path: HeapHandle {
+                team: heap.team_slug,
+                heap: heap.slug,
+            },
+            name: heap.name,
+        })
+        .collect())
+}
+
+/// The heaps `typed` names, each once, found among the caller's.
+pub(super) async fn find_heaps(
+    typed: &[&str],
+    client: &ApiClient,
+    token: &Credential,
 ) -> Result<Vec<NamedHeap>, CliError> {
-    let typed: Vec<&str> = if args.names.is_empty() {
-        vec![app.heap_name(None).ok_or(crate::config::SettingError::NoHeap)?]
-    } else {
-        args.names.iter().map(String::as_str).collect()
-    };
+    if typed.is_empty() {
+        return Ok(Vec::new());
+    }
     // Looked up among the caller's heaps, even when written in full, so a heap that isn't theirs is told apart from
     // an older server without the `/work` routes (which answers `404` for every one).
     let me = client.get::<MeDto>(&["me"], NO_QUERY, token).await?;
     let mut heaps: Vec<NamedHeap> = Vec::new();
-    for name in typed {
+    for &name in typed {
         let found = resolve_heap(HeapName::parse(name)?, &me.value)?;
         let handle = found.to_string();
         if heaps.iter().any(|heap| heap.handle == handle) {
@@ -97,6 +151,25 @@ pub(super) async fn resolve_named_heaps(
         });
     }
     Ok(heaps)
+}
+
+/// Puts each of `heaps` among your agent's heaps, and returns the names of those it added now. A server that doesn't
+/// know agent heaps answers `404`: the heap is left out, as before they existed.
+pub(super) async fn add_to_agent_heaps<'a>(
+    heaps: &'a [NamedHeap],
+    client: &ApiClient,
+    token: &Credential,
+) -> Result<Vec<&'a str>, CliError> {
+    let mut added = Vec::new();
+    for heap in heaps {
+        match change_agent_heap(client, token, &heap.path, true).await {
+            Ok(done) if done.value.changed => added.push(heap.name.as_str()),
+            Ok(_) => {}
+            Err(ClientError::Problem { problem, .. }) if problem.status == 404 => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(added)
 }
 
 /// The run `UPHEAP_RUN` names, for the commands that belong to one.

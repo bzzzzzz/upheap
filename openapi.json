@@ -2117,7 +2117,7 @@
         "tags": [
           "me"
         ],
-        "summary": "The history of agent runs that ended as reached, newest first, in the active heaps of the signed-in user's teams:\nthe last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it is `null` when no more\nruns are in the last 30 days. Read-only, for any member.",
+        "summary": "The history of agent runs that ended as reached on turns you opened, newest first, in the active heaps of the\nsigned-in user's teams: the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it\nis `null` when no more runs are in the last 30 days. Read-only, for any member.",
         "operationId": "get_results",
         "parameters": [
           {
@@ -11101,13 +11101,13 @@
         "tags": [
           "work"
         ],
-        "summary": "The first item of the queue over some heaps, and how many items wait for the person. Read-only: nothing is\nclaimed. An item is in the queue when it is open and not blocked, in an active heap, has an open turn that isn't\nstuck, has no open question, and has no live run. Items come by their score in their own heap's ranking times your\npriority for that heap, times 3 when a run has already worked on this send of the item: its open turn, or an\nearlier stage of the same all-the-way send or the note it was split from (started work goes on first), highest\nfirst, then by heap name and the item's position. Any member who may edit items in every given heap may\nask.",
+        "summary": "The first item of the queue over some heaps (none means your agent's heaps), and how many items wait for the person.\nRead-only: nothing is claimed. The queue holds only turns you opened, in your agent's heaps. An item is in the queue\nwhen it is open and not blocked, in an active heap, has an open turn that isn't stuck, has no open question, and has\nno live run. Items come by their score in their own heap's ranking times your priority for that heap, times 3 when a\nrun has already worked on this send of the item: its open turn, or an earlier stage of the same all-the-way send or\nthe note it was split from (started work goes on first), highest first, then by heap name and the item's position.\nAny member who may edit items in every given heap may ask.",
         "operationId": "next_item",
         "parameters": [
           {
             "name": "heaps",
             "in": "query",
-            "description": "One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.",
+            "description": "Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all\nyour agent's heaps; a named heap outside them gives no work.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11167,7 +11167,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`",
+            "description": "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`",
             "content": {
               "application/json": {
                 "schema": {
@@ -11192,13 +11192,13 @@
         "tags": [
           "work"
         ],
-        "summary": "The whole queue `GET /work/next` takes the first of, in the same order, with why each item stands where it does:\nits position in its heap's list, your priority for that heap, whether it is started work, and whether its last run\nwas cut off by the usage limit. Read-only: nothing is claimed. Any member who may edit items in every given heap\nmay ask.",
+        "summary": "The whole queue `GET /work/next` takes the first of (only turns you opened, in your agent's heaps), in the same\norder, with why each item stands where it does: its position in its heap's list, your priority for that heap,\nwhether it is started work, and whether its last run was cut off by the usage limit. Read-only: nothing is claimed.\nAny member who may edit items in every given heap may ask.",
         "operationId": "queue_items",
         "parameters": [
           {
             "name": "heaps",
             "in": "query",
-            "description": "One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.",
+            "description": "Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all\nyour agent's heaps; a named heap outside them gives no work.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11258,7 +11258,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`",
+            "description": "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`",
             "content": {
               "application/json": {
                 "schema": {
@@ -11283,7 +11283,7 @@
         "tags": [
           "work"
         ],
-        "summary": "Claims the next item of the queue over some heaps and starts a run on it, as `GET /work/next` chooses, under the\nlocks of every given heap. Before choosing, it writes every run on those heaps that nobody has heard from for 30\nminutes as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or\n`200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record.",
+        "summary": "Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET\n/work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that\nnobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets\n`404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs\nare their own record.",
         "operationId": "claim_run",
         "requestBody": {
           "content": {
@@ -11795,13 +11795,13 @@
         "tags": [
           "work"
         ],
-        "summary": "Every open watch on an open item in the given heaps, and the heaps made from their items, as `GET /work/queue`\nreads them: the turn, the item's key, title and heap, the pull request and when the watch began. What the loop\nchecks. Read-only. Any member who may edit items in every given heap may ask.",
+        "summary": "Every open watch on a turn you opened, on an open item in the given heaps, and the heaps made from their items, as\n`GET /work/queue` reads them: the turn, the item's key, title and heap, the pull request and when the watch began.\nWhat the loop checks. Read-only. Any member who may edit items in every given heap may ask.",
         "operationId": "list_watches",
         "parameters": [
           {
             "name": "heaps",
             "in": "query",
-            "description": "One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.",
+            "description": "Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all\nyour agent's heaps; a named heap outside them gives no work.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11861,7 +11861,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`",
+            "description": "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12946,16 +12946,13 @@
       "ClaimRequest": {
         "type": "object",
         "description": "Claims the next item of the queue over some heaps.",
-        "required": [
-          "heaps"
-        ],
         "properties": {
           "heaps": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "One to 20 heaps, each `team/heap` by slug. A heap named twice counts once."
+            "description": "Up to 20 heaps, each `team/heap` by slug. A heap named twice counts once. None means all your agent's heaps; a\nnamed heap outside them gives no work."
           }
         },
         "additionalProperties": false

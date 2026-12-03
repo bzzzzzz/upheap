@@ -28,13 +28,12 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use super::brief::{BriefParts, KnownGoal, build_brief};
-use super::heaps::change_agent_heap;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
 use super::watches::what_came;
 use super::{
-    HeapsArgs, NamedHeap, end_word, ended_journey, journey, missing_agents, resolve_named_heaps, waiting_by_heap_text,
-    waiting_text,
+    HeapsArgs, NamedHeap, add_to_agent_heaps, agent_heaps, end_word, ended_journey, journey, missing_agents,
+    resolve_named_heaps, waiting_by_heap_text, waiting_text,
 };
 use crate::agent::leftovers;
 use crate::agent::{
@@ -197,11 +196,27 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
     let server = app.server(&args.shared)?;
     let client = app.client(server.clone())?;
     let token = app.access_token(&client).await?;
-    let heaps = resolve_named_heaps(&args.heaps, app, &client, &token).await?;
+    let (heaps, given) = resolve_named_heaps(&args.heaps, app, &client, &token).await?;
     work.tools.check(args.tool).await?;
     let root = args.root.as_deref().map(make_root).transpose()?;
     let instructions = read_instructions(args.instructions).await?;
-    let added = add_to_agent_heaps(&heaps, &client, &token).await?;
+    // Given heaps are the loop's, and go among your agent's heaps. Without them, the default heap joins your agent's
+    // heaps, as a loop started with no heap worked there before, and the loop works in all of them.
+    let added: Vec<String> = add_to_agent_heaps(&heaps, &client, &token)
+        .await?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let requested: Vec<String> = if given {
+        heaps.iter().map(|heap| heap.handle.clone()).collect()
+    } else {
+        Vec::new()
+    };
+    let heaps = if given {
+        heaps
+    } else {
+        agent_heaps(&client, &token).await?
+    };
     let mode = out.mode();
     if mode == Mode::Human {
         out.line(&header(&heaps, args.tool, args.once, args.workers))?;
@@ -234,6 +249,7 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
         server,
         tool: args.tool,
         model: args.model,
+        requested,
         heaps: heaps.into_iter().map(|heap| heap.handle).collect(),
         once: args.once,
         workers: args.workers,
@@ -272,25 +288,6 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
 
 /// The most runs `--workers` allows at once.
 const MAX_WORKERS: u8 = 8;
-
-/// Puts each heap the loop works in among your agent's heaps, and returns the names of those it added now. A server
-/// that doesn't know agent heaps answers `404`: the loop carries on without adding, as it did before they existed.
-async fn add_to_agent_heaps<'a>(
-    heaps: &'a [NamedHeap],
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<Vec<&'a str>, CliError> {
-    let mut added = Vec::new();
-    for heap in heaps {
-        match change_agent_heap(client, token, &heap.path, true).await {
-            Ok(done) if done.value.changed => added.push(heap.name.as_str()),
-            Ok(_) => {}
-            Err(ClientError::Problem { problem, .. }) if problem.status == 404 => {}
-            Err(err) => return Err(err.into()),
-        }
-    }
-    Ok(added)
-}
 
 /// `Working in Work and House with claude, 3 runs at a time. Ctrl-C stops after the current runs.`
 fn header(heaps: &[NamedHeap], tool: Tool, once: bool, workers: u8) -> String {
@@ -453,6 +450,9 @@ struct Shared<'a> {
     model: Option<String>,
     /// The heaps the queue is over, each as `team/heap`.
     heaps: Vec<String>,
+    /// The heaps its requests name: those given with `--heap` or `UPHEAP_HEAP`, or none, which the server takes as all
+    /// your agent's heaps.
+    requested: Vec<String>,
     once: bool,
     /// How many workers there are.
     workers: u8,
@@ -709,7 +709,7 @@ impl Shared<'_> {
         let client = self.app.client(self.server.clone())?;
         let token = self.app.access_token(&client).await?;
         let body = ClaimRequestDto {
-            heaps: self.heaps.clone(),
+            heaps: self.requested.clone(),
         };
         client
             .post::<ClaimDto>(&["work", "runs"], &body, &token)
@@ -970,7 +970,7 @@ impl Shared<'_> {
     async fn list_watches(&self) -> Result<Fetched<WatchesDto>, CliError> {
         let client = self.app.client(self.server.clone())?;
         let token = self.app.access_token(&client).await?;
-        let query = [("heaps", self.heaps.join(","))];
+        let query = [("heaps", self.requested.join(","))];
         Ok(client.get::<WatchesDto>(&["work", "watches"], &query, &token).await?)
     }
 
