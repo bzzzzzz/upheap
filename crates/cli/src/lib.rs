@@ -599,6 +599,20 @@ fn load_app(
     })
 }
 
+/// The document commands, apart from [`dispatch`] to keep its frame small: in a debug build each arm's future adds to
+/// it, and the golden path test runs it on a thread with a 2 MiB stack, which it overflowed with these arms in it.
+async fn run_doc(command: DocCommand, app: &App, out: &mut Output) -> Result<(), CliError> {
+    match command {
+        DocCommand::Add(args) => commands::doc::add::run(args, app, out).await,
+        DocCommand::Revise(args) => commands::doc::revise::run(args, app, out).await,
+        DocCommand::Show(args) => commands::doc::show::run(args, app, out).await,
+        DocCommand::List(args) => commands::doc::list::run(args, app, out).await,
+        DocCommand::Comments(args) => commands::doc::comments::run(args, app, out).await,
+        DocCommand::Comment(args) => commands::doc::comment::run(args, app, out).await,
+        DocCommand::Reply(args) => commands::doc::reply::run(args, app, out).await,
+    }
+}
+
 async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output) -> Result<(), CliError> {
     use commands::item::state::{StateVerb, run_block, run_verb};
     use commands::step::state::{StepVerb, run_verb as run_step_verb};
@@ -635,13 +649,7 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         }
         Command::Comment(CommentCommand::Add(args)) => commands::comment::add::run(args, app, out).await,
         Command::Comment(CommentCommand::List(args)) => commands::comment::list::run(args, app, out).await,
-        Command::Doc(DocCommand::Add(args)) => commands::doc::add::run(args, app, out).await,
-        Command::Doc(DocCommand::Revise(args)) => commands::doc::revise::run(args, app, out).await,
-        Command::Doc(DocCommand::Show(args)) => commands::doc::show::run(args, app, out).await,
-        Command::Doc(DocCommand::List(args)) => commands::doc::list::run(args, app, out).await,
-        Command::Doc(DocCommand::Comments(args)) => commands::doc::comments::run(args, app, out).await,
-        Command::Doc(DocCommand::Comment(args)) => commands::doc::comment::run(args, app, out).await,
-        Command::Doc(DocCommand::Reply(args)) => commands::doc::reply::run(args, app, out).await,
+        Command::Doc(command) => run_doc(command, app, out).await,
         Command::Question(QuestionCommand::Reply(args)) => commands::question::reply::run_reply(args, app, out).await,
         Command::Tag(TagCommand::List(args)) => commands::tag::list::run(args, app, out).await,
         Command::Tag(TagCommand::Add(args)) => commands::tag::add::run(args, app, out).await,
