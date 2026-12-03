@@ -79,11 +79,12 @@ const IN_OWN_DIRECTORY: [&str; 6] = ["Bash", "Read", "Edit", "Write", "WebFetch"
 /// The `upheap` commands a run needs, as allow rules: reading, writing its item, asking, and saying reached,
 /// handing the turn back or watching its pull request. Not all of `upheap`: text an agent reads could talk it into `upheap auth logout` or
 /// `upheap heap use`, which the server has no say in.
-const UPHEAP_COMMANDS: [&str; 12] = [
+const UPHEAP_COMMANDS: [&str; 13] = [
     "Bash(upheap item:*)",
     "Bash(upheap step:*)",
     "Bash(upheap question:*)",
     "Bash(upheap comment:*)",
+    "Bash(upheap doc:*)",
     "Bash(upheap work reached:*)",
     "Bash(upheap work hand-back:*)",
     "Bash(upheap work watch:*)",
@@ -294,6 +295,7 @@ mod tests {
                 "Bash(upheap step:*)",
                 "Bash(upheap question:*)",
                 "Bash(upheap comment:*)",
+                "Bash(upheap doc:*)",
                 "Bash(upheap work reached:*)",
                 "Bash(upheap work hand-back:*)",
                 "Bash(upheap work watch:*)",
@@ -331,6 +333,7 @@ mod tests {
                 "Bash(upheap step:*)",
                 "Bash(upheap question:*)",
                 "Bash(upheap comment:*)",
+                "Bash(upheap doc:*)",
                 "Bash(upheap work reached:*)",
                 "Bash(upheap work hand-back:*)",
                 "Bash(upheap work watch:*)",

@@ -123,6 +123,10 @@ pub enum DocumentBlockKindDto {
     Quote,
     Rule,
     Html,
+    /// A kind this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
+    /// schema.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 impl From<BlockKind> for DocumentBlockKindDto {
@@ -138,5 +142,22 @@ impl From<BlockKind> for DocumentBlockKindDto {
             BlockKind::Rule => Self::Rule,
             BlockKind::Html => Self::Html,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+    use serde_json::json;
+
+    use super::*;
+
+    #[gtest]
+    fn a_block_kind_a_later_server_added_reads_as_unknown_and_is_never_sent() {
+        let block: DocumentBlockDto = serde_json::from_value(json!({ "key": "a1", "kind": "image", "text": "" }))
+            .expect("a block of an unknown kind reads");
+
+        expect_that!(block.kind, eq(DocumentBlockKindDto::Unknown));
+        expect_that!(serde_json::to_value(DocumentBlockKindDto::Unknown), err(anything()));
     }
 }
