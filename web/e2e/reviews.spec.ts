@@ -4,7 +4,12 @@
 // would. Server build only.
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, isPhone, itemPane, test } from "./fixtures";
+import { addToAgentHeaps, expect, isPhone, itemPane, test } from "./fixtures";
+
+// A claim names the test's heap, and gives work only from the account's agent heaps.
+test.beforeEach(async ({ page, heapPath }) => {
+  await addToAgentHeaps(page, heapPath);
+});
 
 const headers = { "x-csrf-protection": "1" };
 const PR = "https://example.test/acme/fence/pull/7";
