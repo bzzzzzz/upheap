@@ -169,3 +169,66 @@ test("a long path folds its middle into a menu that opens the heaps in it", asyn
   await expect(page).toHaveURL(new RegExp(`${(chain[2] as { path: string }).path}$`));
   await expect(page.getByRole("navigation", { name: "Parent heaps" }).getByRole("link")).toHaveText(["Org", "Infra"]);
 });
+
+test("archiving a heap with heaps under it asks first, and unarchiving names the heaps that came back", async ({
+  page,
+  heapPath,
+}) => {
+  const infra = await makeHeap(page, heapPath, "Infra");
+  const kernel = await makeHeap(page, heapPath, "Kernel", infra);
+  const drivers = await makeHeap(page, heapPath, "Drivers", kernel);
+
+  await page.goto(`${infra.path}/settings`);
+  await page.getByRole("button", { name: "Archive heap" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Archive “Infra” and the heaps under it?" });
+  const list = dialog.getByRole("list", { name: "Heaps archived with it" });
+  await expect(list.getByRole("listitem")).toHaveText(["Kernel", "Drivers"]);
+  const left = async (name: string) => Math.round((await list.getByText(name).boundingBox())?.x ?? 0);
+  expect(await left("Drivers")).toBeGreaterThan(await left("Kernel"));
+  await expect(dialog.getByText("Unarchiving “Infra” brings them back.")).toBeVisible();
+
+  // Cancel writes nothing.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Archive heap" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Archive heap" }).click();
+  await dialog.getByRole("button", { name: "Archive 3 heaps" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "“Infra” and 2 heaps under it are archived." });
+  await expect(toast).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unarchive heap" })).toBeVisible();
+
+  // Undo brings all three back.
+  const undone = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/heaps/infra/unarchive"),
+  );
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await undone;
+  await expect(page.getByRole("button", { name: "Archive heap" })).toBeVisible();
+  await page.goto(`${drivers.path}/settings`);
+  await expect(page.getByRole("button", { name: "Archive heap" })).toBeVisible();
+
+  await page.goto(`${infra.path}/settings`);
+  await page.getByRole("button", { name: "Archive heap" }).click();
+  await dialog.getByRole("button", { name: "Archive 3 heaps" }).click();
+  await expect(page.getByRole("button", { name: "Unarchive heap" })).toBeVisible();
+
+  // A heap under an archived parent points to it, on its Settings and above its pages.
+  await page.goto(`${kernel.path}/settings`);
+  await expect(page.getByRole("button", { name: "Unarchive heap" })).toBeDisabled();
+  await expect(page.getByText("Unarchive Infra first.").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Infra", exact: true }).last()).toHaveAttribute("href", infra.path);
+  await page.goto(kernel.path);
+  const notice = page.getByRole("status").filter({ hasText: "This heap is archived and read-only." });
+  await expect(notice.getByRole("button", { name: "Unarchive" })).toHaveCount(0);
+  await expect(notice).toContainText("Unarchive Infra first.");
+  await expect(notice.getByRole("link", { name: "Infra" })).toHaveAttribute("href", infra.path);
+
+  // Unarchiving the parent from the Team page names the heaps that came back with it.
+  await page.goto(infra.path.replace(/\/heaps\/[^/]+$/, ""));
+  await page.getByRole("button", { name: "Actions for Infra" }).click();
+  await page.getByRole("menuitem", { name: "Unarchive", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "“Infra” is unarchived, with Drivers and Kernel." }),
+  ).toBeVisible();
+});

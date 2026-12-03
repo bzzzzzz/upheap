@@ -135,16 +135,29 @@ export function useDefaultHeap(team: string) {
   });
 }
 
-/** Archives or unarchives a heap of the team `team`. */
+/**
+ * Archives or unarchives a heap of the team `team`. `withDescendants` archives the active heaps under it too; without
+ * it, the server refuses a heap that has some (`heap_has_descendants`).
+ */
 export function useSetHeapArchived(team: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ heap, archived }: { heap: Heap; archived: boolean }) => {
-      const params = { params: { path: { team, heap: heap.slug } } };
+    mutationFn: async ({
+      heap,
+      archived,
+      withDescendants,
+    }: {
+      heap: Heap;
+      archived: boolean;
+      withDescendants?: boolean;
+    }) => {
+      const path = { team, heap: heap.slug };
       return unwrap(
         archived
-          ? await api.POST("/api/v1/teams/{team}/heaps/{heap}/archive", params)
-          : await api.POST("/api/v1/teams/{team}/heaps/{heap}/unarchive", params),
+          ? await api.POST("/api/v1/teams/{team}/heaps/{heap}/archive", {
+              params: { path, query: withDescendants ? { with_descendants: true } : undefined },
+            })
+          : await api.POST("/api/v1/teams/{team}/heaps/{heap}/unarchive", { params: { path } }),
       );
     },
     onSettled: (_data, _error, { heap }) => invalidateHeapRecord(queryClient, { team, heap: heap.slug }),

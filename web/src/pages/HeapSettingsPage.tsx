@@ -7,7 +7,7 @@ import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
 import type { Heap } from "../api/schema";
 import { useDefaultHeap, useHeap, useSetHeapPriority, useUpdateHeap } from "../api/queries/heaps";
 import { useMe } from "../api/queries/me";
-import { useArchiveHeap } from "../components/archiveHeap";
+import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
@@ -75,7 +75,8 @@ export function HeapSettingsLayout({ heap: heapRef }: { heap: HeapRef }) {
 export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
   const heap = useHeap(heapRef);
   const update = useUpdateHeap(heapRef.team);
-  const { archive, unarchive, mutation: setArchived } = useArchiveHeap(heapRef.team);
+  const { archive, unarchive, mutation: setArchived, confirm } = useArchiveHeap(heapRef.team);
+  const { data: me } = useMe();
   // What the link name field holds, for the new path under it while it's being changed.
   const [slugDraft, setSlugDraft] = useState("");
 
@@ -98,6 +99,7 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
   const can = (action: (typeof data.allowed_actions)[number]) => data.allowed_actions.includes(action);
   const archived = data.archived_at !== null;
   const archiveAction = archived ? "unarchive" : "archive";
+  const parentFirst = archivedParent(me, heapRef.team, data);
   const save = (patch: { name: string } | { slug: string }) => update.mutate({ heap: data, patch });
   const newSlug = can("rename") ? slugDraft.trim() : "";
   const slugChanging = newSlug !== "" && newSlug !== data.slug;
@@ -189,7 +191,7 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
-              disabled={setArchived.isPending}
+              disabled={setArchived.isPending || parentFirst !== undefined}
               aria-busy={setArchived.isPending || undefined}
               onClick={() => (archived ? unarchive(data) : archive(data))}
               className={`${archived ? compactButtonClass.bordered : compactButtonClass.borderedDanger} max-sm:w-full`}
@@ -197,8 +199,22 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
               <Saving pending={setArchived.isPending} />
               {archived ? "Unarchive heap" : "Archive heap"}
             </button>
+            {parentFirst && (
+              <p className="text-sm text-ink-soft">
+                Unarchive{" "}
+                <Link
+                  to="/teams/$team/heaps/$heap"
+                  params={{ team: heapRef.team, heap: parentFirst.slug }}
+                  className="underline"
+                >
+                  {parentFirst.name}
+                </Link>{" "}
+                first.
+              </p>
+            )}
             <ProblemText error={setArchived.error} className="text-overdue-ink" />
           </div>
+          {confirm}
         </section>
       )}
     </div>
