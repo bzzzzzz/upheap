@@ -122,6 +122,10 @@ coded_enum! {
         HeapArchived = "heap_archived",
         /// The item moved to a team whose heap its person may not edit items in.
         Moved = "moved",
+        /// The heap was taken out of the holder's agent heaps.
+        AgentHeapRemoved = "agent_heap_removed",
+        /// The holder lost access to the heap.
+        AccessLost = "access_lost",
         /// Only for withdrawn questions: the turn ended because the item reached its goal.
         GoalMet = "goal_met",
         /// Only for withdrawn questions: the run handed the turn back.
@@ -138,6 +142,8 @@ impl TakeBackWhy {
             Self::Closed => "Closed",
             Self::HeapArchived => "Heap archived",
             Self::Moved => "Moved to another team",
+            Self::AgentHeapRemoved => "Heap taken out of the agent's heaps",
+            Self::AccessLost => "Access to the heap ended",
             Self::GoalMet => "Goal met",
             Self::HandedBack => "Handed back",
         }

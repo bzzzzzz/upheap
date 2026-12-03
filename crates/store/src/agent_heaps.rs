@@ -31,7 +31,8 @@ pub async fn list_agent_heaps(db: &impl ConnectionTrait, user_id: UserId) -> Res
 }
 
 /// Puts `heap_id` in `user_id`'s set at `now`. Returns whether it changed: false when it was already in. Callers
-/// serialize writes per person (the personal team's lock), so the read and the write can't race.
+/// serialize writes per person (the personal team's lock, or the heap's lock in a send that adds the heap), so the
+/// read and the write can't race.
 pub async fn add_agent_heap(
     db: &impl ConnectionTrait,
     user_id: UserId,

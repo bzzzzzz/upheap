@@ -651,6 +651,8 @@ impl Services {
                     let ended_sign_ins = self.end_sign_ins(txn, user_id, None, None, now).await?;
                     tracing::info!(%user_id, ended_sign_ins, "ended the sign-ins of a person the provider deactivated");
                     if !off_before {
+                        self.release_lost_access(txn, user_id, None, Principal { user_id, run: None }, now)
+                            .await?;
                         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins });
                         self.record_account_change(
                             txn,

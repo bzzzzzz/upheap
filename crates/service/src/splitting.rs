@@ -22,6 +22,7 @@ use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
 use store::{StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active};
+use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
 use crate::work::RunScope;
@@ -242,9 +243,14 @@ impl Services {
             // All the way §2: sent all the way, the note's turn goes on to the tasks it became, each defined by now.
             // One the person has started or sent on already stays as the person left it, even when became just ended
             // that turn.
+            // Only where the holder's agent takes work from the note's heap.
+            let passes_on = holder_takes_work_from(&txn, scope.turn.opened_by, heap.id).await?;
             for task in made.iter().filter(|item| {
                 open_task_in(item, heap.id) && item.state.kind() != StateKind::InProgress && !sent_on.contains(&item.id)
             }) {
+                if !passes_on {
+                    break;
+                }
                 if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
                     continue;
                 }
