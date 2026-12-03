@@ -68,8 +68,9 @@ upheap-server user reactivate sam
 
 `user list` prints the username, name, email, `local` or `provider`, `confirmed` or `unconfirmed`, `active` or
 `deactivated`, `operator` for an operator, and the last sign-in in UTC or `never`. `user deactivate` ends every sign-in
-of the account (web sessions, command-line sign-ins and personal tokens), keeps its items, teams and memberships, takes back what the person's agent
-holds ([Agents when someone loses access](#agents-when-someone-loses-access)), and prints `Deactivated @sam. 3 sign-ins ended.`; the person then can't sign in until `user reactivate`, which restores
+of the account (web sessions, command-line sign-ins and personal tokens), keeps its items, teams and memberships,
+takes back what the person's agent holds ([Agents when someone loses access](#agents-when-someone-loses-access)), and
+prints `Deactivated @sam. 3 sign-ins ended.`; the person then can't sign in until `user reactivate`, which restores
 nothing that ended. An account that signs in through the provider is managed by the provider, so both refuse it. Every
 change is in the account's history. The commands take the same environment variables as the server (at least
 `DATABASE_URL` and `BASE_URL`), run no migrations and start no server, so run them once the server of the same version has started.
