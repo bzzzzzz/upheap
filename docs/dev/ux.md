@@ -98,7 +98,7 @@ a choice opens without picking it.
 
 ## Layout
 
-Breakpoints are Tailwind's `sm` and `lg`.
+Breakpoints are Tailwind's `sm` and `lg`, and `xl` for the document page's comment rail only (Documents).
 
 | Width  | Navigation                                                                                                                                                                                | List                                                     | Item                                                  |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |

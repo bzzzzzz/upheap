@@ -1,7 +1,7 @@
-//! `upheap doc reply <doc> <comment> --file <FILE|->`: reply in the thread of a comment on a document.
+//! `upheap doc reply <doc> <comment> (<TEXT> | --file <FILE|->)`: reply in the thread of a comment on a document.
 //!
-//! One `POST`, with no read before it. The server answers with the number of the reply and every comment of the document;
-//! a reply to a reply goes in the root's thread, which the new comment's `reply_to` says.
+//! One `POST`, with no read before it. The server answers with the number of the reply and every comment of the
+//! document; a reply to a reply goes in the root's thread, which the new comment's `reply_to` says.
 
 use api_types::documents::AddDocumentReplyDto;
 use clap::Args;
