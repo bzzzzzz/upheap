@@ -2,11 +2,14 @@
 //! combine into the server and heap a command uses: a flag beats `UPHEAP_SERVER` and `UPHEAP_HEAP`, which beat the
 //! file.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+
+use crate::client::ClientIdentity;
 
 /// `config.toml` in the CLI's config directory: what `upheap auth login --server` and `upheap heap use` write.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +21,52 @@ pub struct ConfigFile {
     /// The default heap, as `team/heap`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heap: Option<String>,
+    /// How to sign in to a server behind a sign-on proxy, by [`server_key`]. A server with a table here is signed in
+    /// to at its identity provider, and one without at the server itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: BTreeMap<String, ServerSettings>,
+}
+
+/// One server's identity provider sign-in, as `upheap auth login` found out and wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    /// The identity provider's issuer URL.
+    pub provider_issuer: String,
+    /// The CLI's public client ID at the provider.
+    pub provider_client_id: String,
+    /// The request header the ID token goes in.
+    pub id_token_header: String,
+    /// The request header the access token goes in, when the proxy wants it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_token_header: Option<String>,
+    /// The scopes asked for, separated by spaces.
+    pub scopes: String,
+    /// The client certificate presented to the server, a PEM file, for a proxy that demands mutual TLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<PathBuf>,
+    /// Its private key, a PEM file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<PathBuf>,
+    /// Whether requests to the identity provider present the certificate too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_cert_for_provider: bool,
+}
+
+impl ServerSettings {
+    /// The certificate and key requests to the server present, when there are both.
+    pub fn client_identity(&self) -> Option<ClientIdentity> {
+        Some(ClientIdentity {
+            cert: self.client_cert.clone()?,
+            key: self.client_key.clone()?,
+        })
+    }
+
+    /// The certificate and key requests to the identity provider present: the server's, when the provider wants it
+    /// too.
+    pub fn provider_client_identity(&self) -> Option<ClientIdentity> {
+        self.client_cert_for_provider.then(|| self.client_identity()).flatten()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -96,7 +145,7 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
     let path = dir.join(CONFIG_FILE);
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        // Two plain strings always serialize.
+        // Plain strings and tables of them always serialize.
         let text = toml::to_string(&config).map_err(std::io::Error::other)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         std::io::Write::write_all(&mut file, text.as_bytes())?;
@@ -264,6 +313,7 @@ mod tests {
         let config = ConfigFile {
             server: Some("https://example.test".to_owned()),
             heap: Some("team/heap".to_owned()),
+            servers: BTreeMap::new(),
         };
         update_config_now(&dir.path().join("nested"), |file| *file = config.clone())?;
         verify_that!(load_config(&dir.path().join("nested"))?, eq(&config))
@@ -287,8 +337,83 @@ mod tests {
             eq(&ConfigFile {
                 server: Some("https://example.test".to_owned()),
                 heap: Some("team/heap".to_owned()),
+                servers: BTreeMap::new(),
             })
         )
+    }
+
+    #[gtest]
+    fn a_servers_table_round_trips_and_a_file_without_one_still_loads() -> googletest::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let settings = ServerSettings {
+            provider_issuer: "https://sso.example.test/realm".to_owned(),
+            provider_client_id: "upheap-cli".to_owned(),
+            id_token_header: "x-cli-id-token".to_owned(),
+            access_token_header: None,
+            scopes: "openid email".to_owned(),
+            client_cert: Some(PathBuf::from("/etc/upheap/client.pem")),
+            client_key: Some(PathBuf::from("/etc/upheap/client.key")),
+            client_cert_for_provider: true,
+        };
+        let plain = ServerSettings {
+            client_cert: None,
+            client_key: None,
+            client_cert_for_provider: false,
+            ..settings.clone()
+        };
+        std::fs::write(dir.path().join(CONFIG_FILE), "server = \"https://example.test\"\n")?;
+        verify_that!(load_config(dir.path())?.servers, is_empty())?;
+
+        update_config_now(dir.path(), |file| {
+            file.servers.insert("https://example.test".to_owned(), settings.clone());
+        })?;
+
+        let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE))?;
+        verify_that!(text, contains_substring("[servers.\"https://example.test\"]"))?;
+        verify_that!(text, not(contains_substring("access_token_header")))?;
+        verify_that!(text, contains_substring("client_cert = \"/etc/upheap/client.pem\""))?;
+        verify_that!(text, contains_substring("client_key = \"/etc/upheap/client.key\""))?;
+        verify_that!(text, contains_substring("client_cert_for_provider = true"))?;
+        verify_that!(
+            load_config(dir.path())?.servers.get("https://example.test"),
+            some(eq(&settings))
+        )?;
+
+        update_config_now(dir.path(), |file| {
+            file.servers.insert("https://example.test".to_owned(), plain.clone());
+        })?;
+
+        let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE))?;
+        verify_that!(text, not(contains_substring("client_cert")))?;
+        verify_that!(text, not(contains_substring("client_key")))?;
+        verify_that!(
+            load_config(dir.path())?.servers.get("https://example.test"),
+            some(eq(&plain))
+        )
+    }
+
+    #[gtest]
+    fn the_provider_gets_the_certificate_only_when_the_setting_says_so() -> googletest::Result<()> {
+        let mut settings = ServerSettings {
+            provider_issuer: "https://sso.example.test/realm".to_owned(),
+            provider_client_id: "upheap-cli".to_owned(),
+            id_token_header: "x-cli-id-token".to_owned(),
+            access_token_header: None,
+            scopes: "openid".to_owned(),
+            client_cert: Some(PathBuf::from("/c.pem")),
+            client_key: Some(PathBuf::from("/k.pem")),
+            client_cert_for_provider: false,
+        };
+        let identity = ClientIdentity {
+            cert: PathBuf::from("/c.pem"),
+            key: PathBuf::from("/k.pem"),
+        };
+
+        verify_that!(settings.client_identity(), some(eq(&identity)))?;
+        verify_that!(settings.provider_client_identity(), none())?;
+
+        settings.client_cert_for_provider = true;
+        verify_that!(settings.provider_client_identity(), some(eq(&identity)))
     }
 
     #[gtest]

@@ -34,7 +34,8 @@ upheap auth login --server https://upheap.example.com
 
 It opens the browser, you sign in there, and the sign-in goes in the keychain. The CLI never sees your password.
 On Linux the keychain is the Secret Service, so a desktop keyring (GNOME Keyring or KWallet) must be running. On a
-machine with no browser or no keyring, use a personal token: [tokens.md](tokens.md).
+machine with no browser or no keyring, use a personal token: [tokens.md](tokens.md). Behind a sign-on proxy, where
+personal tokens don't work, sign in with `upheap auth login --device` instead ([sso-proxy.md](sso-proxy.md#without-a-browser)).
 
 ## 3. Pick a heap
 
@@ -103,6 +104,7 @@ The setup, what a run may do and the flags are in [agents.md](agents.md).
 | See every command and flag | `upheap --help`, `upheap <command> --help`, or `upheap guide show` for all of it in one read |
 | Understand why an item ranks where it does | [ranking.md](ranking.md) |
 | Run an agent loop | [agents.md](agents.md) |
-| Sign in on a machine with no browser | [tokens.md](tokens.md) |
+| Sign in on a machine with no browser | [tokens.md](tokens.md), or [sso-proxy.md](sso-proxy.md#without-a-browser) behind a sign-on proxy |
+| Sign in to a server behind a single sign-on proxy | [sso-proxy.md](sso-proxy.md) |
 | Use Upheap from a Claude Code conversation | [claude-code.md](claude-code.md) |
 | Look up the config file, the environment variables or the exit codes | [reference.md](reference.md) |

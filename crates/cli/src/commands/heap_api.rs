@@ -5,7 +5,7 @@ use api_types::me::MeDto;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::config::SettingError;
 use crate::lookup::{HeapHandle, HeapName, resolve_heap};
@@ -14,7 +14,7 @@ use crate::{App, CliError};
 /// The calls under one heap's path, as one caller.
 pub(crate) struct HeapApi<'a> {
     pub client: &'a ApiClient,
-    pub token: &'a str,
+    pub token: &'a Credential,
     pub heap: &'a HeapHandle,
 }
 
@@ -109,7 +109,7 @@ impl HeapApi<'_> {
 /// The calls under one team's path, as one caller.
 pub(crate) struct TeamApi<'a> {
     pub client: &'a ApiClient,
-    pub token: &'a str,
+    pub token: &'a Credential,
     pub team: &'a str,
 }
 
@@ -210,7 +210,7 @@ pub(crate) fn is_not_found(err: &ClientError) -> bool {
 pub(crate) async fn resolve_heap_handle(
     name: HeapName<'_>,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<HeapHandle, CliError> {
     if let Some(handle) = name.to_handle() {
         return Ok(handle);

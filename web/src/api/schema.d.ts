@@ -4460,8 +4460,22 @@ export interface components {
             /** @description Short human-readable summary. May change; don't match on it. */
             title: string;
         };
+        /** @description What the `upheap` command-line client needs to sign in at the identity provider behind a sign-on proxy. */
+        ProxyCli: {
+            /** @description The request header, in lowercase, the proxy expects the client's access token in; `null` when the client sends none. */
+            access_token_header?: string | null;
+            /** @description The client's public client ID at the provider (no secret), which is the audience of its ID token. */
+            client_id: string;
+            /** @description The request header, in lowercase, the client sends its ID token in. Header names are case-insensitive. */
+            id_token_header: string;
+            /** @description The identity provider's issuer URL, exactly as the operator configured it. */
+            issuer: string;
+            /** @description The scopes the client asks for, separated by spaces. */
+            scopes: string;
+        };
         /** @description How the server signs people in from a sign-on proxy's header. */
         ProxyMode: {
+            cli?: null | components["schemas"]["ProxyCli"];
             /** @description Where Sign out sends the browser, when the operator set it. */
             logout_url?: string | null;
         };
@@ -5732,6 +5746,7 @@ export type PersonalTokenMake = components['schemas']['PersonalTokenMake'];
 export type PlaceSide = components['schemas']['PlaceSide'];
 export type Placement = components['schemas']['Placement'];
 export type Problem = components['schemas']['Problem'];
+export type ProxyCli = components['schemas']['ProxyCli'];
 export type ProxyMode = components['schemas']['ProxyMode'];
 export type Question = components['schemas']['Question'];
 export type QuestionAction = components['schemas']['QuestionAction'];

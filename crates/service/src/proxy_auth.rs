@@ -17,6 +17,11 @@
 //! checked, which is once per token, since a token remembered is not synced again. A sync that fails on a new token
 //! (a database error) is not retried: its claims stay remembered, so it waits for the next token.
 //!
+//! The `upheap` command-line client may sign in at the identity provider itself, and then sends its own ID token, whose
+//! audience is the client's public client ID, in its own header. When the operator turns that on ([`CliSignIn`]), such
+//! a token is checked exactly like the proxy's: the same issuer, keys, expiry, cache and account lookup, with the CLI's
+//! client ID accepted as a second audience.
+//!
 //! Nothing here logs a token.
 
 use std::collections::HashMap;
@@ -32,7 +37,7 @@ use domain::validation::Field;
 use domain::{Duration, Timestamp};
 use openidconnect::core::{CoreIdToken, CoreIdTokenVerifier, CoreJsonWebKeySet, CoreProviderMetadata};
 use openidconnect::{ClaimsVerificationError, ClientId, IssuerUrl, Nonce, SignatureVerificationError};
-use reqwest::header::HeaderName;
+use reqwest::header::{HeaderMap, HeaderName};
 use store::oidc_sign_ins::VerifiedIdentity;
 use store::{StoreError, TransactionTrait};
 use tokio::sync::Mutex;
@@ -68,12 +73,35 @@ pub struct ProxyAuth {
     subject_claim: String,
     /// Where Sign out sends the browser, when the operator set it.
     logout_url: Option<String>,
+    /// Set when the `upheap` command-line client may sign in with its own ID token.
+    cli: Option<CliSignIn>,
     /// Follows no redirects and gives up after a few seconds, as the sign-in provider's does.
     http: reqwest::Client,
     keys: Arc<RwLock<Keys>>,
     /// Held by a fetch of the keys, so that concurrent ones make a single request.
     fetching: Arc<Mutex<()>>,
     claims: Arc<StdMutex<HashMap<String, Cached>>>,
+}
+
+/// How the `upheap` command-line client signs in behind the proxy, from the operator's configuration.
+#[derive(Clone, Debug)]
+pub struct CliSignIn {
+    /// The client's public client ID: the `aud` of its ID token, besides the proxy's own.
+    pub client_id: ClientId,
+    /// The request header the client puts its ID token in, in lowercase.
+    pub id_token_header: HeaderName,
+    /// The header the proxy expects the client's access token in. The server never reads it; the client is told it.
+    pub access_token_header: Option<HeaderName>,
+    /// The scopes the client asks for.
+    pub scopes: String,
+}
+
+/// The text of header `name`, when it has some.
+fn text<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.trim().is_empty())
 }
 
 impl std::fmt::Debug for ProxyAuth {
@@ -85,6 +113,7 @@ impl std::fmt::Debug for ProxyAuth {
             .field("groups_claim", &self.groups_claim)
             .field("subject_claim", &self.subject_claim)
             .field("logout_url", &self.logout_url)
+            .field("cli", &self.cli)
             .finish_non_exhaustive()
     }
 }
@@ -109,6 +138,10 @@ struct Cached {
 pub enum ProxyAuthSettingsError {
     #[error("the header name is not valid")]
     Header(#[source] reqwest::header::InvalidHeaderName),
+    #[error("the command-line client's ID token header name is not valid")]
+    CliIdTokenHeader(#[source] reqwest::header::InvalidHeaderName),
+    #[error("the command-line client's access token header name is not valid")]
+    CliAccessTokenHeader(#[source] reqwest::header::InvalidHeaderName),
     #[error("the issuer is not a valid URL")]
     Issuer(#[source] openidconnect::url::ParseError),
     #[error("can't build the HTTP client")]
@@ -144,6 +177,7 @@ impl ProxyAuth {
             groups_claim: DEFAULT_GROUPS_CLAIM.to_owned(),
             subject_claim: DEFAULT_SUBJECT_CLAIM.to_owned(),
             logout_url: None,
+            cli: None,
             http: http_client().map_err(ProxyAuthSettingsError::HttpClient)?,
             keys: Arc::default(),
             fetching: Arc::default(),
@@ -174,8 +208,47 @@ impl ProxyAuth {
         self
     }
 
+    /// Lets the command-line client sign in with its own ID token, for audience `client_id`, in `id_token_header`.
+    /// `access_token_header` is only published, and must be a header name. The caller passes the scopes ready to publish.
+    pub fn with_cli(
+        mut self,
+        client_id: &str,
+        id_token_header: &str,
+        access_token_header: Option<&str>,
+        scopes: &str,
+    ) -> Result<Self, ProxyAuthSettingsError> {
+        let access_token_header = access_token_header
+            .map(|name| HeaderName::from_bytes(name.as_bytes()).map_err(ProxyAuthSettingsError::CliAccessTokenHeader))
+            .transpose()?;
+        self.cli = Some(CliSignIn {
+            client_id: ClientId::new(client_id.to_owned()),
+            id_token_header: HeaderName::from_bytes(id_token_header.as_bytes())
+                .map_err(ProxyAuthSettingsError::CliIdTokenHeader)?,
+            access_token_header,
+            scopes: scopes.to_owned(),
+        });
+        Ok(self)
+    }
+
     pub fn header(&self) -> &HeaderName {
         &self.header
+    }
+
+    pub fn cli(&self) -> Option<&CliSignIn> {
+        self.cli.as_ref()
+    }
+
+    /// The ID token of a request: the proxy's header when it holds text, else, when the command-line client may sign
+    /// in, its header. A blank value is no value, so it falls through; a token that fails the check does not.
+    pub fn token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        self.own_token(headers)
+            .or_else(|| self.cli.as_ref().and_then(|cli| text(headers, &cli.id_token_header)))
+    }
+
+    /// The ID token in the proxy's own header alone: what the browser-only routes read, so the command-line client's
+    /// token can't reach them.
+    pub fn own_token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        text(headers, &self.header)
     }
 
     /// The issuer exactly as configured: the key of every account.
@@ -286,6 +359,8 @@ impl ProxyAuth {
 enum Failure {
     /// The token names a key the keys we have don't hold.
     UnknownKey,
+    /// The token's `aud` is not the one asked for.
+    WrongAudience,
     Refused(&'static str),
 }
 
@@ -293,22 +368,39 @@ impl Failure {
     fn into_error(self) -> ProxyAuthError {
         match self {
             Self::UnknownKey => ProxyAuthError::Invalid("unknown signing key"),
+            Self::WrongAudience => ProxyAuthError::Invalid("wrong audience"),
             Self::Refused(reason) => ProxyAuthError::Invalid(reason),
         }
     }
 }
 
 impl ProxyAuth {
-    /// Checks `token` against `jwks`, as of `now`, and returns when it expires in milliseconds since the Unix epoch
-    /// with what it says. The signature was checked, so the payload can be read as it is.
+    /// Checks `token` against `jwks`, as of `now`, for the proxy's audience, or when the command-line client may sign
+    /// in and the audience is wrong, for the client's. Returns when it expires in milliseconds since the Unix epoch
+    /// with what it says.
     fn check(&self, token: &str, jwks: &CoreJsonWebKeySet, now: Timestamp) -> Result<(i64, IdentityClaims), Failure> {
+        match (self.check_audience(token, jwks, now, &self.audience), &self.cli) {
+            (Err(Failure::WrongAudience), Some(cli)) => self.check_audience(token, jwks, now, &cli.client_id),
+            (checked, _) => checked,
+        }
+    }
+
+    /// Checks `token` against `jwks` and `audience`, as of `now`. The signature was checked, so the payload can be
+    /// read as it is.
+    fn check_audience(
+        &self,
+        token: &str,
+        jwks: &CoreJsonWebKeySet,
+        now: Timestamp,
+        audience: &ClientId,
+    ) -> Result<(i64, IdentityClaims), Failure> {
         let out_of_range = Failure::Refused("time out of range");
         // The crate refuses a token when its clock is at or past `exp`, so a clock a minute behind is the leeway.
         let lagging = now
             .checked_sub(LEEWAY)
             .and_then(|at| DateTime::<Utc>::from_timestamp_millis(at.as_millis()))
             .ok_or(out_of_range)?;
-        let verifier = CoreIdTokenVerifier::new_public_client(self.audience.clone(), self.issuer.clone(), jwks.clone())
+        let verifier = CoreIdTokenVerifier::new_public_client(audience.clone(), self.issuer.clone(), jwks.clone())
             .set_time_fn(move || lagging);
         let id_token = CoreIdToken::from_str(token).map_err(|_| Failure::Refused("not an ID token"))?;
         let claims = id_token
@@ -318,7 +410,7 @@ impl ProxyAuth {
                     Failure::UnknownKey
                 }
                 // Told apart in the log, since a wrong audience or issuer setting refuses every request.
-                ClaimsVerificationError::InvalidAudience(_) => Failure::Refused("wrong audience"),
+                ClaimsVerificationError::InvalidAudience(_) => Failure::WrongAudience,
                 ClaimsVerificationError::InvalidIssuer(_) => Failure::Refused("wrong issuer"),
                 ClaimsVerificationError::Expired(_) => Failure::Refused("expired"),
                 ClaimsVerificationError::SignatureVerification(_) => Failure::Refused("bad signature"),
@@ -339,11 +431,6 @@ impl Services {
     /// The sign-on proxy, if the operator set one.
     pub fn proxy_auth(&self) -> Option<&ProxyAuth> {
         self.settings.proxy_auth.as_ref()
-    }
-
-    /// The header the proxy forwards the ID token in, when proxy mode is on.
-    pub fn proxy_header(&self) -> Option<&HeaderName> {
-        self.proxy_auth().map(ProxyAuth::header)
     }
 
     fn proxy(&self) -> Result<&ProxyAuth, ServiceError> {

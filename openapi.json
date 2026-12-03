@@ -7,7 +7,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.11.0"
+    "version": "0.12.0"
   },
   "paths": {
     "/api/v1/auth/confirmation-address": {
@@ -16772,10 +16772,56 @@
           }
         }
       },
+      "ProxyCli": {
+        "type": "object",
+        "description": "What the `upheap` command-line client needs to sign in at the identity provider behind a sign-on proxy.",
+        "required": [
+          "issuer",
+          "client_id",
+          "id_token_header",
+          "scopes"
+        ],
+        "properties": {
+          "access_token_header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request header, in lowercase, the proxy expects the client's access token in; `null` when the client sends none."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "The client's public client ID at the provider (no secret), which is the audience of its ID token."
+          },
+          "id_token_header": {
+            "type": "string",
+            "description": "The request header, in lowercase, the client sends its ID token in. Header names are case-insensitive."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The identity provider's issuer URL, exactly as the operator configured it."
+          },
+          "scopes": {
+            "type": "string",
+            "description": "The scopes the client asks for, separated by spaces."
+          }
+        }
+      },
       "ProxyMode": {
         "type": "object",
         "description": "How the server signs people in from a sign-on proxy's header.",
         "properties": {
+          "cli": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProxyCli",
+                "description": "How the `upheap` command-line client signs in at the identity provider itself, when the operator allows it:\nits ID token then goes to the server in `id_token_header`. `null` when the client can't sign in this way."
+              }
+            ]
+          },
           "logout_url": {
             "type": [
               "string",

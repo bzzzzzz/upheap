@@ -24,7 +24,7 @@ use api_types::turns::GoalDto;
 use api_types::work::{RunEndDto, WorkItemDto};
 use clap::Args;
 
-use crate::client::{ApiClient, ClientError, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Credential, NO_QUERY};
 use crate::commands::UsageError;
 use crate::lookup::{HeapName, resolve_heap};
 use crate::{App, CliError};
@@ -50,7 +50,7 @@ pub(super) async fn resolve_heaps(
     args: &HeapsArgs,
     app: &App,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<Vec<String>, CliError> {
     let heaps = resolve_named_heaps(args, app, client, token).await?;
     Ok(heaps.into_iter().map(|heap| heap.handle).collect())
@@ -61,7 +61,7 @@ pub(super) async fn resolve_named_heaps(
     args: &HeapsArgs,
     app: &App,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<Vec<NamedHeap>, CliError> {
     let typed: Vec<&str> = if args.names.is_empty() {
         vec![app.heap_name(None).ok_or(crate::config::SettingError::NoHeap)?]

@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::commands::heap_api::{HeapApi, is_not_found, named_heap, resolve_heap_handle};
 use crate::lookup::{DueWhen, HeapHandle, HeapName, ItemName, due_on, find_option, find_parameter, match_due_choice};
@@ -176,7 +176,7 @@ pub(in crate::commands) enum HeapSpot<'a> {
 }
 
 impl HeapSpot<'_> {
-    pub async fn resolve(self, client: &ApiClient, token: &str) -> Result<HeapHandle, CliError> {
+    pub async fn resolve(self, client: &ApiClient, token: &Credential) -> Result<HeapHandle, CliError> {
         match self {
             Self::Known(handle) => Ok(handle),
             Self::Named(name) => resolve_heap_handle(name, client, token).await,
@@ -232,7 +232,7 @@ fn is_other_heap(heap: &HeapHandle, named: HeapName<'_>) -> bool {
 
 /// The due time `raw` stands for: a date is a firm deadline; anything else is a rough choice, looked up in the
 /// server's `GET /due-choices`.
-pub(super) async fn resolve_due(raw: &str, client: &ApiClient, token: &str) -> Result<DueInputDto, CliError> {
+pub(super) async fn resolve_due(raw: &str, client: &ApiClient, token: &Credential) -> Result<DueInputDto, CliError> {
     match DueWhen::parse(raw) {
         DueWhen::Date(date) => Ok(due_on(&date)),
         DueWhen::Rough(typed) => {

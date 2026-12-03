@@ -29,11 +29,13 @@ pub use crate::agent::{
     Access, AgentTools, Interrupt, ListenForInterrupts, PullRequestError, PullRequests, SystemTools, Tool, ToolError,
     ToolReport, ToolStart, UsageLimit, WorkDeps,
 };
-pub use crate::auth::{KeychainStore, MemoryTokenStore, StoredTokens, TokenStore, TokenStoreError};
+pub use crate::auth::{
+    KeychainStore, MemoryTokenStore, ProviderTokens, SignIn, StoredTokens, TokenStore, TokenStoreError,
+};
 pub use crate::client::HttpClients;
-use crate::client::{ApiClient, ClientError};
+use crate::client::{ApiClient, ClientError, ClientIdentity, Credential};
 use crate::commands::{SharedArgs, UsageError};
-use crate::config::{ConfigError, ConfigFile, SettingError};
+use crate::config::{ConfigError, ConfigFile, ServerSettings, SettingError};
 pub use crate::error::CliError;
 use crate::output::{Mode, Output};
 
@@ -484,6 +486,8 @@ where
     let mut out = Output::new(stdout, stderr, mode, color).on_terminals(env.stdout_is_terminal, env.stderr_is_terminal);
     // Without `UPHEAP_TOKEN` every bearer token came from the keychain sign-in for this server.
     let mut sign_in_server = None;
+    // The server's key when it is signed in to at its identity provider, behind a sign-on proxy.
+    let mut provider_server = None;
     let result = match cli.command {
         // Before the config file is read, so the guide can be read on a machine where nothing is set up yet.
         Command::Guide(GuideCommand::Show(_)) => {
@@ -498,6 +502,9 @@ where
                             .shared()
                             .and_then(|shared| app.server(shared).ok())
                             .map(|url| config::server_key(&url));
+                        provider_server = sign_in_server
+                            .clone()
+                            .filter(|key| app.config.servers.contains_key(key));
                     }
                     dispatch(command, &app, work, &mut out).await
                 }
@@ -513,6 +520,8 @@ where
         Err(err) => {
             let err = if env_token_used {
                 err.refused_env_token()
+            } else if provider_server.is_some() {
+                err.refused_by_proxy(provider_server)
             } else {
                 err.ended_sign_in(sign_in_server)
             };
@@ -703,18 +712,49 @@ impl App {
         config::resolve_heap(flag, self.env.heap.as_deref(), self.config.heap.as_deref()).ok()
     }
 
+    /// A client of `server`, presenting the client certificate its `servers` table has, if any.
     pub fn client(&self, server: Url) -> Result<ApiClient, ClientError> {
-        ApiClient::new(&self.http, server, self.env.time_zone.clone()).map(|client| client.in_run(self.env.run.clone()))
+        let identity = self
+            .config
+            .servers
+            .get(&config::server_key(&server))
+            .and_then(ServerSettings::client_identity);
+        self.client_with(server, identity.as_ref())
     }
 
-    /// An access token for `client`'s server, refreshed when the stored one is stale.
+    /// A client of `server` presenting `identity`, for a sign-in that knows it before the server has a table.
+    pub fn client_with(&self, server: Url, identity: Option<&ClientIdentity>) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, server, self.env.time_zone.clone(), identity)
+            .map(|client| client.in_run(self.env.run.clone()))
+    }
+
+    /// A client of `url`, which isn't an Upheap server: the identity provider `settings` name. It sends neither a
+    /// timezone nor a run, and presents the client certificate only when `settings` say the provider wants it.
+    pub fn provider_client(&self, url: Url, settings: &ServerSettings) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, url, None, settings.provider_client_identity().as_ref())
+    }
+
+    /// The credential for `client`'s server, refreshed when the stored one is stale: an access token, or, for a server
+    /// behind a sign-on proxy that has a `servers` table in the config file, the identity provider's tokens.
     ///
     /// With `UPHEAP_TOKEN` set, that token at once: it never rotates, so there is no keychain, lock or refresh.
-    pub async fn access_token(&self, client: &ApiClient) -> Result<String, CliError> {
+    pub async fn access_token(&self, client: &ApiClient) -> Result<Credential, CliError> {
         if let Some(token) = &self.env.token {
-            return Ok(token.clone());
+            return Ok(Credential::Bearer(token.clone()));
         }
         let server = config::server_key(client.server());
+        if let Some(settings) = self.config.servers.get(&server) {
+            let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
+            return Ok(auth::provider::provider_access(
+                &self.tokens,
+                self.config_dir()?,
+                &self.provider_client(issuer, settings)?,
+                settings,
+                &server,
+                self.now().as_second(),
+            )
+            .await?);
+        }
         let token = auth::access_token(
             &self.tokens,
             self.config_dir()?,
@@ -723,6 +763,6 @@ impl App {
             self.now().as_second(),
         )
         .await?;
-        Ok(token)
+        Ok(Credential::Bearer(token))
     }
 }

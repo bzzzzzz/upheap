@@ -17,6 +17,9 @@ The server address and the default heap are kept in `config.toml` under the plat
 
 A flag beats the environment, and the environment beats the file.
 
+`config.toml` may also hold a `servers` table per server, which `upheap auth login` writes for a server behind a
+sign-on proxy: [sso-proxy.md](sso-proxy.md). An older `upheap` can't read a file that has one.
+
 `UPHEAP_TOKEN`, a personal token made on the web app's Account page ([tokens.md](tokens.md)), wins over the
 keychain sign-in: when it is set, every command uses it and never opens a browser, except `auth login` and
 `auth logout`, which manage the keychain sign-in.
@@ -40,7 +43,7 @@ only one of your teams has it.
 | 3 | Refused |
 | 4 | Not signed in, not allowed, or not found (the server's `401`, `403` and `404`) |
 | 5 | The server can't be reached |
-| 6 | The local setup is broken: no keychain, no agent tool or one too old, or a `UPHEAP_TOKEN` the server refuses |
+| 6 | The local setup is broken: no keychain, no agent tool or one too old, a `UPHEAP_TOKEN` the server refuses, or a client certificate or key that can't be read or used |
 
 When the server refuses a token, the message says whether it was revoked, has expired or isn't one the server
 knows.
