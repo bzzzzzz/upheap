@@ -1,8 +1,9 @@
 import { Link, Outlet } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Switch, ToggleButton, ToggleButtonGroup } from "react-aria-components";
+import { ChevronDown } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Switch, ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
-import { ApiProblem, type HeapRef } from "../api/client";
+import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
 import type { Heap } from "../api/schema";
 import { useDefaultHeap, useHeap, useSetHeapPriority, useUpdateHeap } from "../api/queries/heaps";
 import { useMe } from "../api/queries/me";
@@ -12,12 +13,16 @@ import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
 import { LazyMarkdownEditor } from "../components/LazyMarkdownEditor";
 import { Markdown } from "../components/Markdown";
+import { treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
-import { ProblemText } from "../components/ProblemText";
+import { PopoverSheet } from "../components/PopoverSheet";
+import { ProblemText, problemMessage } from "../components/ProblemText";
 import { cardClass, cardTitleClass, nameFormClasses } from "./settingsForm";
 import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
+import { SheetChoice } from "../components/Sheet";
+import { useToast } from "../components/UndoToast";
 
 // A tab is a link, so each one has its own address and Back steps between them. The active one is underlined in the
 // accent, as the router marks it.
@@ -161,6 +166,9 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
         {can("view_history") && <HistoryDisclosure scope={{ team: heapRef.team }} entityId={data.id} />}
       </section>
 
+      {/* Setting a parent takes the permission renaming does, which an archived heap lacks. */}
+      <ParentCard team={heapRef.team} heap={data} canSet={can("rename")} />
+
       <AgentsCard team={heapRef.team} heap={data} canSet={can("set_agents_prepare")} />
 
       <PriorityCard team={heapRef.team} heap={data} canSet={can("set_priority")} />
@@ -196,6 +204,148 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
     </div>
   );
 }
+
+/**
+ * Where the heap sits in the team's tree (ux.md, Heap settings): for those who may set it, a picker that saves as one
+ * is chosen and offers Undo in the toast; everyone else reads it. Neither the heap nor a heap under it is offered, as
+ * either would make a cycle. Its own mutation, so its error doesn't mix with the name forms'.
+ */
+function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: boolean }) {
+  const { data: me } = useMe();
+  const update = useUpdateHeap(team);
+  const setToast = useToast();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const heaps = me?.teams.find((t) => t.slug === team)?.heaps ?? [];
+  const parent = heaps.find((h) => h.id === heap.parent_id);
+  const children = heaps.filter((h) => h.parent_id === heap.id && !h.archived);
+
+  // The tree without this heap and the rows under it, which follow it with a greater depth.
+  const choices: { heap: (typeof heaps)[number]; depth: number }[] = [];
+  let skipping: number | null = null;
+  for (const row of treeOrder(heaps.filter((h) => !h.archived))) {
+    if (skipping !== null && row.depth > skipping) continue;
+    skipping = row.heap.id === heap.id ? row.depth : null;
+    if (skipping === null) choices.push(row);
+  }
+
+  const pick = (parentId: string | null) => {
+    setOpen(false);
+    const previous = heap.parent_id;
+    update.mutateAsync({ heap, patch: { parent_id: parentId } }).then(
+      (saved) => {
+        const under = heaps.find((h) => h.id === parentId);
+        setToast({
+          message: `“${saved.name}” is ${under ? `under ${under.name}` : "top level"} now.`,
+          undo: () =>
+            update.mutateAsync({ heap: saved, patch: { parent_id: previous } }).then(undefined, (error: Error) => {
+              // Said once, in the toast: not again under the card.
+              update.reset();
+              setToast({ message: problemMessage(error), error: true, requestId: requestIdOf(error) });
+            }),
+        });
+      },
+      // The error shows under the card, from `update.error`.
+      () => undefined,
+    );
+  };
+
+  return (
+    <section aria-labelledby="heap-parent" className={cardClass}>
+      <h2 id="heap-parent" className={cardTitleClass}>
+        Parent
+      </h2>
+      {canSet ? (
+        <>
+          <button
+            ref={trigger}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-busy={update.isPending || undefined}
+            onClick={() => setOpen(true)}
+            className="mt-3 flex min-h-9 max-w-full items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-offset-2 hover:border-muted focus-visible:outline-2 focus-visible:outline-accent max-sm:w-full pointer-coarse:min-h-11"
+          >
+            <span className="sr-only">Parent: </span>
+            <span className="truncate">{parent?.name ?? "None (top level)"}</span>
+            {update.isPending ? (
+              <Saving pending />
+            ) : (
+              <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted" />
+            )}
+          </button>
+          <PopoverSheet
+            title="Parent"
+            triggerRef={trigger}
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            placement="bottom start"
+            size="narrow"
+            scrollBody
+          >
+            <ToggleButtonGroup
+              aria-label="Parent"
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={[heap.parent_id ?? NO_PARENT]}
+              onSelectionChange={(keys: Set<Key>) => {
+                const [picked] = [...keys];
+                if (picked === undefined || update.isPending) return;
+                pick(picked === NO_PARENT ? null : String(picked));
+              }}
+              className="flex min-h-0 flex-col overflow-y-auto"
+            >
+              <SheetChoice id={NO_PARENT}>None (top level)</SheetChoice>
+              {choices.map(({ heap: choice, depth }) => (
+                <SheetChoice key={choice.id} id={choice.id}>
+                  <span style={{ paddingLeft: `${depth}rem` }}>{choice.name}</span>
+                </SheetChoice>
+              ))}
+            </ToggleButtonGroup>
+          </PopoverSheet>
+        </>
+      ) : (
+        <p className="mt-3 text-sm">
+          {parent ? (
+            <>
+              Under{" "}
+              <Link
+                to="/teams/$team/heaps/$heap"
+                params={{ team, heap: parent.slug }}
+                className="text-accent-ink underline"
+              >
+                {parent.name}
+              </Link>
+            </>
+          ) : (
+            "Top level"
+          )}
+        </p>
+      )}
+      {children.length > 0 && (
+        <p className="mt-3 text-sm text-ink-soft">
+          Heaps under it:{" "}
+          {children.map((child, at) => (
+            <Fragment key={child.id}>
+              {at > 0 && ", "}
+              <Link
+                to="/teams/$team/heaps/$heap"
+                params={{ team, heap: child.slug }}
+                className="text-accent-ink underline"
+              >
+                {child.name}
+              </Link>
+            </Fragment>
+          ))}
+        </p>
+      )}
+      <ProblemText error={update.error} className="mt-2 text-overdue-ink" />
+    </section>
+  );
+}
+
+/** The id of None among the parent choices. A heap's id is a UUID, so it names no heap. */
+const NO_PARENT = "~none";
 
 /**
  * Whether agents prepare the notes added to the heap (ux.md, Heap settings): a switch that saves as it is turned, for
