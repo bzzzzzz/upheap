@@ -417,6 +417,14 @@ fn endpoints() -> Vec<Endpoint> {
         ),
         row(
             Method::GET,
+            "/me/agent-heaps",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::GET,
             "/me/decisions",
             SignedIn,
             Target::Nothing,
@@ -846,6 +854,24 @@ fn endpoints() -> Vec<Endpoint> {
             Target::Heap,
             RequestBody::Empty,
             StatusCode::NO_CONTENT,
+        ),
+        // The caller's own agent heaps, as for the default heap: adding one already in, or taking out one that isn't,
+        // succeeds without a change.
+        row(
+            Method::PUT,
+            "/teams/{team}/heaps/{heap}/agent",
+            view,
+            Target::Heap,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::DELETE,
+            "/teams/{team}/heaps/{heap}/agent",
+            view,
+            Target::Heap,
+            RequestBody::Empty,
+            StatusCode::OK,
         ),
         // A read that carries a body, so it works on an archived heap too.
         row(

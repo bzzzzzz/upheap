@@ -19,6 +19,7 @@ use domain::item::Kind;
 use domain::team::Team;
 use domain::turn::goal_choices;
 use jiff::tz::TimeZone;
+use service::agent_heaps::AgentHeap;
 use service::items::{
     CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemView, ParameterValue, QuestionView, RankedEntry, TurnView,
 };
@@ -161,6 +162,13 @@ pub(crate) fn to_item_heap_dto(heap: &Heap, team: &Team) -> ItemHeapDto {
         team_slug: team.slug.to_string(),
         team_name: team.name.as_str().to_owned(),
     }
+}
+
+pub(crate) fn to_agent_heap_dtos(heaps: &[AgentHeap]) -> Vec<ItemHeapDto> {
+    heaps
+        .iter()
+        .map(|agent| to_item_heap_dto(&agent.heap, &agent.team))
+        .collect()
 }
 
 pub(crate) fn to_blocker_gone_dto(gone: GoneBlocker) -> BlockerGoneDto {

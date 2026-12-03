@@ -1128,6 +1128,45 @@
         ]
       }
     },
+    "/api/v1/me/agent-heaps": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "The heaps your agent takes work from: those in your set that are of teams you are a member of now, archived ones\nincluded, ordered by team slug then heap slug. Read-only.",
+        "operationId": "get_agent_heaps",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHeaps"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/audit": {
       "get": {
         "tags": [
@@ -3907,6 +3946,126 @@
           },
           "428": {
             "description": "`version_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/agent": {
+      "put": {
+        "tags": [
+          "heaps"
+        ],
+        "summary": "Adds the heap to your agent's heaps, the ones it takes work from. Any role that may view the heap may do it, on an\nactive or an archived heap; nobody else sees it. `changed` is false when the heap was already in. Answers with the\nwhole set.",
+        "operationId": "add_agent_heap",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHeapChange"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "heaps"
+        ],
+        "summary": "Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers\nwith the whole set.",
+        "operationId": "remove_agent_heap",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHeapChange"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -12136,6 +12295,43 @@
           "new"
         ]
       },
+      "AgentHeapChange": {
+        "type": "object",
+        "description": "What adding a heap to the agent's heaps, or taking one out, did.",
+        "required": [
+          "changed",
+          "heaps"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out)."
+          },
+          "heaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemHeap"
+            },
+            "description": "The whole set after the request, as `GET /me/agent-heaps` gives it."
+          }
+        }
+      },
+      "AgentHeaps": {
+        "type": "object",
+        "description": "The heaps a person's agent takes work from.",
+        "required": [
+          "heaps"
+        ],
+        "properties": {
+          "heaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemHeap"
+            },
+            "description": "Heaps of the teams the person is in now, archived ones included, by team slug then heap slug."
+          }
+        }
+      },
       "AgentState": {
         "type": "string",
         "description": "Where an item stands with the agents, for the list's `agent` filter.\n\n- `running`: with an agent, and a run is live now.\n- `queued`: with an agent, and no run is live.\n- `waits`: an open turn that waits for the person: an open question, or a blocker that is gone.\n- `watching`: with an agent, whose run ended by watching a pull request; not in the queue until the watch fires.\n- `stuck`: an open turn whose runs keep failing.\n- `none`: no open turn.",
@@ -12294,6 +12490,8 @@
           "heap_unarchived",
           "heap_priority_changed",
           "default_heap_changed",
+          "agent_heap_added",
+          "agent_heap_removed",
           "item_created",
           "item_updated",
           "item_moved",

@@ -379,6 +379,26 @@ export interface paths {
         patch: operations["update_me"];
         trace?: never;
     };
+    "/api/v1/me/agent-heaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The heaps your agent takes work from: those in your set that are of teams you are a member of now, archived ones
+         *     included, ordered by team slug then heap slug. Read-only.
+         */
+        get: operations["get_agent_heaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/audit": {
         parameters: {
             query?: never;
@@ -1071,6 +1091,31 @@ export interface paths {
          *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version.
          */
         patch: operations["update_heap"];
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Adds the heap to your agent's heaps, the ones it takes work from. Any role that may view the heap may do it, on an
+         *     active or an archived heap; nobody else sees it. `changed` is false when the heap was already in. Answers with the
+         *     whole set.
+         */
+        put: operations["add_agent_heap"];
+        post?: never;
+        /**
+         * Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers
+         *     with the whole set.
+         */
+        delete: operations["remove_agent_heap"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/teams/{team}/heaps/{heap}/archive": {
@@ -2582,6 +2627,18 @@ export interface components {
          * @enum {string}
          */
         Age: "keep" | "new";
+        /** @description What adding a heap to the agent's heaps, or taking one out, did. */
+        AgentHeapChange: {
+            /** @description Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out). */
+            changed: boolean;
+            /** @description The whole set after the request, as `GET /me/agent-heaps` gives it. */
+            heaps: components["schemas"]["ItemHeap"][];
+        };
+        /** @description The heaps a person's agent takes work from. */
+        AgentHeaps: {
+            /** @description Heaps of the teams the person is in now, archived ones included, by team slug then heap slug. */
+            heaps: components["schemas"]["ItemHeap"][];
+        };
         /**
          * @description Where an item stands with the agents, for the list's `agent` filter.
          *
@@ -2660,7 +2717,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_priority_changed" | "default_heap_changed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -5594,6 +5651,8 @@ export type AddMemberRequest = components['schemas']['AddMemberRequest'];
 export type AddOptionRequest = components['schemas']['AddOptionRequest'];
 export type AddStepRequest = components['schemas']['AddStepRequest'];
 export type Age = components['schemas']['Age'];
+export type AgentHeapChange = components['schemas']['AgentHeapChange'];
+export type AgentHeaps = components['schemas']['AgentHeaps'];
 export type AgentState = components['schemas']['AgentState'];
 export type ArchiveOptionRequest = components['schemas']['ArchiveOptionRequest'];
 export type ArchivedOption = components['schemas']['ArchivedOption'];
@@ -6684,6 +6743,34 @@ export interface operations {
             };
             /** @description `version_required` */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agent_heaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeaps"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8469,6 +8556,82 @@ export interface operations {
             };
             /** @description `version_required` */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_agent_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeapChange"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_agent_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeapChange"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
