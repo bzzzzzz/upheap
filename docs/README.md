@@ -23,7 +23,7 @@ Upheap. Everything beside it is permanent.
 
 | Design | What it is |
 | --- | --- |
-| [agents-per-person.md](dev/work/agents-per-person.md) | An item sent to an agent goes to its sender's agent, and nobody else changes it meanwhile. In design |
+| [agents-per-person.md](dev/work/agents-per-person.md) | An item sent to an agent goes to its sender's agent, and nobody else changes it meanwhile. Agreed, not built |
 
 The web app's mockups live outside the repository, in the "Upheap layouts" canvas. ux.md names a board where it
 relies on one.
