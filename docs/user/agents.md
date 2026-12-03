@@ -40,7 +40,8 @@ upheap work leave acme/website     # take a heap out
 `work heaps` lists them as `team/heap` and the heap's name. Any member of a heap's team may add it, archived or not,
 and adding a heap that is already there, or taking out one that isn't, changes nothing. A heap of a team you have
 left stays out of the list, and comes back if you rejoin. `upheap work run` adds the heaps it is started for, so
-you rarely need `work accept`.
+you rarely need `work accept`. A loop started with no heap adds your default heap back, so to keep your default heap
+out, start the loop with `--heap`, or pick another default with `upheap heap use`.
 
 With `--heap`, or `UPHEAP_HEAP` set, the loop, `work next`, `work queue` and `work claim` look in those heaps only,
 and `work run` adds them to your agent's heaps. Without either, they take work from all of your agent's heaps, and
