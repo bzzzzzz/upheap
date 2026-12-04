@@ -627,7 +627,9 @@ fn classify_validation(err: &ValidationError) -> Classified {
     };
     let (code, field) = match err {
         ValidationError::Empty { field } => ("field_empty", Some(field.as_str())),
-        ValidationError::TooLong { field, .. } => ("field_too_long", Some(field.as_str())),
+        ValidationError::TooLong { field, .. } | ValidationError::TooManyBytes { field, .. } => {
+            ("field_too_long", Some(field.as_str()))
+        }
         ValidationError::TooShort { field, .. } => ("field_too_short", Some(field.as_str())),
         ValidationError::EmailInvalid => ("email_invalid", Some(Field::Email.as_str())),
         ValidationError::PasswordTooShort { .. } => ("password_too_short", Some(Field::Password.as_str())),

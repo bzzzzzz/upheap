@@ -39,23 +39,42 @@ pub(super) async fn upload_local_images(
         if addresses.contains_key(path) {
             continue;
         }
-        let resolved = base_dir.join(path);
-        let bytes = std::fs::read(&resolved).map_err(|source| UsageError::UnreadableImage {
-            path: path.clone(),
-            resolved: resolved.display().to_string(),
-            source,
-        })?;
+        let bytes = read_image(path, &base_dir.join(path))?;
         let uploaded = api
             .post_document_image(typed, key, bytes)
             .await
             .map_err(|err| refused(err, path))?;
         addresses.insert(path.clone(), uploaded.address);
     }
+    // From the end of the source back, so a replacement never moves a range still to replace. Not the images' order:
+    // an image in another's alt text comes after it but is written before its destination.
+    replacements.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut rewritten = source.to_owned();
-    for (range, path) in replacements.into_iter().rev() {
+    for (range, path) in replacements {
         rewritten.replace_range(range, &addresses[&path]);
     }
     Ok(rewritten)
+}
+
+/// The most bytes the CLI reads from a local image before it refuses it. Above any server's limit worth setting; it
+/// only keeps a wrong path (a device, a huge file) from being read whole.
+const MAX_LOCAL_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The bytes of the regular file at `resolved`, named in the document as `path`.
+fn read_image(path: &str, resolved: &Path) -> Result<Vec<u8>, CliError> {
+    let unreadable = |source| UsageError::UnreadableImage {
+        path: path.to_owned(),
+        resolved: resolved.display().to_string(),
+        source,
+    };
+    let metadata = std::fs::metadata(resolved).map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err(unreadable(std::io::Error::other("not a regular file")).into());
+    }
+    if metadata.len() > MAX_LOCAL_IMAGE_BYTES {
+        return Err(unreadable(std::io::Error::other("larger than 64 MiB")).into());
+    }
+    Ok(std::fs::read(resolved).map_err(unreadable)?)
 }
 
 /// No URL scheme (`^[A-Za-z][A-Za-z0-9+.-]*:`), and not `//…` or `#…`.
@@ -104,5 +123,13 @@ mod tests {
         ] {
             assert!(!is_local(remote), "{remote}");
         }
+    }
+
+    #[test]
+    fn a_folder_or_a_missing_file_is_not_read() {
+        let dir = std::env::temp_dir();
+
+        assert!(read_image("dir", &dir).is_err());
+        assert!(read_image("gone.png", &dir.join("upheap-no-such-image.png")).is_err());
     }
 }

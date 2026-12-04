@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
 
 use crate::ids::coded_enum;
@@ -95,26 +95,56 @@ pub struct ImageDestination {
 
 /// Every image in `source`, in source order, with the same parser options as [`crate::document::split_blocks`].
 pub fn image_destinations(source: &str) -> Vec<ImageDestination> {
+    /// An image being read: its place in the result, its range, and where its alt text read so far ends.
+    struct Open {
+        index: usize,
+        range: Range<usize>,
+        alt_end: usize,
+    }
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    Parser::new_ext(source, options)
-        .into_offset_iter()
-        .filter_map(|(event, range)| match event {
+    let mut found = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match event {
             Event::Start(Tag::Image {
                 dest_url, link_type, ..
-            }) => Some(ImageDestination {
-                inline: link_type == LinkType::Inline,
-                range: literal_range(source, range, &dest_url),
-                destination: dest_url.into_string(),
-            }),
-            _ => None,
-        })
-        .collect()
+            }) => {
+                open.push(Open {
+                    index: found.len(),
+                    alt_end: range.start + 2,
+                    range,
+                });
+                found.push(ImageDestination {
+                    inline: link_type == LinkType::Inline,
+                    range: None,
+                    destination: dest_url.into_string(),
+                });
+            }
+            Event::End(TagEnd::Image) => {
+                let Some(image) = open.pop() else { continue };
+                let entry = &mut found[image.index];
+                entry.range = literal_range(source, image.range.clone(), image.alt_end, &entry.destination);
+                if let Some(outer) = open.last_mut() {
+                    outer.alt_end = outer.alt_end.max(image.range.end);
+                }
+            }
+            _ => {
+                if let Some(outer) = open.last_mut() {
+                    outer.alt_end = outer.alt_end.max(range.end);
+                }
+            }
+        }
+    }
+    found
 }
 
-/// The range of `destination` after the last `](` of `image`, if it is written there exactly.
-fn literal_range(source: &str, image: Range<usize>, destination: &str) -> Option<Range<usize>> {
+/// The range of `destination` after the first `](` that follows the alt text, which ends at `alt_end`, if it is
+/// written there exactly. Searching from the alt text's end, not back from the image's, keeps an image nested in the
+/// alt text and a `](` in the title from being taken for the destination.
+fn literal_range(source: &str, image: Range<usize>, alt_end: usize, destination: &str) -> Option<Range<usize>> {
     let text = source.get(image.clone())?;
-    let after = text.rfind("](")? + 2;
+    let from = alt_end.checked_sub(image.start)?;
+    let after = from + text.get(from..)?.find("](")? + 2;
     let rest = &text[after..];
     let trimmed = rest.trim_start();
     let start = after + (rest.len() - trimmed.len()) + usize::from(trimmed.starts_with('<'));
@@ -208,5 +238,20 @@ mod tests {
         expect_that!(found[0].range, none());
         expect_that!(found[1].destination, eq("./x_y.png"));
         expect_that!(found[1].range, none());
+    }
+
+    #[gtest]
+    fn an_image_in_alt_text_or_a_bracket_in_a_title_keeps_each_range_on_its_destination() {
+        let source = "![![b](./y.png)](./x.png)\n\n![a](./z.png \"](./z.png\")\n";
+
+        let found = image_destinations(source);
+
+        expect_that!(found.len(), eq(3));
+        expect_that!(found[0].destination, eq("./x.png"));
+        expect_that!(found[0].range, some(eq(&(17..24))));
+        expect_that!(found[1].destination, eq("./y.png"));
+        expect_that!(found[1].range, some(eq(&(7..14))));
+        expect_that!(found[2].destination, eq("./z.png"));
+        expect_that!(found[2].range, some(eq(&(32..39))));
     }
 }

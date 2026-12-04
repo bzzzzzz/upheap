@@ -194,7 +194,7 @@ impl NewDocumentVersion {
     pub fn parse(title: &str, source: &str) -> Result<Self, ValidationError> {
         let title = Title::parse(title)?;
         if source.len() > MAX_SOURCE_BYTES {
-            return Err(ValidationError::TooLong {
+            return Err(ValidationError::TooManyBytes {
                 field: Field::Source,
                 max: MAX_SOURCE_BYTES,
             });
@@ -464,7 +464,7 @@ mod tests {
         expect_that!(NewDocumentVersion::parse("T", &at_limit), ok(anything()));
         expect_that!(
             NewDocumentVersion::parse("T", &over),
-            err(eq(&ValidationError::TooLong {
+            err(eq(&ValidationError::TooManyBytes {
                 field: Field::Source,
                 max: MAX_SOURCE_BYTES
             }))

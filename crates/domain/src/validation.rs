@@ -7,6 +7,9 @@ pub enum ValidationError {
     Empty { field: Field },
     #[error("{field} is longer than {max} characters")]
     TooLong { field: Field, max: usize },
+    /// A value whose limit is in bytes, not characters: a document's source.
+    #[error("{field} is longer than {max} bytes")]
+    TooManyBytes { field: Field, max: usize },
     #[error("{field} must be at least {min} characters")]
     TooShort { field: Field, min: usize },
     #[error("email address is not valid")]
