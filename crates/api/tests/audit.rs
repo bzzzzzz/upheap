@@ -154,6 +154,7 @@ async fn members_see_content_changes_and_admins_see_configuration_and_membership
             eq(&"user_updated"),
             eq(&"heap_created"),
             eq(&"member_added"),
+            eq(&"heap_created"),
             eq(&"team_created")
         ]
     );
@@ -228,7 +229,8 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
 async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (session, root) = app.register("ada@example.test").await?;
+    let heap = app.child_heap(&session, &root, "Notes").await?;
     let (team, _) = team_and_user(&app, &session).await?;
     app.new_item(&session, &heap, json!({ "title": "Item" })).await?;
     let current = app
@@ -260,7 +262,7 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
     expect_that!(heap_history.body["entries"][0]["entity"]["label"], eq(&json!("Work")));
     expect_that!(
         heap_history.body["entries"][0]["changes"],
-        eq(&json!([{ "field": "name", "label": "Name", "before": "Personal", "after": "Work", "text_diff": null }]))
+        eq(&json!([{ "field": "name", "label": "Name", "before": "Notes", "after": "Work", "text_diff": null }]))
     );
     Ok(())
 }
@@ -623,6 +625,7 @@ async fn membership_heap_and_view_entries_read_as_sentences() -> Result<()> {
             eq("Ada added member Bob"),
             eq("Ada created heap Shared"),
             eq("Ada joined the team"),
+            eq("Ada created heap Shared"),
             eq("Ada created team Shared"),
         ]
     );

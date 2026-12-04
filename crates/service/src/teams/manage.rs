@@ -6,12 +6,13 @@
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
+use domain::heap::{Heap, HeapPolicy};
 use domain::permission::Permission;
 use domain::team::{Membership, Role, Team, ensure_admin_remains};
 use domain::text::Name;
 use domain::user::User;
 use domain::validation::Field;
-use domain::{TeamId, UserId, Version};
+use domain::{HeapId, TeamId, Timestamp, UserId, Version};
 use serde_json::json;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
@@ -76,7 +77,7 @@ impl LockedTeam {
 }
 
 impl Services {
-    /// Creates a team with the caller as its only admin. The team has no heaps yet. Without a `slug`, one is made
+    /// Creates a team with the caller as its only admin, and its root heap, named and slugged after the team. Without a `slug`, one is made
     /// from the name. Fails with [`ServiceError::HandleTaken`] when the slug is taken, by a team or a username.
     pub async fn create_team(
         &self,
@@ -122,6 +123,22 @@ impl Services {
             .await
             .map_err(|e| handle_taken_on_duplicate(e, Field::Slug))?;
         store::teams::insert_membership(&txn, &membership).await?;
+        let root = Heap {
+            id: HeapId::from_uuid(self.new_id(now)),
+            team_id: team.id,
+            slug: team.slug.clone(),
+            name: team.name.clone(),
+            policy: HeapPolicy::default(),
+            tag_order: Vec::new(),
+            context: None,
+            agents_prepare: false,
+            origin_id: None,
+            archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
+            version: Version::INITIAL,
+        };
+        store::heaps::insert_heap(&txn, &root, now).await?;
         let entries = [
             self.team_audit_entry(
                 principal,
@@ -130,6 +147,13 @@ impl Services {
                 EntityType::Team,
                 *team.id.as_uuid(),
                 json!({ AuditField::Slug.code(): team.slug.as_str(), AuditField::Name.code(): team.name.as_str() }),
+                now,
+            ),
+            self.heap_audit_entry(
+                principal,
+                &root,
+                AuditAction::HeapCreated,
+                json!({ AuditField::Slug.code(): root.slug.as_str(), AuditField::Name.code(): root.name.as_str() }),
                 now,
             ),
             self.team_audit_entry(
@@ -155,7 +179,7 @@ impl Services {
     /// Changes the team's name or slug if it is still at version `expected`. A patch that changes nothing succeeds
     /// without an audit entry, so sending a personal team's stored name back is allowed. A new name or slug fails
     /// with [`domain::team::TeamError::PersonalTeam`] on a personal team, and a slug that is taken with
-    /// [`ServiceError::HandleTaken`].
+    /// [`ServiceError::HandleTaken`]. The team's root heap takes the new name and slug in the same transaction.
     pub async fn update_team(
         &self,
         principal: Principal,
@@ -208,6 +232,7 @@ impl Services {
                 current: expected.next(),
             })?;
         let now = self.now();
+        self.follow_team_in_root(&txn, principal, &current, &saved, now).await?;
         let entry = self.team_audit_entry(
             principal,
             team_id,
@@ -223,6 +248,65 @@ impl Services {
 
         tracing::info!(%team_id, user_id = %principal.user_id, "team updated");
         Ok(detail)
+    }
+
+    /// Carries the team's new name and slug to its root heap, which is locked after the team. A slug another heap of
+    /// the team holds gives the root the first free `-2`, `-3`, ... instead.
+    async fn follow_team_in_root(
+        &self,
+        txn: &store::DatabaseTransaction,
+        principal: Principal,
+        before: &Team,
+        after: &Team,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
+        let root = store::heaps::find_root_heap(txn, after.id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let root = store::heaps::lock_heap(txn, root.id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let mut renamed = root.clone();
+        let mut diff = serde_json::Map::new();
+        if after.name != before.name {
+            renamed.name = after.name.clone();
+            diff.insert(
+                AuditField::Name.code().into(),
+                json!({ "before": root.name.as_str(), "after": renamed.name.as_str() }),
+            );
+        }
+        if after.slug != before.slug {
+            let mut slug = after.slug.clone();
+            let mut n = 1;
+            while store::heaps::find_heap_by_slug(txn, after.id, &slug)
+                .await?
+                .is_some_and(|holder| holder.id != root.id)
+            {
+                n += 1;
+                slug = after.slug.with_suffix(n);
+            }
+            if slug != root.slug {
+                diff.insert(
+                    AuditField::Slug.code().into(),
+                    json!({ "before": root.slug.as_str(), "after": slug.as_str() }),
+                );
+                renamed.slug = slug;
+            }
+        }
+        if diff.is_empty() {
+            return Ok(());
+        }
+        self.write_heap(
+            txn,
+            principal,
+            &renamed,
+            root.version,
+            AuditAction::HeapUpdated,
+            serde_json::Value::Object(diff),
+            now,
+        )
+        .await?;
+        Ok(())
     }
 
     /// Adds an existing user to the team as a member. Adding someone who is already a member changes nothing and

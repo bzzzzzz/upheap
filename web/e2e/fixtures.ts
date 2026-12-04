@@ -397,6 +397,27 @@ export async function addHeaps(page: Page, names: string[]) {
   await expect(page).toHaveURL(HEAP_URL);
 }
 
+/**
+ * Makes a heap called `name` under the root heap of the team the page is on, among the account's agent heaps, opens it
+ * and returns its path. For tests that rename or archive the heap, which the team's root heap can't be.
+ */
+export async function openChildHeap(page: Page, name = "Work") {
+  const start = new URL(page.url()).pathname;
+  const team = /\/teams\/([^/]+)\//.exec(start)?.[1];
+  if (!team) throw new Error(`not on a heap: ${start}`);
+  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
+    headers: { "x-csrf-protection": "1" },
+    data: { name },
+  });
+  expect(created.status()).toBe(201);
+  const heap: { slug: string } = await created.json();
+  const path = `/teams/${team}/heaps/${heap.slug}`;
+  await addToAgentHeaps(page, path);
+  await page.goto(path);
+  await expect(page).toHaveURL(HEAP_URL);
+  return path;
+}
+
 /** Creates a team from the Teams page and waits for its page. */
 export async function createTeam(page: Page, name: string, linkName?: string) {
   await page.goto("/teams");

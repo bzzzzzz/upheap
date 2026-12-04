@@ -691,6 +691,23 @@ impl TestApp {
         Ok((team_id, heap_id))
     }
 
+    /// Makes a heap called `name` in the team of the heap `beside`, with no parent given so it sits under the team's
+    /// root, and returns its ID. The root itself can't be renamed or archived, so tests that do that use one of these.
+    pub async fn child_heap(&self, session: &str, beside: &str, name: &str) -> Result<String> {
+        let url = self.heap_url(beside).await?;
+        let team = url.split("/heaps/").next().context("heap url")?;
+        let heap = self
+            .send(
+                Method::POST,
+                &format!("{team}/heaps"),
+                Some(session),
+                Some(serde_json::json!({ "name": name })),
+            )
+            .await?;
+        anyhow::ensure!(heap.status == StatusCode::CREATED, "create heap failed: {}", heap.body);
+        Ok(heap.body["id"].as_str().context("heap has no id")?.to_owned())
+    }
+
     /// `PUT …/priority` on the heap with `heap_id`, as the user of `session`.
     pub async fn set_priority(&self, session: &str, heap_id: &str, priority: i64) -> Result<TestResponse> {
         let path = format!("{}/priority", self.heap_url(heap_id).await?);

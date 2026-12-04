@@ -18,7 +18,7 @@ const linkClass =
   "rounded-sm outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 /**
- * The parents of the heap on screen above its page, top first (ux.md, Layout). A top-level heap, or one `me` doesn't
+ * The parents of the heap on screen above its page, top first (ux.md, Layout). The team's root heap, or one `me` doesn't
  * list yet, has none and renders nothing, so its page doesn't move.
  */
 export function HeapPath({ me, heapRef }: { me: Me; heapRef: HeapRef }) {

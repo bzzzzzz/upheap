@@ -47,7 +47,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
 1. **Sign up and sign in** (setup). Creating an account lands on the empty personal heap. Later visits sign in; when
    the session ends, sign-in brings the user back to the page they were on (recovery).
 2. **Getting into a shared heap** (setup). Someone creates a team on Teams and becomes its admin; the Team page
-   opens. The admin adds a heap, adds each teammate (who must have an account, or sends an invite link to one who
+   opens, and the team already has its root heap, so there's nowhere to go first. The admin adds a heap, adds each teammate (who must have an account, or sends an invite link to one who
    hasn't), and makes a second admin so the team doesn't hang on one person. A teammate finds the heap in the sidebar or the heap
    switcher.
 3. **Daily loop** (loop). Pick the heap. The list shows in-progress items pinned on top, then Up next. Start one from
@@ -117,8 +117,8 @@ the team in the URL (a link to its page, shown on the heap's pages and the team'
 title names its team too, on the phone's top bar as well, except for a heap in the personal team.
 
 A heap under another names its parents in one quiet line above the page, top first, each a link: Infra › Kernel ›.
-The line is on every page of the heap (Open, Closed, Activity, Data, Settings and the item full screen), and a
-top-level heap has none. An archived parent carries the Archived mark. When the line gets long (more than two parents
+The line is on every page of the heap (Open, Closed, Activity, Data, Settings and the item full screen), and the
+team's root heap has none. An archived parent carries the Archived mark. When the line gets long (more than two parents
 on a phone, more than four wider) the middle folds into a … button that opens a menu of the folded heaps; the top
 heap and the direct parent always show.
 
@@ -207,12 +207,13 @@ It saves as it is turned, and can't be turned again until the save ends. Only an
 everyone in an archived heap, read whether it's on.
 
 The **Parent** card, on General after Details, is where the heap sits in the team's tree. An admin (a heap that may be
-renamed) sees a button with the parent's name, or "None (top level)", which opens a list: a popover on
-a wide screen and a sheet on a phone, None first, then the team's unarchived heaps as a tree with the current choice
+renamed) sees a button with the parent's name, which opens a list: a popover on
+a wide screen and a sheet on a phone, the team's unarchived heaps as a tree with the current choice
 checked. The heap itself and the heaps under it aren't offered. A pick saves at once, with the saving ring on the
 button, and the toast says where the heap is now, with Undo. A refusal, such as a parent archived meanwhile, shows
-under the card. Everyone else, and everyone on an archived heap, reads "Under <parent>", the parent a link, or "Top
-level". When the heap has active heaps under it, a line under the card lists them as links.
+under the card. Everyone else, and everyone on an archived heap, reads "Under <parent>", the parent a link, or, on the
+team's root heap, "The team's root heap". The root can't be renamed, so its Name and Link name are read-only, with the
+line "Follows the team's name. Rename the team to change it." under the name, and it has no Archive card. When the heap has active heaps under it, a line under the card lists them as links.
 
 The **Your priority** card, on General after Agents, is the person's own priority for the heap, apart from the
 Ranking tab's factor weights: its items' scores in Waiting for me and the agents' queue are multiplied by it, and only
@@ -575,7 +576,7 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
    the note's need off; age is the note's, or starts new. Into a step lists the heap's open tasks with a filter and
    takes the note's title and context as they are, at the end of the task's steps. Into a heap starts with the note's
    title as its name and its context, both editable, a checkbox "Put it under <the note's heap>" (off: the heap is
-   made at the top level), and first items that are each a task or a note; agents don't prepare what's added. Items
+   made under the team's root heap), and first items that are each a task or a note; agents don't prepare what's added. Items
    are made one at a time and the note is closed last; after a failure what was made stays, locked, the note stays
    open, and the rest can be made. A note closed meanwhile says so and offers only Close. Leaving a draft asks first.
    The toast says what the note became, with no Undo, as Reopen is the way back, and focus goes to Reopen.

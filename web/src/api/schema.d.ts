@@ -1091,7 +1091,8 @@ export interface paths {
          * Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under
          *     another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
          *     need an admin, the context any member. A body that sets a field the caller may not change is refused whole
-         *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version.
+         *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
+         *     parent) follows the team's name and slug, so a new name or slug on it is refused.
          */
         patch: operations["update_heap"];
         trace?: never;
@@ -1138,7 +1139,8 @@ export interface paths {
         /**
          * Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with
          *     active heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with
-         *     `with_descendants=true` to archive them with it, each as one that came with this heap.
+         *     `with_descendants=true` to archive them with it, each as one that came with this heap. The team's root heap
+         *     can't be archived (`root_heap_fixed`).
          */
         post: operations["archive_heap"];
         delete?: never;
@@ -3655,7 +3657,8 @@ export interface components {
             origin: null | components["schemas"]["ItemOrigin"];
             /**
              * Format: uuid
-             * @description The heap of the same team this one sits under; `null` at the top level. Set with `PATCH` and `parent_id`.
+             * @description The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
+             *     Set with `PATCH` and `parent_id`.
              */
             parent_id: string | null;
             /**
@@ -3696,7 +3699,7 @@ export interface components {
             open_count: number;
             /**
              * Format: uuid
-             * @description The heap of the same team this one sits under; `null` at the top level.
+             * @description The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
              */
             parent_id: string | null;
         };
@@ -3713,8 +3716,9 @@ export interface components {
             name?: string | null;
             /**
              * Format: uuid
-             * @description The heap of the same team to put this one under, or `null` to make it a top-level heap. Needs an admin. The
-             *     parent must be active, and not this heap or one under it.
+             * @description The heap of the same team to put this one under. `null` is refused (`heap_needs_parent`) unless the heap is
+             *     the team's root, which has no parent and so is unchanged. Needs an admin. The parent must be active, and not
+             *     this heap or one under it.
              */
             parent_id?: string | null;
             /**
@@ -9075,7 +9079,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle` */
+            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle` or `heap_needs_parent` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9236,7 +9240,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_has_descendants`, with `descendants` */
+            /** @description `heap_has_descendants`, with `descendants`, or `root_heap_fixed` */
             409: {
                 headers: {
                     [name: string]: unknown;

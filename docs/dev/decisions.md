@@ -729,3 +729,19 @@ for everyone in the heap.
 **Consequences.** The merge takes on 52's assumption that scores compare across heaps, with the person's heap
 priorities as the correction, and no new ranking rule. A filter on the parent's own tag or parameter matches nothing
 in the children. Heaps further down are left out.
+
+## 57. Every team has one root heap, marked by having no parent
+
+**Context.** A team could have many top-level heaps, and a new team had none, so nothing was the team's one home heap or
+the one parent of its tree.
+
+**Decision.** Every team has exactly one root heap: its only heap with no parent, named and slugged after the team, and
+every other heap sits under it. The service keeps it one: `create_team` makes the root, no write clears a heap's parent,
+and the root can't be renamed or archived on its own.
+
+**Instead of.** A `teams.root_heap_id`, or a flag column on heaps.
+
+**Consequences.** There is no circular reference between teams and heaps, and one fact lives in one place. Because no
+heap but the root lacks a parent, "no parent" is exact. A partial unique index for one root per team isn't portable
+across SQLite, MySQL and Postgres, so the service keeps it, and an older server run on the migrated data could make
+top-level heaps again with nothing to repair them.

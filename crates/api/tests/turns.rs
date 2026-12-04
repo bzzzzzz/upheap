@@ -658,8 +658,11 @@ async fn setting_agents_prepare_is_audited_with_before_and_after() -> Result<()>
 #[gtest]
 #[tokio::test]
 async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
-    // Arrange
-    let (app, session, heap, first) = note().await?;
+    // Arrange: in a heap under the root, which can't be archived.
+    let (app, session, root, _) = note().await?;
+    let heap = app.child_heap(&session, &root, "Work").await?;
+    app.accept_heap(&session, &heap).await?;
+    let first = add(&app, &session, &heap, "Rotate the certs").await?;
     let second = add(&app, &session, &heap, "Second").await?;
     let third = add(&app, &session, &heap, "Third").await?;
     send(&app, &session, &heap, &first, json!({ "reach": "one" })).await?;

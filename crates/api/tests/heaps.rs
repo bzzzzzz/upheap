@@ -501,11 +501,12 @@ async fn the_context_is_on_the_heap_and_in_the_teams_heap_list_and_outsiders_get
 
     // Assert
     expect_that!(fetched["context"], eq(&json!("About it")));
-    expect_that!(team.body["heaps"][0]["context"], eq(&json!("About it")));
-    expect_that!(
-        team.body["heaps"][0]["allowed_actions"],
-        eq(&json!(["edit_context", "set_priority"]))
-    );
+    let listed = team.body["heaps"]
+        .as_array()
+        .and_then(|heaps| heaps.iter().find(|heap| heap["id"] == fetched["id"]))
+        .context("the heap in the team's list")?;
+    expect_that!(listed["context"], eq(&json!("About it")));
+    expect_that!(listed["allowed_actions"], eq(&json!(["edit_context", "set_priority"])));
     expect_that!(hidden.status, eq(StatusCode::NOT_FOUND));
     Ok(())
 }

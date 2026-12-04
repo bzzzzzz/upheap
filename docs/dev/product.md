@@ -91,6 +91,8 @@ What it is not:
    team is theirs alone: it holds as many heaps as they like, but it can't be shared. Anything shared lives in
    another team.
 4. A team owns its heaps, and can have more than one, and its own tags, used in all of them (Tags §2).
+   Every team has one root heap, named after the team and made with it (a personal team's is "Personal"); renaming
+   the team renames it. Every other heap of the team sits under the root.
 5. A heap belongs to exactly one team, and only that team's members can access it. Everyone in the team sees the
    same items and ranking in its heaps, and can add and edit items, but for an item another member's agent has
    (The agent loop §6).
@@ -142,7 +144,8 @@ What it is not:
    agents' queue). Teammates in a shared heap each have their own.
 7. A heap can sit under another heap of the same team, at any depth, to group related heaps. Each heap keeps its own
    list, ranking, tags and parameters. A person can choose to see a heap's list together with the items of the
-   heaps directly under it, merged by their own heap priorities (§6); it is off unless they ask for it.
+   heaps directly under it, merged by their own heap priorities (§6); it is off unless they ask for it. Every heap
+   but the team's root sits under one (Teams §4).
 
 ## Items
 
@@ -368,7 +371,8 @@ The main view and the answer to "what should I work on?"
    recorded in the audit log like any other item edit.
 4. Heaps are archived instead of removed, by an admin. An archived heap is read-only and keeps its audit history,
    and an admin can unarchive it. Archiving a heap with heaps under it archives them with it, after the admin
-   confirms; unarchiving it brings back the ones that went with it, and leaves any archived earlier on their own.
+   confirms; unarchiving it brings back the ones that went with it, and leaves any archived earlier on their own. A
+   team's root heap can't be archived.
 5. Custom parameters and their options are archived instead of removed:
    - Archiving an option requires the admin to pick a replacement option. Items in a non-terminal state (open, in
      progress, blocked) switch to the replacement. Items in a terminal state (done, won't do) keep the archived

@@ -6,7 +6,9 @@
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
-use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch, HeapPriority, archived_with, check_parent, descendants};
+use domain::heap::{
+    Heap, HeapParentError, HeapPolicy, HeapPolicyPatch, HeapPriority, archived_with, check_parent, descendants,
+};
 use domain::item::{Item, Kind};
 use domain::parameter::{ParameterPatch, Weight};
 use domain::permission::{Permission, allowed_heap_actions};
@@ -33,7 +35,7 @@ use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_hea
 use crate::{Principal, ServiceError, Services};
 
 /// A change to a heap's name, slug, context, prepare setting and parent. `None` leaves a field as it is; `Some(None)`
-/// clears the context, or puts the heap at the top level.
+/// clears the context. As a parent it is refused on any heap but the team's root, which has none already.
 #[derive(Clone, Debug, Default)]
 pub struct HeapPatch {
     pub name: Option<Name>,
@@ -80,7 +82,8 @@ impl Services {
     /// Each person's priority for the note's heap is copied to the new heap.
     ///
     /// With a `parent_id`, the heap sits under that heap, which must be an active heap of this team
-    /// ([`ServiceError::NotFound`] otherwise, [`HeapParentError::Archived`] if archived).
+    /// ([`ServiceError::NotFound`] otherwise, [`HeapParentError::Archived`] if archived). Without one it sits under
+    /// the team's root heap, with the same checks.
     ///
     /// In a run the heap must be made from the run's item, with a context, and the run must be live; it goes on
     /// afterwards. Without an origin that is [`RunForbidden::Person`], without a context
@@ -138,12 +141,20 @@ impl Services {
         {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
+        let parent_id = match parent_id {
+            Some(parent_id) => parent_id,
+            None => {
+                store::heaps::find_root_heap(&txn, team_id)
+                    .await?
+                    .ok_or(ServiceError::NotFound)?
+                    .id
+            }
+        };
         // The parent is locked, so an archive of it (which holds every heap of the team) comes before this heap or
         // after it, and in the second case finds the new heap under it. The note's heap is locked too, so the hold
         // check on the note below runs under the heap lock, as in every item write; both are locked in heap ID order,
         // once if they are the same.
-        let mut ids: Vec<HeapId> = parent_id
-            .into_iter()
+        let mut ids: Vec<HeapId> = std::iter::once(parent_id)
             .chain(origin_item.as_ref().map(|note| note.heap_id))
             .collect();
         ids.sort();
@@ -152,7 +163,7 @@ impl Services {
             let locked = store::heaps::lock_heap(&txn, heap_id)
                 .await?
                 .ok_or(ServiceError::NotFound)?;
-            if Some(heap_id) == parent_id {
+            if heap_id == parent_id {
                 if locked.team_id != team_id {
                     return Err(ServiceError::NotFound);
                 }
@@ -186,7 +197,7 @@ impl Services {
             agents_prepare: false,
             origin_id: origin_item.as_ref().map(|note| note.id),
             archived_at: None,
-            parent_id,
+            parent_id: Some(parent_id),
             archived_with_id: None,
             version: Version::INITIAL,
         };
@@ -259,6 +270,10 @@ impl Services {
     ///
     /// A new parent must be a heap of the same team ([`ServiceError::NotFound`] otherwise), active, and not the heap or
     /// one under it ([`HeapParentError`]). A parent change reads the whole tree, so it locks every heap of the team.
+    /// Only the team's root heap has no parent: clearing another heap's fails with [`HeapParentError::Missing`], and
+    /// the root, which has every other heap below it, can't take one. The root follows the team's name and slug, so a
+    /// new name or slug on it fails with [`ServiceError::RootHeapFixed`]; its context and prepare setting change as
+    /// on any heap. Both checks run before anything is written.
     pub async fn update_heap(
         &self,
         principal: Principal,
@@ -303,6 +318,12 @@ impl Services {
         if name.is_none() && slug.is_none() && context.is_none() && agents_prepare.is_none() && parent.is_none() {
             return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
         }
+        if parent == Some(None) {
+            return Err(HeapParentError::Missing.into());
+        }
+        if current.is_root() && (name.is_some() || slug.is_some()) {
+            return Err(ServiceError::RootHeapFixed);
+        }
 
         let heap_named = |id: Option<HeapId>| {
             id.map(|id| {
@@ -313,7 +334,7 @@ impl Services {
             })
             .transpose()
         };
-        // A parent in another team, or none at all, isn't in the team's heaps, which are locked and read.
+        // A parent in another team isn't in the team's heaps, which are locked and read.
         let parent_diff = match parent {
             Some(after) => {
                 let after = heap_named(after)?;
@@ -609,7 +630,8 @@ impl Services {
         Ok(())
     }
 
-    /// Makes the heap read-only for everyone. Archiving an archived heap succeeds and changes nothing.
+    /// Makes the heap read-only for everyone. Archiving an archived heap succeeds and changes nothing. The team's
+    /// root heap can't be archived: [`ServiceError::RootHeapFixed`].
     ///
     /// A heap with active heaps under it is refused with [`ServiceError::HeapHasDescendants`], which lists them,
     /// unless `with_descendants`: then they are archived with it, each as one that came with this heap.
@@ -652,6 +674,9 @@ impl Services {
             .ok_or(ServiceError::NotFound)?;
         if current.is_archived() == archived {
             return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
+        }
+        if archived && current.is_root() {
+            return Err(ServiceError::RootHeapFixed);
         }
 
         // The heaps that change with this one: the active ones below it to archive, or those that went with it.
@@ -748,7 +773,7 @@ impl Services {
 
     /// Writes `heap` and its audit entry, without committing. The caller holds the heap lock.
     #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
-    async fn write_heap(
+    pub(crate) async fn write_heap(
         &self,
         txn: &store::DatabaseTransaction,
         principal: Principal,
@@ -770,7 +795,7 @@ impl Services {
         Ok(saved)
     }
 
-    fn heap_audit_entry(
+    pub(crate) fn heap_audit_entry(
         &self,
         principal: Principal,
         heap: &Heap,

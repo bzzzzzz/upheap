@@ -116,6 +116,11 @@ pub enum ServiceError {
     /// order of the walk below the heap.
     #[error("This heap has heaps under it; archive them with it or move them first")]
     HeapHasDescendants { heaps: Vec<Heap> },
+    /// Renaming or archiving a team's root heap, which follows the team.
+    #[error(
+        "The team's root heap follows the team: it can't be renamed or archived on its own; rename the team instead"
+    )]
+    RootHeapFixed,
     /// Unarchiving a heap whose parent is still archived.
     #[error("The heap this one is under is archived; unarchive that one first")]
     HeapParentArchived,

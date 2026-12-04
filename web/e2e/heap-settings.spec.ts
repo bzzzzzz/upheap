@@ -1,7 +1,8 @@
 // The heap's settings (ux.md, Heap settings): General, Context, Tags, Parameters and Ranking as tabs, each at its own path.
-import { addHeaps, addItem, expect, expectOrder, fillEditor, goTo, test } from "./fixtures";
+import { addHeaps, addItem, expect, expectOrder, fillEditor, goTo, openChildHeap, test } from "./fixtures";
 
-test("General renames the heap, changes its link name and archives it", async ({ page, heapPath }) => {
+test("General renames the heap, changes its link name and archives it", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   await goTo(page, "Settings");
   await expect(page).toHaveURL(new RegExp(`${heapPath}/settings$`));
   const tabs = page.getByRole("navigation", { name: "Settings" });
@@ -40,7 +41,17 @@ test("General renames the heap, changes its link name and archives it", async ({
   await expect(page.getByRole("button", { name: "Archive heap" })).toBeVisible();
 });
 
+test("the team's root heap follows the team: its name is read-only and it can't be archived", async ({ page }) => {
+  await goTo(page, "Settings");
+  await expect(page.getByLabel("Heap name")).toHaveCount(0);
+  await expect(page.getByLabel("Heap link name")).toHaveCount(0);
+  await expect(page.getByText("Follows the team's name. Rename the team to change it.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Parent", exact: true })).toContainText("The team's root heap");
+  await expect(page.getByRole("button", { name: "Archive heap" })).toHaveCount(0);
+});
+
 test("saving the link name keeps a name being typed beside it", async ({ page }) => {
+  await openChildHeap(page);
   await goTo(page, "Settings");
   const name = page.getByLabel("Heap name");
   await name.fill("Allotment");
@@ -287,7 +298,8 @@ test("the context renders as Markdown, and never runs what it holds", async ({ p
   await expect(card).toContainText("x");
 });
 
-test("an archived heap shows the context rendered, without Edit", async ({ page, heapPath }) => {
+test("an archived heap shows the context rendered, without Edit", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   await goTo(page, "Context");
   const card = page.getByRole("region", { name: "Context", exact: true });
   await card.getByRole("button", { name: "Edit" }).click();

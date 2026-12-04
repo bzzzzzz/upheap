@@ -127,6 +127,12 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
                 <span className="text-sm text-ink-soft">{data.name}</span>
               )}
             </dd>
+            {/* The team's root heap has no parent and follows the team's name. */}
+            {data.parent_id === null && (
+              <p className="mt-2 text-xs/normal text-muted max-sm:text-[13px]">
+                Follows the team&apos;s name. Rename the team to change it.
+              </p>
+            )}
           </div>
           <div>
             <dt className="mb-1.5 text-sm font-medium text-ink">Link name</dt>
@@ -240,14 +246,14 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
   const under = heapsUnder(heaps, heap.id);
   const choices = treeOrder(heaps.filter((h) => !h.archived && h.id !== heap.id && !under.has(h.id)));
 
-  const pick = (parentId: string | null) => {
+  const pick = (parentId: string) => {
     setOpen(false);
     const previous = heap.parent_id;
     update.mutateAsync({ heap, patch: { parent_id: parentId } }).then(
       (saved) => {
         const under = heaps.find((h) => h.id === parentId);
         setToast({
-          message: `“${saved.name}” is ${under ? `under ${under.name}` : "top level"} now.`,
+          message: `“${saved.name}” is under ${under?.name} now.`,
           undo: () =>
             update.mutateAsync({ heap: saved, patch: { parent_id: previous } }).then(undefined, (error: Error) => {
               // Said once, in the toast: not again under the card.
@@ -281,7 +287,7 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
             className="mt-3 flex min-h-9 max-w-full items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-offset-2 hover:border-muted focus-visible:outline-2 focus-visible:outline-accent max-sm:w-full pointer-coarse:min-h-11"
           >
             <span className="sr-only">Parent: </span>
-            <span className="truncate">{parent?.name ?? "None (top level)"}</span>
+            <span className="truncate">{parent?.name}</span>
             {update.isPending ? (
               <Saving pending />
             ) : (
@@ -302,15 +308,14 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
               orientation="vertical"
               selectionMode="single"
               disallowEmptySelection
-              selectedKeys={[heap.parent_id ?? NO_PARENT]}
+              selectedKeys={heap.parent_id ? [heap.parent_id] : []}
               onSelectionChange={(keys: Set<Key>) => {
                 const [picked] = [...keys];
                 if (picked === undefined) return;
-                pick(picked === NO_PARENT ? null : String(picked));
+                pick(String(picked));
               }}
               className="flex min-h-0 flex-col overflow-y-auto"
             >
-              <SheetChoice id={NO_PARENT}>None (top level)</SheetChoice>
               {choices.map(({ heap: choice, depth }) => (
                 <SheetChoice key={choice.id} id={choice.id}>
                   <span style={{ paddingLeft: `${depth}rem` }}>{choice.name}</span>
@@ -333,7 +338,7 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
               </Link>
             </>
           ) : (
-            "Top level"
+            "The team's root heap"
           )}
         </p>
       )}
@@ -358,9 +363,6 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
     </section>
   );
 }
-
-/** The id of None among the parent choices. A heap's id is a UUID, so it names no heap. */
-const NO_PARENT = "~none";
 
 /**
  * Whether agents prepare the notes added to the heap (ux.md, Heap settings): a switch that saves as it is turned, for

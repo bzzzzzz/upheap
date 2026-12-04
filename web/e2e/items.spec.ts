@@ -23,6 +23,7 @@ import {
   moreEntry,
   openHistory,
   openItem,
+  openChildHeap,
   openMore,
   pick,
   row,
@@ -285,8 +286,10 @@ test("the item has one main state button, and ⋯ holds the rest", async ({ page
   await expect(state.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
 });
 
-test("a reader's item has values to read, no Edit, no ⋯, and its link to copy", async ({ page, context, heapPath }) => {
-  // An archived heap is read-only, as it is for a reader: the server offers neither edit nor change_state.
+test("a reader's item has values to read, no Edit, no ⋯, and its link to copy", async ({ page, context }) => {
+  // An archived heap is read-only, as it is for a reader: the server offers neither edit nor change_state. The heap
+  // is one under the team's root, which can't be archived.
+  const heapPath = await openChildHeap(page);
   await addItem(page, "Rotate the certs", { effort: "S" });
   await openItem(page, "Rotate the certs");
   const key = new URL(page.url()).pathname.split("/").at(-1) ?? "";
@@ -940,7 +943,8 @@ test("an item is moved to a heap of another team from ⋯", async ({ page, heapP
 
   await moreEntry(page, await openMore(page), "Move to another heap…").click();
   const picker = page.getByRole("dialog", { name: "Move to", exact: true });
-  await expect(picker.getByText("Acme", { exact: true })).toBeVisible();
+  // The team's name heads its heaps, and its root heap is named after it too.
+  await expect(picker.getByText("Acme", { exact: true }).first()).toBeVisible();
   await picker.getByRole("menuitem", { name: "Roadmap" }).click();
   await expect(picker.getByRole("heading", { name: "Move to Roadmap in Acme?" })).toBeVisible();
   await expect(picker).toContainText("Tags and values Acme doesn't have are dropped.");
@@ -1524,7 +1528,8 @@ test("a step's context renders as Markdown, and Edit opens its source in a field
   await expect(itemPane(page).locator("strong")).toHaveText("bold");
 });
 
-test("a reader sees a step's context rendered and no Edit", async ({ page, heapPath }) => {
+test("a reader sees a step's context rendered and no Edit", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   const steps = await openTaskWithStep(page, heapPath, "Check **all** hosts");
   const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers: { "x-csrf-protection": "1" } });
   expect(archived.ok()).toBe(true);

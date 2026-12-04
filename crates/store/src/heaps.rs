@@ -77,6 +77,16 @@ pub async fn find_heap_by_slug(
     row.map(to_heap).transpose()
 }
 
+/// The team's root heap, the one with no parent, or `None` if the team has none.
+pub async fn find_root_heap(db: &impl ConnectionTrait, team_id: TeamId) -> Result<Option<Heap>, StoreError> {
+    let row = heaps::Entity::find()
+        .filter(heaps::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+        .filter(heaps::Column::ParentId.is_null())
+        .one(db)
+        .await?;
+    row.map(to_heap).transpose()
+}
+
 /// Reads the heap and locks its row until the transaction ends, so writes that must see the whole heap at once, such
 /// as the blocking-cycle check, run one at a time per heap.
 ///

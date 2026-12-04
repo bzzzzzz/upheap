@@ -267,6 +267,10 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::HeapParent(HeapParentError::Cycle) => {
             simple(StatusCode::CONFLICT, "parent_cycle", Category::Conflict)
         }
+        ServiceError::HeapParent(HeapParentError::Missing) => {
+            simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)
+        }
+        ServiceError::RootHeapFixed => simple(StatusCode::CONFLICT, "root_heap_fixed", Category::Conflict),
         ServiceError::HeapHasDescendants { heaps } => Classified {
             descendants: Some(heaps.iter().map(HeapSummaryDto::from).collect()),
             ..simple(StatusCode::CONFLICT, "heap_has_descendants", Category::Conflict)
