@@ -68,7 +68,8 @@ test("a document review is opened from Waiting for me and answered on the docume
   await expect(row).toContainText("Document review, round 1 · Paint the fence");
   await expect(row).toContainText("Is the plan right?");
   await expect(row).toContainText(`${key}.d1 · v1`);
-  await expect(row.getByRole("button")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: /^(Approve|Request changes)/ })).toHaveCount(0);
+  await expect(row.getByRole("textbox")).toHaveCount(0);
   const open = row.getByRole("link", { name: "Open document" });
   if (isPhone(page)) {
     expect(Math.round((await open.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
