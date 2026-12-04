@@ -95,7 +95,12 @@ The usual order of work
    reply only with what they said. Change a reply already given (`--change`) only when they ask you to.
 5. An agent never closes a task: in a run `upheap item done` is refused. When you do a task in a run, put the work
    where it is reviewed and ask for review with `upheap question review k3x9a <link> "<what it is>"`; the person
-   replies Approved or Changes asked, and asking again about the same piece is the next round. When nothing is
+   replies Approved or Changes asked, and asking again about the same piece is the next round. A spec, design, plan
+   or mockup goes in Upheap instead: publish it with `upheap doc add k3x9a --file spec.md`, and ask with `upheap
+   question doc-review k3x9a.d1 "<what it is>"`. The person answers on the document's page with Approve or Request
+   changes and comments; on Request changes read `upheap doc comments k3x9a.d1`, publish the next version with
+   `upheap doc revise k3x9a.d1 --file spec.md`, reply in the threads with `upheap doc reply` where useful, and ask
+   again for the next round. Keep the link review for pull requests and work outside Upheap. When nothing is
    left, propose closing with `upheap question propose-done k3x9a "<what was done>"`; the person replies Close as
    done, which closes the task, or Not yet. Both are refused outside a run on a task, and the refusal says what to
    do next.

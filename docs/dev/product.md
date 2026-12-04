@@ -195,7 +195,8 @@ What it is not:
 
 1. A question is attached to an item, and is either a question to answer or a request to do something. An agent or
    a person can attach one. It can offer choices to pick from, and is replied to with the choices picked and a
-   comment.
+   comment. A question can point at one of the item's documents. A document review is a question about one version
+   of a document, answered on the document's page.
 2. An item with an open question waits for the person. An agent never picks it up.
 3. The person can see everything that waits for them, across their heaps, in one place.
 4. Answering a question, or saying a request is done or can't be done, closes it. When an item's last open
@@ -227,7 +228,8 @@ What it is not:
 1. An agent never marks its own work done. It asks for a review: a request on the task with a link to where the
    work is, such as a pull request or a document.
 2. The person reviews where the work lives, and replies in Upheap: approved, or changes asked. Their comments stay
-   where the work is: on a pull request, on the pull request; on an Upheap document, on the document.
+   where the work is: on a pull request, on the pull request; on an Upheap document, on the document, where the
+   review is answered too, with Approve or Request changes beside the comments.
 3. Changes asked sends the task back to the agent, which changes the work and asks again. There is no limit on
    rounds.
 4. A task can need several reviews, as when one change lands as several pull requests. When the agent has nothing
