@@ -16,3 +16,18 @@ export function treeOrder<H extends { id: string; parent_id: string | null }>(
     (under.get(parent) ?? []).flatMap((heap) => [{ heap, depth }, ...walk(heap.id, depth + 1)]);
   return walk("", 0);
 }
+
+/** The ids of the heaps under `id` at any depth, not `id` itself. A repeated id is visited once, so a loop ends. */
+export function heapsUnder(heaps: readonly { id: string; parent_id: string | null }[], id: string): Set<string> {
+  const under = new Set<string>();
+  const visit = (parent: string) => {
+    for (const heap of heaps) {
+      if (heap.parent_id === parent && heap.id !== id && !under.has(heap.id)) {
+        under.add(heap.id);
+        visit(heap.id);
+      }
+    }
+  };
+  visit(id);
+  return under;
+}

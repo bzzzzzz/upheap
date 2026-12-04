@@ -121,6 +121,10 @@ top-level heap has none. An archived parent carries the Archived mark. When the 
 on a phone, more than four wider) the middle folds into a … button that opens a menu of the folded heaps; the top
 heap and the direct parent always show.
 
+An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may. Unarchiving
+there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the button is
+replaced by "Unarchive Infra first.", the parent a link.
+
 **Find** on a phone is a search button at the end of the top bar, before Select, which a screen reader hears as
 "Find in all heaps", on every page with the top bar: one tap opens it
 (Keyboard, point 5). It and the list's own field are named apart, so the search that covers every heap and the one
@@ -180,7 +184,12 @@ keeps the width its value needs.
 the old addresses of Tags and Parameters lead to their tabs. General holds the name and the link name, edited in
 place, a note that a new link name breaks old links (the new link shows while it's changed), the heap's history, the
 Agents card, and Archive or Unarchive. Each control shows only where `allowed_actions` allows it; everyone else reads
-the values.
+the values. Archiving a heap that has active heaps under it asks first (the same confirm on the Team page's row): a
+dialog, a sheet on a phone, titled "Archive “Infra” and the heaps under it?", listing those heaps as the tree they sit
+in, with "They become read-only with it. Unarchiving “Infra” brings them back." and a button "Archive 3 heaps"; the
+toast then says how many heaps went with it, with Undo. Unarchiving a heap that heaps came back with says so in a toast
+("“Infra” is unarchived, with Kernel and Ops.", no Undo). A heap under an archived parent can't be unarchived first:
+its Unarchive is off, with "Unarchive Infra first.", the parent a link.
 
 The **Context** tab holds the Context card. A heap made from a note names and links to that note above it. It shows
 the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds when there is none.
@@ -543,11 +552,11 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
    heaps. Tasks and a heap's first items are rows of title, need and age, with nothing preselected and the needs above
    the note's need off; age is the note's, or starts new. Into a step lists the heap's open tasks with a filter and
    takes the note's title and context as they are, at the end of the task's steps. Into a heap starts with the note's
-   title as its name and its context, both editable, and first items that are each a task or a note; agents don't
-   prepare what's added. Items are made one at a time and the note is closed last; after a failure what was made
-   stays, locked, the note stays open, and the rest can be made. A note closed meanwhile says so and offers only
-   Close. Leaving a draft asks first. The toast says what the note became, with no Undo, as Reopen is the way back,
-   and focus goes to Reopen.
+   title as its name and its context, both editable, a checkbox "Put it under <the note's heap>" (off: the heap is
+   made at the top level), and first items that are each a task or a note; agents don't prepare what's added. Items
+   are made one at a time and the note is closed last; after a failure what was made stays, locked, the note stays
+   open, and the rest can be made. A note closed meanwhile says so and offers only Close. Leaving a draft asks first.
+   The toast says what the note became, with no Undo, as Reopen is the way back, and focus goes to Reopen.
    A reminder has an exact Date in place of Due (point 16), which can be moved, also back into the future, and not
    cleared; it has no steps and can't be sent to an agent. Stage lists as written and with context, and defined on a
    task only (a note says defined needs a task); picking one saves silently, like every change in the item.
@@ -971,7 +980,8 @@ Activity, Data) under a ⋯, then:
 
 - **Heaps**, with New heap (a name and an optional link name, as Create team has, showing the link a typed link name
   makes; a blank one is made by the server from the name) and a row per heap with its open count, Open and a ⋯
-  (Rename, Link name, Archive or Unarchive, History).
+  (Rename, Link name, Archive or Unarchive, History). Archive asks as in Settings when heaps are under it. Unarchive on
+  a heap under an archived parent is refused by the server, and its message shows under the row.
 - **Tags**, the team's own, used in every heap of the team: added and edited in place like a heap's, saying the change
   reaches every heap of the team, with the same History. A name that heap tags of the team already have opens the merge
   confirm (see Tags).

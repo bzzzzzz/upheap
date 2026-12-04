@@ -7,13 +7,13 @@ import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
 import type { Heap } from "../api/schema";
 import { useDefaultHeap, useHeap, useSetHeapPriority, useUpdateHeap } from "../api/queries/heaps";
 import { useMe } from "../api/queries/me";
-import { useArchiveHeap } from "../components/archiveHeap";
+import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
 import { LazyMarkdownEditor } from "../components/LazyMarkdownEditor";
 import { Markdown } from "../components/Markdown";
-import { treeOrder } from "../components/heapTree";
+import { heapsUnder, treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
@@ -75,7 +75,8 @@ export function HeapSettingsLayout({ heap: heapRef }: { heap: HeapRef }) {
 export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
   const heap = useHeap(heapRef);
   const update = useUpdateHeap(heapRef.team);
-  const { archive, unarchive, mutation: setArchived } = useArchiveHeap(heapRef.team);
+  const { archive, unarchive, mutation: setArchived, confirm } = useArchiveHeap(heapRef.team);
+  const { data: me } = useMe();
   // What the link name field holds, for the new path under it while it's being changed.
   const [slugDraft, setSlugDraft] = useState("");
 
@@ -98,6 +99,7 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
   const can = (action: (typeof data.allowed_actions)[number]) => data.allowed_actions.includes(action);
   const archived = data.archived_at !== null;
   const archiveAction = archived ? "unarchive" : "archive";
+  const parentFirst = archivedParent(me, heapRef.team, data);
   const save = (patch: { name: string } | { slug: string }) => update.mutate({ heap: data, patch });
   const newSlug = can("rename") ? slugDraft.trim() : "";
   const slugChanging = newSlug !== "" && newSlug !== data.slug;
@@ -189,7 +191,7 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
-              disabled={setArchived.isPending}
+              disabled={setArchived.isPending || parentFirst !== undefined}
               aria-busy={setArchived.isPending || undefined}
               onClick={() => (archived ? unarchive(data) : archive(data))}
               className={`${archived ? compactButtonClass.bordered : compactButtonClass.borderedDanger} max-sm:w-full`}
@@ -197,8 +199,22 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
               <Saving pending={setArchived.isPending} />
               {archived ? "Unarchive heap" : "Archive heap"}
             </button>
+            {parentFirst && (
+              <p className="text-sm text-ink-soft">
+                Unarchive{" "}
+                <Link
+                  to="/teams/$team/heaps/$heap"
+                  params={{ team: heapRef.team, heap: parentFirst.slug }}
+                  className="underline"
+                >
+                  {parentFirst.name}
+                </Link>{" "}
+                first.
+              </p>
+            )}
             <ProblemText error={setArchived.error} className="text-overdue-ink" />
           </div>
+          {confirm}
         </section>
       )}
     </div>
@@ -220,14 +236,9 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
   const parent = heaps.find((h) => h.id === heap.parent_id);
   const children = heaps.filter((h) => h.parent_id === heap.id && !h.archived);
 
-  // The tree without this heap and the rows under it, which follow it with a greater depth.
-  const choices: { heap: (typeof heaps)[number]; depth: number }[] = [];
-  let skipping: number | null = null;
-  for (const row of treeOrder(heaps.filter((h) => !h.archived))) {
-    if (skipping !== null && row.depth > skipping) continue;
-    skipping = row.heap.id === heap.id ? row.depth : null;
-    if (skipping === null) choices.push(row);
-  }
+  // The tree without this heap and the heaps under it.
+  const under = heapsUnder(heaps, heap.id);
+  const choices = treeOrder(heaps.filter((h) => !h.archived && h.id !== heap.id && !under.has(h.id)));
 
   const pick = (parentId: string | null) => {
     setOpen(false);

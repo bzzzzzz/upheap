@@ -37,8 +37,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import type { HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
-import { useHeap, useSetHeapArchived } from "../api/queries/heaps";
-import { usePolledMe, useWaiting } from "../api/queries/me";
+import { useHeap } from "../api/queries/heaps";
+import { useMe, usePolledMe, useWaiting } from "../api/queries/me";
+import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { AddItemDialog, OVERLAY } from "../components/AddItem";
 import { FindPalette } from "../components/FindPalette";
 import { Kbd, MAC, WIDE_HINT } from "../components/Kbd";
@@ -686,8 +687,10 @@ function MoreSheet({
 /** Says when the heap is read-only, and lets admins unarchive it. */
 function ArchivedNotice({ heapRef }: { heapRef: HeapRef }) {
   const { data: heap } = useHeap(heapRef);
-  const setArchived = useSetHeapArchived(heapRef.team);
+  const { data: me } = useMe();
+  const { unarchive, mutation: setArchived } = useArchiveHeap(heapRef.team);
   if (!heap || heap.archived_at === null) return null;
+  const parentFirst = archivedParent(me, heapRef.team, heap);
 
   return (
     <div
@@ -695,18 +698,31 @@ function ArchivedNotice({ heapRef }: { heapRef: HeapRef }) {
       className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-2 text-sm text-accent-ink"
     >
       This heap is archived and read-only.
-      {heap.allowed_actions.includes("unarchive") && (
-        <button
-          type="button"
-          disabled={setArchived.isPending}
-          aria-busy={setArchived.isPending || undefined}
-          onClick={() => setArchived.mutate({ heap, archived: false })}
-          className="inline-flex items-center gap-2 font-medium underline disabled:not-aria-busy:opacity-50"
-        >
-          <Saving pending={setArchived.isPending} />
-          Unarchive
-        </button>
-      )}
+      {heap.allowed_actions.includes("unarchive") &&
+        (parentFirst ? (
+          <span>
+            Unarchive{" "}
+            <Link
+              to="/teams/$team/heaps/$heap"
+              params={{ team: heapRef.team, heap: parentFirst.slug }}
+              className="font-medium underline"
+            >
+              {parentFirst.name}
+            </Link>{" "}
+            first.
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={setArchived.isPending}
+            aria-busy={setArchived.isPending || undefined}
+            onClick={() => unarchive(heap)}
+            className="inline-flex items-center gap-2 font-medium underline disabled:not-aria-busy:opacity-50"
+          >
+            <Saving pending={setArchived.isPending} />
+            Unarchive
+          </button>
+        ))}
       <ProblemText error={setArchived.error} />
     </div>
   );
