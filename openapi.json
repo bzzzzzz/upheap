@@ -5538,7 +5538,7 @@
             }
           },
           "422": {
-            "description": "A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`)",
+            "description": "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6174,7 +6174,202 @@
             }
           },
           "422": {
-            "description": "A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`)",
+            "description": "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/images": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Uploads an image to the item, for its documents to name as `image:<sha256>`. The body is the image's bytes; the\nrequest's `Content-Type` is ignored and the type is found from the first bytes: PNG, JPEG, GIF or WebP. Uploading\nthe same bytes again changes nothing and answers the same.",
+        "operationId": "upload_image",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentImage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`image_too_large`: over the server's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`unsupported_image` (`field` `image`): empty, or not a PNG, JPEG, GIF or WebP image. An SVG is refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/images/{sha}": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "An image of the item: the stored bytes, served so that nothing in them can run in the page. The bytes for an\naddress never change, so the answer is cached for a year.",
+        "operationId": "read_image",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "sha",
+            "in": "path",
+            "description": "The image's SHA-256, as 64 lowercase hex characters: what follows `image:` in its address.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=31536000, immutable`",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/gif": {},
+              "image/webp": {}
+            }
+          },
+          "404": {
+            "description": "No such item, or the item has no image with that hash",
             "content": {
               "application/json": {
                 "schema": {
@@ -14770,6 +14965,24 @@
           }
         }
       },
+      "DocumentImage": {
+        "type": "object",
+        "description": "An image uploaded to an item.",
+        "required": [
+          "address",
+          "content_type"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters."
+          },
+          "content_type": {
+            "type": "string",
+            "description": "`image/png`, `image/jpeg`, `image/gif` or `image/webp`."
+          }
+        }
+      },
       "DocumentList": {
         "type": "object",
         "description": "The documents of an item.",
@@ -18527,7 +18740,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "description": "The Markdown, kept exactly as sent, line endings included. It can't be blank or have image syntax. Raw HTML is\nallowed and becomes a block of kind `html`, which clients render as text."
+            "description": "The Markdown, kept exactly as sent, line endings included. It can't be blank, and is at most 1 MB. An image is `![alt](image:<sha256>)`, an address from uploading it to the item; each version may name only so many distinct ones as the server allows. Raw HTML is\nallowed and becomes a block of kind `html`, which clients render as text."
           },
           "title": {
             "type": "string",

@@ -186,3 +186,68 @@ test("comments on a document show beside their block, among the other versions' 
     `${key}.d1 · v2 · 5 comments`,
   );
 });
+
+// A 1×1 PNG.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test("a document draws its Mermaid diagrams and shows its own images, and nothing in a diagram runs", async ({
+  page,
+  heapPath,
+}) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Draw the flow", need: "expected" },
+  });
+  const { key } = (await created.json()) as { key: string };
+  const upload = await page.request.post(`/api/v1${heapPath}/items/${key}/images`, {
+    headers: { ...headers, "content-type": "application/octet-stream" },
+    data: PNG,
+  });
+  expect(upload.status()).toBe(201);
+  const { address } = (await upload.json()) as { address: string };
+  const source = [
+    "# The flow",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A[Start] --> B[End]",
+    "```",
+    "",
+    `![The mockup](${address})`,
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  C["<img src=x onerror=\\"window.__pwned=1\\">"] --> D["<script>window.__pwned=1</script>"]',
+    "  click C call pwn()",
+    "```",
+    "",
+  ].join("\n");
+  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
+    headers,
+    data: { title: "The flow", source },
+  });
+  expect(published.status()).toBe(201);
+
+  await page.addInitScript(() => {
+    (window as unknown as { pwn: () => void }).pwn = () => {
+      (window as unknown as { __pwned: number }).__pwned = 1;
+    };
+  });
+  await page.goto(`${heapPath}/items/${key}/d1`);
+  const diagrams = page.getByRole("img", { name: "Diagram" });
+  await expect(diagrams.first()).toBeVisible();
+  await expect
+    .poll(() => diagrams.first().evaluate((img) => (img as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const mockup = page.getByRole("img", { name: "The mockup" });
+  await expect.poll(() => mockup.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  // The hostile diagram is drawn, or shows as its code if it can't be.
+  await expect(
+    page.getByRole("img", { name: "Diagram" }).nth(1).or(page.getByText("click C call pwn()")),
+  ).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+});

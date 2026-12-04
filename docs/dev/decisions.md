@@ -163,9 +163,12 @@ case-insensitive uniqueness a lowercased key column, not a collation.
 
 **Instead of.** Native UUID, timestamp and JSON types, and each database's own search.
 
-**Consequences.** Every query works everywhere, and CI runs the suites on all three. The Postgres port needed only
-small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model). Full-text
-search, if ever needed, is the one place a per-database path is planned.
+**Consequences.** Every query works everywhere, and CI runs the suites on all three: on every push to main, which
+Deploy waits for, and on a pull request that changes `crates/store` or `crates/api`. Other pull requests run them on
+SQLite only, because the MySQL and Postgres runs took most of CI's time and SQL lives in those two crates; a
+portability bug from elsewhere, such as a dependency bump, is caught on main before it deploys. The Postgres port
+needed only small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model).
+Full-text search, if ever needed, is the one place a per-database path is planned.
 
 ## 13. Migrations run at startup, with a lock on Postgres and MySQL
 
@@ -678,7 +681,7 @@ which §36 rejected for the same reason.
 
 **Consequences.** A roll-up mixes heaps with different weights, tags and parameters into one order that no policy
 describes. With a tree that only groups, nothing about ranking changes, and a heap moves under another without
-touching its items. (55 adds a merge of the direct children's items that each person can choose to see.)
+touching its items. (56 adds a merge of the direct children's items that each person can choose to see.)
 
 ## 54. A document comment is anchored to a block by a key made from a hash of its text
 
@@ -696,7 +699,22 @@ its predecessor by similarity so that comments follow it.
 changes (the blocks' places are stored too). An edit to a block leaves its comments behind on the earlier version, to be
 read there. Stored anchors depend on the hash and the key's form, so changing either means keeping both.
 
-## 55. A heap's list can include its direct children's items, by each person's choice
+## 55. A document's images are stored in the database, by item and hash of their bytes
+
+**Context.** Documents carry images (mockups, screenshots), and the server runs on hosts with no lasting disk.
+
+**Decision.** An image is uploaded to an item and stored in the database, named by the SHA-256 of its bytes. A
+document's source names it `image:<sha256>`. The operator limits an image's size and how many a version names.
+
+**Instead of.** Files on the server's disk or in an object store; images sent inside the version's request, or named
+per version.
+
+**Consequences.** One backup holds everything, and it works on every host the server runs on today. The limits keep
+the database's size sane. An unchanged image keeps its block's key across versions, and a source read back with
+`doc show` publishes again with no upload. Moving the bytes to a disk or an object store later is a migration of every
+stored image. Uploads no version names stay; nothing cleans them up.
+
+## 56. A heap's list can include its direct children's items, by each person's choice
 
 **Context.** Since 53, related heaps sit in a tree. Seeing what's next across a project and the heaps under it means
 opening each one, or using the list across all heaps, which mixes in every other heap too.
