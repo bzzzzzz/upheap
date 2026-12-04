@@ -485,6 +485,9 @@ pub enum QuestionKindDto {
     /// A link to work for the person to look at, replied to with `Approved` or `Changes asked`. Asked only by an agent
     /// doing a task.
     Review,
+    /// One version of one of the item's documents, replied to with `Approve` or `Request changes`, on the document's
+    /// page. Asked only by an agent doing a task.
+    DocumentReview,
     /// The agent says nothing is left, replied to with `Close as done` or `Not yet`. Asked only by an agent doing a
     /// task. Agreeing closes the task.
     DoneProposal,
@@ -500,6 +503,7 @@ impl From<QuestionKind> for QuestionKindDto {
             QuestionKind::Question => Self::Question,
             QuestionKind::Request => Self::Request,
             QuestionKind::Review => Self::Review,
+            QuestionKind::DocumentReview => Self::DocumentReview,
             QuestionKind::DoneProposal => Self::DoneProposal,
         }
     }
@@ -514,6 +518,7 @@ impl TryFrom<QuestionKindDto> for QuestionKind {
             QuestionKindDto::Question => Ok(Self::Question),
             QuestionKindDto::Request => Ok(Self::Request),
             QuestionKindDto::Review => Ok(Self::Review),
+            QuestionKindDto::DocumentReview => Ok(Self::DocumentReview),
             QuestionKindDto::DoneProposal => Ok(Self::DoneProposal),
             QuestionKindDto::Unknown => Err(ValidationError::ValueUnknown { field: Field::Kind }),
         }
@@ -592,6 +597,16 @@ pub struct ReviewDto {
     pub round: u32,
 }
 
+/// The document a question points at.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = QuestionDocument)]
+pub struct QuestionDocumentDto {
+    /// The document's number on the item, as in `k3x9a.d1`.
+    pub number: u32,
+    /// The version a `document_review` asks about, fixed when it was asked; `null` for any other kind.
+    pub version: Option<u32>,
+}
+
 /// One question, request, review or done proposal on an item.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Question)]
@@ -605,18 +620,27 @@ pub struct QuestionDto {
     /// The long version, Markdown; `null` when there is none.
     pub details: Option<String>,
     /// The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and
-    /// `Can't be done`, a review `Approved` and `Changes asked`, a done proposal `Close as done` and `Not yet`.
+    /// `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,
+    /// a done proposal `Close as done` and `Not yet`.
     pub choices: Vec<String>,
     /// Whether any number of choices may be picked, not just one.
     pub many: bool,
     /// The number of the item's step this is about, which may have been dropped since.
     pub step: Option<u32>,
-    /// What a `review` asks about; `null` for every other kind.
+    /// What a `review` or a `document_review` asks about, whose `piece` is then the document's name as `k3x9a.d1`;
+    /// `null` for every other kind.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
     // says required.
     #[serde(default)]
     #[schema(required = true)]
     pub review: Option<ReviewDto>,
+    /// The document of the item this points at; `null` when it points at none. A `document_review` always has one,
+    /// with the version asked about.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub document: Option<QuestionDocumentDto>,
     pub state: QuestionStateDto,
     /// Who asked. `null` when it can't be traced.
     pub asked_by: Option<UserRefDto>,

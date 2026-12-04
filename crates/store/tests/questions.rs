@@ -5,10 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result};
+use domain::document::{DocumentNumber, VersionNumber};
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Item, Kind, Need, NewItem, Title};
 use domain::question::{NewQuestion, Question, QuestionKind, QuestionNumber, QuestionState, QuestionText, ReviewInput};
+use domain::run::RunLink;
 use domain::step::StepNumber;
 use domain::team::Team;
 use domain::text::{Context, Name};
@@ -371,6 +373,7 @@ async fn a_review_round_trips_with_its_link_piece_and_round() -> Result<()> {
         ReviewInput {
             link: Some("https://example.com/pull/12"),
             piece: Some("the API"),
+            document: None,
         },
     )?;
     let review = Question::new(
@@ -399,5 +402,62 @@ async fn a_review_round_trips_with_its_link_piece_and_round() -> Result<()> {
     expect_that!(stored.piece.as_str(), eq("the API"));
     expect_that!(stored.round, eq(2));
     expect_that!(listed[1].review, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_document_review_round_trips_with_its_document_and_version() -> Result<()> {
+    // Arrange
+    let (db, item_id, asker) = item_in_new_database().await?;
+    let ask = |kind, link| {
+        NewQuestion::new(
+            kind,
+            QuestionText::parse("The spec")?,
+            None,
+            &[],
+            false,
+            None,
+            ReviewInput {
+                link,
+                piece: None,
+                document: DocumentNumber::new(3),
+            },
+        )
+    };
+    let review = Question::new(
+        QuestionId::from_uuid(Uuid::now_v7()),
+        item_id,
+        QuestionNumber::FIRST,
+        ask(QuestionKind::DocumentReview, None)?
+            .of_document("k3x9a.d3", RunLink::parse("https://example.com/h/ada/work/k3x9a/d3")?),
+        asker,
+        now()?,
+    )
+    .in_round(2)
+    .on_version(VersionNumber::new(4).context("positive")?);
+    let pointing = Question::new(
+        QuestionId::from_uuid(Uuid::now_v7()),
+        item_id,
+        QuestionNumber::new(2).context("positive")?,
+        ask(QuestionKind::Question, None)?,
+        asker,
+        now()?,
+    );
+
+    // Act
+    store::questions::insert_question(&db, &review).await?;
+    store::questions::insert_question(&db, &pointing).await?;
+    let listed = store::questions::list_questions(&db, item_id).await?;
+
+    // Assert
+    expect_that!(listed[0], eq(&review));
+    expect_that!(listed[1], eq(&pointing));
+    expect_that!(
+        listed[0].document.and_then(|d| d.version).map(VersionNumber::get),
+        some(eq(4))
+    );
+    expect_that!(listed[1].document.map(|d| d.number.get()), some(eq(3)));
+    expect_that!(listed[1].document.and_then(|d| d.version), none());
     Ok(())
 }

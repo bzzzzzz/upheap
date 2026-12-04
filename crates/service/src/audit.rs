@@ -154,6 +154,12 @@ pub(crate) fn describe_new_question(question: &Question) -> Value {
         fields.insert(AuditField::QuestionPiece.code().into(), json!(review.piece.as_str()));
         fields.insert(AuditField::QuestionRound.code().into(), json!(review.round));
     }
+    if let Some(document) = question.document {
+        fields.insert(AuditField::Document.code().into(), json!(document.number.get()));
+        if let Some(version) = document.version {
+            fields.insert(AuditField::DocumentVersion.code().into(), json!(version.get()));
+        }
+    }
     Value::Object(fields)
 }
 

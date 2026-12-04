@@ -46,7 +46,14 @@ upheap doc list k3x9a                     # the item's documents
 upheap doc comments k3x9a.d1              # the comments, in threads; --since-version 2 for those since v2 was published
 upheap doc comment k3x9a.d1 "Looks good"  # comment on the whole document; --block <KEY> for one block
 upheap doc reply k3x9a.d1 c3 --file -     # reply in the thread of c3; the text is an argument or --file
+upheap question doc-review k3x9a.d1 "The plan"   # an agent asks for a review of the latest version
 ```
+
+An agent doing a task asks for a review of a document with `question doc-review`, with `--details-file` for what to
+look at. The person answers on the document's page with Approve or Request changes, and comments on the document; the
+agent reads them with `doc comments`, publishes the next version with `doc revise` and asks again, which is the next
+round. `--document k3x9a.d1`, or the number alone, on `question ask`, `request`, `review` and `propose-done` makes the
+question point at a document of the item, and `item show` and `question list` name it.
 
 The title is `--title`, or else the rest of the first `# ` line of the file. A published version never changes, so
 `revise` adds a version and the earlier ones stay readable. An image the file names by a local path, `![mockup](./mockup.png)`, is uploaded by `add` and `revise`, and its path

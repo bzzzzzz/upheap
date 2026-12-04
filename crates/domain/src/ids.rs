@@ -297,7 +297,10 @@ mod tests {
             StateKind,
             ["open", "in_progress", "blocked", "done", "wont_do", "became"]
         );
-        pinned!(QuestionKind, ["question", "request", "review", "done_proposal"]);
+        pinned!(
+            QuestionKind,
+            ["question", "request", "review", "document_review", "done_proposal"]
+        );
         pinned!(QuestionState, ["open", "answered", "withdrawn"]);
         pinned!(StateMode, ["pinned", "shown", "hidden"]);
         pinned!(BlockedLayout, ["grouped", "mixed"]);

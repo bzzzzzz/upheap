@@ -188,6 +188,24 @@ test("a done proposal summarises steps and reviews, and Close as done shows a to
   expect(fetched.state).toBe("done");
 });
 
+test("a done proposal counts a document review as a review", async ({ page, heapPath }) => {
+  const task = await taskInRun(page, heapPath, "Paint the fence", 0);
+  const published = await page.request.post(`${task.item}/documents`, {
+    headers,
+    data: { title: "The plan", source: "Block A.\n" },
+  });
+  expect(published.status()).toBe(201);
+  await ask(page, task, { kind: "document_review", document: 1 });
+  await reply(page, task.item, 1, 0);
+  await ask(page, task, { kind: "done_proposal", text: "Nothing is left" });
+
+  await openByKey(page, heapPath, task.key);
+  const proposal = itemPane(page).getByRole("group", { name: "Open questions" });
+  await expect(proposal).toContainText("Ready to close");
+  await expect(proposal).toContainText("review approved");
+  await expect(proposal).not.toContainText("no reviews");
+});
+
 test("Not yet on a proposal with no reviews keeps the task open", async ({ page, heapPath }) => {
   const task = await taskInRun(page, heapPath, "Paint the fence", 0);
   await ask(page, task, { kind: "done_proposal", text: "Nothing is left" });

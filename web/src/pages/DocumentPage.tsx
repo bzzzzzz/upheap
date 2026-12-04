@@ -5,6 +5,7 @@ import { isNotFound, type HeapRef } from "../api/client";
 import type { DocumentBlock, DocumentVersion } from "../api/schema";
 import { useDocumentComments, useDocumentVersion } from "../api/queries/documents";
 import { useItem } from "../api/queries/items";
+import { DocumentVerdict } from "../components/DocumentVerdict";
 import { BlockMargin, BlockThreads, CommentsPanel, useCommentsUi } from "../components/DocumentComments";
 import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
@@ -97,6 +98,16 @@ function LoadedDocument({
       withBlocks={wide}
     />
   );
+  const verdict = (
+    <DocumentVerdict
+      heap={heap}
+      item={item}
+      number={number}
+      shown={shown.number}
+      comments={comments.data?.comments}
+      wide={wide}
+    />
+  );
   const versions = shown.document.versions;
   const latest = versions.at(-1)?.number ?? shown.number;
   const author = shown.created_by?.display_name ?? "Someone";
@@ -156,9 +167,11 @@ function LoadedDocument({
           </div>
         </article>
         {!wide && <section aria-label="Comments">{panel}</section>}
+        {!wide && verdict}
       </div>
       {wide && (
         <aside aria-label="Comments" className="w-80 shrink-0">
+          {verdict}
           {panel}
         </aside>
       )}

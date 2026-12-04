@@ -389,7 +389,7 @@ fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
             head.push_str(" · changed since your last run");
         }
         out.line(&format!("  {name:<width$}  {head}"))?;
-        for line in question_lines(question) {
+        for line in question_lines(&item.key, question) {
             out.line(&format!("{indent}{line}"))?;
         }
     }
@@ -397,14 +397,20 @@ fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 }
 
 /// What goes under a question's head line, each line relative to the column the text starts at.
-fn question_lines(question: &QuestionDto) -> Vec<String> {
+fn question_lines(key: &str, question: &QuestionDto) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(review) = &question.review {
+    // A document review's link and piece are its document's page and name, which its document line says.
+    if let Some(review) = question
+        .review
+        .as_ref()
+        .filter(|_| question.kind != QuestionKindDto::DocumentReview)
+    {
         lines.push(review.link.clone());
         if review.piece != review.link {
             lines.push(format!("Piece: {}", review.piece.replace('\t', "    ")));
         }
     }
+    lines.extend(document_line(key, question));
     lines.push(question.text.replace('\t', "    "));
     for line in question.details.iter().flat_map(|details| details.lines()) {
         lines.push(format!("  {}", line.replace('\t', "    ")));
@@ -412,7 +418,10 @@ fn question_lines(question: &QuestionDto) -> Vec<String> {
     // A request, a review and a done proposal always have the two choices of their kind, which the reader knows.
     let fixed = matches!(
         question.kind,
-        QuestionKindDto::Request | QuestionKindDto::Review | QuestionKindDto::DoneProposal
+        QuestionKindDto::Request
+            | QuestionKindDto::Review
+            | QuestionKindDto::DocumentReview
+            | QuestionKindDto::DoneProposal
     );
     if !fixed && !question.choices.is_empty() {
         let how = if question.many { "pick any" } else { "pick one" };
@@ -447,6 +456,16 @@ fn question_lines(question: &QuestionDto) -> Vec<String> {
     lines
 }
 
+/// The document a question points at, as `document k3x9a.d1`; a document review adds the version and the round.
+pub(crate) fn document_line(key: &str, question: &QuestionDto) -> Option<String> {
+    let document = question.document.as_ref()?;
+    let mut line = format!("document {key}.d{}", document.number);
+    if let (Some(version), Some(review)) = (document.version, &question.review) {
+        line.push_str(&format!(" · v{version}, round {}", review.round));
+    }
+    Some(line)
+}
+
 /// The kind as the head line reads it; a review also says its round.
 pub(crate) fn question_kind_text(question: &QuestionDto) -> String {
     match (question.kind, &question.review) {
@@ -454,6 +473,7 @@ pub(crate) fn question_kind_text(question: &QuestionDto) -> String {
         (QuestionKindDto::Request, _) => "Request".to_owned(),
         (QuestionKindDto::Review, Some(review)) => format!("Review, round {}", review.round),
         (QuestionKindDto::Review, None) => "Review".to_owned(),
+        (QuestionKindDto::DocumentReview, _) => "Document review".to_owned(),
         (QuestionKindDto::DoneProposal, _) => "Done proposal".to_owned(),
         (QuestionKindDto::Unknown, _) => "Other".to_owned(),
     }
@@ -464,8 +484,12 @@ pub(crate) fn question_kind_text(question: &QuestionDto) -> String {
 fn question_state_text(question: &QuestionDto) -> &'static str {
     let agreed = question.reply.as_ref().map(|reply| reply.picked.first() == Some(&0));
     match (question.state, question.kind, agreed) {
-        (QuestionStateDto::Answered, QuestionKindDto::Review, Some(true)) => "approved",
-        (QuestionStateDto::Answered, QuestionKindDto::Review, Some(false)) => "changes asked",
+        (QuestionStateDto::Answered, QuestionKindDto::Review | QuestionKindDto::DocumentReview, Some(true)) => {
+            "approved"
+        }
+        (QuestionStateDto::Answered, QuestionKindDto::Review | QuestionKindDto::DocumentReview, Some(false)) => {
+            "changes asked"
+        }
         (QuestionStateDto::Answered, QuestionKindDto::DoneProposal, Some(true)) => "agreed",
         (QuestionStateDto::Answered, QuestionKindDto::DoneProposal, Some(false)) => "not yet",
         (QuestionStateDto::Open, ..) => "open",
