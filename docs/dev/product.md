@@ -34,7 +34,8 @@ What it is not:
 - **Not something that interrupts.** Information appears when the person asks for it.
 - **Not a model host.** It runs no models. It drives an agent command-line tool the person already has, on their own
   machine.
-- **Not a wiki.** A heap's context is short and points at where the knowledge lives.
+- **Not a wiki.** A heap's context is short and points at where the knowledge lives. Documents belong to items and
+  are there to be reviewed, not kept up to date.
 - **Not a team project tracker.** No assignees, sprints or boards. Its one report is what agents cost and how
   items came and went over time.
 - **Not a chat.** A question belongs to an item and stays with it.
@@ -233,6 +234,13 @@ What it is not:
 4. A task can need several reviews, as when one change lands as several pull requests. When the agent has nothing
    left to do on it and every review it asked for is approved, it proposes closing, and the task is done when the
    person agrees. Work with nothing to review is closed the same way, from the proposal alone.
+
+## Documents
+
+1. An agent or a person publishes a document to an item, from the command line, and gets a link to it. Everyone who
+   can see the heap reads it in the web app, and the item lists its documents.
+2. A published version never changes. A change is the document's next version, and every earlier version stays
+   readable.
 
 ## The agent loop
 

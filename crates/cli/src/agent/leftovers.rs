@@ -194,19 +194,26 @@ mod tests {
             .output()?;
         let leftover = Leftover(String::from_utf8(output.stdout)?.trim().parse()?);
         // The shell prints the pid before it has become the leftover, and until then its environment can't be read.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !has_become_the_leftover(leftover.0) {
+        let exe = std::env::current_exe()?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !has_become_the_leftover(leftover.0, &exe) {
             verify_that!(Instant::now() < deadline, eq(true))?;
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(leftover)
     }
 
-    fn has_become_the_leftover(pid: u32) -> bool {
+    /// Whether `pid` runs `exe` now. Its command line is the test binary's only once it has exec'd: before, it is the
+    /// shell's, which names the test too.
+    fn has_become_the_leftover(pid: u32, exe: &std::path::Path) -> bool {
         Command::new("ps")
             .args(["-o", "command=", "-p", &pid.to_string()])
             .output()
-            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("stays_for_a_leftover"))
+            .is_ok_and(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .trim_start()
+                    .starts_with(&*exe.to_string_lossy())
+            })
     }
 
     fn is_alive(pid: u32) -> bool {
@@ -217,9 +224,9 @@ mod tests {
             .is_ok_and(|status| status.success())
     }
 
-    /// Waits up to a couple of seconds for `pid` to be gone: init reaps it a moment after it is signalled.
+    /// Waits up to 10 seconds for `pid` to be gone: init reaps it after it is signalled, slowly on a busy machine.
     fn is_gone_soon(pid: u32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while is_alive(pid) {
             if Instant::now() >= deadline {
                 return false;
@@ -229,14 +236,19 @@ mod tests {
         true
     }
 
+    /// A run id of this test process's own, so that two test processes at once don't end each other's leftovers.
+    fn run_id(name: &str) -> String {
+        format!("leftovers-test-{}-{name}", std::process::id())
+    }
+
     #[gtest]
     fn a_process_of_the_run_is_ended_and_one_of_another_run_is_not() -> googletest::Result<()> {
         // Arrange
-        let ours = start_leftover("", "leftovers-test-run-a")?;
-        let other = start_leftover("", "leftovers-test-run-ab")?;
+        let ours = start_leftover("", &run_id("a"))?;
+        let other = start_leftover("", &run_id("ab"))?;
 
         // Act
-        let ended = end_run("leftovers-test-run-a");
+        let ended = end_run(&run_id("a"));
 
         // Assert
         verify_that!(is_gone_soon(ours.0), eq(true))?;
@@ -251,10 +263,10 @@ mod tests {
     #[gtest]
     fn a_process_that_ignores_term_is_killed_after_the_grace() -> googletest::Result<()> {
         // Arrange
-        let stubborn = start_leftover("trap \'\' TERM;", "leftovers-test-run-stubborn")?;
+        let stubborn = start_leftover("trap \'\' TERM;", &run_id("stubborn"))?;
 
         // Act
-        let ended = end_run("leftovers-test-run-stubborn");
+        let ended = end_run(&run_id("stubborn"));
 
         // Assert
         verify_that!(is_gone_soon(stubborn.0), eq(true))?;

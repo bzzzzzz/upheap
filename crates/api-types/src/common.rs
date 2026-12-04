@@ -20,8 +20,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::comments::CommentDto;
+use crate::documents::DocumentDto;
 use crate::tags::TagColorDto;
-use crate::turns::{AgentStateDto, GoalDto, NotSentDto, TurnDto};
+use crate::turns::{AgentStateDto, GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use crate::work::ItemRunDto;
 
 /// Effort or impact.
@@ -973,6 +974,9 @@ pub struct ItemDto {
     /// The item's comments in number order, oldest first. `null` in the ranked list and the closed list: read the
     /// item for its comments.
     pub comments: Option<Vec<CommentDto>>,
+    /// The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
+    /// closed list: read the item for its documents.
+    pub documents: Option<Vec<DocumentDto>>,
     /// The item's runs, newest first by when they started; `[]` when it has none. `null` in the ranked list and the
     /// closed list: read the item for its runs.
     #[serde(default)]
@@ -983,9 +987,14 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub runs_cost_usd: Option<f64>,
-    /// Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker:
-    /// it waits for the caller, and `GET /me/waiting` lists it. On every response, lists included; always `false` on a closed item
-    /// and in an archived heap.
+    /// The item's turns, newest first by when they opened, open and ended, each with who held it and who ended it; `[]`
+    /// when it has none. `null` in the ranked list and the closed list: read the item for its turns.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub turns: Option<Vec<ItemTurnDto>>,
+    /// Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
+    /// and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+    /// it. On every response, lists included; always `false` on a closed item and in an archived heap.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
     // says required.
     #[serde(default)]
@@ -1019,6 +1028,12 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub agent_state: AgentStateDto,
+    /// The user who holds the item's open turn, the person whose agent has it: the same person as `turn.opened_by`,
+    /// given beside `agent_state` so clients needn't read the turn. `null` when there is no open turn
+    /// (`agent_state` `none`) or the holder can't be traced. On every response, lists included.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub holder: Option<UserRefDto>,
     /// The item this one was made from: the note it was split from, or the item of the run that added it. `null` when
     /// it has no origin, when the
     /// caller can't view the origin's heap, and in the ranked list and the closed list, which don't look it up.

@@ -306,6 +306,12 @@ impl Turn {
         self.ended.is_none()
     }
 
+    /// Whether the turn is open and held by someone other than `user`: its opener is known and is not `user`. A turn
+    /// whose opener can't be traced is held by nobody.
+    pub fn is_held_by_another(&self, user: UserId) -> bool {
+        self.is_open() && self.opened_by.is_some_and(|holder| holder != user)
+    }
+
     /// Where the turn ends, as a list filter reads it: its goal, except that a turn sent all the way goes to done.
     pub const fn going_to(&self) -> Goal {
         match self.reach {
@@ -1149,6 +1155,23 @@ mod run_tests {
         expect_that!(
             turn.take_back(UserId::from_uuid(Uuid::from_u128(10)), Timestamp::EPOCH)
                 .is_stuck(),
+            eq(false)
+        );
+    }
+
+    #[gtest]
+    fn an_open_turn_is_held_by_another_unless_the_user_opened_it_or_nobody_did() {
+        let ada = UserId::from_uuid(Uuid::from_u128(10));
+        let ben = UserId::from_uuid(Uuid::from_u128(11));
+        let mut turn = open_turn();
+
+        expect_that!(turn.is_held_by_another(ben), eq(true));
+        expect_that!(turn.is_held_by_another(ada), eq(false));
+        turn.opened_by = None;
+        expect_that!(turn.is_held_by_another(ben), eq(false));
+        // An ended turn is held by nobody.
+        expect_that!(
+            open_turn().take_back(ada, Timestamp::EPOCH).is_held_by_another(ben),
             eq(false)
         );
     }

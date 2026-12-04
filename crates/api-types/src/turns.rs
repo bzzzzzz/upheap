@@ -2,7 +2,7 @@
 //! endpoints answer with the whole item (`ItemDto`).
 
 use domain::ValidationError;
-use domain::turn::{AgentState, Goal, Reach, Turn, TurnLine, TurnSource, Watch};
+use domain::turn::{AgentState, Goal, Reach, Turn, TurnEnd, TurnLine, TurnSource, Watch};
 use domain::validation::Field;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -221,7 +221,8 @@ pub struct TurnDto {
     #[serde(default)]
     #[schema(required = true)]
     pub opened_label: String,
-    /// Who sent the item, or added the note in a heap that prepares them. `null` when it can't be traced.
+    /// Who sent the item, or added the note in a heap that prepares them: the turn's holder, the person whose agent has
+    /// the item. `null` when it can't be traced.
     pub opened_by: Option<UserRefDto>,
     /// Whether the turn's runs keep failing: 3 in a row failed. A stuck turn is not in the agents' queue, and its item
     /// waits for the person, who can retry or take it back.
@@ -244,6 +245,57 @@ pub struct TurnDto {
     #[serde(default)]
     #[schema(required = true)]
     pub watch: Option<TurnWatchDto>,
+}
+
+/// How a turn ended.
+///
+/// - `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's
+///   agent heaps, the holder lost access); `ended_by` says who.
+/// - `reached`: the turn's goal was reached.
+/// - `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = TurnEnd)]
+pub enum TurnEndDto {
+    TakenBack,
+    Reached,
+    HandedBack,
+    /// An end this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
+    /// schema.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl From<TurnEnd> for TurnEndDto {
+    fn from(end: TurnEnd) -> Self {
+        match end {
+            TurnEnd::TakenBack => Self::TakenBack,
+            TurnEnd::Reached => Self::Reached,
+            TurnEnd::HandedBack => Self::HandedBack,
+        }
+    }
+}
+
+/// A turn of an item, open or ended, as the item's list of turns shows it.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ItemTurn)]
+pub struct ItemTurnDto {
+    pub reach: ReachDto,
+    pub goal: GoalDto,
+    /// UTC milliseconds: when the turn opened.
+    pub opened_at: i64,
+    /// When the turn opened, as the time today or the date ("14:02", "3 Nov").
+    pub opened_label: String,
+    /// Who held the turn, the person whose agent had the item: its opener. `null` when it can't be traced.
+    pub held_by: Option<UserRefDto>,
+    /// How the turn ended. `null` while it is open.
+    pub end: Option<TurnEndDto>,
+    /// UTC milliseconds: when the turn ended. `null` while it is open.
+    pub ended_at: Option<i64>,
+    /// When the turn ended, as the time today or the date ("14:02", "3 Nov"). `null` while it is open.
+    pub ended_label: Option<String>,
+    /// Who ended the turn. `null` while it is open, and when it can't be traced.
+    pub ended_by: Option<UserRefDto>,
 }
 
 /// A pull request an open turn waits on. It comes back to the agent on a new comment, a failed check, a merge

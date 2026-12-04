@@ -263,7 +263,7 @@ async fn item_list_rows_show_the_kind_the_steps_and_who_the_item_waits_for() -> 
         expect_that!(
             sent_line,
             contains_regex(format!(
-                "{sent}  .*Note  Write the migration guide +Open · with an agent +L/M"
+                "{sent}  .*Note  Write the migration guide +Open · with Ada's agent +L/M"
             )),
             "{form}"
         );

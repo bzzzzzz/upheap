@@ -171,6 +171,9 @@ enum Command {
     /// Comments on an item
     #[command(subcommand)]
     Comment(CommentCommand),
+    /// Documents on an item: publish, revise and read
+    #[command(subcommand)]
+    Doc(DocCommand),
     /// Tags in a heap
     #[command(subcommand)]
     Tag(TagCommand),
@@ -271,6 +274,18 @@ enum CommentCommand {
     Add(commands::comment::add::AddArgs),
     /// The comments on an item, oldest first
     List(commands::comment::list::ListArgs),
+}
+
+#[derive(Subcommand)]
+enum DocCommand {
+    /// Publish a document on an item, as its version 1, and print its link
+    Add(commands::doc::add::AddArgs),
+    /// Publish the next version of a document, and print its link
+    Revise(commands::doc::revise::ReviseArgs),
+    /// Read a version of a document: the latest unless --version says
+    Show(commands::doc::show::ShowArgs),
+    /// The documents on an item
+    List(commands::doc::list::ListArgs),
 }
 
 #[derive(Subcommand)]
@@ -413,6 +428,10 @@ impl Command {
             Self::Question(QuestionCommand::ProposeDone(args)) => &args.shared,
             Self::Comment(CommentCommand::Add(args)) => &args.shared,
             Self::Comment(CommentCommand::List(args)) => &args.shared,
+            Self::Doc(DocCommand::Add(args)) => &args.shared,
+            Self::Doc(DocCommand::Revise(args)) => &args.shared,
+            Self::Doc(DocCommand::Show(args)) => &args.shared,
+            Self::Doc(DocCommand::List(args)) => &args.shared,
             Self::Question(QuestionCommand::Reply(args)) => &args.shared,
             Self::Tag(TagCommand::List(args)) => &args.shared,
             Self::Tag(TagCommand::Add(args)) => &args.shared,
@@ -613,6 +632,10 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         }
         Command::Comment(CommentCommand::Add(args)) => commands::comment::add::run(args, app, out).await,
         Command::Comment(CommentCommand::List(args)) => commands::comment::list::run(args, app, out).await,
+        Command::Doc(DocCommand::Add(args)) => commands::doc::add::run(args, app, out).await,
+        Command::Doc(DocCommand::Revise(args)) => commands::doc::revise::run(args, app, out).await,
+        Command::Doc(DocCommand::Show(args)) => commands::doc::show::run(args, app, out).await,
+        Command::Doc(DocCommand::List(args)) => commands::doc::list::run(args, app, out).await,
         Command::Question(QuestionCommand::Reply(args)) => commands::question::reply::run_reply(args, app, out).await,
         Command::Tag(TagCommand::List(args)) => commands::tag::list::run(args, app, out).await,
         Command::Tag(TagCommand::Add(args)) => commands::tag::add::run(args, app, out).await,

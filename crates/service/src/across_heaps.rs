@@ -216,7 +216,14 @@ impl Services {
                 in_progress_count: heap_in_progress,
                 ..
             } = self
-                .rank_heap_list(viewable.heap.clone(), viewable.role, as_of, now, view)
+                .rank_heap_list(
+                    viewable.heap.clone(),
+                    viewable.role,
+                    principal.user_id,
+                    as_of,
+                    now,
+                    view,
+                )
                 .await?;
             let priority = priorities
                 .get(&viewable.heap.id)
@@ -363,7 +370,9 @@ impl Services {
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
-        let parent = self.rank_heap_list(heap, role, as_of, now, view).await?;
+        let parent = self
+            .rank_heap_list(heap, role, principal.user_id, as_of, now, view)
+            .await?;
         let parent_heap = parent.heap.clone();
         let parent_parameters = store::parameters::list_parameters(&self.db, parent.heap.id).await?;
 
@@ -394,7 +403,7 @@ impl Services {
         let mut lists = HashMap::from([(parent.heap.id, parent)]);
         for child in heaps.iter().filter(|child| child.id != parent_heap.id) {
             let list = self
-                .rank_heap_list_unchecked(child.clone(), role, as_of, now, view)
+                .rank_heap_list_unchecked(child.clone(), role, principal.user_id, as_of, now, view)
                 .await?;
             lists.insert(child.id, list);
         }

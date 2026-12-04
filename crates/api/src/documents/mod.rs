@@ -129,7 +129,7 @@ async fn read_document(
     Ok(Json(to_version_dto(view, state.services.now(), &tz)))
 }
 
-fn to_document_dto(view: DocumentView, as_of: Timestamp, tz: &TimeZone) -> DocumentDto {
+pub(crate) fn to_document_dto(view: DocumentView, as_of: Timestamp, tz: &TimeZone) -> DocumentDto {
     DocumentDto {
         number: view.document.number.get(),
         versions: view

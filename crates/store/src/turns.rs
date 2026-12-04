@@ -69,6 +69,19 @@ pub async fn find_latest_turn(
     row.map(to_turn).transpose()
 }
 
+/// Every turn of `item_id`, open or ended, newest first: by when it opened, ties broken by ID.
+pub async fn list_turns_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Turn>, StoreError> {
+    item_turns::Entity::find()
+        .filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .order_by_desc(item_turns::Column::OpenedAt)
+        .order_by_desc(item_turns::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(to_turn)
+        .collect()
+}
+
 /// Writes that `turn` was redone, if it ended as reached and isn't redone in the store. Returns whether it was:
 /// `false` means someone redid it first, and nothing is written.
 pub async fn mark_turn_redone(db: &impl ConnectionTrait, turn: &Turn) -> Result<bool, StoreError> {
