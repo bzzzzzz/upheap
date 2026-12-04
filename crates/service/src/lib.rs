@@ -93,6 +93,27 @@ pub struct Settings {
     /// `BASE_URL`, without a trailing slash: the address links the server shows start with, such as the reset link
     /// an operator makes.
     pub base_url: String,
+    /// The limits on a document's images.
+    pub documents: DocumentLimits,
+}
+
+/// What a document's images may be, set by the operator.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentLimits {
+    /// The most bytes an uploaded image may have.
+    pub image_max_bytes: u64,
+    /// The most distinct images one version of a document may reference.
+    pub max_images: u32,
+}
+
+impl Default for DocumentLimits {
+    /// 5 MiB an image, 20 images a version.
+    fn default() -> Self {
+        Self {
+            image_max_bytes: 5 * 1024 * 1024,
+            max_images: 20,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -110,6 +131,7 @@ impl Default for Settings {
             scim: None,
             operator_contact: None,
             base_url: "http://localhost:8080".to_owned(),
+            documents: DocumentLimits::default(),
         }
     }
 }
@@ -207,6 +229,11 @@ impl Services {
     /// Who to ask, as the operator wrote it, if they set one.
     pub fn operator_contact(&self) -> Option<&str> {
         self.settings.operator_contact.as_deref()
+    }
+
+    /// The limits on a document's images.
+    pub fn document_limits(&self) -> DocumentLimits {
+        self.settings.documents
     }
 
     /// The address links the server shows start with: `BASE_URL`, without a trailing slash.

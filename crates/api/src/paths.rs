@@ -273,6 +273,49 @@ impl FromRequestParts<AppState> for DocumentPath {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Path)]
+pub(crate) struct ImageParams {
+    /// The team's slug.
+    #[param(example = "my-team")]
+    team: String,
+    /// The heap's slug, unique within the team.
+    #[param(example = "backlog")]
+    heap: String,
+    /// The item's key, unique within the heap.
+    #[param(example = "k3x9a")]
+    item: String,
+    /// The image's SHA-256, as 64 lowercase hex characters: what follows `image:` in its address.
+    sha: String,
+}
+
+/// `{team}/heaps/{heap}/items/{item}/images/{sha}`: an image of an item, by its hash, of an item as [`ItemPath`] finds
+/// it. The image itself isn't looked up here: whether the item has it is the service's to say.
+pub(crate) struct ImagePath {
+    pub principal: Principal,
+    pub item_id: ItemId,
+    pub sha: String,
+}
+
+impl FromRequestParts<AppState> for ImagePath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
+        let ApiPath(params) = ApiPath::<ImageParams>::from_request_parts(parts, state).await?;
+        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
+        let item_id = state
+            .services
+            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
+            .await?;
+        Ok(Self {
+            principal,
+            item_id,
+            sha: params.sha,
+        })
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
 pub(crate) struct DocumentCommentParams {
     /// The team's slug.
     #[param(example = "my-team")]

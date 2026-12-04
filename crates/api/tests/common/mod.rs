@@ -106,6 +106,8 @@ pub struct TestResponse {
     /// The `Retry-After` header, in seconds.
     pub retry_after: Option<String>,
     pub headers: axum::http::HeaderMap,
+    /// The body as it came, which is all there is of an image.
+    pub raw: Vec<u8>,
 }
 
 /// The settings every test server shares, whether registration is open or not.
@@ -121,6 +123,7 @@ fn test_settings(allow_registration: bool) -> Settings {
         scim: None,
         operator_contact: None,
         base_url: "https://upheap.example".to_owned(),
+        documents: service::DocumentLimits::default(),
     }
 }
 
@@ -414,6 +417,28 @@ impl TestApp {
         self.dispatch(request).await
     }
 
+    /// Sends `bytes` as the body of the request, as an upload does: `application/octet-stream`, with the CSRF header.
+    pub async fn send_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        session: Option<&str>,
+        bytes: Vec<u8>,
+        headers: &[(&str, &str)],
+    ) -> Result<TestResponse> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/octet-stream");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(session) = session {
+            request = request.header(header::COOKIE, format!("heap_session={session}"));
+        }
+        self.dispatch(request.body(Body::from(bytes))?).await
+    }
+
     /// Posts `form` to `path` as `application/x-www-form-urlencoded`, as an OAuth client does: no cookie and no CSRF
     /// header.
     pub async fn post_form(&self, path: &str, form: &[(&str, &str)]) -> Result<TestResponse> {
@@ -448,7 +473,11 @@ impl TestApp {
             .map(str::to_owned);
         let headers = response.headers().clone();
         let bytes = response.into_body().collect().await?.to_bytes();
-        let body = if bytes.is_empty() {
+        let is_image = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("image/"));
+        let body = if bytes.is_empty() || is_image {
             Value::Null
         } else {
             serde_json::from_slice(&bytes)?
@@ -459,6 +488,7 @@ impl TestApp {
             session_cookie,
             retry_after,
             headers,
+            raw: bytes.to_vec(),
         })
     }
 

@@ -38,6 +38,10 @@ pub struct Config {
     pub password_sign_in: bool,
     /// `SESSION_TTL_DAYS`, default `30`.
     pub session_ttl_days: u16,
+    /// `UPHEAP_DOCUMENT_IMAGE_MAX_BYTES`, default 5 MiB: the most bytes a document image may have.
+    pub document_image_max_bytes: u64,
+    /// `UPHEAP_DOCUMENT_MAX_IMAGES`, default 20: the most distinct images one document version may reference.
+    pub document_max_images: u32,
     /// `LOG_FORMAT`: `json` (default) or `pretty`.
     pub log_format: LogFormat,
     /// `UPHEAP_OIDC_ISSUER`, `UPHEAP_OIDC_CLIENT_ID`, `UPHEAP_OIDC_CLIENT_SECRET` and `UPHEAP_OIDC_LABEL`, all or
@@ -137,6 +141,8 @@ impl Config {
                 .filter(|d| *d >= 1)
                 .context("SESSION_TTL_DAYS must be a whole number of days, at least 1")?,
         };
+        let document_image_max_bytes = positive_number(&lookup, "UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", 5 * 1024 * 1024)?;
+        let document_max_images = positive_number(&lookup, "UPHEAP_DOCUMENT_MAX_IMAGES", 20)?;
         let log_format = match lookup("LOG_FORMAT").as_deref() {
             None | Some("json") => LogFormat::Json,
             Some("pretty") => LogFormat::Pretty,
@@ -208,6 +214,8 @@ impl Config {
             allow_registration,
             password_sign_in,
             session_ttl_days,
+            document_image_max_bytes,
+            document_max_images,
             log_format,
             oidc,
             proxy_auth,
@@ -244,6 +252,22 @@ fn tls_files(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<
 
 /// The OpenID Connect provider: none when none of its four required variables is set, and an error naming each one
 /// that is missing when only some are. `UPHEAP_OIDC_SCOPES` alone is ignored.
+/// The positive whole number in `name`, or `default` when it is unset.
+fn positive_number<T: std::str::FromStr + PartialOrd + From<u8>>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: T,
+) -> anyhow::Result<T> {
+    match lookup(name) {
+        None => Ok(default),
+        Some(raw) => raw
+            .parse()
+            .ok()
+            .filter(|value| *value >= T::from(1))
+            .with_context(|| format!("{name} must be a whole number, at least 1")),
+    }
+}
+
 fn oidc_settings(lookup: &impl Fn(&str) -> Option<String>, base_url: &str) -> anyhow::Result<Option<OidcSettings>> {
     const REQUIRED: [&str; 4] = [
         "UPHEAP_OIDC_ISSUER",

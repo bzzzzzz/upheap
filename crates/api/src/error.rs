@@ -53,6 +53,8 @@ pub enum ApiError {
     /// Behind a sign-on proxy, the request has no header with the person's ID token, or one that isn't text.
     ProxyAuthMissing,
     NoSuchRoute,
+    /// An uploaded image is over the operator's limit.
+    ImageTooLarge,
     /// A state the code should never reach, such as a value it built that a header can't carry. Answers `internal`;
     /// the reason is logged, not sent.
     Internal(&'static str),
@@ -165,6 +167,15 @@ fn classify(err: &ApiError) -> Classified {
             Category::Permission,
         ),
         ApiError::NoSuchRoute => simple(StatusCode::NOT_FOUND, "not_found", "Not found", Category::Permission),
+        ApiError::ImageTooLarge => Classified {
+            field: Some(Field::Image.as_str()),
+            ..simple(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "image_too_large",
+                "The image is larger than this server takes",
+                Category::Caller,
+            )
+        },
         ApiError::Internal(_) => unexpected(),
         ApiError::Service(err) => classify_service(err),
     }
@@ -641,7 +652,8 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::ChoiceCount { .. } => ("choice_count_invalid", Some(Field::Choices.as_str())),
         ValidationError::ChoiceDuplicate => ("choice_duplicate", Some(Field::Choices.as_str())),
         ValidationError::NotAllowed { field } => ("field_not_allowed", Some(field.as_str())),
-        ValidationError::ImagesNotSupported => ("images_not_supported", Some(Field::Source.as_str())),
+        ValidationError::UnsupportedImage => ("unsupported_image", Some(Field::Image.as_str())),
+        ValidationError::TooManyImages { .. } => ("too_many_images", Some(Field::Source.as_str())),
         ValidationError::UnknownVersion => ("unknown_version", Some(Field::Version.as_str())),
         ValidationError::UnknownBlock => ("unknown_block", Some(Field::Block.as_str())),
         ValidationError::PickOutOfRange

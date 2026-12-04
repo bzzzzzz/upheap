@@ -79,9 +79,12 @@ pub enum ValidationError {
     /// A field names a value the server doesn't know, such as an enum value from a newer client.
     #[error("{field} is not a value this server knows")]
     ValueUnknown { field: Field },
-    /// A document's Markdown has image syntax, which documents don't take yet.
-    #[error("documents can't have images yet")]
-    ImagesNotSupported,
+    /// An upload that isn't a PNG, JPEG, GIF or WebP image, or is empty.
+    #[error("the file is not a PNG, JPEG, GIF or WebP image")]
+    UnsupportedImage,
+    /// A document's version names more distinct images than a version may.
+    #[error("a version may use at most {max} images")]
+    TooManyImages { max: usize },
     /// A comment on a document names a version the document doesn't have.
     #[error("the document has no such version")]
     UnknownVersion,
@@ -174,6 +177,8 @@ pub enum Field {
     What,
     /// A document's Markdown.
     Source,
+    /// The bytes of an uploaded image.
+    Image,
     /// The version of a document a comment is made on.
     Version,
     /// The key of the block of a document a comment is made on.
@@ -228,6 +233,7 @@ impl Field {
             Self::Url => "url",
             Self::What => "what",
             Self::Source => "source",
+            Self::Image => "image",
             Self::Version => "version",
             Self::Block => "block",
         }
