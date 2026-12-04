@@ -48,7 +48,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest@0.9.152
 
       - name: Format
         run: cargo fmt --all --check
@@ -57,7 +57,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo nextest run --workspace --locked
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
       - name: Doc tests
         run: cargo test --workspace --doc --locked
@@ -142,7 +142,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest@0.9.152
 
       # Over TCP: the image's init phase runs a temporary server that listens on the socket only.
       - name: Wait for MySQL
@@ -155,7 +155,7 @@ jobs:
           exit 1
 
       - name: Test on MySQL
-        run: cargo nextest run -p store -p api --locked
+        run: cargo nextest run -p store -p api --locked --no-fail-fast
 
   # The same suites on Postgres, which production runs on (operations.md). It catches what neither
   # SQLite nor MySQL does: stricter types, ambiguous names in upserts, and a failed statement ending its transaction.
@@ -189,7 +189,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest@0.9.152
 
       - name: Wait for Postgres
         run: |
@@ -201,7 +201,7 @@ jobs:
           exit 1
 
       - name: Test on Postgres
-        run: cargo nextest run -p store -p api --locked
+        run: cargo nextest run -p store -p api --locked --no-fail-fast
 
   web:
     name: Web
