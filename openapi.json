@@ -15201,12 +15201,14 @@
           "created_label",
           "runs",
           "runs_cost_usd",
+          "turns",
           "waits_for_you",
           "turn",
           "next_goal",
           "goal_choices",
           "with_agent",
           "agent_state",
+          "holder",
           "origin",
           "added_in_run",
           "version",
@@ -15399,6 +15401,17 @@
             "type": "string",
             "format": "uuid"
           },
+          "holder": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "The user who holds the item's open turn, the person whose agent has it: the same person as `turn.opened_by`,\ngiven beside `agent_state` so clients needn't read the turn. `null` when there is no open turn\n(`agent_state` `none`) or the holder can't be traced. On every response, lists included."
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -15567,6 +15580,16 @@
               }
             ]
           },
+          "turns": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ItemTurn"
+            },
+            "description": "The item's turns, newest first by when they opened, open and ended, each with who held it and who ended it; `[]`\nwhen it has none. `null` in the ranked list and the closed list: read the item for its turns."
+          },
           "version": {
             "type": "integer",
             "format": "int32",
@@ -15575,7 +15598,7 @@
           },
           "waits_for_you": {
             "type": "boolean",
-            "description": "Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker:\nit waits for the caller, and `GET /me/waiting` lists it. On every response, lists included; always `false` on a closed item\nand in an archived heap."
+            "description": "Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,\nand its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists\nit. On every response, lists included; always `false` on a closed item and in an archived heap."
           },
           "with_agent": {
             "type": "boolean",
@@ -16078,6 +16101,81 @@
           }
         },
         "additionalProperties": false
+      },
+      "ItemTurn": {
+        "type": "object",
+        "description": "A turn of an item, open or ended, as the item's list of turns shows it.",
+        "required": [
+          "reach",
+          "goal",
+          "opened_at",
+          "opened_label"
+        ],
+        "properties": {
+          "end": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TurnEnd",
+                "description": "How the turn ended. `null` while it is open."
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "UTC milliseconds: when the turn ended. `null` while it is open."
+          },
+          "ended_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who ended the turn. `null` while it is open, and when it can't be traced."
+              }
+            ]
+          },
+          "ended_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the turn ended, as an age. `null` while it is open."
+          },
+          "goal": {
+            "$ref": "#/components/schemas/Goal"
+          },
+          "held_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who held the turn, the person whose agent had the item: its opener. `null` when it can't be traced."
+              }
+            ]
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds: when the turn opened."
+          },
+          "opened_label": {
+            "type": "string",
+            "description": "When the turn opened, as an age (\"2 hours ago\")."
+          },
+          "reach": {
+            "$ref": "#/components/schemas/Reach"
+          }
+        }
       },
       "ItemVersion": {
         "type": "object",
@@ -19745,7 +19843,7 @@
               },
               {
                 "$ref": "#/components/schemas/UserRef",
-                "description": "Who sent the item, or added the note in a heap that prepares them. `null` when it can't be traced."
+                "description": "Who sent the item, or added the note in a heap that prepares them: the turn's holder, the person whose agent has\nthe item. `null` when it can't be traced."
               }
             ]
           },
@@ -19788,6 +19886,15 @@
             ]
           }
         }
+      },
+      "TurnEnd": {
+        "type": "string",
+        "description": "How a turn ended.\n\n- `taken_back`: the person took it back.\n- `reached`: the turn's goal was reached.\n- `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.",
+        "enum": [
+          "taken_back",
+          "reached",
+          "handed_back"
+        ]
       },
       "TurnSource": {
         "type": "string",

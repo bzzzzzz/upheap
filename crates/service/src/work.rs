@@ -979,7 +979,7 @@ impl Services {
     }
 
     /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken: the turns `holder` opened
-    /// are the candidates, and the waiting count is of every turn. `live` holds the items that have a live run, and
+    /// are the candidates, and the waiting count is of the items `holder` holds and those nobody holds. `live` holds the items that have a live run, and
     /// `lapsed` the turns that have a lapsed run not written yet, which counts as failed ([`Turn::counting_lapse`]).
     /// Ranks each heap that has something in the queue once. The candidates come best first: those whose turn's latest
     /// run ended as limited (the agent tool's usage limit), so the work a limit cut off is the one claimed once it
@@ -1003,19 +1003,30 @@ impl Services {
             .into_iter()
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
             .collect();
+        // An item held by someone else waits for them: it is not counted as waiting for `holder`.
+        let held_elsewhere: HashSet<ItemId> = turns
+            .iter()
+            .filter(|(_, turn)| turn.is_held_by_another(holder))
+            .map(|(_, turn)| turn.item_id)
+            .collect();
         let questions = store::questions::list_open_questions_on_open_items(db, &heap_ids).await?;
         let with_question: HashSet<ItemId> = questions.iter().map(|(_, question)| question.item_id).collect();
         let gone = list_gone_blockers(db, &heap_ids).await?;
         let waiting_heap: HashMap<ItemId, HeapId> = questions
             .iter()
+            .filter(|(_, question)| !held_elsewhere.contains(&question.item_id))
             .map(|(heap_id, question)| (question.item_id, *heap_id))
             .chain(
                 turns
                     .iter()
-                    .filter(|(_, turn)| turn.is_stuck())
+                    .filter(|(_, turn)| turn.is_stuck() && !held_elsewhere.contains(&turn.item_id))
                     .map(|(heap_id, turn)| (turn.item_id, *heap_id)),
             )
-            .chain(gone.iter().map(|(item, ..)| (item.id, item.heap_id)))
+            .chain(
+                gone.iter()
+                    .filter(|(item, ..)| !held_elsewhere.contains(&item.id))
+                    .map(|(item, ..)| (item.id, item.heap_id)),
+            )
             .collect();
         let waiting_count = u32::try_from(waiting_heap.len()).unwrap_or(u32::MAX);
         let waiting = heaps
