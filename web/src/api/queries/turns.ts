@@ -1,7 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiProblem, unwrap, type HeapRef } from "../client";
 import type { Item, SendToAgentRequest } from "../schema";
-import { everyRankedKey, itemKey, acrossHeapsKey, invalidateCounts, replaceListedItem, dropStuckRow } from "./keys";
+import {
+  agentHeapsKey,
+  everyRankedKey,
+  itemKey,
+  acrossHeapsKey,
+  invalidateCounts,
+  replaceListedItem,
+  dropStuckRow,
+} from "./keys";
 
 /**
  * Sends the item, of `heap`, to an agent. The answer is the whole item, with its turn, and replaces the cached one and
@@ -29,10 +37,12 @@ export function useSendToAgent() {
     },
     // Not returned: the mutation is done once the server has the turn, and the lists catch up after. The lists say
     // which items an agent has, and a turn moves an item's allowed actions.
-    onSettled: () => {
+    onSettled: (_saved, _error, { body }) => {
       void queryClient.invalidateQueries({ queryKey: everyRankedKey });
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void invalidateCounts(queryClient);
+      // A send that adds the heap changes the agent's heaps.
+      if (body.accept_heap) void queryClient.invalidateQueries({ queryKey: agentHeapsKey });
     },
   });
 }

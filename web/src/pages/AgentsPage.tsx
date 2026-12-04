@@ -388,7 +388,9 @@ function AgentHeapRow({
   const { confirming, ask, cancel, buttonRef } = useConfirmation();
   const [preview, setPreview] = useState<AgentHeapChange | null>(null);
   const heap: HeapRef = { team: agentHeap.team_slug, heap: agentHeap.slug };
-  const label = me.teams.length > 1 ? `${agentHeap.name} · ${agentHeap.team_name}` : agentHeap.name;
+  // A personal heap goes without its team, whose stored name is the person's (as the page's other rows name a heap).
+  const team = me.teams.length > 1 ? titleTeam(me, heap) : undefined;
+  const label = team ? `${agentHeap.name} · ${team}` : agentHeap.name;
   const failed = (error: Error) =>
     setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
   const out = (undo?: () => void) => {

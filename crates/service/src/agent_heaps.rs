@@ -448,10 +448,8 @@ impl Services {
             .map(|(team, _)| team)
             .collect();
         let mut held: HashMap<HeapId, u32> = HashMap::new();
-        for (heap_id, turn) in store::turns::list_open_turns_in_heaps(db, &ids, false).await? {
-            if turn.opened_by == Some(principal.user_id) {
-                *held.entry(heap_id).or_default() += 1;
-            }
+        for (heap_id, _) in store::turns::list_open_turns_opened_by(db, principal.user_id, None).await? {
+            *held.entry(heap_id).or_default() += 1;
         }
         let mut heaps: Vec<AgentHeap> = store::heaps::find_heaps(db, &ids)
             .await?

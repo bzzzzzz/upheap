@@ -50,8 +50,8 @@ heaps gives no work to `work next`, `work queue` and `work claim`: add it with `
 
 The web app's Agents page has the same set under "My agent's heaps", folded at first. It lists each heap with how many
 items your agent holds there, and has Add a heap and Remove. Remove acts at once, with Undo, when your agent holds
-nothing there. When it does hold items, Remove asks first, naming what is taken back now and what finishes its run
-first.
+nothing there or in the heaps made from its items. When it does hold items, Remove asks first, naming what is taken
+back now and what finishes its run first.
 
 ## Sending, and heaps your agent doesn't take work from
 

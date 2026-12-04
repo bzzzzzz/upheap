@@ -50,6 +50,21 @@ test("the agent's heaps start folded, and a heap added shows with nothing held",
   await expect(section(page).getByRole("button", { name: "My agent works in 1 heap" })).toBeVisible();
 });
 
+test("removing a heap where the agent holds nothing acts at once, and Undo puts it back", async ({ page }) => {
+  await openSection(page);
+  await expect(section(page).getByText("0 held")).toBeVisible();
+
+  await section(page)
+    .getByRole("button", { name: /^Remove/ })
+    .click();
+  const toast = page.getByRole("status").filter({ hasText: "is out of your agent's heaps." });
+  await expect(toast).toBeVisible();
+  await expect(section(page).getByText("held")).toHaveCount(0);
+
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await expect(section(page).getByText("0 held")).toBeVisible();
+});
+
 test("removing a heap where the agent holds items names them, takes them back and says the heap is out", async ({
   page,
   heapPath,
