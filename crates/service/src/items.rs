@@ -92,8 +92,11 @@ pub struct ItemView {
     pub comments: Option<Vec<CommentView>>,
     /// The item's runs, newest first, or `None` in a list, which doesn't carry them.
     pub runs: Option<Vec<ItemRunView>>,
+    /// The item's turns, newest first, open and ended: `Some` in a single-item response, `None` in lists, which carry
+    /// only the open turn.
+    pub turns: Option<Vec<ItemTurnView>>,
     /// Whether the item is open, in an active heap, and has an open question, a stuck turn or a gone blocker (see
-    /// [`domain::question::waits_for_you`]).
+    /// [`domain::question::waits_for_you`]), and its open turn, if any, isn't held by someone other than the caller.
     pub waits_for_you: bool,
     /// The item's open turn, when an agent has been sent it and it hasn't been taken back. Closed items have none.
     pub turn: Option<TurnView>,
@@ -207,6 +210,16 @@ pub struct CommentView {
     pub comment: Comment,
     /// Who wrote it. `None` only if the user can't be found, which users never being deleted rules out.
     pub created_by: Option<User>,
+}
+
+/// A turn of an item with the users who held and ended it.
+#[derive(Debug)]
+pub struct ItemTurnView {
+    pub turn: Turn,
+    /// Who held it: its opener, when that is known.
+    pub held_by: Option<User>,
+    /// Who ended it, when it ended and that is known.
+    pub ended_by: Option<User>,
 }
 
 /// A run of an item with the goal of its turn: where the run was going.
@@ -350,7 +363,7 @@ impl Services {
         let access = authorize_heap(&self.db, principal, heap_id, Permission::ViewHeap).await?;
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
-        self.rank_heap_list(access.heap, access.membership.role, as_of, now, view)
+        self.rank_heap_list(access.heap, access.membership.role, principal.user_id, as_of, now, view)
             .await
     }
 
@@ -363,11 +376,13 @@ impl Services {
     }
 
     /// [`list_ranked`](Self::list_ranked) after the caller's right to view `heap` is settled: `role` is their role in
-    /// its team, `as_of` the time to rank at and `now` the time their labels and actions are worked out at.
+    /// its team, `caller` their user, `as_of` the time to rank at and `now` the time their labels and actions are
+    /// worked out at.
     pub(crate) async fn rank_heap_list(
         &self,
         heap: Heap,
         role: Role,
+        caller: UserId,
         as_of: Timestamp,
         now: Timestamp,
         view: &ListView,
@@ -468,6 +483,7 @@ impl Services {
                 questions: None,
                 comments: None,
                 runs: None,
+                turns: None,
                 // Set below, from one count for the entries that are listed.
                 waits_for_you: false,
                 turn: None,
@@ -550,7 +566,8 @@ impl Services {
             view.step_progress = step_progress.remove(&id);
             let stuck = turn.as_ref().is_some_and(TurnView::is_stuck);
             let blocker_gone = view.blocker_gone.is_some();
-            view.waits_for_you = waits_for_you(&view.item, &heap, open_questions, stuck, blocker_gone);
+            view.waits_for_you = waits_for_you(&view.item, &heap, open_questions, stuck, blocker_gone)
+                && !turn.as_ref().is_some_and(|turn| turn.turn.is_held_by_another(caller));
             view.with_agent = with_agent(&view.item, &heap, open_questions, turn.is_some(), stuck, blocker_gone);
             view.agent_state = agent_state(
                 turn.is_some(),
@@ -746,6 +763,7 @@ impl Services {
                     questions: None,
                     comments: None,
                     runs: None,
+                    turns: None,
                     // Closed items never wait, and no agent has them.
                     waits_for_you: false,
                     turn: None,
@@ -981,6 +999,16 @@ impl Services {
             questions: Some(Vec::new()),
             comments: Some(Vec::new()),
             runs: Some(Vec::new()),
+            // Its one turn, if it was sent as it was added.
+            turns: Some(
+                turn.iter()
+                    .map(|view| ItemTurnView {
+                        turn: view.turn.clone(),
+                        held_by: view.opened_by.clone(),
+                        ended_by: None,
+                    })
+                    .collect(),
+            ),
             waits_for_you: false,
             // A new item has no questions, so an open turn is an agent having it.
             with_agent: turn.is_some(),
@@ -1501,7 +1529,10 @@ pub(crate) async fn build_item_view(
     }
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();
-    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some());
+    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some())
+        && !turn
+            .as_ref()
+            .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
     let with_agent = with_agent(
         &item,
         heap,
@@ -1519,6 +1550,7 @@ pub(crate) async fn build_item_view(
     let comments = build_comment_views(db, comments).await?;
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, membership.user_id, &item).await?;
+    let turns = build_item_turn_views(db, item.id).await?;
     Ok(ItemView {
         origin,
         parameters: describe_values(&item, &parameters),
@@ -1539,6 +1571,7 @@ pub(crate) async fn build_item_view(
         questions: Some(questions),
         comments: Some(comments),
         runs: Some(runs),
+        turns: Some(turns),
         waits_for_you,
         agent_state: agent_state(
             turn.is_some(),
@@ -1550,6 +1583,32 @@ pub(crate) async fn build_item_view(
         turn,
         with_agent,
     })
+}
+
+/// The turns of `item_id`, newest first, each with the users who held and ended it, in one query for the turns and one
+/// for the users.
+async fn build_item_turn_views(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<ItemTurnView>, ServiceError> {
+    let turns = store::turns::list_turns_for_item(db, item_id).await?;
+    let user_ids: Vec<UserId> = turns
+        .iter()
+        .flat_map(|turn| [turn.opened_by, turn.ended.as_ref().and_then(|ended| ended.by)])
+        .flatten()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let users: HashMap<UserId, User> = store::users::list_users(db, &user_ids)
+        .await?
+        .into_iter()
+        .map(|user| (user.id, user))
+        .collect();
+    Ok(turns
+        .into_iter()
+        .map(|turn| ItemTurnView {
+            held_by: pick_user(&users, turn.opened_by),
+            ended_by: pick_user(&users, turn.ended.as_ref().and_then(|ended| ended.by)),
+            turn,
+        })
+        .collect())
 }
 
 /// The open `turns` with the users who opened them, by item, in one query each for the users, the runs, the runs that

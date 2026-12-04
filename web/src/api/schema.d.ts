@@ -714,8 +714,9 @@ export interface paths {
          *     ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
          *     then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
          *     number.
-         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. At
-         *     most 500 rows come back; `count` is the true total. Read-only, for any member.
+         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
+         *     item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
+         *     is the true total. Read-only, for any member.
          */
         get: operations["get_waiting"];
         put?: never;
@@ -3793,6 +3794,7 @@ export interface components {
             goal_choices: components["schemas"]["Goal"][];
             /** Format: uuid */
             heap_id: string;
+            holder: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
             impact?: null | components["schemas"]["Size"];
@@ -3846,14 +3848,19 @@ export interface components {
             title: string;
             turn: null | components["schemas"]["Turn"];
             /**
+             * @description The item's turns, newest first by when they opened, open and ended, each with who held it and who ended it; `[]`
+             *     when it has none. `null` in the ranked list and the closed list: read the item for its turns.
+             */
+            turns: components["schemas"]["ItemTurn"][] | null;
+            /**
              * Format: int32
              * @description Send back in `If-Match` when editing.
              */
             version: number;
             /**
-             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker:
-             *     it waits for the caller, and `GET /me/waiting` lists it. On every response, lists included; always `false` on a closed item
-             *     and in an archived heap.
+             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
+             *     and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+             *     it. On every response, lists included; always `false` on a closed item and in an archived heap.
              */
             waits_for_you: boolean;
             /**
@@ -4063,6 +4070,28 @@ export interface components {
              * @description The open task of the note's heap that gets the step.
              */
             task_id: string;
+        };
+        /** @description A turn of an item, open or ended, as the item's list of turns shows it. */
+        ItemTurn: {
+            end?: null | components["schemas"]["TurnEnd"];
+            /**
+             * Format: int64
+             * @description UTC milliseconds: when the turn ended. `null` while it is open.
+             */
+            ended_at?: number | null;
+            ended_by?: null | components["schemas"]["UserRef"];
+            /** @description When the turn ended, as the time today or the date ("14:02", "3 Nov"). `null` while it is open. */
+            ended_label?: string | null;
+            goal: components["schemas"]["Goal"];
+            held_by?: null | components["schemas"]["UserRef"];
+            /**
+             * Format: int64
+             * @description UTC milliseconds: when the turn opened.
+             */
+            opened_at: number;
+            /** @description When the turn opened, as the time today or the date ("14:02", "3 Nov"). */
+            opened_label: string;
+            reach: components["schemas"]["Reach"];
         };
         /** @description An item to move, with the version the caller last read. */
         ItemVersion: {
@@ -5606,6 +5635,16 @@ export interface components {
             watch: null | components["schemas"]["TurnWatch"];
         };
         /**
+         * @description How a turn ended.
+         *
+         *     - `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's
+         *       agent heaps, the holder lost access); `ended_by` says who.
+         *     - `reached`: the turn's goal was reached.
+         *     - `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.
+         * @enum {string}
+         */
+        TurnEnd: "taken_back" | "reached" | "handed_back";
+        /**
          * @description How a turn came to be opened.
          *
          *     - `go_ahead`: a person sent the item.
@@ -5668,7 +5707,8 @@ export interface components {
         };
         /**
          * @description What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
-         *     blocked item whose blocker is gone, in their active heaps, most important first.
+         *     blocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone
+         *     else holds waits for them, and is left out.
          */
         Waiting: {
             /**
@@ -5844,8 +5884,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -5860,8 +5900,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -5987,6 +6027,7 @@ export type ItemRun = components['schemas']['ItemRun'];
 export type ItemState = components['schemas']['ItemState'];
 export type ItemTag = components['schemas']['ItemTag'];
 export type ItemToStepRequest = components['schemas']['ItemToStepRequest'];
+export type ItemTurn = components['schemas']['ItemTurn'];
 export type ItemVersion = components['schemas']['ItemVersion'];
 export type ItemsMoveRequest = components['schemas']['ItemsMoveRequest'];
 export type ItemsMoveResponse = components['schemas']['ItemsMoveResponse'];
@@ -6121,6 +6162,7 @@ export type TeamPatchRequest = components['schemas']['TeamPatchRequest'];
 export type TeamSummary = components['schemas']['TeamSummary'];
 export type TeamTagList = components['schemas']['TeamTagList'];
 export type Turn = components['schemas']['Turn'];
+export type TurnEnd = components['schemas']['TurnEnd'];
 export type TurnSource = components['schemas']['TurnSource'];
 export type TurnWatch = components['schemas']['TurnWatch'];
 export type User = components['schemas']['User'];

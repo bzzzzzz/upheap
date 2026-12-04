@@ -72,6 +72,11 @@ Your loop takes only what you sent, or what was prepared when you added it. A te
 agent. To get one done by yours, take it back (`upheap item take-back <key>`) and send it yourself, or ask them to
 start a loop. `work next`, `work queue` and `work log` show your own.
 
+Everyone in the heap can see whose agent has an item: `item show` has an `Agent` row naming them, and `item list` says
+`with Ada's agent` beside the state. Waiting for me, and the "waiting for you" count your loop prints, hold only the
+items you hold, and items nobody holds; a teammate's agent's questions wait for them.
+`item show` also lists the item's turns, with who held each and who ended it.
+
 ## What goes back and forth
 
 ```sh

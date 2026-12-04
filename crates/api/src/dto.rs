@@ -9,7 +9,7 @@ use api_types::common::{
     ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto, QuestionDto,
     QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto, StepProgressDto, UserRefDto,
 };
-use api_types::turns::{GoalDto, NotSentDto, TurnDto};
+use api_types::turns::{GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
 use api_types::work::ItemRunDto;
 use domain::Timestamp;
@@ -21,8 +21,8 @@ use domain::turn::goal_choices;
 use jiff::tz::TimeZone;
 use service::agent_heaps::AgentHeap;
 use service::items::{
-    CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemView, NotSent, ParameterValue, QuestionView, RankedEntry,
-    TurnView,
+    CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemTurnView, ItemView, NotSent, ParameterValue, QuestionView,
+    RankedEntry, TurnView,
 };
 use utoipa::IntoParams;
 
@@ -51,6 +51,11 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         Vec::new()
     };
     let next_goal = goal_choices.first().copied();
+    let holder = view
+        .turn
+        .as_ref()
+        .and_then(|turn| turn.opened_by.as_ref())
+        .map(UserRefDto::from);
     ItemDto {
         id: *item.id.as_uuid(),
         key: item.key.to_string(),
@@ -132,7 +137,14 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         runs: view
             .runs
             .map(|runs| runs.into_iter().map(|view| to_item_run_dto(view, as_of, tz)).collect()),
+        turns: view.turns.map(|turns| {
+            turns
+                .into_iter()
+                .map(|view| to_item_turn_dto(view, as_of, tz))
+                .collect()
+        }),
         waits_for_you: view.waits_for_you,
+        holder,
         turn: view.turn.map(|turn| to_turn_dto(turn, as_of, tz)),
         next_goal,
         goal_choices,
@@ -191,6 +203,22 @@ pub(crate) fn to_turn_dto(view: TurnView, as_of: Timestamp, tz: &TimeZone) -> Tu
         view.stuck_reason,
         |watch| describe_since(watch.since, as_of, tz),
     )
+}
+
+fn to_item_turn_dto(view: ItemTurnView, as_of: Timestamp, tz: &TimeZone) -> ItemTurnDto {
+    let turn = view.turn;
+    let ended = turn.ended;
+    ItemTurnDto {
+        reach: turn.reach.into(),
+        goal: turn.goal.into(),
+        opened_at: turn.opened_at.as_millis(),
+        opened_label: describe_since(turn.opened_at, as_of, tz),
+        held_by: view.held_by.as_ref().map(UserRefDto::from),
+        end: ended.map(|ended| ended.end.into()),
+        ended_at: ended.map(|ended| ended.at.as_millis()),
+        ended_label: ended.map(|ended| describe_since(ended.at, as_of, tz)),
+        ended_by: view.ended_by.as_ref().map(UserRefDto::from),
+    }
 }
 
 pub(crate) fn to_question_dto(view: QuestionView, as_of: Timestamp, tz: &TimeZone) -> QuestionDto {
