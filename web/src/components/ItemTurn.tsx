@@ -40,7 +40,7 @@ export function useHeldBy(item: Item): UserRef | null {
 
 /**
  * What the agent chip reads (ux.md, The item §15): where the turn is going, that it waits for the person, or that it is
- * stuck. A turn sent all the way names its reach: its goal is only the first stop, so "to with context" would mislead.
+ * stuck, or that it waits until the item is unblocked. A turn sent all the way names its reach: its goal is only the first stop, so "to with context" would mislead.
  * Someone else's agent is named instead of "Agent".
  */
 const chipText = (item: Item, turn: Turn, heldBy: UserRef | null) => {
@@ -51,9 +51,11 @@ const chipText = (item: Item, turn: Turn, heldBy: UserRef | null) => {
       : "Agent stuck"
     : item.waits_for_you
       ? "Agent · waiting for you"
-      : turn.reach === "all_the_way"
-        ? `${agent} · all the way`
-        : `${agent} · to ${GOAL_LABELS[turn.goal]}`;
+      : item.agent_state === "blocked"
+        ? `${agent} · waits until unblocked`
+        : turn.reach === "all_the_way"
+          ? `${agent} · all the way`
+          : `${agent} · to ${GOAL_LABELS[turn.goal]}`;
 };
 
 /**

@@ -210,6 +210,7 @@ fn agent_text(item: &ItemDto) -> Option<String> {
                 None => ", queued".to_owned(),
             }
         }
+        AgentStateDto::Blocked => ", waits until it's unblocked".to_owned(),
         AgentStateDto::Waits => format!(", waits for {}", holder.unwrap_or("its person")),
         AgentStateDto::Watching => match turn.and_then(|turn| turn.watch.as_ref()) {
             Some(watch) => format!(", watching pull request #{}", watch.number),
@@ -610,6 +611,15 @@ fn from_text(item: &ItemDto) -> Option<String> {
         }
         (None, true) => Some("From: an agent run".to_owned()),
         (None, false) => None,
+    }
+}
+
+/// ` Waits until it's unblocked.` for an item with an agent that can't start while it is blocked.
+pub(super) fn held_text(item: &ItemDto) -> &'static str {
+    if item.agent_state == AgentStateDto::Blocked {
+        " Waits until it's unblocked."
+    } else {
+        ""
     }
 }
 

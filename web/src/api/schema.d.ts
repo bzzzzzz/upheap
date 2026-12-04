@@ -2880,13 +2880,14 @@ export interface components {
          *
          *     - `running`: with an agent, and a run is live now.
          *     - `queued`: with an agent, and no run is live.
+         *     - `blocked`: with an agent, but the item is blocked: no run starts until it's unblocked.
          *     - `waits`: an open turn that waits for the person: an open question, or a blocker that is gone.
          *     - `watching`: with an agent, whose run ended by watching a pull request; not in the queue until the watch fires.
          *     - `stuck`: an open turn whose runs keep failing.
          *     - `none`: no open turn.
          * @enum {string}
          */
-        AgentState: "running" | "queued" | "waits" | "watching" | "stuck" | "none";
+        AgentState: "running" | "queued" | "blocked" | "waits" | "watching" | "stuck" | "none";
         ArchiveOptionRequest: {
             /**
              * Format: uuid
@@ -11412,7 +11413,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11544,7 +11545,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
+            /** @description `heap_archived`, `item_closed`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
             409: {
                 headers: {
                     [name: string]: unknown;

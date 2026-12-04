@@ -15,7 +15,7 @@ use super::common::{
     ParameterSetting, add_missing_tags, check_tag_names, dedupe, describe_due_flag, parameter_values,
     parse_parameter_setting, resolve_due, tags_not_added_note,
 };
-use super::show::turn_text;
+use super::show::{held_text, turn_text};
 use crate::client::ApiClient;
 use crate::client::Credential;
 use crate::client::NO_QUERY;
@@ -306,7 +306,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
                 .and_then(|list| find_landing(&list.value, added.value.id));
             let mut line = added_line(&added.value, steps, landing.as_ref());
             if let Some(turn) = &added.value.turn {
-                line = format!("{line} {}", turn_text(turn));
+                line = format!("{line} {}{}", turn_text(turn), held_text(&added.value));
             }
             out.line(&line)?;
             if let Err(err) = landed {

@@ -369,9 +369,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
    blocked row's title, or ", blocked: <reason>" when the item says why in words, and the button's tooltip carries
    the reason too; the row itself shows nothing more. Second **Done**, on every row. Third the **robot**: a button
    that sends the item to an agent, one step at once, with no line, when the server allows it and no agent has the
-   item; when an agent has it, a mark that shows whether a run is live or queued, whether it waits for the person,
-   and where the turn ends (or that it watches a pull request), with a tooltip that says it in words; empty otherwise
-   (a reminder, a blocked item, a reader). With a mouse, Done and the robot are muted until the row is hovered or has
+   item, a blocked one too; when an agent has it, a mark that shows whether a run is live or queued, whether it waits
+   for the person, and where the turn ends (or that it watches a pull request), with a tooltip that says it in words
+   ("Waits until unblocked" on a blocked item); empty otherwise (a reminder, a reader). With a mouse, Done and the robot are muted until the row is hovered or has
    focus within; with a finger they are always in full colour. A quick send offers Undo (The item point 15), gives
    focus to the row, and a failed one says why. A phone shows the state button only and swipes instead (point 5).
    Without permission to change the state, the buttons are absent and the slots stay empty. An undo toast follows
@@ -417,8 +417,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
 14. An open item an agent has shows the robot mark in its slot (point 3), with a dot while it waits for the person: an
     item that waits for the person is not the agent's, and says so in words (point 13). On a phone the mark, with
     where the turn ends, goes before the title; a dot alone stands for an item that waits for the person. A screen
-    reader hears ", with an agent, running now, going to defined", ", queued, going to with context" or ", watching
-    pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
+    reader hears ", with an agent, running now, going to defined", ", queued, going to with context", ", waits until
+    unblocked, going to done" or ", watching pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
     has an item never changes its place. The closed list never shows it.
     When someone else's agent has it, the mark's corner badge is their initials in their avatar colour, and the top
     right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches.
@@ -660,7 +660,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     Close as done); after a change a polite live region says Changed the reply to “<text>”. If it fails the controls
     stay with the draft and the reason shows under them.
 15. **Who has it** is a chip in the status line, shown only while an agent has the item: where the turn goes,
-    whether it waits for the person, or that it is stuck, in the amber tone. It opens a popover (a sheet on a phone)
+    whether it waits for the person or until the item is unblocked ("Agent · waits until unblocked"), or that it is
+    stuck, in the amber tone. It opens a popover (a sheet on a phone)
     that says since when an agent has it, where it is going and how far, the pull request it watches and what brings
     it back, the person's line, and whether the heap's setting sent it on add. When it waits for the person or is
     stuck it has no buttons: Retry and Take back are in Waits for you. **Take back** is in the popover, and asks first,
@@ -674,8 +675,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     item back, with no toast and no Undo: the banner and the chip go, the fields are editable and the focus goes to ⋯.
     A failure stays in the question. Everything else on the item reads without controls.
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
-    when the server allows it: not on a reminder, a closed item, in an archived heap, or on a blocked item, which
-    can't be sent until it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable
+    when the server allows it: not on a reminder, a closed item or in an archived heap. A blocked item can be
+    sent: the agent holds it and takes it once it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable
     state, on a note as written also defined, or all the way; on a defined task only done), an optional line for the
     agent, Send and Cancel. Cancel returns focus to the button and drops the line and the choice; closing the popover
     or the sheet keeps them for the next open. Send acts at once, closes the form, gives focus to the chip that

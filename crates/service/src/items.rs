@@ -481,7 +481,14 @@ impl Services {
             let running = turn.is_some_and(|turn| turn.running);
             let watching = turn.is_some_and(|turn| turn.turn.watch.is_some());
             (
-                agent_state(turn.is_some(), stuck, agent, running, watching),
+                agent_state(
+                    turn.is_some(),
+                    stuck,
+                    agent,
+                    running,
+                    watching,
+                    item.state.kind() == StateKind::Blocked,
+                ),
                 turn.map(|turn| turn.turn.going_to()),
             )
         };
@@ -606,6 +613,7 @@ impl Services {
                 view.with_agent,
                 turn.as_ref().is_some_and(|turn| turn.running),
                 turn.as_ref().is_some_and(|turn| turn.turn.watch.is_some()),
+                view.item.state.kind() == StateKind::Blocked,
             );
             let open_turn = turn.as_ref().map(|turn| OpenTurn {
                 stuck,
@@ -1025,6 +1033,7 @@ impl Services {
             now,
         );
         let values = describe_values(&item, &parameters);
+        let blocked = item.state.kind() == StateKind::Blocked;
         // New items have no closer and nothing made from them, and their blocker is not gone.
         Ok(ItemView {
             became: Some(Vec::new()),
@@ -1057,11 +1066,7 @@ impl Services {
             waits_for_you: false,
             // A new item has no questions, so an open turn is an agent having it.
             with_agent: turn.is_some(),
-            agent_state: if turn.is_some() {
-                AgentState::Queued
-            } else {
-                AgentState::None
-            },
+            agent_state: agent_state(turn.is_some(), false, turn.is_some(), false, false, blocked),
             turn,
             origin,
             step_origins: HashMap::new(),
@@ -1583,6 +1588,7 @@ pub(crate) async fn build_item_view(
         && !turn
             .as_ref()
             .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
+    let blocked = item.state.kind() == StateKind::Blocked;
     let with_agent = with_agent(
         &item,
         heap,
@@ -1632,6 +1638,7 @@ pub(crate) async fn build_item_view(
             with_agent,
             turn.as_ref().is_some_and(|turn| turn.running),
             turn.as_ref().is_some_and(|turn| turn.turn.watch.is_some()),
+            blocked,
         ),
         turn,
         with_agent,

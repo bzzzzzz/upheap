@@ -477,6 +477,64 @@ async fn an_item_whose_blocker_was_refused_counts_as_waiting_for_the_person() ->
 
 #[gtest]
 #[tokio::test]
+async fn a_sent_blocked_item_joins_the_queue_when_its_blocker_is_done() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let blocker = w.add("Pick a host", json!({})).await?;
+    let blocked = w.add("Ship the feed", json!({})).await?;
+    let blocker_id = w.get(&blocker).await?["id"].clone();
+    w.edit(
+        &blocked,
+        json!({ "state": "blocked", "blocked_by_item_id": blocker_id }),
+    )
+    .await?;
+    w.send_turn(&blocked).await?;
+    let before = w.next().await?;
+
+    // Act
+    let closed = w.edit(&blocker, json!({ "state": "done" })).await?;
+    let after = w.next().await?;
+
+    // Assert
+    expect_that!(before.body["item"], eq(&Value::Null));
+    expect_that!(closed.status, eq(StatusCode::OK));
+    expect_that!(after.body["item"]["key"], eq(&json!(blocked)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_sent_item_whose_blocker_is_refused_keeps_its_turn_and_waits_for_the_person() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let blocker = w.add("Pick a host", json!({})).await?;
+    let blocked = w.add("Ship the feed", json!({})).await?;
+    let blocker_id = w.get(&blocker).await?["id"].clone();
+    w.edit(
+        &blocked,
+        json!({ "state": "blocked", "blocked_by_item_id": blocker_id }),
+    )
+    .await?;
+    w.send_turn(&blocked).await?;
+
+    // Act
+    w.edit(&blocker, json!({ "state": "wont_do" })).await?;
+    let waiting = w.next().await?;
+    let read = w.get(&blocked).await?;
+    w.edit(&blocked, json!({ "state": "open" })).await?;
+    let unblocked = w.next().await?;
+
+    // Assert
+    expect_that!(waiting.body["item"], eq(&Value::Null));
+    expect_that!(waiting.body["waiting_count"], eq(&json!(1)));
+    expect_that!(read["turn"].is_object(), eq(true));
+    expect_that!(read["agent_state"], eq(&json!("waits")));
+    expect_that!(unblocked.body["item"]["key"], eq(&json!(blocked)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_heaps_list_is_validated() -> Result<()> {
     // Arrange
     let w = world().await?;
