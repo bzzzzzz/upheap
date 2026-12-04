@@ -502,6 +502,24 @@ mod tests {
         std::fs::metadata(dir.join(MARKER)).ok()?.modified().ok()
     }
 
+    /// Renames `dir` away once its marker is free, expecting no run to hold it. A child another test forks can
+    /// still hold a marker's lock until it execs, so a `None` is tried again, for up to 10 s, before it counts.
+    fn rename_away_once_free(
+        live: &LiveDirs,
+        root: &Path,
+        dir: &Path,
+        listed: Option<SystemTime>,
+    ) -> std::io::Result<PathBuf> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match live.rename_away(root, dir, listed) {
+                Some(renamed) => return renamed,
+                None if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                None => return Err(Error::other("the directory was not renamed away within 10 s")),
+            }
+        }
+    }
+
     #[gtest]
     fn a_directory_whose_marker_another_run_holds_is_not_renamed_away() -> googletest::Result<()> {
         // The marker is locked as a run in another loop on the same root holds it: this loop's set doesn't know it.
@@ -513,7 +531,10 @@ mod tests {
 
         verify_that!(live.rename_away(root.path(), &dir, listed).is_none(), eq(true))?;
         drop(marker);
-        verify_that!(live.rename_away(root.path(), &dir, listed).is_some(), eq(true))
+        verify_that!(
+            rename_away_once_free(&live, root.path(), &dir, listed).is_ok(),
+            eq(true)
+        )
     }
 
     #[gtest]
@@ -543,7 +564,7 @@ mod tests {
         let dir = root.path().join("ada/work/k3x9a");
         drop(prepare(&dir, "run-1", "t", "s")?);
         let live = LiveDirs::default();
-        let away = live.rename_away(root.path(), &dir, modified(&dir)).expect("not live")?;
+        let away = rename_away_once_free(&live, root.path(), &dir, modified(&dir))?;
         live.remove_emptied_parents(&dir);
 
         let marker = prepare(&dir, "run-2", "t", "s")?;
@@ -776,7 +797,7 @@ mod tests {
         let live = LiveDirs::default();
         drop(live.register(dir.clone()));
 
-        let away = live.rename_away(root.path(), &dir, modified(&dir)).expect("not live")?;
+        let away = rename_away_once_free(&live, root.path(), &dir, modified(&dir))?;
         live.remove_emptied_parents(&dir);
 
         verify_that!(dir.exists(), eq(false))?;
@@ -793,7 +814,7 @@ mod tests {
         let dir = keep(root.path(), &["ada", "work", "k3x9a"])?;
         let live = LiveDirs::default();
         let _next = live.register(root.path().join("ada/work/bbbbb"));
-        let away = live.rename_away(root.path(), &dir, modified(&dir)).expect("not live")?;
+        let away = rename_away_once_free(&live, root.path(), &dir, modified(&dir))?;
         drop(away);
 
         live.remove_emptied_parents(&dir);
