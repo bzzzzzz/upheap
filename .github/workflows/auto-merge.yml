@@ -7,6 +7,15 @@
 # falls back to that token: pull requests still merge, but nothing runs after. The token can't merge a pull request
 # that changes a workflow; merge those by hand.
 #
+# Only pull requests into the default branch get auto-merge: that is the protected branch, where required checks and
+# review decide when to merge. A pull request stacked on another feature branch would otherwise merge into it as soon
+# as its checks pass, before anyone reviewed it. It gets auto-merge when its base changes to the default branch, by
+# hand or by GitHub retargeting it after its base branch is merged and deleted: that fires `edited` with
+# `changes.base`. Title and body edits fire `edited` too and are skipped.
+#
+# Turn auto-merge off before moving a pull request off the default branch. GitHub keeps auto-merge when someone with
+# write access changes the base, and on an unprotected base it merges at once, before any workflow could turn it off.
+#
 # Only `pull_request`, never `pull_request_target`: for pull requests from forks this trigger gets a read-only
 # token, so even a fork that edits this file can't merge anything.
 
@@ -14,7 +23,7 @@ name: Auto-merge
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, edited]
 
 permissions:
   contents: write
@@ -23,11 +32,14 @@ permissions:
 jobs:
   enable:
     name: Enable auto-merge
-    # The author is set by GitHub and can't be spoofed. Same-repo branches only, and drafts wait until ready.
+    # The author is set by GitHub and can't be spoofed. Same-repo branches only, drafts wait until ready, the base must
+    # be the default branch, and an edit counts only when it changed the base.
     if: >-
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     steps:
       - name: Enable auto-merge

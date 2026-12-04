@@ -282,6 +282,7 @@ async fn the_agent_filter_applies_to_every_heap() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, personal) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &personal).await?;
     let sent = item(&app, &session, &personal, "Sent", "expected").await?;
     item(&app, &session, &personal, "Unsent", "expected").await?;
     let turn = app

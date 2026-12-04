@@ -4,11 +4,11 @@ use api_types::audit::{AuditLogDto, AuditQueryDto};
 use api_types::common::{
     BlockerGoneHowDto, ItemDto, MadeItemDto, MadeStepDto, QuestionDto, QuestionKindDto, QuestionStateDto, StepStateDto,
 };
-use api_types::turns::{GoalDto, ReachDto, TurnDto, TurnSourceDto};
+use api_types::turns::{AgentStateDto, GoalDto, ItemTurnDto, ReachDto, TurnDto, TurnEndDto, TurnSourceDto};
 use api_types::work::ItemRunDto;
 use clap::Args;
 
-use super::common::{locate_item, with_agent_text};
+use super::common::locate_item;
 use crate::commands::comment::comment_lines;
 use crate::commands::doc::document_rows;
 use crate::commands::heap_api::{HeapApi, indented_context};
@@ -130,7 +130,95 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, out: &mut Output) -> std::i
     render_comments(item, out)?;
     render_steps(item, out)?;
     render_questions(item, out)?;
+    render_turns(item, out)?;
     render_runs(item, out)
+}
+
+/// The item's turns, newest first, when it has any: a heading with their count, and a line for each with when it
+/// opened, where it went, who held it and how it ended.
+fn render_turns(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+    // `null` (a list row) reads as no turns; `item show` reads a single item, which always has the array.
+    let turns = item.turns.as_deref().unwrap_or_default();
+    if turns.is_empty() {
+        return Ok(());
+    }
+    out.line("")?;
+    out.line_toned(&format!("Turns {}", turns.len()), Tone::Strong)?;
+    let rows: Vec<Vec<Cell>> = turns
+        .iter()
+        .map(|turn| {
+            let reach = if turn.reach == ReachDto::AllTheWay {
+                ", all the way"
+            } else {
+                ""
+            };
+            let held_by = turn
+                .held_by
+                .as_ref()
+                .map(|user| format!("held by {}", user.display_name))
+                .unwrap_or_default();
+            vec![
+                Cell::new(turn.opened_label.clone()),
+                Cell::new(format!("to {}{reach}", goal_text(turn.goal))),
+                Cell::new(held_by),
+                Cell::new(turn_end_text(turn)),
+            ]
+        })
+        .collect();
+    for line in out.render_table(&rows) {
+        out.table_line("  ", &line)?;
+    }
+    Ok(())
+}
+
+/// How a turn ended and when, as `taken back by Ben, 14:02`; `open` while it is.
+fn turn_end_text(turn: &ItemTurnDto) -> String {
+    let word = match turn.end {
+        None => return "open".to_owned(),
+        Some(TurnEndDto::TakenBack) => "taken back",
+        Some(TurnEndDto::Reached) => "reached",
+        Some(TurnEndDto::HandedBack) => "handed back",
+        Some(TurnEndDto::Unknown) => "ended",
+    };
+    let by = turn
+        .ended_by
+        .as_ref()
+        .map(|user| format!(" by {}", user.display_name))
+        .unwrap_or_default();
+    let when = turn
+        .ended_label
+        .as_ref()
+        .map(|label| format!(", {label}"))
+        .unwrap_or_default();
+    format!("{word}{by}{when}")
+}
+
+/// Whose agent has the item and where it stands, as `Ada's, queued since 14:02, no run`; none when no agent has
+/// it. An unknown holder reads `an agent`, and an unknown person `its person`.
+fn agent_text(item: &ItemDto) -> Option<String> {
+    let holder = item.holder.as_ref().map(|holder| holder.display_name.as_str());
+    let whose = holder.map_or_else(|| "an agent".to_owned(), |name| format!("{name}'s"));
+    let turn = item.turn.as_ref();
+    let state = match item.agent_state {
+        AgentStateDto::None => return None,
+        AgentStateDto::Running => ", in a run".to_owned(),
+        AgentStateDto::Queued => {
+            // Queued since the send only while no run has had it; after a run it may have been back in the queue
+            // for less.
+            match turn.filter(|turn| turn.runs == 0) {
+                Some(turn) => format!(", queued since {}, no run", turn.opened_label),
+                None => ", queued".to_owned(),
+            }
+        }
+        AgentStateDto::Waits => format!(", waits for {}", holder.unwrap_or("its person")),
+        AgentStateDto::Watching => match turn.and_then(|turn| turn.watch.as_ref()) {
+            Some(watch) => format!(", watching pull request #{}", watch.number),
+            None => ", watching a pull request".to_owned(),
+        },
+        AgentStateDto::Stuck => ", stuck".to_owned(),
+        AgentStateDto::Unknown => String::new(),
+    };
+    Some(format!("{whose}{state}"))
 }
 
 /// The item's runs, newest first, when it has any: a heading with their count and cost, and a line for each with when
@@ -396,10 +484,10 @@ fn fields(item: &ItemDto, now: jiff::Timestamp) -> Vec<Vec<Cell>> {
     if let Some(due) = item.due.as_ref().filter(|_| super::add::is_to_come(item, now)) {
         rows.push(vec![Cell::new("Joins list"), Cell::new(due.date.clone())]);
     }
-    rows.push(vec![
-        Cell::new("State"),
-        Cell::new(format!("{}{}", item.state.label(), with_agent_text(item))),
-    ]);
+    rows.push(vec![Cell::new("State"), Cell::new(item.state.label())]);
+    if let Some(text) = agent_text(item) {
+        rows.push(vec![Cell::new("Agent"), Cell::new(text)]);
+    }
     rows.push(vec![Cell::new("Need"), Cell::new(item.need.label())]);
     if let Some(effort) = item.effort {
         rows.push(vec![Cell::new("Effort"), Cell::new(effort.label())]);

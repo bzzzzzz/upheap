@@ -1,5 +1,6 @@
 //! Waiting for me: every open question on an open item, every item whose agent turn is stuck, and every blocked item
-//! whose blocker is gone, across the caller's heaps, most important first.
+//! whose blocker is gone, across the caller's heaps, most important first. An item whose open turn is held by someone
+//! else waits for them, so it is left out.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -153,6 +154,9 @@ impl Services {
     /// ranks by right now. A reminder to come has no score: its rows come after the ranked ones, by the reminder's
     /// date, soonest first.
     ///
+    /// An item whose open turn is held by someone other than the caller has no rows, whatever it waits for; an item
+    /// with no open turn, or one whose holder can't be traced, waits for every member.
+    ///
     /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked. Any member
     /// may ask; nobody sees a heap outside their teams.
     pub async fn list_waiting(&self, principal: Principal) -> Result<WaitingView, ServiceError> {
@@ -182,13 +186,21 @@ impl Services {
             .filter(|run| run.is_lapsed(as_of))
             .map(|run| run.turn_id)
             .collect();
-        let mut stuck: Vec<(HeapId, Turn)> = store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false)
-            .await?
+        let open_turns: Vec<(HeapId, Turn)> =
+            store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false).await?;
+        let held_elsewhere: HashSet<ItemId> = open_turns
+            .iter()
+            .filter(|(_, turn)| turn.is_held_by_another(principal.user_id))
+            .map(|(_, turn)| turn.item_id)
+            .collect();
+        waiting.retain(|(_, question)| !held_elsewhere.contains(&question.item_id));
+        let mut stuck: Vec<(HeapId, Turn)> = open_turns
             .into_iter()
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
-            .filter(|(_, turn)| turn.is_stuck())
+            .filter(|(_, turn)| turn.is_stuck() && !held_elsewhere.contains(&turn.item_id))
             .collect();
         let mut gone = list_gone_blockers(&self.db, &heap_ids).await?;
+        gone.retain(|(item, ..)| !held_elsewhere.contains(&item.id));
         if waiting.is_empty() && stuck.is_empty() && gone.is_empty() {
             return Ok(WaitingView {
                 count: 0,

@@ -122,6 +122,10 @@ coded_enum! {
         HeapArchived = "heap_archived",
         /// The item moved to a team whose heap its person may not edit items in.
         Moved = "moved",
+        /// The heap was taken out of the holder's agent heaps.
+        AgentHeapRemoved = "agent_heap_removed",
+        /// The holder lost access to the heap.
+        AccessLost = "access_lost",
         /// Only for withdrawn questions: the turn ended because the item reached its goal.
         GoalMet = "goal_met",
         /// Only for withdrawn questions: the run handed the turn back.
@@ -138,6 +142,8 @@ impl TakeBackWhy {
             Self::Closed => "Closed",
             Self::HeapArchived => "Heap archived",
             Self::Moved => "Moved to another team",
+            Self::AgentHeapRemoved => "Heap taken out of the agent's heaps",
+            Self::AccessLost => "Access to the heap ended",
             Self::GoalMet => "Goal met",
             Self::HandedBack => "Handed back",
         }
@@ -298,6 +304,12 @@ impl Turn {
 
     pub const fn is_open(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// Whether the turn is open and held by someone other than `user`: its opener is known and is not `user`. A turn
+    /// whose opener can't be traced is held by nobody.
+    pub fn is_held_by_another(&self, user: UserId) -> bool {
+        self.is_open() && self.opened_by.is_some_and(|holder| holder != user)
     }
 
     /// Where the turn ends, as a list filter reads it: its goal, except that a turn sent all the way goes to done.
@@ -1143,6 +1155,23 @@ mod run_tests {
         expect_that!(
             turn.take_back(UserId::from_uuid(Uuid::from_u128(10)), Timestamp::EPOCH)
                 .is_stuck(),
+            eq(false)
+        );
+    }
+
+    #[gtest]
+    fn an_open_turn_is_held_by_another_unless_the_user_opened_it_or_nobody_did() {
+        let ada = UserId::from_uuid(Uuid::from_u128(10));
+        let ben = UserId::from_uuid(Uuid::from_u128(11));
+        let mut turn = open_turn();
+
+        expect_that!(turn.is_held_by_another(ben), eq(true));
+        expect_that!(turn.is_held_by_another(ada), eq(false));
+        turn.opened_by = None;
+        expect_that!(turn.is_held_by_another(ben), eq(false));
+        // An ended turn is held by nobody.
+        expect_that!(
+            open_turn().take_back(ada, Timestamp::EPOCH).is_held_by_another(ben),
             eq(false)
         );
     }

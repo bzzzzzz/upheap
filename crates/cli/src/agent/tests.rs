@@ -54,10 +54,56 @@ mod processes {
 
     /// A script standing in for `claude`, in a directory of its own.
     fn script(dir: &Path, body: &str) -> std::io::Result<PathBuf> {
-        let path = dir.join("claude");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        stand_in(dir, "claude", body)
+    }
+
+    /// A program called `name` in `dir` that runs `body` with `sh`. It is a link to the one launcher every stand-in
+    /// shares, and `body` sits beside it in a plain file. A script written fresh for each test would be a new
+    /// executable each time, and macOS checks a new executable at its first start, which takes seconds when many
+    /// tests start one at once: long enough for a silence limit to run out before the script has printed a line.
+    fn stand_in(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
+        let path = dir.join(name);
+        std::fs::write(dir.join(format!("{name}.body")), format!("{body}\n"))?;
+        std::os::unix::fs::symlink(launcher(), &path)?;
         Ok(path)
+    }
+
+    /// The launcher every stand-in links to: it runs the file named after how it was started, with `.body` added.
+    /// `exec` keeps the process, so `$$` in a body is the process the tool started.
+    fn launcher() -> &'static Path {
+        static LAUNCHER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        LAUNCHER.get_or_init(|| make_launcher().expect("the stand-ins' launcher"))
+    }
+
+    /// Writes the launcher beside this test binary unless it is there already, as other runs of the binary leave it,
+    /// and starts it once, so that the check of a new executable falls on no test.
+    fn make_launcher() -> std::io::Result<PathBuf> {
+        const LAUNCHER: &str = "#!/bin/sh\nexec /bin/sh \"$0.body\" \"$@\"\n";
+        let exe = std::env::current_exe()?;
+        let dir = exe
+            .parent()
+            .ok_or_else(|| std::io::Error::other("the test binary is in no directory"))?;
+        let path = dir.join("upheap-test-stand-in");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(LAUNCHER) {
+            // Written aside and renamed into place, so another test binary starting it at the same time never finds
+            // it half written.
+            let fresh = tempfile::NamedTempFile::new_in(dir)?;
+            std::fs::write(fresh.path(), LAUNCHER)?;
+            std::fs::set_permissions(fresh.path(), std::fs::Permissions::from_mode(0o755))?;
+            fresh.persist(&path).map_err(|err| err.error)?;
+        }
+        std::fs::write(dir.join("upheap-test-stand-in.body"), "")?;
+        // Just written, it can still be open for writing in a child another test forked and has not started yet.
+        let mut tries = 0;
+        loop {
+            match std::process::Command::new(&path).status() {
+                Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                started => break started.map(|_| path),
+            }
+        }
     }
 
     fn start(access: Access) -> ToolStart {
@@ -130,7 +176,10 @@ mod processes {
         // Runnable when checked, gone when started.
         let path = script(dir.path(), "exit 0").expect("a script");
         let tools = SystemTools::with_claude(path.clone());
+        // The link goes first: written through, the shared launcher would change.
+        std::fs::remove_file(&path).expect("remove the link");
         std::fs::write(&path, "#!/no/such/interpreter\n").expect("rewrite");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");
 
         let result = tools.run(start(Access::Do)).await;
 
@@ -278,27 +327,27 @@ mod processes {
     #[gtest]
     #[tokio::test]
     async fn dropping_the_future_kills_the_script_and_what_it_started() -> googletest::Result<()> {
-        // Arrange: the script starts a process of its own that would leave a file behind, says it started, waits a
-        // moment, and would say it finished.
+        // Arrange: the script starts a process of its own that would leave a file behind, notes both process numbers,
+        // waits, and would say it finished. The waits are long, so only the stop can come first.
         let dir = tempfile::tempdir()?;
-        let started = dir.path().join("started");
+        let pids = dir.path().join("pids");
         let finished = dir.path().join("finished");
         let left_behind = dir.path().join("left-behind");
         let body = format!(
-            "(sleep 0.4; echo alive > '{}') &\necho started > '{}'\nsleep 0.4\necho finished > '{}'",
+            "(sleep 5; echo alive > '{}') &\necho $! > '{pids}.tmp'\necho $$ >> '{pids}.tmp'\nmv '{pids}.tmp' '{pids}'\nsleep 5\necho finished > '{}'",
             left_behind.display(),
-            started.display(),
-            finished.display()
+            finished.display(),
+            pids = pids.display()
         );
         let tools = SystemTools::with_claude(script(dir.path(), &body)?);
         let mut running = tools.run(start(Access::Do));
 
-        // Act: poll it until the script has started, then drop it.
+        // Act: poll it until the script has started, then drop it, and wait for both processes to be gone.
         let waited = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::select! {
                 _ = &mut running => {}
                 () = async {
-                    while !started.exists() {
+                    while !pids.exists() {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
                 } => {}
@@ -306,11 +355,15 @@ mod processes {
         })
         .await;
         drop(running);
-        tokio::time::sleep(Duration::from_millis(700)).await;
+        let pids = std::fs::read_to_string(&pids)?;
+        let mut gone = Vec::new();
+        for pid in pids.split_whitespace() {
+            gone.push(is_gone_soon(pid).await);
+        }
 
         // Assert
         verify_that!(waited.is_ok(), eq(true))?;
-        verify_that!(started.exists(), eq(true))?;
+        verify_that!(gone, eq(&vec![true, true]))?;
         verify_that!(finished.exists(), eq(false))?;
         verify_that!(left_behind.exists(), eq(false))
     }
@@ -461,6 +514,18 @@ mod processes {
             .is_ok_and(|o| o.status.success())
     }
 
+    /// Whether the process `pid` is gone, waiting up to 10 seconds. A process the script started is not ours to reap:
+    /// killed, it stays a zombie until init reaps it, which takes a while on a busy machine.
+    async fn is_gone_soon(pid: &str) -> bool {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while is_alive(pid) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+
     const RESULT: &str = r#"{"type":"result","is_error":false,"total_cost_usd":0.25,"result":"fine"}"#;
 
     #[gtest]
@@ -521,7 +586,7 @@ mod processes {
         verify_that!(report.last_message, none())?;
         verify_that!(took, lt(Duration::from_secs(8)))?;
         for pid in std::fs::read_to_string(&pids)?.split_whitespace() {
-            verify_that!(is_alive(pid), eq(false))?;
+            verify_that!(is_gone_soon(pid).await, eq(true))?;
         }
         Ok(())
     }
@@ -530,42 +595,43 @@ mod processes {
     #[tokio::test]
     async fn dropping_the_run_while_a_silent_tool_is_being_stopped_still_ends_it_with_what_it_started()
     -> googletest::Result<()> {
-        // Arrange: a script that ignores being asked to end and starts a command of its own, run until the silence
-        // limit has stopped it.
+        // Arrange: a script that ignores being asked to end, starts a command of its own that ignores it too, and then
+        // notes each request to end in a file, run until the silence limit has stopped it.
         let dir = tempfile::tempdir()?;
         let pids = dir.path().join("pids");
+        let asked = dir.path().join("asked");
         let body = format!(
-            "trap '' TERM\necho $$ > '{pids}'\nsleep 30 &\necho $! >> '{pids}'\necho '{{\"type\":\"system\"}}'\nwhile true; do sleep 0.05; done",
-            pids = pids.display()
+            "trap '' TERM\necho $$ > '{pids}'\nsleep 30 &\necho $! >> '{pids}'\ntrap 'echo asked >> \"{asked}\"' TERM\n\
+             echo '{{\"type\":\"system\"}}'\nwhile true; do sleep 0.05; done",
+            pids = pids.display(),
+            asked = asked.display()
         );
         let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
-        // Act: drop the run during the grace, which is what a second Ctrl-C does. The script has started everything
-        // once its event is out; the silence limit is up a little after, and the grace lasts longer than that.
+        // Act: drop the run during the grace, which is what a second Ctrl-C does: once the script has been asked to
+        // end, a whole grace before it would be killed.
         let mut running = Box::pin(tools.run(start(Access::Do)));
-        let mut ended_early = false;
-        tokio::select! {
-            _ = &mut running => ended_early = true,
-            () = async {
-                while std::fs::read_to_string(&pids).map_or(0, |pids| pids.split_whitespace().count()) < 2 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            } => {}
-        }
-        let still_stopping = !ended_early
-            && tokio::time::timeout(Duration::from_millis(3500), &mut running)
-                .await
-                .is_err();
+        let still_stopping = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::select! {
+                _ = &mut running => false,
+                () = async {
+                    while !asked.exists() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                } => true,
+            }
+        })
+        .await;
         drop(running);
         let settled = tokio::time::timeout(Duration::from_secs(10), tools.settled()).await;
 
         // Assert: the script and its command are gone.
-        verify_that!(still_stopping, eq(true))?;
+        verify_that!(still_stopping, ok(eq(&true)))?;
         verify_that!(settled.is_ok(), eq(true))?;
         let pids = std::fs::read_to_string(&pids)?;
         verify_that!(pids.split_whitespace().count(), eq(2))?;
         for pid in pids.split_whitespace() {
-            verify_that!(is_alive(pid), eq(false))?;
+            verify_that!(is_gone_soon(pid).await, eq(true))?;
         }
         Ok(())
     }
@@ -580,7 +646,7 @@ mod processes {
             "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
             pid_file.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(2));
+        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
         // Act
         let before = std::time::Instant::now();
@@ -590,7 +656,7 @@ mod processes {
         // Assert: killed after the grace, and gone by the time the run returned.
         verify_that!(
             report.failure.as_deref(),
-            eq(Some("The agent showed no activity for 2 seconds."))
+            eq(Some("The agent showed no activity for 3 seconds."))
         )?;
         verify_that!(took, ge(process::STOP_GRACE))?;
         verify_that!(is_alive(std::fs::read_to_string(&pid_file)?.trim()), eq(false))
@@ -675,12 +741,11 @@ mod processes {
 
     /// Tools whose `tool` is a script that prints `printed` when asked for its version.
     fn tools_printing(dir: &Path, tool: Tool, printed: &str) -> std::io::Result<SystemTools> {
-        let path = dir.join(tool.name());
-        std::fs::write(
-            &path,
-            format!("#!/bin/sh\n[ \"$1\" = --version ] || exit 9\nprintf '%s\\n' '{printed}'\n"),
+        let path = stand_in(
+            dir,
+            tool.name(),
+            &format!("[ \"$1\" = --version ] || exit 9\nprintf '%s\\n' '{printed}'"),
         )?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
         Ok(match tool {
             Tool::Claude => SystemTools::with_claude(path),
             Tool::Copilot => SystemTools::with_copilot(path),
@@ -750,12 +815,11 @@ mod processes {
     async fn copilot_in_a_directory_gets_agents_md_and_its_cost_is_read() -> googletest::Result<()> {
         // Arrange: a script called copilot that prints a usage checkpoint.
         let dir = tempfile::tempdir()?;
-        let program = dir.path().join("copilot");
-        std::fs::write(
-            &program,
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"session.usage_checkpoint\",\"data\":{\"totalNanoAiu\":273068000}}'\n",
+        let program = stand_in(
+            dir.path(),
+            "copilot",
+            "printf '%s\\n' '{\"type\":\"session.usage_checkpoint\",\"data\":{\"totalNanoAiu\":273068000}}'",
         )?;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
         let tools = SystemTools::with_copilot(program);
         let run_dir = dir.path().join("root").join("k3x9a");
 

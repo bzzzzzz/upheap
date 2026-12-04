@@ -714,8 +714,9 @@ export interface paths {
          *     ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
          *     then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
          *     number.
-         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. At
-         *     most 500 rows come back; `count` is the true total. Read-only, for any member.
+         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
+         *     item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
+         *     is the true total. Read-only, for any member.
          */
         get: operations["get_waiting"];
         put?: never;
@@ -1113,6 +1114,11 @@ export interface paths {
         /**
          * Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers
          *     with the whole set.
+         * @description Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and
+         *     lists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`
+         *     the heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its
+         *     last run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the
+         *     set reached only through it.
          */
         delete: operations["remove_agent_heap"];
         options?: never;
@@ -2772,8 +2778,19 @@ export interface components {
         AgentHeapChange: {
             /** @description Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out). */
             changed: boolean;
+            /**
+             * @description The items whose turns have a run going: they stay open until their last run ends, and are taken back then
+             *     unless the run ended the turn. Always present, and empty when adding.
+             */
+            finishing?: components["schemas"]["HeldItem"][];
             /** @description The whole set after the request, as `GET /me/agent-heaps` gives it. */
             heaps: components["schemas"]["ItemHeap"][];
+            /**
+             * @description The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
+             *     items that the set reached only through it. With `changed` false, what would be. Always present, and empty
+             *     when adding.
+             */
+            taken_back?: components["schemas"]["HeldItem"][];
         };
         /** @description The heaps a person's agent takes work from. */
         AgentHeaps: {
@@ -3732,6 +3749,13 @@ export interface components {
         };
         /** @enum {string} */
         HeldBackGap: "need" | "due" | "size" | "tags";
+        /** @description An item the agent holds, with where it is. */
+        HeldItem: {
+            heap_slug: string;
+            key: string;
+            team_slug: string;
+            title: string;
+        };
         /**
          * @description What someone holding an invite link sees of it. Nothing else of the team or the maker is given: no IDs, no
          *     members, no maker username or email.
@@ -3913,6 +3937,7 @@ export interface components {
             goal_choices: components["schemas"]["Goal"][];
             /** Format: uuid */
             heap_id: string;
+            holder: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
             impact?: null | components["schemas"]["Size"];
@@ -3924,6 +3949,7 @@ export interface components {
             kind: components["schemas"]["Kind"];
             need: components["schemas"]["Need"];
             next_goal: null | components["schemas"]["Goal"];
+            not_sent?: null | components["schemas"]["NotSent"];
             origin: null | components["schemas"]["ItemOrigin"];
             /**
              * @description A value, or `null`, for every parameter of the heap in use, and the item's values of archived parameters,
@@ -3965,14 +3991,19 @@ export interface components {
             title: string;
             turn: null | components["schemas"]["Turn"];
             /**
+             * @description The item's turns, newest first by when they opened, open and ended, each with who held it and who ended it; `[]`
+             *     when it has none. `null` in the ranked list and the closed list: read the item for its turns.
+             */
+            turns: components["schemas"]["ItemTurn"][] | null;
+            /**
              * Format: int32
              * @description Send back in `If-Match` when editing.
              */
             version: number;
             /**
-             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker:
-             *     it waits for the caller, and `GET /me/waiting` lists it. On every response, lists included; always `false` on a closed item
-             *     and in an archived heap.
+             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
+             *     and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+             *     it. On every response, lists included; always `false` on a closed item and in an archived heap.
              */
             waits_for_you: boolean;
             /**
@@ -4183,6 +4214,28 @@ export interface components {
              */
             task_id: string;
         };
+        /** @description A turn of an item, open or ended, as the item's list of turns shows it. */
+        ItemTurn: {
+            end?: null | components["schemas"]["TurnEnd"];
+            /**
+             * Format: int64
+             * @description UTC milliseconds: when the turn ended. `null` while it is open.
+             */
+            ended_at?: number | null;
+            ended_by?: null | components["schemas"]["UserRef"];
+            /** @description When the turn ended, as the time today or the date ("14:02", "3 Nov"). `null` while it is open. */
+            ended_label?: string | null;
+            goal: components["schemas"]["Goal"];
+            held_by?: null | components["schemas"]["UserRef"];
+            /**
+             * Format: int64
+             * @description UTC milliseconds: when the turn opened.
+             */
+            opened_at: number;
+            /** @description When the turn opened, as the time today or the date ("14:02", "3 Nov"). */
+            opened_label: string;
+            reach: components["schemas"]["Reach"];
+        };
         /** @description An item to move, with the version the caller last read. */
         ItemVersion: {
             /**
@@ -4392,6 +4445,13 @@ export interface components {
             /** @description 1 to 300 characters. */
             title: string;
         };
+        /**
+         * @description Why an item added to a heap that prepares was not sent to an agent.
+         *
+         *     - `heap_not_agents`: the adder's agent doesn't take work from the heap.
+         * @enum {string}
+         */
+        NotSent: "heap_not_agents";
         /** @description Where to send the browser now that the user allowed the request. */
         OAuthApproval: {
             /** @description The request's redirect URI with `code` and `state` added. */
@@ -5138,6 +5198,11 @@ export interface components {
         };
         /** @description Asks for changes to the work an agent brought to a stable state short of done. */
         RedoTurnRequest: {
+            /**
+             * @description Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it changes asked in
+             *     such a heap are `heap_not_agents`.
+             */
+            accept_heap?: boolean;
             /** @description What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required. */
             line: string;
         };
@@ -5370,6 +5435,11 @@ export interface components {
         };
         /** @description Sends an item to an agent. */
         SendToAgentRequest: {
+            /**
+             * @description Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it a send in such a
+             *     heap is `heap_not_agents`.
+             */
+            accept_heap?: boolean;
             goal?: null | components["schemas"]["Goal"];
             /**
              * @description Something to tell the agent: plain text, at most 2,000 characters, line breaks allowed; blank or `null` means
@@ -5708,6 +5778,16 @@ export interface components {
             watch: null | components["schemas"]["TurnWatch"];
         };
         /**
+         * @description How a turn ended.
+         *
+         *     - `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's
+         *       agent heaps, the holder lost access); `ended_by` says who.
+         *     - `reached`: the turn's goal was reached.
+         *     - `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.
+         * @enum {string}
+         */
+        TurnEnd: "taken_back" | "reached" | "handed_back";
+        /**
          * @description How a turn came to be opened.
          *
          *     - `go_ahead`: a person sent the item.
@@ -5770,7 +5850,8 @@ export interface components {
         };
         /**
          * @description What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
-         *     blocked item whose blocker is gone, in their active heaps, most important first.
+         *     blocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone
+         *     else holds waits for them, and is left out.
          */
         Waiting: {
             /**
@@ -5946,8 +6027,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -5962,8 +6043,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -6069,6 +6150,7 @@ export type HeapWeightsPatchRequest = components['schemas']['HeapWeightsPatchReq
 export type HeapWeightsResult = components['schemas']['HeapWeightsResult'];
 export type HeldBack = components['schemas']['HeldBack'];
 export type HeldBackGap = components['schemas']['HeldBackGap'];
+export type HeldItem = components['schemas']['HeldItem'];
 export type Invitation = components['schemas']['Invitation'];
 export type InvitationAction = components['schemas']['InvitationAction'];
 export type InviteLink = components['schemas']['InviteLink'];
@@ -6093,6 +6175,7 @@ export type ItemRun = components['schemas']['ItemRun'];
 export type ItemState = components['schemas']['ItemState'];
 export type ItemTag = components['schemas']['ItemTag'];
 export type ItemToStepRequest = components['schemas']['ItemToStepRequest'];
+export type ItemTurn = components['schemas']['ItemTurn'];
 export type ItemVersion = components['schemas']['ItemVersion'];
 export type ItemsMoveRequest = components['schemas']['ItemsMoveRequest'];
 export type ItemsMoveResponse = components['schemas']['ItemsMoveResponse'];
@@ -6113,6 +6196,7 @@ export type MergeReach = components['schemas']['MergeReach'];
 export type MergeReachHeap = components['schemas']['MergeReachHeap'];
 export type Need = components['schemas']['Need'];
 export type NewStepRequest = components['schemas']['NewStepRequest'];
+export type NotSent = components['schemas']['NotSent'];
 export type OAuthApproval = components['schemas']['OAuthApproval'];
 export type OAuthAuthorizationRequest = components['schemas']['OAuthAuthorizationRequest'];
 export type OAuthClient = components['schemas']['OAuthClient'];
@@ -6226,6 +6310,7 @@ export type TeamPatchRequest = components['schemas']['TeamPatchRequest'];
 export type TeamSummary = components['schemas']['TeamSummary'];
 export type TeamTagList = components['schemas']['TeamTagList'];
 export type Turn = components['schemas']['Turn'];
+export type TurnEnd = components['schemas']['TurnEnd'];
 export type TurnSource = components['schemas']['TurnSource'];
 export type TurnWatch = components['schemas']['TurnWatch'];
 export type User = components['schemas']['User'];
@@ -8956,7 +9041,13 @@ export interface operations {
     };
     remove_agent_heap: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a
+                 *     heap where your agent holds items is not taken out. Defaults to false.
+                 */
+                take_back?: boolean;
+            };
             header?: never;
             path: {
                 /**
@@ -9342,7 +9433,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again) */
+            /** @description `heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11003,7 +11094,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first) or `turn_open` (an agent already has the item) */
+            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11135,7 +11226,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` or `nothing_to_redo` */
+            /** @description `heap_archived`, `item_closed`, `turn_item_blocked`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
             409: {
                 headers: {
                     [name: string]: unknown;

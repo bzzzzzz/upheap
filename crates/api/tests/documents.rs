@@ -341,6 +341,7 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
 
 /// Sends the note to an agent and claims it in a run. Returns the run's ID.
 async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<String> {
+    app.accept_heap(session, heap).await?;
     let sent = app
         .send(
             Method::POST,
@@ -356,7 +357,6 @@ async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Resul
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
-    app.accept_heap(session, heap).await?;
     let claimed = app
         .send(
             Method::POST,

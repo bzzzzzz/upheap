@@ -115,6 +115,16 @@ The sidebar and the rail list the heap's views (Open, Closed, Activity, Data, Se
 the team in the URL (a link to its page, shown on the heap's pages and the team's own), Teams and Account. The heap's
 title names its team too, on the phone's top bar as well, except for a heap in the personal team.
 
+A heap under another names its parents in one quiet line above the page, top first, each a link: Infra › Kernel ›.
+The line is on every page of the heap (Open, Closed, Activity, Data, Settings and the item full screen), and a
+top-level heap has none. An archived parent carries the Archived mark. When the line gets long (more than two parents
+on a phone, more than four wider) the middle folds into a … button that opens a menu of the folded heaps; the top
+heap and the direct parent always show.
+
+An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may. Unarchiving
+there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the button is
+replaced by "Unarchive Infra first.", the parent a link.
+
 **Find** on a phone is a search button at the end of the top bar, before Select, which a screen reader hears as
 "Find in all heaps", on every page with the top bar: one tap opens it
 (Keyboard, point 5). It and the list's own field are named apart, so the search that covers every heap and the one
@@ -174,7 +184,12 @@ keeps the width its value needs.
 the old addresses of Tags and Parameters lead to their tabs. General holds the name and the link name, edited in
 place, a note that a new link name breaks old links (the new link shows while it's changed), the heap's history, the
 Agents card, and Archive or Unarchive. Each control shows only where `allowed_actions` allows it; everyone else reads
-the values.
+the values. Archiving a heap that has active heaps under it asks first (the same confirm on the Team page's row): a
+dialog, a sheet on a phone, titled "Archive “Infra” and the heaps under it?", listing those heaps as the tree they sit
+in, with "They become read-only with it. Unarchiving “Infra” brings them back." and a button "Archive 3 heaps"; the
+toast then says how many heaps went with it, with Undo. Unarchiving a heap that heaps came back with says so in a toast
+("“Infra” is unarchived, with Kernel and Ops.", no Undo). A heap under an archived parent can't be unarchived first:
+its Unarchive is off, with "Unarchive Infra first.", the parent a link.
 
 The **Context** tab holds the Context card. A heap made from a note names and links to that note above it. It shows
 the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds when there is none.
@@ -189,6 +204,14 @@ The **Agents** card, on General, has a switch for whether agents prepare new not
 agent to fill in its context, or to make it a defined task when it's small and clear, then comes back to the person.
 It saves as it is turned, and can't be turned again until the save ends. Only an admin sees the switch; others, and
 everyone in an archived heap, read whether it's on.
+
+The **Parent** card, on General after Details, is where the heap sits in the team's tree. An admin (a heap that may be
+renamed) sees a button with the parent's name, or "None (top level)", which opens a list: a popover on
+a wide screen and a sheet on a phone, None first, then the team's unarchived heaps as a tree with the current choice
+checked. The heap itself and the heaps under it aren't offered. A pick saves at once, with the saving ring on the
+button, and the toast says where the heap is now, with Undo. A refusal, such as a parent archived meanwhile, shows
+under the card. Everyone else, and everyone on an archived heap, reads "Under <parent>", the parent a link, or "Top
+level". When the heap has active heaps under it, a line under the card lists them as links.
 
 The **Your priority** card, on General after Agents, is the person's own priority for the heap, apart from the
 Ranking tab's factor weights: its items' scores in Waiting for me and the agents' queue are multiplied by it, and only
@@ -292,12 +315,16 @@ Pickers that are lists (heaps, due choices, a parameter's options) are tall rows
 the heap switcher the check comes before the current row's name, as part of it, so the other names keep one left
 edge and the counts sit at the panel's right edge.
 
-The heap switcher groups heaps by team, with archived ones folded per team. Each unarchived heap's row has its open
+The heap switcher groups heaps by team, with archived ones folded per team. A team's unarchived heaps show as a
+tree: each heap right under its parent, siblings in the list's order, one indent step per level with a thin guide line
+at the left. A heap whose parent is archived shows at the top level, and archived heaps stay flat in the fold. The
+tree is always open, and a count is the heap's own, with nothing rolled up from the heaps under it. Each unarchived heap's row has its open
 count on the right, the number its Open view shows, which a screen reader hears as ", 2 open" in the row's name, as on
 the All rows; archived heaps and Recent have none. Once the list is long it adds a search field that filters as you
 type, fold headers for the teams, and Recent: the heaps last opened in this browser, not the one on screen, as chips
 on a phone. Recent and the folds are kept per browser and don't follow the user to another device. Search gives a
-flat list with the team and an archived mark, a row to make a heap of that name, and a message when nothing matches;
+flat list with the team and an archived mark, and a heap under another names it after its own name ("Scheduler · in
+Kernel"), a row to make a heap of that name, and a message when nothing matches;
 the arrows move through it, Enter opens a heap, and Escape clears the field first, then closes. It ends with a New heap row, in the heap's own team, when the team allows it,
 which turns into the same form as the Team page's ([Teams and Team](#teams-and-team)) and opens the new heap. On a
 tablet it is a popover beside the rail. The popover, on a tablet or wide screen, has no title bar: it starts with the
@@ -319,6 +346,11 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    swipe. The press opens no link menu or callout.
 
 ## The list
+
+A heap with active heaps directly under it starts its Open list with a **Heaps** group: a row for each, with its name
+and its open count, each a link to that heap (a screen reader hears "Kernel, heap, 4 open"). The group is navigation,
+not items: the search, the filters and the sort leave it as it is, it isn't part of select mode or the arrows, and the
+Closed, Activity and Data pages and the lists across heaps don't have it. The pinned groups follow it.
 
 1. A row is one or two lines: three buttons (point 3), the title, the due chip and tags, and below them the server's
    contributors, then, at the end, the kind and stage icons. A row shows no position and no sizes: the order is the
@@ -377,9 +409,10 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
 11. Active filters and changed view settings show as the removable chips of point 8, so the user always sees why the
     list is short.
 12. The note on hidden items says how many are hidden and offers to show them.
-13. An open item with an open question says **waits for you** at the end of its row, in the accent, before the kind
-    and stage icons. On a phone, where the end of the row is tight, an accent dot before the title stands for it. A
-    screen reader hears ", waits for you" after the title on every width. The closed list never shows it.
+13. An open item with an open question, not held by someone else's agent, says **waits for you** at the end of its
+    row, in the accent, before the kind and stage icons. On a phone, where the end of the row is tight, an accent dot
+    before the title stands for it. A screen reader hears ", waits for you" after the title on every width. The
+    closed list never shows it.
 14. An open item an agent has shows the robot mark in its slot (point 3), with a dot while it waits for the person: an
     item that waits for the person is not the agent's, and says so in words (point 13). On a phone the mark, with
     where the turn ends, goes before the title; a dot alone stands for an item that waits for the person. A screen
@@ -520,11 +553,11 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    heaps. Tasks and a heap's first items are rows of title, need and age, with nothing preselected and the needs above
    the note's need off; age is the note's, or starts new. Into a step lists the heap's open tasks with a filter and
    takes the note's title and context as they are, at the end of the task's steps. Into a heap starts with the note's
-   title as its name and its context, both editable, and first items that are each a task or a note; agents don't
-   prepare what's added. Items are made one at a time and the note is closed last; after a failure what was made
-   stays, locked, the note stays open, and the rest can be made. A note closed meanwhile says so and offers only
-   Close. Leaving a draft asks first. The toast says what the note became, with no Undo, as Reopen is the way back,
-   and focus goes to Reopen.
+   title as its name and its context, both editable, a checkbox "Put it under <the note's heap>" (off: the heap is
+   made at the top level), and first items that are each a task or a note; agents don't prepare what's added. Items
+   are made one at a time and the note is closed last; after a failure what was made stays, locked, the note stays
+   open, and the rest can be made. A note closed meanwhile says so and offers only Close. Leaving a draft asks first.
+   The toast says what the note became, with no Undo, as Reopen is the way back, and focus goes to Reopen.
    A reminder has an exact Date in place of Due (point 16), which can be moved, also back into the future, and not
    cleared; it has no steps and can't be sent to an agent. Stage lists as written and with context, and defined on a
    task only (a note says defined needs a task); picking one saves silently, like every change in the item.
@@ -814,7 +847,8 @@ A document is an item's published Markdown, read on a page of its own, a version
 ## Waiting for me
 
 Every open question on an open item in the person's active heaps, answered in its row, every item whose agent turn
-is stuck, and every blocked item whose blocker is gone, with the ways out.
+is stuck, and every blocked item whose blocker is gone, with the ways out. An item whose agent turn someone else
+holds waits for them, and isn't here.
 
 1. The heading carries the count (none at zero). The order is the server's: the item's score in its own heap, then
    heap name, position and question number. Rows are one column at the app's content width; no item pane opens
@@ -1004,7 +1038,8 @@ Activity, Data) under a ⋯, then:
 
 - **Heaps**, with New heap (a name and an optional link name, as Create team has, showing the link a typed link name
   makes; a blank one is made by the server from the name) and a row per heap with its open count, Open and a ⋯
-  (Rename, Link name, Archive or Unarchive, History).
+  (Rename, Link name, Archive or Unarchive, History). Archive asks as in Settings when heaps are under it. Unarchive on
+  a heap under an archived parent is refused by the server, and its message shows under the row.
 - **Tags**, the team's own, used in every heap of the team: added and edited in place like a heap's, saying the change
   reaches every heap of the team, with the same History. A name that heap tags of the team already have opens the merge
   confirm (see Tags).

@@ -33,6 +33,10 @@ async fn with_preparing_heap() -> Result<(TestServer, TestUser)> {
 /// [`with_preparing_heap`], with a note added in it, and the CLI signed in as Ada. Returns the note's key.
 async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)> {
     let (server, ada) = with_preparing_heap().await?;
+    // A heap prepares only for an adder whose agent takes work from it.
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
     let note = add_note(&server, &ada, "Rotate the certs").await?;
     let cli = cli_in_heap(&server, &ada).await?;
     Ok((server, ada, cli, note))
@@ -176,7 +180,7 @@ async fn the_agent_gets_the_instructions_the_heap_the_item_the_goal_and_the_pers
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "reach": "one", "line": "Use the new CA." })),
+            Some(json!({ "accept_heap": true, "reach": "one", "line": "Use the new CA." })),
         )
         .await?;
     let cli = cli_in_heap(&server, &ada).await?;
@@ -253,8 +257,9 @@ async fn with_once_and_nothing_to_do_it_says_so_and_never_starts_the_tool() -> R
 #[gtest]
 #[tokio::test]
 async fn a_loop_adds_its_heap_to_the_agents_heaps_and_says_so_only_the_first_time() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    // Arrange: nothing is prepared, since a heap prepares only for an adder whose agent takes work from it.
+    let (server, ada) = with_preparing_heap().await?;
+    let cli = cli_in_heap(&server, &ada).await?;
     let tool = idle_agent(None);
 
     // Act
@@ -342,8 +347,8 @@ async fn an_agent_that_does_nothing_fails_with_the_servers_text_and_a_failed_too
 
     // Assert
     expect_that!(did_nothing.exited(0), eq(true));
-    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
-    let lines: Vec<&str> = did_nothing.stdout.lines().skip(2).collect();
+    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    let lines: Vec<&str> = did_nothing.stdout.lines().skip(1).collect();
     expect_that!(
         lines[0],
         matches_regex(format!(
@@ -835,8 +840,8 @@ async fn a_second_ctrl_c_stops_the_tool_and_the_run_counts_as_failed() -> Result
     // Assert
     pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
-    let lines: Vec<&str> = outcome.stdout.lines().skip(2).collect();
+    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
     expect_that!(lines[0], contains_substring(format!("  {note}  ")));
     expect_that!(lines[0], contains_substring("  failed  "));
     expect_that!(lines[1], eq("       Stopped by the person."));
@@ -1040,8 +1045,8 @@ async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
     // Assert
     pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
-    let lines: Vec<&str> = outcome.stdout.lines().skip(2).collect();
+    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
     expect_that!(lines.len(), eq(4));
     for pair in lines.chunks(2) {
         expect_that!(pair[0], contains_substring("  failed  "));
@@ -1137,7 +1142,7 @@ async fn defined_task_with_go_ahead(server: &TestServer, ada: &TestUser) -> Resu
             ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{task}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     Ok(task)
@@ -1340,8 +1345,8 @@ async fn a_run_that_showed_no_activity_fails_with_that_text_and_points_to_its_lo
         .path()
         .join("runs")
         .join(format!("{}.jsonl", run_id_of(&silent.starts()[0])));
-    // The header, then the line saying the heap was added to the agent's heaps, which a first run prints.
-    let lines: Vec<&str> = with_log.stdout.lines().skip(2).collect();
+    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    let lines: Vec<&str> = with_log.stdout.lines().skip(1).collect();
     expect_that!(lines[0], contains_substring("failed"));
     expect_that!(lines[1], eq("       The agent showed no activity for 30 minutes."));
     expect_that!(lines[2], eq(&format!("       Log: {}", path.display())));
@@ -2230,7 +2235,8 @@ async fn inside_a_run_it_is_refused_before_any_request() -> Result<()> {
 #[tokio::test]
 async fn without_a_heap_and_a_default_it_is_a_usage_error() -> Result<()> {
     // Arrange
-    let (_server, _ada, mut cli, _note) = with_prepared_note().await?;
+    let (server, ada) = with_preparing_heap().await?;
+    let mut cli = cli_in_heap(&server, &ada).await?;
     cli.env.heap = None;
 
     // Act
@@ -2346,6 +2352,7 @@ async fn quiet_with_several_heaps_prints_team_heap_and_key() -> Result<()> {
     let (server, ada) = with_preparing_heap().await?;
     add_house(&server, &ada).await?;
     change_heap_house(&server, &ada).await?;
+    server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
     let note = server
         .add_item(&ada, "ada/house", json!({ "title": "Fix the gutter" }))
         .await?;
@@ -2423,14 +2430,16 @@ async fn with_no_heap_flag_a_loop_works_in_all_the_agents_heaps() -> Result<()> 
 #[gtest]
 #[tokio::test]
 async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_agents_heaps() -> Result<()> {
-    // Arrange: the agent's heaps hold House only, as after an upgrade that found an open turn there, and the default
-    // heap is Personal.
-    let (server, ada, mut cli, note) = with_prepared_note().await?;
+    // Arrange: the agent's heaps hold House only, which has a prepared note, and the default heap is Personal.
+    let (server, ada) = with_preparing_heap().await?;
     add_house(&server, &ada).await?;
+    change_heap_house(&server, &ada).await?;
     server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
-    server
-        .send(&ada, "DELETE", "/teams/ada/heaps/personal/agent", None)
+    let note = server
+        .add_item(&ada, "ada/house", json!({ "title": "Fix the gutter" }))
         .await?;
+    let note = key(&note)?.to_owned();
+    let mut cli = cli_in_heap(&server, &ada).await?;
     cli.env.heap = None;
     cli.run(&["heap", "use", "personal"]).await;
     let tool = idle_agent(None);
@@ -2438,7 +2447,7 @@ async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_agents_heaps() -
     // Act
     let looped = cli.run_work(ONCE, &tool).await;
 
-    // Assert: Personal joins, and its note is the one worked.
+    // Assert: Personal joins, and House's note is the one worked.
     expect_that!(looped.exited(0), eq(true));
     expect_that!(
         looped.stdout,
@@ -2996,11 +3005,12 @@ mod leftovers {
     /// Starts a leftover with `env` and, when given, `cwd`, detached as a real one is: in a process group of its own,
     /// its shell gone and the process reparented to init. Returns once the shell has become the leftover.
     fn start_leftover(env: &[(String, String)], cwd: Option<&Path>) -> Result<Leftover> {
+        let exe = std::env::current_exe()?;
         let mut shell = Command::new("sh");
         shell
             .arg("-c")
             .arg(r#"(exec "$0" --exact leftovers::stays_for_a_leftover) >/dev/null 2>&1 & echo $!"#)
-            .arg(std::env::current_exe()?)
+            .arg(&exe)
             .env_remove("UPHEAP_RUN")
             .env(STAYS, "1")
             .envs(env.iter().map(|(name, value)| (name, value)))
@@ -3009,13 +3019,17 @@ mod leftovers {
             shell.current_dir(cwd);
         }
         let leftover = Leftover(String::from_utf8(shell.output()?.stdout)?.trim().parse()?);
-        // Until it has exec'd, its environment and directory can't be read.
-        let deadline = Instant::now() + StdDuration::from_secs(5);
+        // Until it has exec'd, its environment and directory can't be read. Its command line is the test binary's only
+        // once it has: before, it is the shell's, which names the test too.
+        let deadline = Instant::now() + StdDuration::from_secs(10);
         loop {
             let command = Command::new("ps")
                 .args(["-o", "command=", "-p", &leftover.0.to_string()])
                 .output()?;
-            if String::from_utf8_lossy(&command.stdout).contains("stays_for_a_leftover") {
+            if String::from_utf8_lossy(&command.stdout)
+                .trim_start()
+                .starts_with(&*exe.to_string_lossy())
+            {
                 return Ok(leftover);
             }
             anyhow::ensure!(Instant::now() < deadline, "the leftover didn't start");
@@ -3023,9 +3037,9 @@ mod leftovers {
         }
     }
 
-    /// Whether `pid` is gone, waiting a couple of seconds for init to reap it.
+    /// Whether `pid` is gone, waiting up to 10 seconds for init to reap it, which is slow on a busy machine.
     fn is_gone_soon(pid: u32) -> bool {
-        let deadline = Instant::now() + StdDuration::from_secs(2);
+        let deadline = Instant::now() + StdDuration::from_secs(10);
         loop {
             let alive = Command::new("kill")
                 .args(["-0", &pid.to_string()])

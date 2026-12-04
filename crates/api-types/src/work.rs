@@ -46,8 +46,8 @@ pub struct WorkItemDto {
 pub struct WorkNextDto {
     /// `null` when nothing in the given heaps waits for an agent.
     pub item: Option<WorkItemDto>,
-    /// How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-    /// counts once.
+    /// How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+    /// and not held by someone else. An item counts once.
     pub waiting_count: u32,
     /// How many items wait for the person in each given heap that has any, in the queue's heap order; they add up to
     /// `waiting_count`.
@@ -61,8 +61,8 @@ pub struct WorkNextDto {
 pub struct WorkQueueDto {
     /// Every item in the given heaps that waits for an agent, the one a claim takes first.
     pub items: Vec<QueuedItemDto>,
-    /// How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-    /// counts once.
+    /// How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+    /// and not held by someone else. An item counts once.
     pub waiting_count: u32,
     /// How many items wait for the person in each given heap that has any, in the queue's heap order; they add up to
     /// `waiting_count`.
@@ -340,6 +340,16 @@ pub struct AgentHeapsDto {
     pub heaps: Vec<ItemHeapDto>,
 }
 
+/// An item the agent holds, with where it is.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = HeldItem)]
+pub struct HeldItemDto {
+    pub key: String,
+    pub title: String,
+    pub team_slug: String,
+    pub heap_slug: String,
+}
+
 /// What adding a heap to the agent's heaps, or taking one out, did.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = AgentHeapChange)]
@@ -348,4 +358,13 @@ pub struct AgentHeapChangeDto {
     pub changed: bool,
     /// The whole set after the request, as `GET /me/agent-heaps` gives it.
     pub heaps: Vec<ItemHeapDto>,
+    /// The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
+    /// items that the set reached only through it. With `changed` false, what would be. Always present, and empty
+    /// when adding.
+    #[serde(default)]
+    pub taken_back: Vec<HeldItemDto>,
+    /// The items whose turns have a run going: they stay open until their last run ends, and are taken back then
+    /// unless the run ended the turn. Always present, and empty when adding.
+    #[serde(default)]
+    pub finishing: Vec<HeldItemDto>,
 }

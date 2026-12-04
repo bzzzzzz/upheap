@@ -169,6 +169,16 @@ pub struct ArchiveQuery {
     pub with_descendants: bool,
 }
 
+/// Taking a heap out of the agent's heaps when its items are held.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RemoveAgentHeapQuery {
+    /// Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a
+    /// heap where your agent holds items is not taken out. Defaults to false.
+    #[serde(default)]
+    pub take_back: bool,
+}
+
 /// New weights for the heap and its parameters, saved together. Leave a weight out to keep it.
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

@@ -334,7 +334,7 @@ async fn a_run_makes_a_heap_only_under_the_heap_of_its_note() -> Result<()> {
             Method::POST,
             &format!("{}/items/{key}/turn", ada.app.heap_url(&note_heap).await?),
             Some(&ada.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
@@ -439,7 +439,7 @@ async fn archiving_with_descendants_archives_them_and_takes_back_their_turns() -
             Method::POST,
             &format!("{item_path}/turn"),
             Some(&ada.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
