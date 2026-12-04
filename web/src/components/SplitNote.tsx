@@ -14,7 +14,7 @@ import {
 
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { Age, Heap, Item, Need } from "../api/schema";
-import { useCreateHeap } from "../api/queries/heaps";
+import { useCreateHeap, useHeap } from "../api/queries/heaps";
 import { useCachedItem, useCreateItem } from "../api/queries/items";
 import { useBlockerCandidates } from "../api/queries/lists";
 import { useBecame, useNoteToStep } from "../api/queries/moves";
@@ -113,6 +113,7 @@ function SplitNote({
   const team = useTeam(heapRef.team);
   const createItem = useCreateItem();
   const createHeap = useCreateHeap(heapRef.team);
+  const noteHeap = useHeap(heapRef).data;
   const became = useBecame(heapRef);
   const toStep = useNoteToStep(heapRef);
   const cachedItem = useCachedItem(heapRef);
@@ -127,6 +128,7 @@ function SplitNote({
   const initialContext = item.description ?? "";
   const [name, setName] = useState(initialName);
   const [context, setContext] = useState(initialContext);
+  const [underNoteHeap, setUnderNoteHeap] = useState(false);
   const [madeHeap, setMadeHeap] = useState<Heap | null>(null);
   const [heapError, setHeapError] = useState<Error | null>(null);
   const [filter, setFilter] = useState("");
@@ -212,7 +214,12 @@ function SplitNote({
       if (heap === null) {
         setHeapError(null);
         try {
-          heap = await createHeap.mutateAsync({ name: name.trim(), context, origin_id: item.id });
+          heap = await createHeap.mutateAsync({
+            name: name.trim(),
+            context,
+            origin_id: item.id,
+            parent_id: underNoteHeap ? noteHeap?.id : undefined,
+          });
         } catch (error) {
           if (isProblem(error, "origin_closed")) setClosedMeanwhile(true);
           else setHeapError(error as Error);
@@ -386,6 +393,18 @@ function SplitNote({
           className={inputClass}
         />
       </label>
+      {noteHeap && (
+        <label className="flex min-h-11 items-center gap-2 text-sm text-ink-soft">
+          <input
+            type="checkbox"
+            checked={underNoteHeap}
+            onChange={(e) => setUnderNoteHeap(e.target.checked)}
+            disabled={busy || madeHeap !== null}
+            className="size-4 accent-ink pointer-coarse:size-5"
+          />
+          Put it under {noteHeap.name}
+        </label>
+      )}
       <h3 className="pt-1 text-sm font-semibold">First items</h3>
       {rowList(true)}
     </div>
