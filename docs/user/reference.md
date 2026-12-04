@@ -61,9 +61,10 @@ is replaced by its address, `image:` and its hash, so the published source names
 path is from the file's folder, or the current folder with `--file -`. PNG, JPEG, GIF and WebP are accepted; SVG is
 not. A source that already has `image:` addresses, as `doc show` prints it, publishes again with no upload. A ` ```mermaid `
 block is drawn as a diagram in the web app. A ` ```chart ` block holds one JSON object with `type`, `x`, `series`
-and `data` rows, and is drawn as a bar, line or pie chart; a broken one is refused, naming its line. Optional are a `title`, `stacked`
-for bars, a series' `unit`, and `null` in a row for a gap; a chart has 1 to 8 series and 1 to 1,000 rows, a pie has
-one series, at most 8 slices and no negative values, and a key it doesn't know is refused. With `--quiet`, `add` and
+and `data` rows, and is drawn as a bar, line or pie chart; a broken one is refused, naming its line. Optional are a
+`title`, `stacked` for bars, a series' `unit`, and `null` in a row for a gap; a chart has 1 to 8 series and 1 to 1,000
+rows, a pie has one series, at most 8 slices and no negative values, and a key it doesn't know is refused. With
+`--quiet`, `add` and
 `revise` print the document's name, and `show` prints the source alone, byte for byte when piped, to use as a script's
 input. `upheap item show` and `doc list` list an item's documents, each with its comments: `3 comments, 1 new`, new
 meaning since its latest version was published. The text of `doc comment` and `doc reply` is an argument or `--file`
