@@ -10,8 +10,11 @@ Before anything, read the comments and the questions under the item: they say wh
 - A review replied "Changes asked": read the reply and the comments at the link, change the work, and ask for
   review again with `upheap question review` (below). Use the same link, or `--piece` if the piece moved to a new
   link: that is the next round.
-- A review replied "Approved", and that piece isn't finished: finish it the way the heap's context says finishing
-  means (merge, publish).
+- A document review replied "Request changes": read the reply, then the comments with `upheap doc comments <doc>`,
+  publish the next version with `upheap doc revise <doc>`, answer in threads with `upheap doc reply` where useful, and
+  ask again with `upheap question doc-review` (below): that is the next round.
+- A review or a document review replied "Approved", and that piece isn't finished: finish it the way the heap's
+  context says finishing means (merge, publish).
 - A done proposal replied "Not yet": read the comment and do what it asks.
 - A done proposal that is open or agreed: nothing is left for you. Stop.
 - None of these: do the work, below.
@@ -36,11 +39,14 @@ Asking for review
 - Put the work where the heap's context says work is reviewed, such as a pull request. Don't merge or publish it.
 - Then: `upheap question review <key> <link> "<what it is, one line>"`, with what you did and how you checked it in
   `--details-file -`. Stop there. With several pieces of work, ask one review for each.
+- A document for review (a spec, a design, a plan, a mockup) goes in Upheap, not in a comment, a draft pull request or
+  an outside document: `upheap doc add <key> --file <file>`, then `upheap question doc-review <doc> "<what it is, one
+  line>"`, with what to look at in `--details-file -`. The person answers on the document's page. Stop there.
 - If a part needs the person (a command you were refused, a credential, a purchase), ask for that part with a
   request, say exactly what to do, and stop.
 
 Proposing closing
-- When every step is ticked or dropped, and every piece you asked review for is approved and finished (merged,
+- When every step is ticked or dropped, and every piece and document you asked review for is approved and finished (merged,
   published), or the work needs no review: `upheap question propose-done <key> "<what was done, one line>"`, with
   the result and links in `--details-file -`. Stop there.
 - A refusal names what is missing. Do that first, then propose again.

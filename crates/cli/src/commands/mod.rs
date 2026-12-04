@@ -92,6 +92,8 @@ pub enum UsageError {
     },
     #[error("`{step}` is a step of another item than `{item}`; name a step of {item}, or just its number")]
     StepInOtherItem { step: String, item: String },
+    #[error("`{document}` is a document of another item than `{item}`; name a document of {item}, or just its number")]
+    DocumentInOtherItem { document: String, item: String },
     #[error("{given} --step flags is too many: a task has at most {max} steps")]
     TooManySteps { given: usize, max: usize },
     #[error("--order must name every option of {parameter} once: missing {}", missing.join(", "))]

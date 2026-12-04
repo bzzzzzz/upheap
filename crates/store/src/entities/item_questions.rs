@@ -28,6 +28,8 @@ pub struct Model {
     pub review_link: Option<String>,
     pub review_piece: Option<String>,
     pub review_round: Option<i32>,
+    pub document_number: Option<i32>,
+    pub document_version: Option<i32>,
     pub version: i32,
 }
 

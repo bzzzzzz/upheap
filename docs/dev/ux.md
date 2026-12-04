@@ -808,6 +808,15 @@ A document is an item's published Markdown, read on a page of its own, a version
     form. A refusal keeps the form and the text, and shows the message and request ID.
 11. Comments load after the document. Until then the rail shows only its heading; if they can't be read, a line with
     the message and request ID stands in their place and the document still reads.
+12. **The verdict panel** shows while the item has an open document review on this document and the person may reply
+    to it. It says `Review asked by Ada's agent · round 1`, the question's line, a **Note** field and two buttons,
+    **Approve**, the primary one, and **Request changes**, which stays off with the hint "Add a comment or a note
+    first." until the note isn't blank or the person has commented on this document since the review was asked. A review
+    on another version than the one shown says `This review is on v2` with a link to it; the buttons still give the
+    verdict on that version. A sent verdict removes the panel and the polite status says "Approved" or "Changes
+    requested". On a wide screen the panel is the first thing in the comments rail; on a narrower one it is a bar stuck
+    to the foot of the screen, the last thing on the page, with the buttons and a **Note** toggle that opens the
+    field; it takes its own room and sits above the phone's tabs, so it covers neither the comments nor the tabs.
 
 ## Adding an item
 
@@ -910,6 +919,11 @@ holds waits for them, and isn't here.
     arrives, or if it fails, the line is left out. Then an optional comment for what is left, and **Close as done**,
     the primary button, and **Not yet**, which sends the task back to the agent with the comment. Close as done is the
     only reply with a toast, which opens the closed item (Reopen is there). Not yet has none.
+11. **A document-review row** is a question an agent asked about one version of a document. It has no reply controls:
+    after the short text and the details, a line `k3x9a.d1 · v2` and one primary button, **Open document**, a link to
+    the document's page at that version. The same row is in Waiting for me and in the item's open questions; once
+    answered it reads as any answered question, with no Change reply. Any other question that points at a document
+    shows `k3x9a.d1` as a small link to it.
 
 ## Agents
 

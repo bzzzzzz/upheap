@@ -61,19 +61,7 @@ impl StepRef {
         match self {
             Self::Number(number) => Ok(*number),
             Self::Step { typed, name } => {
-                let same_item = match &name.item {
-                    ItemName::Key(other) => *other == at.key,
-                    ItemName::Full {
-                        heap: other_heap,
-                        key: other,
-                    } => {
-                        *other == at.key
-                            && match &at.heap {
-                                HeapSpot::Known(heap) => other_heap == heap,
-                                HeapSpot::Named(named) => !is_other_heap(other_heap, *named),
-                            }
-                    }
-                };
+                let same_item = names_item(&name.item, at);
                 if same_item {
                     Ok(name.number)
                 } else {
@@ -83,6 +71,24 @@ impl StepRef {
                     })
                 }
             }
+        }
+    }
+}
+
+/// Whether `name`, an item as typed, is the item found at `at`. Checked from the command line alone, before any
+/// request: a bare heap slug is the same heap if the slugs match.
+pub(in crate::commands) fn names_item(name: &ItemName, at: &ItemLocation<'_>) -> bool {
+    match name {
+        ItemName::Key(other) => *other == at.key,
+        ItemName::Full {
+            heap: other_heap,
+            key: other,
+        } => {
+            *other == at.key
+                && match &at.heap {
+                    HeapSpot::Known(heap) => other_heap == heap,
+                    HeapSpot::Named(named) => !is_other_heap(other_heap, *named),
+                }
         }
     }
 }

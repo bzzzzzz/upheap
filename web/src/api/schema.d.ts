@@ -2880,8 +2880,9 @@ export interface components {
             options: components["schemas"]["OptionArrangement"][];
         };
         /**
-         * @description A question, request, review or done proposal to put on an item. A review and a done proposal are accepted only
-         *     from an agent doing a task (a run whose turn goes to done); a person asking by hand is `question_needs_do_turn`.
+         * @description A question, request, review, document review or done proposal to put on an item. A review, a document review and a
+         *     done proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by
+         *     hand is `question_needs_do_turn`.
          */
         AskQuestionRequest: {
             /**
@@ -2891,10 +2892,17 @@ export interface components {
             choices?: string[] | null;
             /** @description The long version: Markdown, at most 20,000 characters; blank means none. */
             details?: string | null;
+            /**
+             * Format: int32
+             * @description The number of one of the item's documents, as in `k3x9a.d1`. Required for a `document_review`, which is a
+             *     review of the document's latest version; refused with a `link`, `piece`, `step`, `choices` or `many`. Optional
+             *     for any other kind, which then points at the document.
+             */
+            document?: number | null;
             kind: components["schemas"]["QuestionKind"];
             /**
              * @description For a `review`, required: the address of the work to look at, an absolute `http` or `https` link of up to 2,000
-             *     characters. Not for any other kind.
+             *     characters. Not for any other kind: a `document_review`'s link is its document's page, which the server sets.
              */
             link?: string | null;
             /** @description Whether any number of choices may be picked. Only with `choices`. Defaults to `false`. */
@@ -5011,11 +5019,13 @@ export interface components {
             changed_since_last_run: boolean;
             /**
              * @description The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and
-             *     `Can't be done`, a review `Approved` and `Changes asked`, a done proposal `Close as done` and `Not yet`.
+             *     `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,
+             *     a done proposal `Close as done` and `Not yet`.
              */
             choices: string[];
             /** @description The long version, Markdown; `null` when there is none. */
             details?: string | null;
+            document: null | components["schemas"]["QuestionDocument"];
             kind: components["schemas"]["QuestionKind"];
             /** @description Whether any number of choices may be picked, not just one. */
             many: boolean;
@@ -5052,6 +5062,19 @@ export interface components {
          * @enum {string}
          */
         QuestionAction: "reply";
+        /** @description The document a question points at. */
+        QuestionDocument: {
+            /**
+             * Format: int32
+             * @description The document's number on the item, as in `k3x9a.d1`.
+             */
+            number: number;
+            /**
+             * Format: int32
+             * @description The version a `document_review` asks about, fixed when it was asked; `null` for any other kind.
+             */
+            version?: number | null;
+        };
         /**
          * @description What is being asked.
          *
@@ -5059,7 +5082,7 @@ export interface components {
          *     - `request`: something to do, replied to with Done (pick 0) or Can't be done (pick 1).
          * @enum {string}
          */
-        QuestionKind: "question" | "request" | "review" | "done_proposal";
+        QuestionKind: "question" | "request" | "review" | "document_review" | "done_proposal";
         /** @description An edit of a question. For now the only edit is the reply. */
         QuestionPatch: {
             reply?: null | components["schemas"]["QuestionReplyRequest"];
@@ -6308,6 +6331,7 @@ export type ProxyMode = components['schemas']['ProxyMode'];
 export type PublishDocumentRequest = components['schemas']['PublishDocumentRequest'];
 export type Question = components['schemas']['Question'];
 export type QuestionAction = components['schemas']['QuestionAction'];
+export type QuestionDocument = components['schemas']['QuestionDocument'];
 export type QuestionKind = components['schemas']['QuestionKind'];
 export type QuestionPatch = components['schemas']['QuestionPatch'];
 export type QuestionReply = components['schemas']['QuestionReply'];

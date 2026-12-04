@@ -1084,3 +1084,77 @@ async fn question_list_with_a_heap_keeps_only_that_heaps_questions() -> Result<(
     expect_that!(emptied.stdout, eq("Nothing waits for you in ada/ops.\n"));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_document_review_is_asked_commented_on_and_answered_with_changes_requested() -> Result<()> {
+    // Arrange
+    let (server, ada, cli, task) = task_in_a_done_run().await?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("plan.md");
+    std::fs::write(&path, "# The plan\n\nPaint the fence.\n")?;
+    let path = path.to_string_lossy().into_owned();
+    let name = format!("{task}.d1");
+    cli.run(&["doc", "add", &task, "--file", &path]).await;
+
+    // Act
+    let asked = cli.run(&["question", "doc-review", &name, "The plan"]).await;
+    let again = cli.run(&["question", "doc-review", &name, "The plan again"]).await;
+    let waiting = cli.run(&["question", "list"]).await;
+    let shown = cli.run(&["doc", "show", &name, "--json"]).await;
+    let version: Value = serde_json::from_str(&shown.stdout)?;
+    let block = version["blocks"][1]["key"].as_str().unwrap_or_default().to_owned();
+    let comments = format!("/teams/ada/heaps/personal/items/{task}/documents/1/comments");
+    server
+        .send(
+            &ada,
+            "POST",
+            &comments,
+            Some(json!({ "body": "Which fence?", "block": block })),
+        )
+        .await?;
+    reply(
+        &server,
+        &ada,
+        &task,
+        1,
+        json!({ "picked": [1], "comment": "Say which fence" }),
+    )
+    .await?;
+    let item = cli.run(&["item", "show", &task]).await;
+    let read = cli.run(&["doc", "comments", &name]).await;
+    let pointing = cli
+        .run(&["question", "ask", &task, "Is the date right?", "--document", &name])
+        .await;
+    let other = cli
+        .run(&["question", "ask", &task, "Elsewhere?", "--document", "zzzzz.d1"])
+        .await;
+    let listed = cli.run(&["item", "show", &task]).await;
+
+    // Assert
+    expect_that!(
+        asked.stdout,
+        eq(&format!("Asked for review {task}.q1 (round 1 of {name}).\n"))
+    );
+    expect_that!(again.exited(3), eq(true));
+    expect_that!(again.stderr, contains_substring("(review_open)"));
+    expect_that!(
+        waiting.stdout,
+        contains_substring(format!(
+            "Answer on the document's page: http://localhost/h/ada/personal/{task}/d1"
+        ))
+    );
+    expect_that!(waiting.stdout, not(contains_substring("Pick one")));
+    expect_that!(item.stdout, contains_substring("Document review"));
+    expect_that!(
+        item.stdout,
+        contains_substring(format!("document {name} · v1, round 1"))
+    );
+    expect_that!(item.stdout, contains_substring("changes asked"));
+    expect_that!(item.stdout, contains_substring("→ Request changes \"Say which fence\""));
+    expect_that!(read.stdout, contains_substring("Which fence?"));
+    expect_that!(pointing.exited(0), eq(true));
+    expect_that!(other.exited(2), eq(true));
+    expect_that!(listed.stdout, contains_substring(format!("document {name}\n")));
+    Ok(())
+}

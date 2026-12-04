@@ -1,6 +1,7 @@
 //! `upheap question ask <item> <text>`, `upheap question request <item> <text>`, `upheap question review <item> <link>
-//! <text>` and `upheap question propose-done <item> <text>`: put a question, a request for something to do, a review of
-//! work at a link, or a proposal to close the task, on an item.
+//! <text>`, `upheap question doc-review <doc> <text>` and `upheap question propose-done <item> <text>`: put a question,
+//! a request for something to do, a review of work at a link, a review of a document, or a proposal to close the
+//! task, on an item.
 //!
 //! One `POST`, with no read before it: the server owns every rule (an open item, the text and the choices, at most
 //! 100 questions, a step the item has), and it answers with the whole item, whose newest question, the one with the
@@ -11,10 +12,11 @@ use api_types::questions::AskQuestionDto;
 use clap::Args;
 
 use crate::commands::heap_api::{HeapApi, read_context};
+use crate::commands::item::common::ItemLocation;
 use crate::commands::item::common::locate_item;
-use crate::commands::step::add::StepRef;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::ItemName;
+use crate::commands::step::add::{StepRef, names_item};
+use crate::commands::{HeapArgs, SharedArgs, UsageError};
+use crate::lookup::{DocumentName, ItemName};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -38,6 +40,9 @@ pub struct AskArgs {
     /// The step it is about, named like k3x9a.3 or by its number, 3
     #[arg(long, value_name = "STEP")]
     pub step: Option<String>,
+    /// The document it is about, named like k3x9a.d1 or by its number, 1
+    #[arg(long, value_name = "DOCUMENT")]
+    pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -61,6 +66,26 @@ pub struct ReviewArgs {
     /// The piece of work this is about, if it isn't the link: asking again about the same piece is the next round
     #[arg(long, value_name = "TEXT")]
     pub piece: Option<String>,
+    /// The document it is about, named like k3x9a.d1 or by its number, 1
+    #[arg(long, value_name = "DOCUMENT")]
+    pub document: Option<String>,
+    #[command(flatten)]
+    pub heap: HeapArgs,
+    #[command(flatten)]
+    pub shared: SharedArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct DocReviewArgs {
+    /// The document, named as `doc show` takes it: k3x9a.d1 or team/heap/k3x9a.d1
+    #[arg(value_name = "DOCUMENT")]
+    pub document: String,
+    /// What it is, in one line, 1 to 300 characters
+    #[arg(value_name = "TEXT")]
+    pub text: String,
+    /// What to look at, read from this file, or from stdin for `-`
+    #[arg(long, value_name = "FILE")]
+    pub details_file: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -78,6 +103,9 @@ pub struct ProposeDoneArgs {
     /// The result and links, read from this file, or from stdin for `-`
     #[arg(long, value_name = "FILE")]
     pub details_file: Option<String>,
+    /// The document it is about, named like k3x9a.d1 or by its number, 1
+    #[arg(long, value_name = "DOCUMENT")]
+    pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -98,6 +126,9 @@ pub struct RequestArgs {
     /// The step it is about, named like k3x9a.3 or by its number, 3
     #[arg(long, value_name = "STEP")]
     pub step: Option<String>,
+    /// The document it is about, named like k3x9a.d1 or by its number, 1
+    #[arg(long, value_name = "DOCUMENT")]
+    pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -116,6 +147,7 @@ pub async fn run_ask(args: AskArgs, app: &App, out: &mut Output) -> Result<(), C
         step: args.step,
         link: None,
         piece: None,
+        document: args.document,
         heap: args.heap,
         shared: args.shared,
     };
@@ -134,6 +166,7 @@ pub async fn run_request(args: RequestArgs, app: &App, out: &mut Output) -> Resu
         step: args.step,
         link: None,
         piece: None,
+        document: args.document,
         heap: args.heap,
         shared: args.shared,
     };
@@ -153,6 +186,27 @@ pub async fn run_review(args: ReviewArgs, app: &App, out: &mut Output) -> Result
         step: None,
         link: Some(args.link),
         piece: args.piece,
+        document: args.document,
+        heap: args.heap,
+        shared: args.shared,
+    };
+    run(asking, app, out).await
+}
+
+/// Asks for a review of a document's latest version, answered on the document's page. Output as for [`run_review`].
+pub async fn run_doc_review(args: DocReviewArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
+    let name = DocumentName::parse(&args.document)?;
+    let asking = Asking {
+        kind: QuestionKindDto::DocumentReview,
+        item: name.item_typed.clone(),
+        text: args.text,
+        details_file: args.details_file,
+        choices: Vec::new(),
+        many: false,
+        step: None,
+        link: None,
+        piece: None,
+        document: Some(args.document),
         heap: args.heap,
         shared: args.shared,
     };
@@ -171,6 +225,7 @@ pub async fn run_propose_done(args: ProposeDoneArgs, app: &App, out: &mut Output
         step: None,
         link: None,
         piece: None,
+        document: args.document,
         heap: args.heap,
         shared: args.shared,
     };
@@ -188,6 +243,8 @@ struct Asking {
     step: Option<String>,
     link: Option<String>,
     piece: Option<String>,
+    /// The document as typed: a name or a number.
+    document: Option<String>,
     heap: HeapArgs,
     shared: SharedArgs,
 }
@@ -195,13 +252,18 @@ struct Asking {
 async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = ItemName::parse(&asking.item)?;
     let step = asking.step.as_deref().map(StepRef::parse).transpose()?;
+    let document = asking.document.as_deref().map(DocumentRef::parse).transpose()?;
     let at = locate_item(&asking.item, name, asking.heap.name.as_deref(), app)?;
     let step = step.map(|step| step.number_in(&asking.item, &at)).transpose()?;
+    let document = document
+        .map(|document| document.number_in(&asking.item, &at))
+        .transpose()?;
     let details = match &asking.details_file {
         Some(path) => Some(read_context(path, app).await?),
         None => None,
     };
-    let client = app.client(app.server(&asking.shared)?)?;
+    let server = app.server(&asking.shared)?;
+    let client = app.client(server.clone())?;
     let token = app.access_token(&client).await?;
     let heap = at.heap.resolve(&client, &token).await?;
     let api = HeapApi {
@@ -218,9 +280,45 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
         step,
         link: asking.link,
         piece: asking.piece,
+        document,
     };
     let asked = api.post_question(&asking.item, &at.key, &body).await?;
     report(&asked.value, asking.kind, &asked.body, out)
+}
+
+/// A document as `--document` takes it: a bare number, or a name.
+enum DocumentRef {
+    Number(u32),
+    Document { typed: String, name: DocumentName },
+}
+
+impl DocumentRef {
+    fn parse(raw: &str) -> Result<Self, crate::lookup::LookupError> {
+        if raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            return raw
+                .parse::<u32>()
+                .ok()
+                .filter(|number| *number > 0)
+                .map(Self::Number)
+                .ok_or_else(|| crate::lookup::LookupError::MalformedDocument { name: raw.to_owned() });
+        }
+        Ok(Self::Document {
+            typed: raw.to_owned(),
+            name: DocumentName::parse(raw)?,
+        })
+    }
+
+    /// The document's number, once it's known to be a document of the item `item` (as typed), found at `at`.
+    fn number_in(&self, item: &str, at: &ItemLocation<'_>) -> Result<u32, UsageError> {
+        match self {
+            Self::Number(number) => Ok(*number),
+            Self::Document { name, .. } if names_item(&name.item, at) => Ok(name.number),
+            Self::Document { typed, .. } => Err(UsageError::DocumentInOtherItem {
+                document: typed.clone(),
+                item: item.to_owned(),
+            }),
+        }
+    }
 }
 
 /// Says what was asked: human output names the question, `--quiet` prints its name and `--json` the item.
@@ -232,7 +330,7 @@ fn report(item: &ItemDto, kind: QuestionKindDto, body: &str, out: &mut Output) -
         (Mode::Quiet, Some(question)) => out.line(&format!("{}.q{}", item.key, question.number))?,
         (Mode::Human, Some(question)) => {
             let line = match (kind, &question.review) {
-                (QuestionKindDto::Review, Some(review)) => format!(
+                (QuestionKindDto::Review | QuestionKindDto::DocumentReview, Some(review)) => format!(
                     "Asked for review {}.q{} (round {} of {}).",
                     item.key, question.number, review.round, review.piece
                 ),

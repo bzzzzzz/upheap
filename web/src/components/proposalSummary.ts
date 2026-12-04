@@ -9,7 +9,12 @@ export function proposalSummary(item: Item): string | null {
   // The latest round of each piece decides it.
   const latest = new Map<string, { round: number; approved: boolean }>();
   for (const question of item.questions ?? []) {
-    if (question.kind !== "review" || question.state !== "answered" || !question.review) continue;
+    if (
+      (question.kind !== "review" && question.kind !== "document_review") ||
+      question.state !== "answered" ||
+      !question.review
+    )
+      continue;
     const { piece, round } = question.review;
     const known = latest.get(piece);
     if (known && known.round >= round) continue;
