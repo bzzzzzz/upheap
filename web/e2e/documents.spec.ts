@@ -1,0 +1,90 @@
+// An item's documents: listed in the item pane, read on their own page, a version at a time. Published through the
+// API as the CLI does. Server build only.
+import { expect, isPhone, itemPane, openItem, test } from "./fixtures";
+
+const headers = { "x-csrf-protection": "1" };
+
+const FIRST = "# The first plan\n\nOnly a paragraph.\n";
+const SECOND = [
+  "# The second plan",
+  "",
+  "## Steps",
+  "",
+  "| Where | Who |",
+  "| --- | --- |",
+  "| staging | Ada |",
+  "",
+  "```sh",
+  "make rotate",
+  "```",
+  "",
+].join("\n");
+
+test("a document is listed on its item, read on its page and switched between versions", async ({ page, heapPath }) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Rotate the certs", need: "expected" },
+  });
+  expect(created.status()).toBe(201);
+  const { key } = (await created.json()) as { key: string };
+  const documents = `/api/v1${heapPath}/items/${key}/documents`;
+  const first = await page.request.post(documents, { headers, data: { title: "The first plan", source: FIRST } });
+  expect(first.status()).toBe(201);
+  const second = await page.request.post(`${documents}/1/versions`, {
+    headers,
+    data: { title: "The second plan", source: SECOND },
+  });
+  expect(second.status()).toBe(201);
+
+  // The item lists it with its latest title and version, and the link opens its page.
+  await page.goto(heapPath);
+  await openItem(page, "Rotate the certs");
+  const section = itemPane(page).getByRole("region", { name: "Documents", exact: true });
+  await expect(section.getByRole("link", { name: "The second plan" })).toBeVisible();
+  await expect(section).toContainText(`${key}.d1 · v2`);
+  await section.getByRole("link", { name: "The second plan" }).click();
+
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/items/${key}/d1$`));
+  await expect(page.getByRole("heading", { level: 1, name: "The second plan" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "The second plan" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Steps" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "staging" })).toBeVisible();
+  await expect(page.locator("pre code")).toHaveText("make rotate\n");
+  await expect(page.locator("[data-block-key]").first()).toBeVisible();
+  const version = page.getByLabel("Version", { exact: true });
+  await expect(version.locator("option:checked")).toHaveText("v2 of 2");
+  await expect(page.getByText("Tester ·")).toBeVisible();
+
+  // An earlier version, as a step of the history.
+  await version.selectOption({ label: "v1 of 2" });
+  await expect(page).toHaveURL(/\?v=1$/);
+  await expect(page.getByRole("heading", { level: 1, name: "The first plan" })).toBeVisible();
+  await expect(version.locator("option:checked")).toHaveText("v1 of 2");
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "The second plan" })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { level: 1, name: "The first plan" })).toBeVisible();
+  await version.selectOption({ label: "v2 of 2" });
+  await expect(page).toHaveURL(new RegExp(`/items/${key}/d1$`));
+  await expect(page.getByRole("heading", { level: 1, name: "The second plan" })).toBeVisible();
+
+  // Nothing is wider than the screen.
+  if (isPhone(page)) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+
+  // The item opens over its list again.
+  await page.getByRole("link", { name: "Open the item" }).click();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/items/${key}$`));
+  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Rotate the certs");
+
+  // The short link opens the same page, and a version that isn't there is not found.
+  const [, team, heap] = /\/teams\/([^/]+)\/heaps\/([^/]+)$/.exec(heapPath) ?? [];
+  await page.goto(`/h/${team}/${heap}/${key}/d1?v=1`);
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/items/${key}/d1\\?v=1$`));
+  await expect(page.getByRole("heading", { level: 1, name: "The first plan" })).toBeVisible();
+  await page.goto(`${heapPath}/items/${key}/d1?v=9`);
+  await expect(page.getByRole("heading", { name: "This document isn't here" })).toBeVisible();
+  await page.goto(`${heapPath}/items/${key}/x1`);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});

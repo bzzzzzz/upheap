@@ -34,6 +34,7 @@ import { AuthorizePage } from "./pages/AuthorizePage";
 import { AuthPage } from "./pages/AuthPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { AllClosedPage, ClosedPage } from "./pages/ClosedPage";
+import { DocumentPage } from "./pages/DocumentPage";
 import { DataPage, type DataSearch } from "./pages/DataPage";
 import { HeapPage } from "./pages/HeapPage";
 import { HeapContextSettings, HeapGeneralSettings, HeapSettingsLayout } from "./pages/HeapSettingsPage";
@@ -413,6 +414,43 @@ const itemRoute = createRoute({
     search.full === 1 || search.full === "1" ? { full: 1 } : {},
 });
 
+/** `d3` as a document's number, 3; anything else isn't a document. */
+function documentNumber(segment: string): number | undefined {
+  const match = /^d([1-9]\d*)$/.exec(segment);
+  return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * A document of an item, by its number as `d1`, on a page of its own (ux.md, Documents). `v` is the version to read, a
+ * positive integer; without it, the latest.
+ */
+const documentRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/teams/$team/heaps/$heap/items/$item/$document",
+  validateSearch: (search: Record<string, unknown>): { v?: number } =>
+    typeof search.v === "number" && Number.isInteger(search.v) && search.v > 0 ? { v: search.v } : {},
+  component: function DocumentRoute() {
+    const { team, heap, item, document } = documentRoute.useParams();
+    const { v } = documentRoute.useSearch();
+    const navigate = documentRoute.useNavigate();
+    const number = documentNumber(document);
+    if (number === undefined) {
+      return <NotFound heading="Page not found" line="There's nothing at this address." />;
+    }
+    // Each pick is a step of the history, so Back returns to the version before.
+    return (
+      <DocumentPage
+        key={`${team}/${heap}/${item}/${number}`}
+        heap={{ team, heap }}
+        item={item}
+        number={number}
+        version={v}
+        onVersion={(next) => void navigate({ search: next === undefined ? {} : { v: next } })}
+      />
+    );
+  },
+});
+
 const closedRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams/$team/heaps/$heap/closed",
@@ -588,6 +626,20 @@ const shortItemRoute = createRoute({
   },
 });
 
+const shortDocumentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/h/$team/$heap/$item/$document",
+  validateSearch: documentRoute.options.validateSearch,
+  beforeLoad: ({ params, search }) => {
+    throw redirect({
+      to: "/teams/$team/heaps/$heap/items/$item/$document",
+      params,
+      search,
+      replace: true,
+    });
+  },
+});
+
 /** What agents finished, across the heaps (ux.md, Agents). */
 const agentsRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -681,9 +733,11 @@ const routeTree = rootRoute.addChildren([
   shortTeamRoute,
   shortHeapRoute,
   shortItemRoute,
+  shortDocumentRoute,
   appRoute.addChildren([
     indexRoute,
     heapRoute.addChildren([itemRoute]),
+    documentRoute,
     closedRoute,
     heapSettingsRoute.addChildren([
       heapGeneralSettingsRoute,
