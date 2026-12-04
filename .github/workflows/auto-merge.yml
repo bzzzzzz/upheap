@@ -11,8 +11,10 @@
 # review decide when to merge. A pull request stacked on another feature branch would otherwise merge into it as soon
 # as its checks pass, before anyone reviewed it. It gets auto-merge when its base changes to the default branch, by
 # hand or by GitHub retargeting it after its base branch is merged and deleted: that fires `edited` with
-# `changes.base`. Title and body edits fire `edited` too and are skipped. A pull request moved off the default branch
-# with auto-merge on gets it turned off, since GitHub keeps it when someone with write access changes the base.
+# `changes.base`. Title and body edits fire `edited` too and are skipped.
+#
+# Turn auto-merge off before moving a pull request off the default branch. GitHub keeps auto-merge when someone with
+# write access changes the base, and on an unprotected base it merges at once, before any workflow could turn it off.
 #
 # Only `pull_request`, never `pull_request_target`: for pull requests from forks this trigger gets a read-only
 # token, so even a fork that edits this file can't merge anything.
@@ -42,24 +44,6 @@ jobs:
     steps:
       - name: Enable auto-merge
         run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-
-  disable:
-    name: Disable auto-merge
-    # A pull request retargeted away from the default branch keeps auto-merge; turn it off so it doesn't merge into
-    # an unprotected branch.
-    if: >-
-      github.event.action == 'edited' &&
-      github.event.changes.base != null &&
-      github.event.pull_request.base.ref != github.event.repository.default_branch &&
-      github.event.pull_request.auto_merge != null &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    steps:
-      - name: Disable auto-merge
-        run: gh pr merge --disable-auto "$PR_URL"
         env:
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
