@@ -1,0 +1,14 @@
+# Throwaway: prints the pull_request event's action and changes, to check the auto-merge workflow on a test stack.
+name: Auto-merge debug
+on:
+  pull_request:
+    types: [opened, edited]
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s\n%s\n%s\n' "$ACTION" "$BASE" "$CHANGES"
+        env:
+          ACTION: ${{ github.event.action }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          CHANGES: ${{ toJson(github.event.changes) }}
