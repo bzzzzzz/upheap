@@ -1605,3 +1605,58 @@ async fn renaming_a_group_from_one_teams_name_to_anothers_moves_its_members() ->
     expect_that!(in_team(&after, "ops"), eq(true));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn deactivating_a_linked_person_takes_back_their_turns_and_empties_their_agent_heaps() -> Result<()> {
+    // Arrange: Sam is in Ops through a pushed group, and their agent holds an item in a heap of Ops.
+    let h = harness().await?;
+    let session = first_sign_in(&h, sam()).await?;
+    let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+    push_group(&h, "engineering", &[&scim_sam]).await?;
+    let user_id = user_id_of(&me(&h.app, &session).await?)?;
+    let made = h
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/teams/ops/heaps",
+            Some(&h.ana),
+            Some(json!({ "name": "Work" })),
+        )
+        .await?;
+    let heap = made.body["id"].as_str().context("no heap id")?.to_owned();
+    let accepted = h.app.accept_heap(&session, &heap).await?;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    let item = h
+        .app
+        .create_item(
+            &session,
+            &heap,
+            json!({ "title": "Rotate the certs", "send": { "reach": "one" } }),
+        )
+        .await?;
+    assert_eq!(item.status, StatusCode::CREATED, "{}", item.body);
+    let item_url = h.app.item_url(item.body["id"].as_str().context("no item id")?).await?;
+
+    // Act
+    let deactivated = patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{ "op": "replace", "value": { "active": false } }]),
+    )
+    .await?;
+    let read = h.app.send(Method::GET, &item_url, Some(&h.ana), None).await?;
+    let entries = h.app.audit_entries(&user_id).await?;
+
+    // Assert
+    expect_that!(deactivated.status, eq(StatusCode::OK));
+    expect_that!(read.body["turn"], eq(&Value::Null));
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, _)| action == "agent_heap_removed")
+            .count(),
+        eq(1)
+    );
+    Ok(())
+}

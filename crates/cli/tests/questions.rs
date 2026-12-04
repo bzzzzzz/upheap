@@ -767,7 +767,7 @@ async fn task_in_a_done_run() -> Result<(TestServer, TestUser, TestCli, String)>
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{task}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     let mut cli = cli_in_heap(&server, &ada).await?;

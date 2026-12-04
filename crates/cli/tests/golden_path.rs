@@ -64,7 +64,7 @@ fn all_succeeded(outcomes: &Outcomes) -> Vec<Outcome> {
 
 /// Ada sends `item` to an agent, with `reach` and, when given, `goal`. Returns the item.
 async fn send(server: &TestServer, ada: &TestUser, item: &str, reach: &str, goal: Option<&str>) -> Result<Value> {
-    let mut body = json!({ "reach": reach });
+    let mut body = json!({ "reach": reach, "accept_heap": true });
     if let Some(goal) = goal {
         body["goal"] = json!(goal);
     }

@@ -3,9 +3,9 @@
 
 use api_types::heaps::{
     ArchiveQuery, HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto, HeapWeightsPatchDto,
-    HeapWeightsResultDto,
+    HeapWeightsResultDto, RemoveAgentHeapQuery,
 };
-use api_types::work::AgentHeapChangeDto;
+use api_types::work::{AgentHeapChangeDto, HeldItemDto};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -16,7 +16,7 @@ use domain::text::{Context, Name};
 use domain::validation::Field;
 use domain::{HeapId, ParameterId, TagId, Version};
 use service::ServiceError;
-use service::agent_heaps::AgentHeapChange;
+use service::agent_heaps::{AgentHeapChange, HeldItem};
 use service::heaps::{HeapPatch, HeapWeightsView, ParameterWeightChange, WeightsChange};
 use service::teams::HeapView;
 use utoipa_axum::router::OpenApiRouter;
@@ -244,24 +244,42 @@ async fn add_agent_heap(State(state): State<AppState>, path: HeapPath) -> Result
 
 /// Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers
 /// with the whole set.
+///
+/// Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and
+/// lists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`
+/// the heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its
+/// last run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the
+/// set reached only through it.
 #[utoipa::path(delete, path = "/teams/{team}/heaps/{heap}/agent", tag = "heaps", security(("session" = [])),
-    params(HeapParams),
+    params(HeapParams, RemoveAgentHeapQuery),
     responses((status = 200, body = AgentHeapChangeDto), (status = 404, body = Problem)))]
 async fn remove_agent_heap(
     State(state): State<AppState>,
     path: HeapPath,
+    ApiQuery(query): ApiQuery<RemoveAgentHeapQuery>,
 ) -> Result<Json<AgentHeapChangeDto>, ApiError> {
     let change = state
         .services
-        .remove_agent_heap(path.principal, path.heap.heap_id)
+        .remove_agent_heap(path.principal, path.heap.heap_id, query.take_back)
         .await?;
     Ok(Json(to_agent_heap_change_dto(&change)))
+}
+
+fn to_held_item_dto(held: &HeldItem) -> HeldItemDto {
+    HeldItemDto {
+        key: held.item.key.to_string(),
+        title: held.item.title.as_str().to_owned(),
+        team_slug: held.team.slug.to_string(),
+        heap_slug: held.heap.slug.to_string(),
+    }
 }
 
 fn to_agent_heap_change_dto(change: &AgentHeapChange) -> AgentHeapChangeDto {
     AgentHeapChangeDto {
         changed: change.changed,
         heaps: to_agent_heap_dtos(&change.heaps),
+        taken_back: change.taken_back.iter().map(to_held_item_dto).collect(),
+        finishing: change.finishing.iter().map(to_held_item_dto).collect(),
     }
 }
 

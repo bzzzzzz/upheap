@@ -101,7 +101,7 @@ async fn item_list_filters_by_agent_state_and_turn_target() -> Result<()> {
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{sent}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     let cli = cli_in_heap(&server, &ada).await?;
@@ -225,7 +225,7 @@ async fn ada_with_marked_items(server: &TestServer) -> Result<(common::TestUser,
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{sent}/turn"),
-            Some(json!({ "reach": "all_the_way" })),
+            Some(json!({ "accept_heap": true, "reach": "all_the_way" })),
         )
         .await?;
     Ok((ada, task, sent))
@@ -263,7 +263,7 @@ async fn item_list_rows_show_the_kind_the_steps_and_who_the_item_waits_for() -> 
         expect_that!(
             sent_line,
             contains_regex(format!(
-                "{sent}  .*Note  Write the migration guide +Open · with an agent +L/M"
+                "{sent}  .*Note  Write the migration guide +Open · with Ada's agent +L/M"
             )),
             "{form}"
         );

@@ -102,6 +102,9 @@ pub enum ServiceError {
     PasswordSignInOff { label: String },
     #[error("heap {heap_id} is archived")]
     HeapArchived { heap_id: HeapId },
+    /// A send, or a request for changes, in a heap the sender's agent doesn't take work from.
+    #[error("your agent doesn't take work from heap {heap_id}")]
+    HeapNotAgents { heap_id: HeapId },
     /// The heap asked to be a parent can't be one.
     #[error(transparent)]
     HeapParent(#[from] HeapParentError),

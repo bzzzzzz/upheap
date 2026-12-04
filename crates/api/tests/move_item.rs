@@ -245,10 +245,11 @@ async fn an_item_arrives_with_its_context_steps_questions_comments_and_turn() ->
             Method::POST,
             &format!("{old_url}/turn"),
             Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    w.app.accept_heap(&w.session, &w.to).await?;
     let before = get(&w.app, &w.session, &old_url).await?.body;
 
     // Act
@@ -297,7 +298,7 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
             Method::POST,
             &format!("{old_url}/turn"),
             Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     let target_url = w.app.heap_url(&w.to).await?;
@@ -323,6 +324,30 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
     expect_that!(moved.status, eq(StatusCode::OK));
     expect_that!(moved.body["turn"]["goal"], eq(&json!("with_context")));
     expect_that!(next.body["item"]["key"], eq(&w.item["key"]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_open_turn_is_taken_back_when_the_target_heap_is_outside_its_holders_agent_heaps() -> Result<()> {
+    // Arrange: the agent takes work from the heap the item leaves, not from the target.
+    let w = world().await?;
+    let old_url = w.item_url().await?;
+    w.app
+        .send(
+            Method::POST,
+            &format!("{old_url}/turn"),
+            Some(&w.session),
+            Some(json!({ "reach": "one", "accept_heap": true })),
+        )
+        .await?;
+
+    // Act
+    let moved = w.moved().await?;
+
+    // Assert
+    expect_that!(moved.status, eq(StatusCode::OK));
+    expect_that!(moved.body["turn"], eq(&Value::Null));
     Ok(())
 }
 
@@ -1200,11 +1225,13 @@ async fn a_turn_stays_when_its_person_may_edit_in_the_target_team_and_is_taken_b
                 Method::POST,
                 &format!("{}/turn", w.app.item_url(id(item)).await?),
                 Some(session),
-                Some(json!({ "reach": "one" })),
+                Some(json!({ "reach": "one", "accept_heap": true })),
             )
             .await?;
         anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
     }
+
+    w.app.accept_heap(&w.ada, &w.to).await?;
 
     // Act
     let adas_moved = w.moved().await?;

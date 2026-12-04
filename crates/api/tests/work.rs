@@ -3544,7 +3544,14 @@ async fn a_heap_outside_the_agent_heaps_gives_no_work() -> Result<()> {
     // Arrange: Ada sends X, then takes the heap out of her agent heaps.
     let (w, _) = shared_pair().await?;
     w.add_sent_as(&w.session, "Ada's").await?;
-    w.app.leave_heap(&w.session, &w.heap).await?;
+    w.app
+        .send(
+            Method::DELETE,
+            &format!("{}/agent?take_back=true", w.app.heap_url(&w.heap).await?),
+            Some(&w.session),
+            None,
+        )
+        .await?;
     let named = w
         .get_as(&w.session, &format!("/api/v1/work/queue?heaps={}", w.heap_ref))
         .await?;

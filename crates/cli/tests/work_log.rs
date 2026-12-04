@@ -40,6 +40,10 @@ async fn a_reached_run_shows_its_result_and_links() -> Result<()> {
             &[("if-match", &heap["version"].to_string())],
         )
         .await?;
+    // A heap prepares only for an adder whose agent takes work from it.
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
     let note = server
         .add_item(&ada, HEAP, json!({ "title": "Rotate the certs" }))
         .await?;

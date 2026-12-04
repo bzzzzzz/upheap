@@ -281,6 +281,7 @@ async fn an_items_history_says_who_commented_and_what() -> Result<()> {
 async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> Result<()> {
     // Arrange: the note is sent to an agent, and a run claims it.
     let (app, session, heap, key) = note().await?;
+    app.accept_heap(&session, &heap).await?;
     let path = item_path(&app, &heap, &key).await?;
     let sent = app
         .send(

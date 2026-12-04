@@ -41,8 +41,8 @@ fn init_tracing() {
 
 pub const HEAP: &str = "ada/personal";
 
-/// Ada's personal heap with three open items, keyed in the order they were added: a small tagged one with a
-/// description, a large one, and one without sizes.
+/// Ada's personal heap, one of her agent's heaps, with three open items, keyed in the order they were added: a
+/// small tagged one with a description, a large one, and one without sizes.
 pub async fn ada_with_items(server: &TestServer) -> Result<(TestUser, Vec<Value>)> {
     let ada = server.register("ada", "Ada").await?;
     let tag = server
@@ -75,6 +75,10 @@ pub async fn ada_with_items(server: &TestServer) -> Result<(TestUser, Vec<Value>
             .add_item(&ada, HEAP, json!({ "title": "Tidy the wiki", "need": "idea" }))
             .await?,
     ];
+    // A send is refused in a heap outside the agent's heaps.
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
     Ok((ada, items))
 }
 

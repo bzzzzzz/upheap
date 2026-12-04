@@ -547,7 +547,7 @@ Your agent no longer takes work from acme/website. Took back 2 items; 1 run fini
 
 $ upheap item send k3x9a                                # sometimes · core
 error: your agent doesn't take work from acme/website (heap_not_agents)
-hint: upheap item send k3x9a --accept-heap              # exit 3
+hint: run the same command again with --accept-heap to add acme/website to your agent's heaps and send   # exit 3
 
 $ upheap item add "Check the redirects" --need expected # in a heap that prepares
 r5t2u  Check the redirects
