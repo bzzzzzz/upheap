@@ -37,6 +37,12 @@ export type RowFilters = {
   toggleOption: (optionId: string) => void;
 };
 
+/**
+ * Which heap a row is in, on a page that lists the items of several heaps: the name as the row shows it, and the heap
+ * whose list it opens.
+ */
+export type HeapLabel = { text: string; heap: HeapRef };
+
 /** How wide one of a row's swipe actions is, and how far right a swipe marks the item done. */
 const ACTION_WIDTH = 88;
 const DONE_DISTANCE = 96;
@@ -88,7 +94,8 @@ export function rowOf(key: string) {
  * move it with the keyboard.
  *
  * Another page can show the row for its own list: `link` opens the item there instead of over its heap's list,
- * `heapLabel` says which heap it is in, and without `filters` the row shows no tag or parameter chips.
+ * `heapLabel` says which heap it is in, as a link to that heap's list, and without `filters` the row shows no tag or
+ * parameter chips.
  */
 export function ItemRow({
   entry,
@@ -110,7 +117,7 @@ export function ItemRow({
   compact?: boolean;
   filters?: RowFilters;
   link?: LinkProps;
-  heapLabel?: string;
+  heapLabel?: HeapLabel;
   selection?: { selected: boolean; onToggle: (range: boolean) => void };
   place?: RowPlace;
   onChangeState: ChangeState;
@@ -350,16 +357,24 @@ export function ItemRow({
                 className="hidden lg:inline-flex"
               />
             )}
-            {heapLabel && <span className="text-xs text-muted max-sm:hidden">{heapLabel}</span>}
+            {heapLabel && <HeapLink label={heapLabel} className="max-sm:hidden" />}
           </div>
           {showContributors ? (
             <p className="mt-0.5 text-xs text-muted">
-              {heapLabel && <span className="sm:hidden">{heapLabel} · </span>}
+              {heapLabel && (
+                <span className="sm:hidden">
+                  <HeapLink label={heapLabel} /> ·{" "}
+                </span>
+              )}
               {contributors.map((c) => c.label).join(" · ")}
             </p>
           ) : (
             // On a phone the heap label has the second line to itself.
-            heapLabel && <p className="mt-0.5 text-xs text-muted sm:hidden">{heapLabel}</p>
+            heapLabel && (
+              <p className="mt-0.5 text-xs text-muted sm:hidden">
+                <HeapLink label={heapLabel} />
+              </p>
+            )
           )}
           {/* Under the contributors on a phone or tablet, where the first line has no room for them. */}
           {filters && (
@@ -497,7 +512,7 @@ export function ComingRow({
   filters: RowFilters;
   /** Opens the item somewhere other than over its heap's list, as `ItemRow`'s `link` does. */
   link?: LinkProps;
-  heapLabel?: string;
+  heapLabel?: HeapLabel;
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -545,7 +560,7 @@ export function ComingRow({
               </span>
             )}
             <TagChips tags={item.tags} active={filters.tags} onToggle={filters.toggleTag} />
-            {heapLabel && <span className="text-xs text-muted">{heapLabel}</span>}
+            {heapLabel && <HeapLink label={heapLabel} />}
           </div>
         </div>
         {item.waits_for_you && (
@@ -555,6 +570,26 @@ export function ComingRow({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * The name of the heap a row is in, as a link to that heap's list in its own view. It sits above the row's link, so a
+ * click on the name opens the heap and a click anywhere else on the row opens the item. Muted, as the row's other
+ * quiet text, until hovered. The padding widens what a finger can hit without moving the text.
+ */
+function HeapLink({ label, className = "" }: { label: HeapLabel; className?: string }) {
+  return (
+    <Link
+      to="/teams/$team/heaps/$heap"
+      params={label.heap}
+      aria-label={`Open heap ${label.text}`}
+      // A swipe moves the row, not a dragged copy of the link.
+      draggable={false}
+      className={`relative z-10 -mx-1 -my-1 rounded-sm px-1 py-1 text-xs text-muted outline-none hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent ${className}`}
+    >
+      {label.text}
+    </Link>
   );
 }
 
