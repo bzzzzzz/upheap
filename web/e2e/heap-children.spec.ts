@@ -159,7 +159,10 @@ test("a view saved with the heaps under it turns them on again", async ({ page, 
   ).toBeVisible();
 });
 
-test("a child's heap name opens that heap, and the rest of its row opens the item", async ({ page, heapPath }) => {
+test("a child's heap name opens that heap by click or keyboard, and the rest of its row opens the item", async ({
+  page,
+  heapPath,
+}) => {
   const { kernel, scheduler, key } = await seedHeaps(page, heapPath);
 
   await page.goto(`${kernel.path}?children=direct`);
@@ -174,21 +177,17 @@ test("a child's heap name opens that heap, and the rest of its row opens the ite
   await expect(page).toHaveURL(new RegExp(`${kernel.path}/items/${key}\\?.*in=${scheduler.slug}`));
   await closeItem(page);
 
-  // The name opens the heap's own list, in its own view, not this one's.
-  await name.click();
+  // The name is the tab stop after the row's link, and opens the heap's own list, in its own view, not this one's.
+  await row(page, "Fair queues").getByRole("link", { name: "Fair queues" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Scheduler", level: 1 })).toBeVisible();
   await expect(page).toHaveURL((url) => url.pathname === scheduler.path && url.search === "");
   await expect(row(page, "Fair queues")).toBeVisible();
-});
 
-test("a child's heap name is the tab stop after its row's link", async ({ page, heapPath }) => {
-  const { kernel, scheduler } = await seedHeaps(page, heapPath);
-
-  await page.goto(`${kernel.path}?children=direct`);
-  await row(page, "Fair queues").getByRole("link", { name: "Fair queues" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(row(page, "Fair queues").getByRole("link", { name: "Open heap Scheduler" })).toBeFocused();
-  await page.keyboard.press("Enter");
+  // And by a click or tap.
+  await page.goBack();
+  await name.click();
   await expect(page.getByRole("heading", { name: "Scheduler", level: 1 })).toBeVisible();
-  await expect(page).toHaveURL((url) => url.pathname === scheduler.path);
 });
