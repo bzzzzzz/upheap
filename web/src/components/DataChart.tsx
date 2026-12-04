@@ -125,8 +125,12 @@ export function DataChart({
 
 /** "14 Nov · so far: 2 done, 1 won't do". */
 function describe(row: Row, series: DataSeries[], format: (value: number) => string): string {
-  const head = `${row.label}${row.partial ? " · so far" : ""}`;
-  return `${head}: ${series.map((s) => `${format(Number(row[s.key]))} ${s.label.toLowerCase()}`).join(", ")}`;
+  return `${rowTitle(row)}: ${series.map((s) => `${format(Number(row[s.key]))} ${s.label.toLowerCase()}`).join(", ")}`;
+}
+
+/** "14 Nov · so far": a bucket's label, and whether it is still running. */
+function rowTitle(row: Row): string {
+  return `${row.label}${row.partial ? " · so far" : ""}`;
 }
 
 function TooltipBody({
@@ -143,7 +147,7 @@ function TooltipBody({
   const row = rows.find((r) => r.label === label);
   if (!active || !row) return null;
   return (
-    <TooltipBox title={`${row.label}${row.partial ? " · so far" : ""}`}>
+    <TooltipBox title={rowTitle(row)}>
       {series.map((s) => (
         <TooltipValue key={s.key} color={s.color} label={s.label} value={format(Number(row[s.key]))} />
       ))}

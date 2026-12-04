@@ -8,7 +8,7 @@ import { PHONE, useMedia } from "./media";
  * card, the phone's tap line, the tooltip, the legend and the axes.
  */
 
-export const AXIS_TICK = { fontSize: 11, fill: "var(--muted)" };
+const AXIS_TICK = { fontSize: 11, fill: "var(--muted)" };
 
 export const CHART_MARGIN = { top: 4, right: 4, bottom: 0, left: 0 };
 
@@ -60,10 +60,7 @@ export function PhoneHint({ children }: { children: ReactNode }) {
   return <p className="min-h-5 text-[13px] text-ink-soft">{children}</p>;
 }
 
-/**
- * A chart's tooltip, hidden on a phone. A function, not a component, so Recharts sees its own `Tooltip` element. `bars`
- * shades the hovered bar's column.
- */
+/** A chart's tooltip, hidden on a phone, where a tap says the numbers instead. `bars` shades the hovered bar's column. */
 export function chartTooltip({
   phone,
   bars,
@@ -116,6 +113,6 @@ export function LegendEntry({ color, children }: { color: string | undefined; ch
   );
 }
 
-export function Swatch({ color }: { color: string | undefined }) {
+function Swatch({ color }: { color: string | undefined }) {
   return <span aria-hidden="true" className="size-2.5 rounded-sm" style={{ background: color }} />;
 }
