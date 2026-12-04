@@ -1064,8 +1064,9 @@ export interface paths {
         /**
          * Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
          *     open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
-         *     heap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under
-         *     that active heap of the team; in a run only under the heap of the note it is made from.
+         *     heap must be made from the run's item, with a `context`, and the run goes on; the heap joins the run person's agent
+         *     heaps. With `parent_id` the heap goes under that active heap of the team; in a run only under the heap of the note
+         *     it is made from.
          */
         post: operations["create_heap"];
         delete?: never;
