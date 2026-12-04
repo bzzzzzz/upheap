@@ -127,7 +127,7 @@ async fn target_id(target: &HeapHandle, client: &ApiClient, token: &Credential) 
 
 /// Moves several items with one request. Everything that doesn't depend on an item is settled first, and every item
 /// is read before any moves, so a failure of either fails the command with nothing moved. Every item is sent, one in
-/// the target heap already too, which the server answers as moved and unchanged, so `--json` lists them all.
+/// the target heap already too, which the server answers as unchanged, so `--json` lists them all.
 async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let target_name = HeapName::parse(&args.to)?;
     let mut located = Vec::new();

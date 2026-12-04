@@ -17,6 +17,7 @@ use domain::parameter::{ParameterError, Weight};
 use domain::{HeapId, ItemId, ParameterId, TagId, Timestamp, ValidationError, Version};
 use service::ServiceError;
 use service::items::{ClosedCursor, ParameterWeightDraft, WeightsDraft, parse_preview_limit};
+use service::moves::MoveOutcome;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -317,7 +318,8 @@ async fn move_item(
     let view = state
         .services
         .move_item(path.principal, path.item_id, HeapId::from_uuid(body.heap_id), expected)
-        .await?;
+        .await?
+        .into_view();
     Ok(Json(to_item_dto(view, state.services.now(), &tz)))
 }
 
@@ -395,9 +397,10 @@ async fn reset_placement(
 /// the order given, in its own transaction. One that can't move doesn't stop the others and doesn't undo them. Each item
 /// carries its own `version`, so there is no `If-Match`. `{team}` is the target heap's team, and the items may come
 /// from any heap the single move would take them from. The response lists the items that moved, as the single move
-/// answers; the ones that were in the target heap already, as they are; and the ones that didn't move with the problem
-/// the single move would have answered with for each, all in the order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
-/// see, or the whole request is refused with `heap_not_in_team`.
+/// answers; the ones that were in the target heap already, as they are; and the ones that didn't move, with the
+/// problem the single move would have answered with for each; all in the order of the request. An empty list moves
+/// nothing and succeeds. The target must be a heap of `{team}` the caller can see, or the whole request is refused
+/// with `heap_not_in_team`.
 #[utoipa::path(post, path = "/teams/{team}/items/move", tag = "items", security(("session" = [])),
     params(TeamParams, TimeZoneHeader), request_body = ItemsMoveDto,
     responses(
@@ -436,12 +439,8 @@ async fn move_items(
             )
             .await;
         match result {
-            // A move writes the item and bumps its version, so one answered at the version sent was in the target
-            // heap already and nothing changed.
-            Ok(view) if view.item.version == Version::new(item.version) => {
-                unchanged.push(to_item_dto(view, state.services.now(), &tz));
-            }
-            Ok(view) => moved.push(to_item_dto(view, state.services.now(), &tz)),
+            Ok(MoveOutcome::Moved(view)) => moved.push(to_item_dto(view, state.services.now(), &tz)),
+            Ok(MoveOutcome::AlreadyThere(view)) => unchanged.push(to_item_dto(view, state.services.now(), &tz)),
             Err(err) => not_moved.push(ItemNotMovedDto {
                 id: item.id,
                 problem: problem_of(&ApiError::from(err)).1,

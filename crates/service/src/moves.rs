@@ -17,6 +17,24 @@ use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
 use crate::{Principal, ServiceError, Services};
 
+/// What [`Services::move_item`] did, with the item as it is now.
+#[derive(Debug)]
+pub enum MoveOutcome {
+    /// The item moved to the target heap.
+    Moved(ItemView),
+    /// The item was in the target heap already, and nothing changed.
+    AlreadyThere(ItemView),
+}
+
+impl MoveOutcome {
+    /// The item as it is now, whichever happened.
+    pub fn into_view(self) -> ItemView {
+        match self {
+            Self::Moved(view) | Self::AlreadyThere(view) => view,
+        }
+    }
+}
+
 impl Services {
     /// Moves the item to `to_heap`, a heap the caller may edit items in, of the item's team or another, if the item is
     /// still at version `expected`. It keeps its context, steps, questions, comments, turn, runs and history. It keeps
@@ -34,7 +52,8 @@ impl Services {
     /// (a turn with a live run stays regardless, and is taken back when the run ends), and is taken back, in the source
     /// heap's log, otherwise.
     ///
-    /// Moving an item to the heap it is in changes nothing: it succeeds, after the version check, without an entry.
+    /// Moving an item to the heap it is in changes nothing: it succeeds, after the version check, without an entry, and
+    /// answers [`MoveOutcome::AlreadyThere`].
     ///
     /// Fails with [`ServiceError::MoveTargetNotFound`] when `to_heap` is missing or in a team the caller isn't in,
     /// with [`ServiceError::HeapArchived`] when either heap is archived, with [`ItemError::Closed`] for a closed item,
@@ -47,7 +66,7 @@ impl Services {
         item_id: ItemId,
         to_heap: HeapId,
         expected: Version,
-    ) -> Result<ItemView, ServiceError> {
+    ) -> Result<MoveOutcome, ServiceError> {
         if principal.run.is_some() {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
@@ -65,7 +84,7 @@ impl Services {
                 });
             }
             drop(txn);
-            return self.find_item(principal, item_id).await;
+            return self.find_item(principal, item_id).await.map(MoveOutcome::AlreadyThere);
         }
         // A heap that is missing and one in a team the caller isn't in get the same error, so IDs can't be probed.
         let target_access = match authorize_heap(&txn, principal, to_heap, Permission::EditItems).await {
@@ -175,7 +194,7 @@ impl Services {
             values_dropped = carried.values_dropped,
             "item moved"
         );
-        Ok(view)
+        Ok(MoveOutcome::Moved(view))
     }
 
     /// Takes back the item's open turn, with its entry in `source`, the heap the turn belonged to, when it can't stay

@@ -2152,9 +2152,10 @@ export interface paths {
          *     the order given, in its own transaction. One that can't move doesn't stop the others and doesn't undo them. Each item
          *     carries its own `version`, so there is no `If-Match`. `{team}` is the target heap's team, and the items may come
          *     from any heap the single move would take them from. The response lists the items that moved, as the single move
-         *     answers; the ones that were in the target heap already, as they are; and the ones that didn't move with the problem
-         *     the single move would have answered with for each, all in the order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
-         *     see, or the whole request is refused with `heap_not_in_team`.
+         *     answers; the ones that were in the target heap already, as they are; and the ones that didn't move, with the
+         *     problem the single move would have answered with for each; all in the order of the request. An empty list moves
+         *     nothing and succeeds. The target must be a heap of `{team}` the caller can see, or the whole request is refused
+         *     with `heap_not_in_team`.
          */
         post: operations["move_items"];
         delete?: never;
