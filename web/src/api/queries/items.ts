@@ -6,6 +6,8 @@ import {
   itemKey,
   invalidateHeap,
   replaceListedItem,
+  closedKey,
+  distinctHeaps,
   dropWaitingRows,
   itemEditsScope,
   itemEditKey,
@@ -106,19 +108,28 @@ export function useSavingFields(heap: HeapRef, itemKey: string): ReadonlySet<key
 }
 
 /**
- * Moves several items to `state`, one after another in the order given, each as `useUpdateItem` saves one: in the item
- * edits' scope, at the newest version known. An item the server refuses, or a request that fails, is listed with its
- * error and the run goes on. Each saved item is written into the cache; the lists and open counts are fetched again
- * once, after the last.
+ * Moves several items to `state`, one after another in the order given, each as `useUpdateItem` saves one: in its own
+ * heap, `heapOf(item)`, in the item edits' scope, at the newest version known. An item the server refuses, or a
+ * request that fails, is listed with its error and the run goes on. Each saved item is written into the cache; the
+ * lists and open counts are fetched again once, after the last, with the closed list of each heap touched.
  */
-export function useChangeStates(heap: HeapRef) {
+export function useChangeStates() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: itemEditsScope,
-    mutationFn: async ({ items, state }: { items: Item[]; state: ItemState }) => {
+    mutationFn: async ({
+      items,
+      state,
+      heapOf,
+    }: {
+      items: Item[];
+      state: ItemState;
+      heapOf: (item: Item) => HeapRef;
+    }) => {
       const changed: Item[] = [];
       const refused: { item: Item; error: Error }[] = [];
       for (const item of items) {
+        const heap = heapOf(item);
         try {
           const saved = await patchAtNewestVersion(queryClient, heap, item, { state });
           queryClient.setQueryData(itemKey(heap, saved.key), saved);
@@ -129,7 +140,14 @@ export function useChangeStates(heap: HeapRef) {
       }
       return { changed, refused };
     },
-    onSettled: () => invalidateHeap(queryClient, heap),
+    // `invalidateHeap` fetches every list again; the other heaps add only their closed lists.
+    onSettled: (_answer, _error, { items, heapOf }) => {
+      const [first, ...others] = distinctHeaps(items.map(heapOf));
+      return Promise.all([
+        first && invalidateHeap(queryClient, first),
+        ...others.map((heap) => queryClient.invalidateQueries({ queryKey: closedKey(heap) })),
+      ]);
+    },
   });
 }
 
