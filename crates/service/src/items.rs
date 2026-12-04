@@ -7,7 +7,7 @@ use domain::comment::Comment;
 use domain::handle::ItemKey;
 use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
 use domain::item::{BlockerGone, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
-use domain::list_view::{Group, ListView, RemindersMode};
+use domain::list_view::{ChildrenMode, Group, ListView, RemindersMode};
 use domain::parameter::{OptionLabel, Parameter, ParameterError, ParameterName, Weight, check_values, current_values};
 use domain::permission::{ItemAllowance, Permission, QuestionAction, allowed_question_actions, item_allowance};
 use domain::question::{Question, QuestionState, changed_since, waits_for_you};
@@ -265,6 +265,9 @@ pub struct RankedList {
     /// The heap's reminders to come that the filters keep, soonest first, when the view shows them. They have no
     /// position: they are not ranked until their date.
     pub reminders: Vec<ItemView>,
+    /// The active heaps directly under `heap` whose items the list includes, when the view asks for them; empty
+    /// otherwise.
+    pub child_heaps: Vec<Heap>,
     /// Items the filters keep but whose state is hidden.
     pub hidden_count: u32,
     /// Items the view would list without its filters: those in pinned and shown states. Reminders to come aren't
@@ -350,6 +353,11 @@ impl Services {
         let access = authorize_heap(&self.db, principal, heap_id, Permission::ViewHeap).await?;
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
+        if view.children == ChildrenMode::Direct {
+            return self
+                .list_ranked_with_children(principal, access.heap, access.membership.role, as_of, now, view)
+                .await;
+        }
         self.rank_heap_list(access.heap, access.membership.role, as_of, now, view)
             .await
     }
@@ -372,6 +380,35 @@ impl Services {
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
+        let open = rank_open_items(&self.db, &heap, as_of, now).await?;
+        ensure_view_in_heap(&open.tags, &open.parameters, view)?;
+        self.show_ranking(heap, role, as_of, now, view, open).await
+    }
+
+    /// [`rank_heap_list`](Self::rank_heap_list) without checking that the view's tags, options and sort parameter
+    /// belong to `heap`, for a heap ranked under the view of another.
+    pub(crate) async fn rank_heap_list_unchecked(
+        &self,
+        heap: Heap,
+        role: Role,
+        as_of: Timestamp,
+        now: Timestamp,
+        view: &ListView,
+    ) -> Result<RankedList, ServiceError> {
+        let open = rank_open_items(&self.db, &heap, as_of, now).await?;
+        self.show_ranking(heap, role, as_of, now, view, open).await
+    }
+
+    /// The heap's `open` ranking, filtered, grouped and sorted as `view` says.
+    async fn show_ranking(
+        &self,
+        heap: Heap,
+        role: Role,
+        as_of: Timestamp,
+        now: Timestamp,
+        view: &ListView,
+        open: OpenRanking,
+    ) -> Result<RankedList, ServiceError> {
         let heap_id = heap.id;
         let OpenRanking {
             mut items,
@@ -379,8 +416,7 @@ impl Services {
             ranking,
             to_come,
             tags: heap_tags,
-        } = rank_open_items(&self.db, &heap, as_of, now).await?;
-        ensure_view_in_heap(&heap_tags, &parameters, view)?;
+        } = open;
 
         let item_count = items.len();
         let unfiltered_count = count_items(&items, |item| view.lists(item.state.kind()));
@@ -512,21 +548,7 @@ impl Services {
             (Group::Ranked, &mut ranked),
             (Group::Blocked, &mut blocked),
         ] {
-            view.sort(group, entries, |entry| &entry.view.item, &parameters);
-            for (index, entry) in entries.iter_mut().enumerate() {
-                entry.position = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            }
-            // The item shown first is "Why it's #1", and nothing holds a first item back. Under another sort, such as
-            // by due date, the fields don't move an item in the list, so none holds it back. The domain doesn't know
-            // the list's filters, groups and sort, so this is where both are known.
-            let cleared = if view.in_priority_order(group) {
-                1
-            } else {
-                entries.len()
-            };
-            for entry in entries.iter_mut().take(cleared) {
-                entry.held_back_by.clear();
-            }
+            finish_group(view, group, entries, &parameters);
         }
 
         let mut reminders: Vec<ItemView> = to_come.into_iter().map(make_view).collect();
@@ -572,6 +594,7 @@ impl Services {
             ranked,
             blocked,
             reminders,
+            child_heaps: Vec::new(),
             hidden_count,
             unfiltered_count,
             in_progress_count,
@@ -1774,6 +1797,26 @@ pub(crate) fn ordered_tags<'t>(order: &[TagId], tags: &'t [Tag]) -> Vec<&'t Tag>
         .iter()
         .filter_map(|id| tags.iter().find(|tag| tag.id == *id))
         .collect()
+}
+
+/// Sorts `entries`, one group of a list, by the view's sort, sets their 1-based positions, and clears what holds an
+/// entry back where the order doesn't show it.
+pub(crate) fn finish_group(view: &ListView, group: Group, entries: &mut [RankedEntry], parameters: &[Parameter]) {
+    view.sort(group, entries, |entry| &entry.view.item, parameters);
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.position = u32::try_from(index + 1).unwrap_or(u32::MAX);
+    }
+    // The item shown first is "Why it's #1", and nothing holds a first item back. Under another sort, such as
+    // by due date, the fields don't move an item in the list, so none holds it back. The domain doesn't know
+    // the list's filters, groups and sort, so this is where both are known.
+    let cleared = if view.in_priority_order(group) {
+        1
+    } else {
+        entries.len()
+    };
+    for entry in entries.iter_mut().take(cleared) {
+        entry.held_back_by.clear();
+    }
 }
 
 /// The IDs of the items `view` lists in its ranked group, in order, with every item ranked first because a blocker

@@ -99,7 +99,7 @@ mod tests {
     use crate::audit::{AuditAction, AuditField, EntityType};
     use crate::invite_link::InviteLinkState;
     use crate::item::{Kind, Need, Size, Stage, StateKind};
-    use crate::list_view::{BlockedLayout, RemindersMode, StateMode};
+    use crate::list_view::{BlockedLayout, ChildrenMode, RemindersMode, StateMode};
     use crate::question::{QuestionKind, QuestionState};
     use crate::run::{RunEnd, RunReached};
     use crate::step::StepState;
@@ -300,6 +300,7 @@ mod tests {
         pinned!(StateMode, ["pinned", "shown", "hidden"]);
         pinned!(BlockedLayout, ["grouped", "mixed"]);
         pinned!(RemindersMode, ["hidden", "shown"]);
+        pinned!(ChildrenMode, ["off", "direct"]);
         pinned!(
             RunEnd,
             [

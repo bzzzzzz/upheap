@@ -1,15 +1,17 @@
 //! One ranked list across all heaps: the items of every active heap the caller may view, merged into the groups of
 //! one list view. The mechanism is in architecture.md, Ranking, Across heaps.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use domain::heap::{Heap, HeapPriority};
 use domain::item::StateKind;
-use domain::list_view::ListView;
+use domain::list_view::{Group, ListView};
+use domain::team::Role;
 use domain::team::Team;
 use domain::{HeapId, ParameterId, TeamId, Timestamp};
 
-use crate::items::{ClosedCursor, ItemView, MAX_CLOSED_PAGE, RankedEntry, RankedList};
+use crate::items::{ClosedCursor, ItemView, MAX_CLOSED_PAGE, RankedEntry, RankedList, finish_group};
 use crate::{Principal, ServiceError, Services};
 
 /// Most rows [`Services::list_ranked_across_heaps`] returns, in all groups together. A person has tens to a few
@@ -76,6 +78,16 @@ impl Candidate {
     /// What the merge orders by: the item's score in its own heap times the caller's priority for that heap.
     fn sort_key(&self) -> f64 {
         self.entry.score * self.priority.as_factor()
+    }
+
+    /// The merge order: highest key first, then by heap, then by position in the heap's group. So every heap keeps
+    /// its own relative order.
+    fn merge_order(&self, other: &Self) -> Ordering {
+        other
+            .sort_key()
+            .total_cmp(&self.sort_key())
+            .then_with(|| self.heap_index.cmp(&other.heap_index))
+            .then_with(|| self.entry.position.cmp(&other.entry.position))
     }
 }
 
@@ -231,12 +243,7 @@ impl Services {
             .sum::<usize>();
         let mut room = max_rows;
         let mut merge = |mut group: Vec<Candidate>| {
-            group.sort_by(|a, b| {
-                b.sort_key()
-                    .total_cmp(&a.sort_key())
-                    .then_with(|| a.heap_index.cmp(&b.heap_index))
-                    .then_with(|| a.entry.position.cmp(&b.entry.position))
-            });
+            group.sort_by(Candidate::merge_order);
             group.truncate(room);
             room -= group.len();
             group
@@ -335,5 +342,115 @@ impl Services {
             .map(|(heap_id, _)| heap_id)
             .collect();
         Ok((trimmed, Some(using)))
+    }
+}
+
+impl Services {
+    /// `heap`'s list, which the caller may view with `role`, together with the items of its active direct child
+    /// heaps, merged as [`list_ranked_across_heaps`](Self::list_ranked_across_heaps) merges heaps. The heap is
+    /// ranked and checked against `view` as [`list_ranked`](Self::list_ranked) does. Each child is ranked with the
+    /// same view, unchecked: a filter on the parent's own tag matches nothing there. A child is left out when the
+    /// view filters by an option of a parameter of `heap` that the child doesn't have
+    /// ([`ListFilter::can_match_in`](domain::list_view::ListFilter::can_match_in)). Then each merged group is
+    /// sorted by the view's sort with `heap`'s parameters. Children share the heap's team, so the caller's role
+    /// there is `role`.
+    pub(crate) async fn list_ranked_with_children(
+        &self,
+        principal: Principal,
+        heap: Heap,
+        role: Role,
+        as_of: Timestamp,
+        now: Timestamp,
+        view: &ListView,
+    ) -> Result<RankedList, ServiceError> {
+        let parent = self.rank_heap_list(heap, role, as_of, now, view).await?;
+        let parent_heap = parent.heap.clone();
+        let parent_parameters = store::parameters::list_parameters(&self.db, parent.heap.id).await?;
+
+        let mut heaps: Vec<Heap> = store::heaps::list_heaps_for_teams(&self.db, &[parent.heap.team_id])
+            .await?
+            .into_iter()
+            .filter(|other| {
+                other.id == parent.heap.id || (other.parent_id == Some(parent.heap.id) && !other.is_archived())
+            })
+            .collect();
+        if !view.filter.options.is_empty() {
+            let mut kept = Vec::with_capacity(heaps.len());
+            for other in heaps {
+                let fits = other.id == parent.heap.id
+                    || view.filter.can_match_in(
+                        &parent_parameters,
+                        &store::parameters::list_parameters(&self.db, other.id).await?,
+                    );
+                if fits {
+                    kept.push(other);
+                }
+            }
+            heaps = kept;
+        }
+        let heap_ids: Vec<_> = heaps.iter().map(|heap| heap.id).collect();
+        let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
+
+        let mut lists = HashMap::from([(parent.heap.id, parent)]);
+        for child in heaps.iter().filter(|child| child.id != parent_heap.id) {
+            let list = self
+                .rank_heap_list_unchecked(child.clone(), role, as_of, now, view)
+                .await?;
+            lists.insert(child.id, list);
+        }
+
+        let (mut pinned, mut ranked, mut blocked) = (Vec::new(), Vec::new(), Vec::new());
+        let mut reminders = Vec::new();
+        let (mut hidden_count, mut unfiltered_count, mut in_progress_count) = (0_u32, 0_u32, 0_u32);
+        for (heap_index, heap) in heaps.iter().enumerate() {
+            let Some(list) = lists.remove(&heap.id) else {
+                continue;
+            };
+            let priority = priorities.get(&heap.id).copied().unwrap_or(HeapPriority::DEFAULT);
+            hidden_count = hidden_count.saturating_add(list.hidden_count);
+            unfiltered_count = unfiltered_count.saturating_add(list.unfiltered_count);
+            in_progress_count = in_progress_count.saturating_add(list.in_progress_count);
+            reminders.extend(list.reminders);
+            for (group, entries) in [
+                (&mut pinned, list.pinned),
+                (&mut ranked, list.ranked),
+                (&mut blocked, list.blocked),
+            ] {
+                group.extend(entries.into_iter().map(|entry| Candidate {
+                    heap_index,
+                    priority,
+                    entry,
+                }));
+            }
+        }
+
+        let merged = |group: Group, candidates: Vec<Candidate>| {
+            let mut candidates = candidates;
+            candidates.sort_by(Candidate::merge_order);
+            let mut entries: Vec<RankedEntry> = candidates.into_iter().map(|candidate| candidate.entry).collect();
+            finish_group(view, group, &mut entries, &parent_parameters);
+            entries
+        };
+        reminders.sort_by(|a: &ItemView, b: &ItemView| {
+            (a.item.arrives_at, a.item.created_at, a.item.key.as_str()).cmp(&(
+                b.item.arrives_at,
+                b.item.created_at,
+                b.item.key.as_str(),
+            ))
+        });
+        let child_heaps = heaps.into_iter().filter(|heap| heap.id != parent_heap.id).collect();
+        Ok(RankedList {
+            heap: parent_heap,
+            role,
+            as_of,
+            pinned: merged(Group::Pinned, pinned),
+            ranked: merged(Group::Ranked, ranked),
+            blocked: merged(Group::Blocked, blocked),
+            reminders,
+            child_heaps,
+            hidden_count,
+            unfiltered_count,
+            in_progress_count,
+        })
     }
 }

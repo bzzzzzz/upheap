@@ -6,7 +6,7 @@ use api_types::common::{BlockerGoneHowDto, ClosedGroupDto, ItemDto, NeedDto, Ran
 use api_types::items::{
     AcrossHeapsItemDto, AcrossHeapsListDto, AcrossHeapsQuery, ClosedItemsDto, ClosedQuery, RankedListDto, RankedQuery,
 };
-use api_types::list_view::{BlockedLayoutDto, ListViewDto, RemindersModeDto, SortDto, StateModeDto};
+use api_types::list_view::{BlockedLayoutDto, ChildrenModeDto, ListViewDto, RemindersModeDto, SortDto, StateModeDto};
 use api_types::parameters::ParameterListDto;
 use api_types::tags::{TagListDto, TeamTagListDto};
 use api_types::turns::{AgentStateDto, GoalDto};
@@ -38,7 +38,7 @@ pub struct ListArgs {
     #[arg(value_name = "TEXT", conflicts_with = "json")]
     pub text: Option<String>,
     /// Every open item of every heap you can use, in one ranked list, each with its heap. In place of one heap's list
-    #[arg(long, conflicts_with_all = ["name", "view", "closed", "sort", "sort_parameter", "reminders"])]
+    #[arg(long, conflicts_with_all = ["name", "view", "closed", "sort", "sort_parameter", "reminders", "children"])]
     pub all_heaps: bool,
     /// With --all-heaps, only this team's heaps, by its slug
     #[arg(long, value_name = "TEAM", requires = "all_heaps")]
@@ -46,7 +46,7 @@ pub struct ListArgs {
     /// Closed items, most recently closed first, in place of the ranked list
     #[arg(long, conflicts_with_all = [
         "view", "tag", "need", "effort", "impact", "agent", "going_to", "sort", "sort_parameter", "open", "in_progress", "blocked",
-        "blocked_layout", "reminders", "blocker",
+        "blocked_layout", "reminders", "blocker", "children",
     ])]
     pub closed: bool,
     /// A saved view of the heap, by name or ID. Flags given with it change what it shows
@@ -93,6 +93,10 @@ pub struct ListArgs {
     /// default, but a TEXT search always looks in them
     #[arg(long, value_name = "MODE", value_parser = parse_api_value::<RemindersModeDto>)]
     pub reminders: Option<RemindersModeDto>,
+    /// Also list the items of the heaps directly under this one, merged by your heap priorities: off or direct.
+    /// Off by default
+    #[arg(long, value_name = "MODE", value_parser = parse_api_value::<ChildrenModeDto>)]
+    pub children: Option<ChildrenModeDto>,
     /// Only blocked items whose blocker was closed or moved away, which wait for you: gone. Unblock one with
     /// `upheap item reopen`
     #[arg(long, value_name = "WHICH", value_enum)]
@@ -151,7 +155,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
             .map(|entry| &entry.item)
             .chain(&list.value.reminders)
             .filter(|item| item.blocker_gone.is_some() && keeps(item, args.text.as_deref()))
-            .map(|item| (item.key.clone(), item))
+            .map(|item| (keyed(&list.value, &heap.team, item), item))
             .collect();
         return report_gone(rows, None, &list.body, out);
     }
@@ -160,7 +164,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
         Mode::Quiet => {
             for entry in groups(&list.value).into_iter().flat_map(|(_, entries)| entries) {
                 if keeps(&entry.item, args.text.as_deref()) {
-                    out.line(&entry.item.key)?;
+                    out.line(&keyed(&list.value, &heap.team, &entry.item))?;
                 }
             }
             for item in list
@@ -169,10 +173,10 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
                 .iter()
                 .filter(|item| keeps(item, args.text.as_deref()))
             {
-                out.line(&item.key)?;
+                out.line(&keyed(&list.value, &heap.team, item))?;
             }
         }
-        Mode::Human => render_ranked(&list.value, &query, args.text.as_deref(), out)?,
+        Mode::Human => render_ranked(&list.value, &heap.team, &query, args.text.as_deref(), out)?,
     }
     Ok(())
 }
@@ -271,6 +275,7 @@ async fn build_query(args: &ListArgs, api: &HeapApi<'_>) -> Result<RankedQuery, 
     query.blocked = args.blocked.or(query.blocked);
     query.blocked_layout = args.blocked_layout.or(query.blocked_layout);
     query.reminders = args.reminders.or(query.reminders);
+    query.children = args.children.or(query.children);
     // A search finds reminders to come whatever the setting says.
     if args.text.is_some() {
         query.reminders = Some(RemindersModeDto::Shown);
@@ -318,6 +323,7 @@ fn to_query(view: &ListViewDto) -> RankedQuery {
         blocked: Some(view.blocked),
         blocked_layout: Some(view.blocked_layout),
         reminders: Some(view.reminders),
+        children: Some(view.children),
         sort: Some(view.sort),
         sort_parameter: view.sort_parameter,
         tag: view.tag.clone(),
@@ -353,6 +359,23 @@ fn keeps(item: &ItemDto, text: Option<&str>) -> bool {
     text.is_none_or(|text| matches_text(item, text))
 }
 
+/// The `team/heap` of the child heap `item` is in, when the list includes the items of the heaps under its own.
+/// `team` is the list's heap's team, which its children share.
+fn child_label(list: &RankedListDto, team: &str, item: &ItemDto) -> Option<String> {
+    list.child_heaps
+        .iter()
+        .find(|child| child.id == item.heap_id)
+        .map(|child| format!("{team}/{}", child.slug))
+}
+
+/// What `--quiet` and `--blocker gone` call `item`: its key, or `team/heap/key` when it is from a child heap.
+fn keyed(list: &RankedListDto, team: &str, item: &ItemDto) -> String {
+    match child_label(list, team, item) {
+        Some(label) => format!("{label}/{}", item.key),
+        None => item.key.clone(),
+    }
+}
+
 /// A row to print: its position in the list shown, the entry, and the heap's `team/heap` when the list spans heaps.
 struct ShownRow<'a> {
     position: u32,
@@ -362,6 +385,7 @@ struct ShownRow<'a> {
 
 fn render_ranked(
     list: &RankedListDto,
+    team: &str,
     query: &RankedQuery,
     text: Option<&str>,
     out: &mut Output,
@@ -372,7 +396,7 @@ fn render_ranked(
             let rows = entries.iter().filter(|e| keeps(&e.item, text)).map(|entry| ShownRow {
                 position: entry.position,
                 entry,
-                heap: None,
+                heap: heap_cell(list, team, &entry.item),
             });
             (heading, rows.collect::<Vec<_>>())
         })
@@ -383,8 +407,19 @@ fn render_ranked(
     };
     let view = query.to_view().ok().map(|view| ListViewDto::from(&view));
     let footers: Vec<String> = hidden_footer(list.hidden_count, view).into_iter().collect();
-    let reminders: Vec<&ItemDto> = list.reminders.iter().filter(|item| keeps(item, text)).collect();
+    let reminders: Vec<(&ItemDto, Option<String>)> = list
+        .reminders
+        .iter()
+        .filter(|item| keeps(item, text))
+        .map(|item| (item, heap_cell(list, team, item)))
+        .collect();
     render_groups(shown, &reminders, &empty, &footers, out)
+}
+
+/// The heap column of a row, when the list includes child heaps: the child's `team/heap`, empty for the list's own
+/// heap so the columns line up.
+fn heap_cell(list: &RankedListDto, team: &str, item: &ItemDto) -> Option<String> {
+    (!list.child_heaps.is_empty()).then(|| child_label(list, team, item).unwrap_or_default())
 }
 
 fn render_across_heaps(
@@ -504,7 +539,7 @@ fn gone_text(item: &ItemDto) -> String {
 /// there is no row at all, then the footers.
 fn render_groups(
     shown: Vec<(&'static str, Vec<ShownRow<'_>>)>,
-    reminders: &[&ItemDto],
+    reminders: &[(&ItemDto, Option<String>)],
     empty: &str,
     footers: &[String],
     out: &mut Output,
@@ -531,7 +566,7 @@ fn render_groups(
     }
     if !reminders.is_empty() {
         out.line_toned("Reminders to come", Tone::Strong)?;
-        let rows: Vec<Vec<Cell>> = reminders.iter().map(|item| reminder_row(item)).collect();
+        let rows: Vec<Vec<Cell>> = reminders.iter().map(|(item, heap)| reminder_row(item, heap)).collect();
         for line in out.render_table(&rows) {
             out.table_line("", &line)?;
         }
@@ -546,13 +581,15 @@ fn render_groups(
 }
 
 /// A reminder to come: key, title, the date it joins the list, tags. It has no position and no reason.
-fn reminder_row(item: &ItemDto) -> Vec<Cell> {
-    vec![
-        Cell::toned(item.key.clone(), Tone::Strong),
+fn reminder_row(item: &ItemDto, heap: &Option<String>) -> Vec<Cell> {
+    let mut cells = vec![Cell::toned(item.key.clone(), Tone::Strong)];
+    cells.extend(heap.clone().map(Cell::new));
+    cells.extend([
         Cell::new(shorten(&item.title, TITLE_WIDTH)),
         Cell::new(item.due.as_ref().map(|due| due.date.clone()).unwrap_or_default()),
         Cell::new(tags_text(item)),
-    ]
+    ]);
+    cells
 }
 
 fn ranked_row(row: &ShownRow<'_>) -> Vec<Cell> {
