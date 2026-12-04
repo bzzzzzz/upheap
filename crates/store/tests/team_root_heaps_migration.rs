@@ -212,3 +212,33 @@ async fn a_shared_team_with_no_heaps_gets_a_root() -> Result<()> {
     expect_that!(roots[0].name.as_str(), eq("Infrastructure"));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_second_run_after_an_interrupted_one_reuses_the_root_it_made() -> Result<()> {
+    // Arrange: a run that made the root but stopped before moving every heap under it, and wasn't recorded.
+    let db = store::testing::database_before_migration(BEFORE_ROOTS).await?;
+    insert_team(&db, 10, "infra", "Infrastructure", None).await?;
+    insert_heap(&db, 20, 10, "ops", None, false).await?;
+    store::run_migrations(&db).await?;
+    let first = roots(&db, 10).await?;
+    insert_heap(&db, 21, 10, "left", None, false).await?;
+    run(
+        &db,
+        "DELETE FROM seaql_migrations WHERE version = 'm20270105_000065_team_root_heaps'",
+    )
+    .await?;
+
+    // Act
+    store::run_migrations(&db).await?;
+
+    // Assert
+    let roots = roots(&db, 10).await?;
+    expect_that!(
+        roots.iter().map(|heap| heap.id).collect::<Vec<_>>(),
+        elements_are![eq(&first[0].id)]
+    );
+    expect_that!(heap(&db, 20).await?.parent_id, some(eq(first[0].id)));
+    expect_that!(heap(&db, 21).await?.parent_id, some(eq(first[0].id)));
+    Ok(())
+}

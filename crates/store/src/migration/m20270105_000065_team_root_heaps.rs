@@ -6,13 +6,15 @@
 //!   its heaps, and the default weights. Every heap of the team that had no parent, archived ones included, now sits
 //!   under it. Their `archived_at` and `archived_with_id` are kept, so an archived heap stays archived and can be
 //!   unarchived later, since the root is active.
-//! - A personal team keeps its first heap, the one sign-up made, as the root if that heap is active and has no parent,
-//!   whatever it is called now. Otherwise it gets a new heap named "Personal" as above. Every other top-level heap
+//! - A personal team keeps its first heap as the root if that heap is active and has no parent, whatever it is called
+//!   now: sign-up makes it with the team. Otherwise it gets a new heap named "Personal" as above. Every other top-level heap
 //!   moves under the root.
 //! - A team with no heaps gets its root too.
 //!
-//! It runs in one transaction on every database, so a run that stops part-way leaves nothing behind and the next start
-//! runs it again from the start: a second pass over half-migrated teams would give them a second root.
+//! Safe to run again after a run that stopped part-way, which MySQL and SQLite don't roll back (they run it without a
+//! transaction; Postgres in one). A new root's ID is made from its team: a UUIDv7 with the team's creation time and the
+//! end of the team's ID. A second run finds that heap and moves what is left under it, instead of adding a second
+//! root. The time keeps the root below every later heap of the team in ID order, as a heap made since would be.
 //!
 //! No audit entry is written: no data migration writes any, the entry's actor is required, and a team may have no
 //! members to be it. Forward only: an older server run on the migrated data could make top-level heaps again, and
@@ -45,6 +47,7 @@ enum Teams {
     Slug,
     Name,
     PersonalUserId,
+    CreatedAt,
 }
 
 #[derive(DeriveIden)]
@@ -81,11 +84,6 @@ struct HeapRow {
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    /// One transaction on SQLite and MySQL too, which sea-orm runs without one by default.
-    fn use_transaction(&self) -> Option<bool> {
-        Some(true)
-    }
-
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let now = <i64 as std::convert::TryFrom<u128>>::try_from(
@@ -128,7 +126,13 @@ impl MigrationTrait for Migration {
         let teams = db
             .query_all(
                 &Query::select()
-                    .columns([Teams::Id, Teams::Slug, Teams::Name, Teams::PersonalUserId])
+                    .columns([
+                        Teams::Id,
+                        Teams::Slug,
+                        Teams::Name,
+                        Teams::PersonalUserId,
+                        Teams::CreatedAt,
+                    ])
                     .from(Teams::Table)
                     .to_owned(),
             )
@@ -138,13 +142,17 @@ impl MigrationTrait for Migration {
             let slug: String = team.try_get("", "slug")?;
             let name: String = team.try_get("", "name")?;
             let personal: Option<String> = team.try_get("", "personal_user_id")?;
+            let created_at: i64 = team.try_get("", "created_at")?;
             let team_heaps = heaps.remove(&id).unwrap_or_default();
+            let made_root = root_id(&id, created_at)?;
 
             // A personal team's first heap is the one sign-up made.
-            let existing_root = team_heaps
+            let first = team_heaps
                 .iter()
                 .min_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)))
                 .filter(|first| personal.is_some() && first.active && first.top_level);
+            // A root an earlier, interrupted run made comes first.
+            let existing_root = team_heaps.iter().find(|heap| heap.id == made_root).or(first);
             let root = match existing_root.map(|heap| heap.id.clone()) {
                 Some(root) => root,
                 None => {
@@ -154,7 +162,7 @@ impl MigrationTrait for Migration {
                         (name, slug)
                     };
                     let taken: BTreeSet<&str> = team_heaps.iter().map(|heap| heap.slug.as_str()).collect();
-                    insert_root(db, &id, &name, &free_slug(&slug, &taken)?, now).await?
+                    insert_root(db, &made_root, &id, &name, &free_slug(&slug, &taken)?, now).await?
                 }
             };
             db.execute(
@@ -185,15 +193,29 @@ fn free_slug(slug: &str, taken: &BTreeSet<&str>) -> Result<String, DbErr> {
     Ok(candidate.as_str().to_owned())
 }
 
+/// The ID a root made for the team gets: the same on every run.
+fn root_id(team_id: &str, team_created_at: i64) -> Result<String, DbErr> {
+    let team = Uuid::parse_str(team_id)
+        .map_err(|error| DbErr::Migration(format!("the team ID {team_id} is not a UUID: {error}")))?;
+    let millis = <u64 as std::convert::TryFrom<i64>>::try_from(team_created_at)
+        .map_err(|error| DbErr::Migration(format!("team {team_id} was made before 1970: {error}")))?;
+    let mut tail = [0_u8; 10];
+    tail.copy_from_slice(&team.as_bytes()[6..]);
+    Ok(uuid::Builder::from_unix_timestamp_millis(millis, &tail)
+        .into_uuid()
+        .hyphenated()
+        .to_string())
+}
+
 /// Inserts an active heap with the default weights and no parent, and returns its ID.
 async fn insert_root(
     db: &impl ConnectionTrait,
+    id: &str,
     team_id: &str,
     name: &str,
     slug: &str,
     now: i64,
 ) -> Result<String, DbErr> {
-    let id = Uuid::now_v7().hyphenated().to_string();
     db.execute(
         &Query::insert()
             .into_table(Heaps::Table)
@@ -218,7 +240,7 @@ async fn insert_root(
                 Heaps::Version,
             ])
             .values_panic([
-                id.clone().into(),
+                id.into(),
                 team_id.into(),
                 slug.into(),
                 name.into(),
@@ -240,5 +262,5 @@ async fn insert_root(
             .to_owned(),
     )
     .await?;
-    Ok(id)
+    Ok(id.to_owned())
 }
