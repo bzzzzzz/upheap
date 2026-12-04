@@ -689,6 +689,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::QuestionWithdrawn, _) => ("withdrew a question on", true),
         (AuditAction::CommentAdded, _) => ("commented on", true),
         (AuditAction::DocumentPublished, _) => ("published a document on", true),
+        (AuditAction::DocumentCommentAdded, _) => ("commented on a document on", true),
         (AuditAction::TurnOpened, _) => ("opened a turn on", true),
         (AuditAction::TurnTakenBack, _) => ("took back a turn on", true),
         (AuditAction::TurnReached, _) => ("reached the goal of a turn on", true),
@@ -753,6 +754,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::QuestionWithdrawn
         | AuditAction::CommentAdded
         | AuditAction::DocumentPublished
+        | AuditAction::DocumentCommentAdded
         | AuditAction::TurnOpened
         | AuditAction::TurnTakenBack
         | AuditAction::TurnHandedBack

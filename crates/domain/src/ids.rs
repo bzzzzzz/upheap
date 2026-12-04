@@ -76,6 +76,7 @@ id_type!(QuestionId);
 id_type!(CommentId);
 id_type!(DocumentId);
 id_type!(DocumentVersionId);
+id_type!(DocumentCommentId);
 id_type!(TurnId);
 id_type!(RunId);
 id_type!(TagId);
@@ -156,6 +157,7 @@ mod tests {
                 "question_withdrawn",
                 "comment_added",
                 "document_published",
+                "document_comment_added",
                 "turn_opened",
                 "turn_taken_back",
                 "turn_reached",

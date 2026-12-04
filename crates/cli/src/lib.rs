@@ -171,6 +171,9 @@ enum Command {
     /// Comments on an item
     #[command(subcommand)]
     Comment(CommentCommand),
+    /// Documents on an item: publish, revise and read
+    #[command(subcommand)]
+    Doc(DocCommand),
     /// Tags in a heap
     #[command(subcommand)]
     Tag(TagCommand),
@@ -271,6 +274,24 @@ enum CommentCommand {
     Add(commands::comment::add::AddArgs),
     /// The comments on an item, oldest first
     List(commands::comment::list::ListArgs),
+}
+
+#[derive(Subcommand)]
+enum DocCommand {
+    /// Publish a document on an item, as its version 1, and print its link
+    Add(commands::doc::add::AddArgs),
+    /// Publish the next version of a document, and print its link
+    Revise(commands::doc::revise::ReviseArgs),
+    /// Read a version of a document: the latest unless --version says
+    Show(commands::doc::show::ShowArgs),
+    /// The documents on an item. A comment counts as new when it came after the latest version was published
+    List(commands::doc::list::ListArgs),
+    /// The comments on a document, in threads
+    Comments(commands::doc::comments::CommentsArgs),
+    /// Comment on a document, on one of its blocks or on the whole of it
+    Comment(commands::doc::comment::CommentArgs),
+    /// Reply in the thread of a comment on a document
+    Reply(commands::doc::reply::ReplyArgs),
 }
 
 #[derive(Subcommand)]
@@ -413,6 +434,13 @@ impl Command {
             Self::Question(QuestionCommand::ProposeDone(args)) => &args.shared,
             Self::Comment(CommentCommand::Add(args)) => &args.shared,
             Self::Comment(CommentCommand::List(args)) => &args.shared,
+            Self::Doc(DocCommand::Add(args)) => &args.shared,
+            Self::Doc(DocCommand::Revise(args)) => &args.shared,
+            Self::Doc(DocCommand::Show(args)) => &args.shared,
+            Self::Doc(DocCommand::List(args)) => &args.shared,
+            Self::Doc(DocCommand::Comments(args)) => &args.shared,
+            Self::Doc(DocCommand::Comment(args)) => &args.shared,
+            Self::Doc(DocCommand::Reply(args)) => &args.shared,
             Self::Question(QuestionCommand::Reply(args)) => &args.shared,
             Self::Tag(TagCommand::List(args)) => &args.shared,
             Self::Tag(TagCommand::Add(args)) => &args.shared,
@@ -577,6 +605,20 @@ fn load_app(
     })
 }
 
+/// The document commands, apart from [`dispatch`] to keep its frame small: in a debug build each arm's future adds to
+/// it, and the golden path test runs it on a thread with a 2 MiB stack, which it overflowed with these arms in it.
+async fn run_doc(command: DocCommand, app: &App, out: &mut Output) -> Result<(), CliError> {
+    match command {
+        DocCommand::Add(args) => commands::doc::add::run(args, app, out).await,
+        DocCommand::Revise(args) => commands::doc::revise::run(args, app, out).await,
+        DocCommand::Show(args) => commands::doc::show::run(args, app, out).await,
+        DocCommand::List(args) => commands::doc::list::run(args, app, out).await,
+        DocCommand::Comments(args) => commands::doc::comments::run(args, app, out).await,
+        DocCommand::Comment(args) => commands::doc::comment::run(args, app, out).await,
+        DocCommand::Reply(args) => commands::doc::reply::run(args, app, out).await,
+    }
+}
+
 async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output) -> Result<(), CliError> {
     use commands::item::state::{StateVerb, run_block, run_verb};
     use commands::step::state::{StepVerb, run_verb as run_step_verb};
@@ -613,6 +655,7 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         }
         Command::Comment(CommentCommand::Add(args)) => commands::comment::add::run(args, app, out).await,
         Command::Comment(CommentCommand::List(args)) => commands::comment::list::run(args, app, out).await,
+        Command::Doc(command) => run_doc(command, app, out).await,
         Command::Question(QuestionCommand::Reply(args)) => commands::question::reply::run_reply(args, app, out).await,
         Command::Tag(TagCommand::List(args)) => commands::tag::list::run(args, app, out).await,
         Command::Tag(TagCommand::Add(args)) => commands::tag::add::run(args, app, out).await,

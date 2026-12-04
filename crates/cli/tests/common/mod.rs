@@ -1013,8 +1013,15 @@ impl Agent {
                 watch_every: StdDuration::from_secs(60 * 60),
             },
         };
-        // Boxed: the whole command's future is large in a debug build, and a test thread's stack is 2 MiB.
-        let code = Box::pin(cli::run(std::iter::once("upheap").chain(args.iter().copied()), deps)).await;
+        // A task of its own, not polled inside the `work run` that started the agent: the two commands' futures are
+        // large in a debug build, and nested they outgrow a test thread's 2 MiB stack.
+        let args: Vec<String> = std::iter::once("upheap")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        let code = tokio::spawn(cli::run(args, deps))
+            .await
+            .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
         Outcome {
             code,
             stdout: stdout.take(),

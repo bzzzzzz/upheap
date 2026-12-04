@@ -3,6 +3,7 @@
 //! The types themselves are in `api_types`, with their conversions from domain types; these need `service`, which
 //! that crate doesn't depend on, or the request's time and timezone.
 
+use crate::documents::to_document_dto;
 use api_types::comments::CommentDto;
 use api_types::common::{
     BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, ItemActionDto, ItemDto, ItemOptionDto,
@@ -131,6 +132,12 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
             comments
                 .into_iter()
                 .map(|comment| to_comment_dto(comment, as_of, tz))
+                .collect()
+        }),
+        documents: view.documents.map(|documents| {
+            documents
+                .into_iter()
+                .map(|document| to_document_dto(document, as_of, tz))
                 .collect()
         }),
         runs_cost_usd: view.runs.as_deref().and_then(runs_cost_usd),

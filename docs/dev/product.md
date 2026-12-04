@@ -34,7 +34,8 @@ What it is not:
 - **Not something that interrupts.** Information appears when the person asks for it.
 - **Not a model host.** It runs no models. It drives an agent command-line tool the person already has, on their own
   machine.
-- **Not a wiki.** A heap's context is short and points at where the knowledge lives.
+- **Not a wiki.** A heap's context is short and points at where the knowledge lives. Documents belong to items and
+  are there to be reviewed, not kept up to date.
 - **Not a team project tracker.** No assignees, sprints or boards. Its one report is what agents cost and how
   items came and went over time.
 - **Not a chat.** A question belongs to an item and stays with it.
@@ -226,12 +227,24 @@ What it is not:
 1. An agent never marks its own work done. It asks for a review: a request on the task with a link to where the
    work is, such as a pull request or a document.
 2. The person reviews where the work lives, and replies in Upheap: approved, or changes asked. Their comments stay
-   where the work is.
+   where the work is: on a pull request, on the pull request; on an Upheap document, on the document.
 3. Changes asked sends the task back to the agent, which changes the work and asks again. There is no limit on
    rounds.
 4. A task can need several reviews, as when one change lands as several pull requests. When the agent has nothing
    left to do on it and every review it asked for is approved, it proposes closing, and the task is done when the
    person agrees. Work with nothing to review is closed the same way, from the proposal alone.
+
+## Documents
+
+1. An agent or a person publishes a document to an item, from the command line, and gets a link to it. Everyone who
+   can see the heap reads it in the web app, and the item lists its documents.
+2. A published version never changes. A change is the document's next version, and every earlier version stays
+   readable.
+3. Anyone in the heap's team comments on a document, on one of its blocks or on the whole of it, and replies in
+   threads. A comment stays with the version it was made on, and shows on later versions where its block is
+   unchanged. Comments are never changed or deleted.
+4. Document comments are open to every member at any time, also while an agent has the item: the exception to The agent
+   loop §6.
 
 ## The agent loop
 
@@ -248,7 +261,7 @@ What it is not:
    other person's loop ever takes it.
 6. From the send until the agent's turn ends, only the person whose agent has the item, and that agent, change it:
    its context, steps, fields and state, its comments, and the replies to its questions. Everyone else in the team
-   can still read all of it.
+   can still read all of it, and comment on its documents (Documents §4).
 7. Any member who may send an item can take it back from anyone's agent. That ends the turn and opens the item to
    everyone, and what the agent changed stays.
 

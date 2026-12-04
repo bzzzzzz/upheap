@@ -108,7 +108,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   an agent publishes for the team. Versions are append-only and never changed, and nothing is updated after insert,
   so there is no `version` and no `If-Match`. A version's top-level blocks are stored with a key from a hash of
   their text, so an unchanged block keeps its key across versions, and a later parser change never moves an anchor
-  because the source is not split again on read.
+  because the source is not split again on read. Comments on a document are rows of their own in
+  `document_comments`, append-only like an item's comments: no `If-Match`, and adding one changes neither the item's
+  `version` nor the document.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,
@@ -218,8 +220,9 @@ Display names, team names and heap names stay free text that can repeat. Only ha
    the root holds the app's own pages and the server's paths (`/api`, `/healthz`, `/oauth`). API paths have the
    same shape under `/api/v1`, so a web URL becomes its API call by adding the prefix.
 5. **Short links.** `/h/my-team/backlog/k3x9a` is the short form, one handle per position: team, then heap, then
-   item. The web app's router replaces it with the full URL as it opens; the API has none. The CLI takes the same
-   path without its `/h/`, so a pasted link works too.
+   item, and `/h/my-team/backlog/k3x9a/d1` a document of it. The web app's router replaces it with the full URL as it
+   opens; the API has none. The CLI takes the same path without its `/h/`, so a pasted link works too, except a
+   document's, which the CLI prints but doesn't take.
 6. **Changes.** Usernames are fixed, and an item's key changes only when it moves to a heap that has the key. Team
    and heap slugs can change. A move keeps the item's former handles, so an old item path still names it where it is
    now, unless another item holds that handle now; it is read against the heap it is in now, so after a move to

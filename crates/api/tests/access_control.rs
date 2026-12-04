@@ -76,6 +76,8 @@ enum Target {
     NoteWithTaskMade,
     /// An item with one published document, in `{item}` and `{document}`.
     ItemWithDocument,
+    /// An item with one published document with one comment, in `{item}`, `{document}` and `{comment}`.
+    ItemWithDocumentComment,
     /// An open note in `{item}`, and an open task of the heap, whose ID the body names.
     NoteAndTask,
     /// An open note of the heap, whose ID the body names as the origin of a new heap.
@@ -1010,6 +1012,30 @@ fn endpoints() -> Vec<Endpoint> {
         row(
             Method::GET,
             "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}",
+            view,
+            Target::ItemWithDocument,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments",
+            edit,
+            Target::ItemWithDocument,
+            RequestBody::NewComment,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies",
+            edit,
+            Target::ItemWithDocumentComment,
+            RequestBody::NewComment,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::GET,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments",
             view,
             Target::ItemWithDocument,
             RequestBody::Empty,
@@ -2420,6 +2446,27 @@ impl World {
                 let key = self.create_item_with_document().await?;
                 path = path.replace("{item}", &key).replace("{document}", "1");
                 target_key = Some(key);
+            }
+            Target::ItemWithDocumentComment => {
+                let key = self.create_item_with_document().await?;
+                let commented = self
+                    .app
+                    .send(
+                        Method::POST,
+                        &format!("{}/items/{key}/documents/1/comments", self.heap_path()),
+                        Some(&self.admin.session),
+                        Some(json!({ "body": "A first comment." })),
+                    )
+                    .await?;
+                anyhow::ensure!(
+                    commented.status == StatusCode::CREATED,
+                    "comment failed: {}",
+                    commented.body
+                );
+                path = path
+                    .replace("{item}", &key)
+                    .replace("{document}", "1")
+                    .replace("{comment}", "1");
             }
             Target::ItemWithQuestion => {
                 let (key, version) = self.create_item_with_question().await?;

@@ -1337,6 +1337,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The comments of a document, every one in number order. `{document}` is the document's number.
+         * @description Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.
+         *     Revisit if one ever carries thousands.
+         *
+         *     With `since_version`, only the threads with a comment created at or after the time that version was published.
+         */
+        get: operations["list_document_comments"];
+        put?: never;
+        /**
+         * Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with the new
+         *     comment's `number` and every comment of the document. Comments are never changed or
+         *     deleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.
+         */
+        post: operations["add_document_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's
+         *     `number` and every comment of the document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.
+         */
+        post: operations["add_document_reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
         parameters: {
             query?: never;
@@ -2674,6 +2722,27 @@ export interface components {
             /** @description Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept. */
             body: string;
         };
+        /** @description A comment to add on a document, on one of its blocks or on the whole of it. */
+        AddDocumentCommentRequest: {
+            /**
+             * @description The key of a block of that version to comment on. The whole document when left out. `unknown_block` (field
+             *     `block`) if the version has no block with that key.
+             */
+            block?: string | null;
+            /** @description Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept. */
+            body: string;
+            /**
+             * Format: int32
+             * @description The version the comment is made on, from 1. The latest when left out. `unknown_version` (field `version`) if
+             *     the document has no such version.
+             */
+            version?: number | null;
+        };
+        /** @description A reply to a comment on a document. */
+        AddDocumentReplyRequest: {
+            /** @description Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept. */
+            body: string;
+        };
         AddMemberRequest: {
             /**
              * Format: uuid
@@ -2806,7 +2875,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -3230,6 +3299,16 @@ export interface components {
         Document: {
             /**
              * Format: int32
+             * @description How many comments it has, replies included.
+             */
+            comments: number;
+            /**
+             * Format: int32
+             * @description How many of them were added at or after its latest version was published.
+             */
+            new_comments: number;
+            /**
+             * Format: int32
              * @description The document's number within its item, given when it was published and never changed or reused.
              */
             number: number;
@@ -3252,6 +3331,65 @@ export interface components {
          * @enum {string}
          */
         DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "quote" | "rule" | "html";
+        /** @description One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted. */
+        DocumentComment: {
+            /** @description The key of the block a root is on, in that version. `null` on a root on the whole document and on every reply. */
+            block?: string | null;
+            /**
+             * @description On a root on a block: that block's text in the version the comment was made on, to quote it where the block
+             *     isn't shown. `null` otherwise.
+             */
+            block_text?: string | null;
+            /** @description Markdown, as written. */
+            body: string;
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            created_by?: null | components["schemas"]["UserRef"];
+            /**
+             * @description When it was added, ready to show in the request's timezone: the time ("14:02") for today, else the date
+             *     ("yesterday", "3 Nov").
+             */
+            created_label: string;
+            /**
+             * Format: int32
+             * @description The comment's number within its document, given when it was added and never changed or reused. It is named by
+             *     its document and this number, as `k3x9a.d1 c3`.
+             */
+            number: number;
+            /**
+             * Format: int32
+             * @description The number of the root of the thread a reply is in. `null` on a root.
+             */
+            reply_to?: number | null;
+            /**
+             * Format: uuid
+             * @description The run an agent wrote it in; `null` for a comment a person wrote themselves.
+             */
+            run_id?: string | null;
+            /**
+             * Format: int32
+             * @description The number of the version it was made on. A reply's is the document's latest when it was posted.
+             */
+            version: number;
+        };
+        /** @description What adding a comment answers. */
+        DocumentCommentAdded: {
+            /**
+             * Format: int32
+             * @description The `number` of the comment just added.
+             */
+            added: number;
+            /** @description Every comment of the document in number order, the new one included. */
+            comments: components["schemas"]["DocumentComment"][];
+        };
+        /** @description The comments of a document. */
+        DocumentCommentList: {
+            /** @description Every comment in number order. Flat: a reply has the `reply_to` of its thread's root. */
+            comments: components["schemas"]["DocumentComment"][];
+        };
         /** @description The documents of an item. */
         DocumentList: {
             /** @description In number order, oldest first. */
@@ -3784,6 +3922,11 @@ export interface components {
              */
             created_label: string;
             description?: string | null;
+            /**
+             * @description The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
+             *     closed list: read the item for its documents.
+             */
+            documents?: components["schemas"]["Document"][] | null;
             due?: null | components["schemas"]["Due"];
             effort?: null | components["schemas"]["Size"];
             /**
@@ -5924,6 +6067,8 @@ export type AcrossHeapsClosedItem = components['schemas']['AcrossHeapsClosedItem
 export type AcrossHeapsItem = components['schemas']['AcrossHeapsItem'];
 export type AcrossHeapsList = components['schemas']['AcrossHeapsList'];
 export type AddCommentRequest = components['schemas']['AddCommentRequest'];
+export type AddDocumentCommentRequest = components['schemas']['AddDocumentCommentRequest'];
+export type AddDocumentReplyRequest = components['schemas']['AddDocumentReplyRequest'];
 export type AddMemberRequest = components['schemas']['AddMemberRequest'];
 export type AddOptionRequest = components['schemas']['AddOptionRequest'];
 export type AddStepRequest = components['schemas']['AddStepRequest'];
@@ -5978,6 +6123,9 @@ export type Decisions = components['schemas']['Decisions'];
 export type Document = components['schemas']['Document'];
 export type DocumentBlock = components['schemas']['DocumentBlock'];
 export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
+export type DocumentComment = components['schemas']['DocumentComment'];
+export type DocumentCommentAdded = components['schemas']['DocumentCommentAdded'];
+export type DocumentCommentList = components['schemas']['DocumentCommentList'];
 export type DocumentList = components['schemas']['DocumentList'];
 export type DocumentVersion = components['schemas']['DocumentVersion'];
 export type DocumentVersionSummary = components['schemas']['DocumentVersionSummary'];
@@ -9813,6 +9961,244 @@ export interface operations {
             };
             /** @description No such item, document or version */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_document_comments: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A version's number, from 1: only the threads (a root and all its replies) with a comment created at or after
+                 *     the time that version was published, whatever version the comment was made on. Every thread when left out.
+                 */
+                since_version?: number;
+            };
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCommentList"];
+                };
+            };
+            /** @description A `since_version` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or `since_version` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_document_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDocumentCommentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCommentAdded"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item or document */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `body`, a `version` the document doesn't have (`unknown_version`) or a `block` the version doesn't have (`unknown_block`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_document_reply: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+                /**
+                 * @description The comment's number within its document: a positive integer, given when the comment was added.
+                 * @example 3
+                 */
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDocumentReplyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCommentAdded"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or comment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `body` (`field` `body`) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

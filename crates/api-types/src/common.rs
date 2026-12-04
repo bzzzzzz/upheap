@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::comments::CommentDto;
+use crate::documents::DocumentDto;
 use crate::tags::TagColorDto;
 use crate::turns::{AgentStateDto, GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use crate::work::ItemRunDto;
@@ -973,6 +974,9 @@ pub struct ItemDto {
     /// The item's comments in number order, oldest first. `null` in the ranked list and the closed list: read the
     /// item for its comments.
     pub comments: Option<Vec<CommentDto>>,
+    /// The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
+    /// closed list: read the item for its documents.
+    pub documents: Option<Vec<DocumentDto>>,
     /// The item's runs, newest first by when they started; `[]` when it has none. `null` in the ranked list and the
     /// closed list: read the item for its runs.
     #[serde(default)]

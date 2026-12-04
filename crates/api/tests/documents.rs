@@ -184,6 +184,45 @@ async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> 
 
 #[gtest]
 #[tokio::test]
+async fn the_item_carries_its_documents_and_the_list_rows_do_not() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let item_path = format!("{}/items/{key}", app.heap_url(&heap).await?);
+    let fresh = get(&app, &session, &item_path).await?;
+    publish(&app, &session, &path, "First", "One.\n").await?;
+    publish(&app, &session, &path, "Second", "Two.\n").await?;
+    publish(
+        &app,
+        &session,
+        &format!("{path}/1/versions"),
+        "First again",
+        "One, again.\n",
+    )
+    .await?;
+
+    // Act
+    let item = get(&app, &session, &item_path).await?;
+    let listed = get(&app, &session, &format!("{}/items", app.heap_url(&heap).await?)).await?;
+
+    // Assert
+    expect_that!(fresh.body["documents"], eq(&json!([])));
+    let documents = item.body["documents"].as_array().context("no documents")?;
+    expect_that!(documents.len(), eq(2));
+    expect_that!(documents[0]["number"], eq(&json!(1)));
+    expect_that!(documents[0]["versions"][0]["title"], eq(&json!("First")));
+    expect_that!(documents[0]["versions"][1]["title"], eq(&json!("First again")));
+    expect_that!(documents[1]["versions"].as_array().map(Vec::len), some(eq(1)));
+    let rows = listed.body["ranked"].as_array().context("no rows")?;
+    expect_that!(rows.is_empty(), eq(false));
+    for row in rows {
+        expect_that!(row["item"]["documents"], eq(&Value::Null));
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
@@ -389,5 +428,342 @@ async fn a_run_publishes_on_its_own_item_only() -> Result<()> {
     expect_that!(elsewhere.body["code"], eq(&json!("run_wrong_item")));
     expect_that!(read.body["run_id"], eq(&json!(run)));
     expect_that!(by_person.body["run_id"], eq(&Value::Null));
+    Ok(())
+}
+
+const BLOCKS_V1: &str = "Block A.\n\nBlock B.\n";
+const BLOCKS_V2: &str = "Block A.\n\nBlock B, edited.\n";
+
+async fn post(app: &TestApp, session: &str, path: &str, body: Value) -> Result<TestResponse> {
+    app.send(Method::POST, path, Some(session), Some(body)).await
+}
+
+#[gtest]
+#[tokio::test]
+async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let block_a = keys(&v1.body)[0].clone();
+    let comments = format!("{path}/1/comments");
+
+    // Act
+    let on_block = post(&app, &session, &comments, json!({ "body": " On A ", "block": block_a })).await?;
+    let on_document = post(&app, &session, &comments, json!({ "body": "Overall" })).await?;
+    let reply = post(
+        &app,
+        &session,
+        &format!("{comments}/1/replies"),
+        json!({ "body": "Agreed" }),
+    )
+    .await?;
+    let reply_to_reply = post(
+        &app,
+        &session,
+        &format!("{comments}/3/replies"),
+        json!({ "body": "Done" }),
+    )
+    .await?;
+    let listed = get(&app, &session, &comments).await?;
+
+    // Assert
+    expect_that!(on_block.status, eq(StatusCode::CREATED));
+    expect_that!(on_block.body["comments"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(on_document.body["comments"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(reply.status, eq(StatusCode::CREATED));
+    expect_that!(reply_to_reply.status, eq(StatusCode::CREATED));
+    expect_that!(listed.status, eq(StatusCode::OK));
+    expect_that!(listed.body["comments"], eq(&reply_to_reply.body["comments"]));
+    expect_that!(on_block.body["added"], eq(&json!(1)));
+    expect_that!(on_document.body["added"], eq(&json!(2)));
+    expect_that!(reply.body["added"], eq(&json!(3)));
+    expect_that!(reply_to_reply.body["added"], eq(&json!(4)));
+    let all = listed.body["comments"].as_array().context("no comments")?;
+    expect_that!(all.len(), eq(4));
+    expect_that!(all[0]["number"], eq(&json!(1)));
+    expect_that!(all[0]["body"], eq(&json!("On A")));
+    expect_that!(all[0]["block"], eq(&json!(block_a)));
+    expect_that!(all[0]["block_text"], eq(&json!("Block A.\n")));
+    expect_that!(all[0]["version"], eq(&json!(1)));
+    expect_that!(all[0]["reply_to"], eq(&Value::Null));
+    expect_that!(all[0]["created_by"]["display_name"], eq(&json!("Tester")));
+    expect_that!(all[0]["created_label"].is_string(), eq(true));
+    expect_that!(all[0]["run_id"], eq(&Value::Null));
+    expect_that!(all[1]["block"], eq(&Value::Null));
+    expect_that!(all[1]["block_text"], eq(&Value::Null));
+    expect_that!(all[2]["reply_to"], eq(&json!(1)));
+    expect_that!(all[2]["block"], eq(&Value::Null));
+    expect_that!(all[3]["reply_to"], eq(&json!(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_comment_stays_on_its_version_and_its_block_key_is_on_the_next_when_unchanged() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let v2 = publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
+    let (v1_keys, v2_keys) = (keys(&v1.body), keys(&v2.body));
+    let comments = format!("{path}/1/comments");
+
+    // Act
+    let on_a = post(
+        &app,
+        &session,
+        &comments,
+        json!({ "body": "On A", "version": 1, "block": v1_keys[0] }),
+    )
+    .await?;
+    let on_b = post(
+        &app,
+        &session,
+        &comments,
+        json!({ "body": "On B", "version": 1, "block": v1_keys[1] }),
+    )
+    .await?;
+    let on_latest = post(
+        &app,
+        &session,
+        &comments,
+        json!({ "body": "Latest", "block": v2_keys[1] }),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(on_a.status, eq(StatusCode::CREATED));
+    expect_that!(on_b.status, eq(StatusCode::CREATED));
+    let all = on_latest.body["comments"].as_array().context("no comments")?;
+    expect_that!(all[0]["block"], eq(&json!(v1_keys[0])));
+    expect_that!(v2_keys.contains(&v1_keys[0]), eq(true));
+    expect_that!(all[1]["block"], eq(&json!(v1_keys[1])));
+    expect_that!(v2_keys.contains(&v1_keys[1]), eq(false));
+    expect_that!(all[1]["block_text"], eq(&json!("Block B.\n")));
+    expect_that!(all[2]["version"], eq(&json!(2)));
+    expect_that!(all[2]["block_text"], eq(&json!("Block B, edited.\n")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let comments = format!("{path}/1/comments");
+    post(&app, &session, &comments, json!({ "body": "First" })).await?;
+
+    // Act
+    let unknown_version = post(&app, &session, &comments, json!({ "body": "x", "version": 5 })).await?;
+    let unknown_block = post(&app, &session, &comments, json!({ "body": "x", "block": "nope" })).await?;
+    let block_of_nothing = post(
+        &app,
+        &session,
+        &comments,
+        json!({ "body": "x", "version": 1, "block": "" }),
+    )
+    .await?;
+    let blank = post(&app, &session, &comments, json!({ "body": "  " })).await?;
+    let no_comment = post(
+        &app,
+        &session,
+        &format!("{comments}/99/replies"),
+        json!({ "body": "x" }),
+    )
+    .await?;
+    let no_document = post(&app, &session, &format!("{path}/7/comments"), json!({ "body": "x" })).await?;
+    let list_no_document = get(&app, &session, &format!("{path}/7/comments")).await?;
+
+    // Assert
+    expect_that!(unknown_version.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(unknown_version.body["field"], eq(&json!("version")));
+    expect_that!(unknown_version.body["code"], eq(&json!("unknown_version")));
+    expect_that!(unknown_block.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(unknown_block.body["field"], eq(&json!("block")));
+    expect_that!(unknown_block.body["code"], eq(&json!("unknown_block")));
+    expect_that!(block_of_nothing.body["code"], eq(&json!("unknown_block")));
+    expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(blank.body["field"], eq(&json!("body")));
+    expect_that!(no_comment.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(no_document.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(list_no_document.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(keys(&v1.body).len(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_document_counts_its_comments_and_those_since_its_latest_version() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let item_path = format!("{}/items/{key}", app.heap_url(&heap).await?);
+    publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+    let comments = format!("{path}/1/comments");
+    post(&app, &session, &comments, json!({ "body": "One" })).await?;
+    post(
+        &app,
+        &session,
+        &format!("{comments}/1/replies"),
+        json!({ "body": "Two" }),
+    )
+    .await?;
+    let before = get(&app, &session, &item_path).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+
+    // Act
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+    post(&app, &session, &comments, json!({ "body": "Three" })).await?;
+    let after = get(&app, &session, &item_path).await?;
+    let version = get(&app, &session, &format!("{path}/1?version=1")).await?;
+    let listed = get(&app, &session, &path).await?;
+
+    // Assert
+    expect_that!(before.body["documents"][0]["comments"], eq(&json!(2)));
+    expect_that!(before.body["documents"][0]["new_comments"], eq(&json!(2)));
+    expect_that!(after.body["documents"][0]["comments"], eq(&json!(3)));
+    expect_that!(after.body["documents"][0]["new_comments"], eq(&json!(1)));
+    expect_that!(version.body["document"]["comments"], eq(&json!(3)));
+    expect_that!(version.body["document"]["new_comments"], eq(&json!(1)));
+    expect_that!(listed.body["documents"][0]["comments"], eq(&json!(3)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let block = keys(&v1.body)[0].clone();
+    let item = get(&app, &session, &path.replace("/documents", "")).await?;
+    let id = item.body["id"].as_str().context("no id")?.to_owned();
+    let run = claim_run(&app, &session, &heap, &key).await?;
+    let comments = format!("{path}/1/comments");
+
+    // Act
+    let by_run = send(
+        &app,
+        &session,
+        &run,
+        &comments,
+        json!({ "body": "Agent", "block": block }),
+    )
+    .await?;
+    let by_person = post(&app, &session, &comments, json!({ "body": "Person" })).await?;
+    let entries = app.audit_entries(&id).await?;
+
+    // Assert
+    expect_that!(by_run.status, eq(StatusCode::CREATED));
+    expect_that!(by_run.body["comments"][0]["run_id"], eq(&json!(run)));
+    expect_that!(by_person.body["comments"][1]["run_id"], eq(&Value::Null));
+    let comment_entries: Vec<&Value> = entries
+        .iter()
+        .filter(|(action, _)| action == "document_comment_added")
+        .map(|(_, fields)| fields)
+        .collect();
+    expect_that!(comment_entries.len(), eq(2));
+    expect_that!(
+        comment_entries[0],
+        eq(&json!({ "document": 1, "comment": 1, "document_version": 1, "key": block }))
+    );
+    expect_that!(
+        comment_entries[1],
+        eq(&json!({ "document": 1, "comment": 2, "document_version": 1 }))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn comments_since_a_version_are_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let comments = format!("{path}/1/comments");
+    post(&app, &session, &comments, json!({ "body": "Before v2" })).await?;
+    post(&app, &session, &comments, json!({ "body": "Old thread" })).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
+    app.clock.advance(domain::Duration::from_millis(1));
+    // A reply makes its whole thread new, and a comment on the stale v1 is new too.
+    post(
+        &app,
+        &session,
+        &format!("{comments}/2/replies"),
+        json!({ "body": "Reply" }),
+    )
+    .await?;
+    post(&app, &session, &comments, json!({ "body": "Stale page", "version": 1 })).await?;
+
+    // Act
+    let since_2 = get(&app, &session, &format!("{comments}?since_version=2")).await?;
+    let since_1 = get(&app, &session, &format!("{comments}?since_version=1")).await?;
+    let unknown = get(&app, &session, &format!("{comments}?since_version=3")).await?;
+    let zero = get(&app, &session, &format!("{comments}?since_version=0")).await?;
+
+    // Assert
+    expect_that!(since_2.status, eq(StatusCode::OK));
+    let numbers: Vec<u64> = since_2.body["comments"]
+        .as_array()
+        .context("no comments")?
+        .iter()
+        .filter_map(|comment| comment["number"].as_u64())
+        .collect();
+    expect_that!(numbers, eq(&vec![2, 3, 4]));
+    expect_that!(since_1.body["comments"].as_array().map(Vec::len), some(eq(4)));
+    expect_that!(unknown.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(zero.status, eq(StatusCode::BAD_REQUEST));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_comments_on_its_own_item_only() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let other = app
+        .new_item(&session, &heap, json!({ "title": "Another item" }))
+        .await?;
+    let other_key = other["key"].as_str().context("no key")?.to_owned();
+    let path = documents_path(&app, &heap, &key).await?;
+    let other_path = documents_path(&app, &heap, &other_key).await?;
+    publish(&app, &session, &path, "Plan", "One.\n").await?;
+    publish(&app, &session, &other_path, "Plan", "One.\n").await?;
+    let other_comments = format!("{other_path}/1/comments");
+    post(&app, &session, &other_comments, json!({ "body": "First" })).await?;
+    let run = claim_run(&app, &session, &heap, &key).await?;
+
+    // Act
+    let own = send(
+        &app,
+        &session,
+        &run,
+        &format!("{path}/1/comments"),
+        json!({ "body": "Mine" }),
+    )
+    .await?;
+    let comment = send(&app, &session, &run, &other_comments, json!({ "body": "Theirs" })).await?;
+    let reply = send(
+        &app,
+        &session,
+        &run,
+        &format!("{other_comments}/1/replies"),
+        json!({ "body": "Theirs" }),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(own.status, eq(StatusCode::CREATED));
+    expect_that!(own.body["comments"][0]["run_id"], eq(&json!(run)));
+    expect_that!(comment.body["code"], eq(&json!("run_wrong_item")));
+    expect_that!(reply.body["code"], eq(&json!("run_wrong_item")));
     Ok(())
 }
