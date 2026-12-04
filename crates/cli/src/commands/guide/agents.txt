@@ -100,7 +100,10 @@ The usual order of work
    question doc-review k3x9a.d1 "<what it is>"`. The person answers on the document's page with Approve or Request
    changes and comments; on Request changes read `upheap doc comments k3x9a.d1`, publish the next version with
    `upheap doc revise k3x9a.d1 --file spec.md`, reply in the threads with `upheap doc reply` where useful, and ask
-   again for the next round. Keep the link review for pull requests and work outside Upheap. When nothing is
+   again for the next round. Numbers to show go in a document as a fenced block with the info string `chart`, drawn
+   as a bar, line or pie chart; a broken one is refused with its line. One JSON object, for example
+   {"type":"bar","title":"Runs","x":"week","series":[{"field":"n","label":"Runs"}],"data":[{"week":"Oct 6","n":12}]}
+   Keep the link review for pull requests and work outside Upheap. When nothing is
    left, propose closing with `upheap question propose-done k3x9a "<what was done>"`; the person replies Close as
    done, which closes the task, or Not yet. Both are refused outside a run on a task, and the refusal says what to
    do next.

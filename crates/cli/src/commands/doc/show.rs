@@ -93,6 +93,7 @@ fn kind_name(kind: DocumentBlockKindDto) -> &'static str {
         DocumentBlockKindDto::Table => "table",
         DocumentBlockKindDto::Code => "code",
         DocumentBlockKindDto::Mermaid => "mermaid",
+        DocumentBlockKindDto::Chart => "chart",
         DocumentBlockKindDto::Quote => "quote",
         DocumentBlockKindDto::Rule => "rule",
         DocumentBlockKindDto::Html => "html",

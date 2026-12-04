@@ -251,3 +251,69 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
 });
+
+test("a document draws its charts, with their numbers on hover or tap and in a table", async ({ page, heapPath }) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Show the numbers", need: "expected" },
+  });
+  const { key } = (await created.json()) as { key: string };
+  const bar = {
+    type: "bar",
+    title: "Runs per week",
+    x: "week",
+    series: [
+      { field: "reached", label: "Reached", unit: "runs" },
+      { field: "failed", label: "Failed", unit: "runs" },
+    ],
+    data: [
+      { week: "Oct 6", reached: 12, failed: 2 },
+      { week: "Oct 13", reached: 18, failed: 1 },
+    ],
+  };
+  const pie = {
+    type: "pie",
+    title: "Who ran them",
+    x: "who",
+    series: [{ field: "runs", label: "Runs" }],
+    data: [
+      { who: "Agents", runs: 42 },
+      { who: "People", runs: 27 },
+    ],
+  };
+  const source = ["```chart", JSON.stringify(bar), "```", "", "```chart", JSON.stringify(pie), "```", ""].join("\n");
+  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
+    headers,
+    data: { title: "The numbers", source },
+  });
+  expect(published.status()).toBe(201);
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+  const chart = page.getByRole("region", { name: "Runs per week" });
+  await expect(chart).toBeVisible();
+  await expect(page.getByRole("region", { name: "Who ran them" })).toBeVisible();
+  await expect(page.getByText("Agents 42 · 61%")).toBeVisible();
+  if (isPhone(page)) {
+    await expect(chart.getByText("Tap a bar for its numbers.")).toBeVisible();
+    const plot = chart.getByRole("img", { name: "Runs per week" });
+    const box = await plot.boundingBox();
+    // A finger's tap reaches the page as a pointer move, then a click, so the chart knows which bar is under it.
+    const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) * 0.85, (box?.y ?? 0) + (box?.height ?? 0) * 0.5];
+    await page.mouse.move(x, y);
+    await page.mouse.click(x, y);
+    await expect(chart.getByText("Oct 13: 18 runs reached, 1 runs failed")).toBeVisible();
+  } else {
+    const plot = chart.getByRole("img", { name: "Runs per week" });
+    const box = await plot.boundingBox();
+    await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) * 0.85, (box?.y ?? 0) + (box?.height ?? 0) * 0.5);
+    await expect(chart.getByText("Reached: 18 runs")).toBeVisible();
+  }
+
+  const show = chart.getByRole("button", { name: "Show data" });
+  await show.click();
+  await expect(chart.getByRole("button", { name: "Hide data" })).toHaveAttribute("aria-expanded", "true");
+  await expect(chart.getByRole("cell", { name: "18 runs" }).or(chart.getByRole("cell", { name: "18" }))).toBeVisible();
+  const width = await chart.evaluate((section) => section.getBoundingClientRect().right);
+  expect(Math.round(width)).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

@@ -88,6 +88,9 @@ pub enum ValidationError {
     /// A document's version names more distinct images than a version may.
     #[error("a version may use at most {max} images")]
     TooManyImages { max: usize },
+    /// A document has charts that fail their checks: one problem per bad chart, each naming the chart's line.
+    #[error("{}", problems.join("\n"))]
+    ChartInvalid { problems: Vec<String> },
     /// A comment on a document names a version the document doesn't have.
     #[error("the document has no such version")]
     UnknownVersion,

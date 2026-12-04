@@ -14850,6 +14850,7 @@
           "table",
           "code",
           "mermaid",
+          "chart",
           "quote",
           "rule",
           "html"

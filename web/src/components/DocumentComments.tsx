@@ -7,6 +7,7 @@ import { useAddDocumentComment, useAddDocumentReply } from "../api/queries/docum
 import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
 import { compactButtonClass } from "./buttons";
+import { chartTitle } from "./ChartBlock";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { itemProblem } from "./itemProblems";
 import { focusClass } from "./ItemQuestions";
@@ -271,7 +272,13 @@ const Quote = ({ text, lines }: { text: string; lines: 1 | 3 }) => (
 
 /** A thread on a block of the shown version, in the rail, with a short quote of the block so it reads on its own. */
 function BlockThreadView({ ui, thread, block }: { ui: CommentsUi; thread: Thread; block: DocumentBlock }) {
-  const first = block.text.split("\n").find((line) => line.trim() !== "") ?? "";
+  const title = block.kind === "chart" ? chartTitle(block.text) : undefined;
+  const first =
+    block.kind === "chart"
+      ? title
+        ? `Chart: ${title}`
+        : "Chart"
+      : (block.text.split("\n").find((line) => line.trim() !== "") ?? "");
   return <ThreadView ui={ui} thread={thread} above={<Quote text={first.trim()} lines={1} />} />;
 }
 

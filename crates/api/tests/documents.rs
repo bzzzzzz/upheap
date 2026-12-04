@@ -993,3 +993,31 @@ async fn a_run_uploads_an_image_on_its_own_item_only() -> Result<()> {
     expect_that!(elsewhere.body["code"], eq(&json!("run_wrong_item")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_good_chart_is_a_chart_block_and_a_bad_one_is_refused() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let good = "```chart\n{\"type\":\"pie\",\"x\":\"a\",\"series\":[{\"field\":\"v\",\"label\":\"V\"}],\"data\":[{\"a\":\"x\",\"v\":1}]}\n```\n";
+    let bad = format!("Text.\n\n{good}\n```chart\n{{\"type\":\"area\"}}\n```\n");
+
+    // Act
+    let published = publish(&app, &session, &path, "Charts", good).await?;
+    let refused = publish(&app, &session, &path, "Charts", &bad).await?;
+
+    // Assert
+    expect_that!(published.status, eq(StatusCode::CREATED));
+    expect_that!(published.body["blocks"][0]["kind"], eq(&json!("chart")));
+    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(refused.body["code"], eq(&json!("chart_invalid")));
+    expect_that!(refused.body["field"], eq(&json!("source")));
+    expect_that!(
+        refused.body["title"].as_str(),
+        some(starts_with(
+            "chart at line 7: type \"area\" is not one of bar, line, pie"
+        ))
+    );
+    Ok(())
+}

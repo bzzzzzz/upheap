@@ -117,7 +117,8 @@ The tables and columns are in the migrations. These are the conventions they fol
   found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They
   are served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached
   as immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so
-  a wrong address is a broken image, never another item's. Mermaid is loaded only on a document page with a diagram,
+  a wrong address is a broken image, never another item's. A `chart` fence is JSON, checked at publish in the domain and drawn by the web app with recharts from the data
+  alone: no code or colours in it. A version published before the check keeps its block as code. Mermaid is loaded only on a document page with a diagram,
   in strict mode with no HTML labels, and its SVG is shown in an `<img>`, where nothing in it can run. The limits on
   an image's size and a version's images are settings; a version's source is at most 1 MB, under the request body
   limit.

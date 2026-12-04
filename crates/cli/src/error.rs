@@ -265,7 +265,13 @@ impl CliError {
             Self::WriteRefused { lines, .. } => return lines.clone(),
             _ => {}
         }
-        let mut lines = vec![format!("error: {}", self.with_causes())];
+        // A title can span lines (a refused document names each broken chart on its own line), and printing a line
+        // break would make it a replacement character, so each line is a message of its own.
+        let mut lines: Vec<String> = self
+            .with_causes()
+            .lines()
+            .map(|line| format!("error: {line}"))
+            .collect();
         if let Some(problem) = self.problem()
             && problem.status >= 500
             && let Some(request_id) = &problem.request_id
