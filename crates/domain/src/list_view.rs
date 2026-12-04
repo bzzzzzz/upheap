@@ -670,9 +670,10 @@ mod tests {
             other
         };
 
-        expect_that!(ListFilter::default().can_match_in(&[own.clone()], &[]), eq(true));
-        expect_that!(with(11).can_match_in(&[own.clone()], &[own.clone()]), eq(true));
-        expect_that!(with(11).can_match_in(&[own.clone()], &[other]), eq(false));
+        let owns = std::slice::from_ref(&own);
+        expect_that!(ListFilter::default().can_match_in(owns, &[]), eq(true));
+        expect_that!(with(11).can_match_in(owns, owns), eq(true));
+        expect_that!(with(11).can_match_in(owns, &[other]), eq(false));
         expect_that!(
             with(11).can_match_in(&[own.archive(at).expect("changed")], &[]),
             eq(true)
