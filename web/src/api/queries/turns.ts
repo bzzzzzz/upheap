@@ -20,7 +20,7 @@ export function useSendToAgent(heap: HeapRef) {
       ),
     onSuccess: (saved) => {
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
-      replaceListedItem(queryClient, heap, saved);
+      replaceListedItem(queryClient, saved);
     },
     onError: (error, { item }) => {
       if (error instanceof ApiProblem && (error.code === "turn_open" || error.code === "turn_item_blocked")) {
@@ -52,7 +52,7 @@ export function useTakeBack(heap: HeapRef) {
       ),
     onSuccess: (saved) => {
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
-      replaceListedItem(queryClient, heap, saved);
+      replaceListedItem(queryClient, saved);
       dropStuckRow(queryClient, saved.id);
     },
     onSettled: () => {
@@ -79,7 +79,7 @@ export function useRetryTurn(heap: HeapRef) {
       ),
     onSuccess: (saved) => {
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
-      replaceListedItem(queryClient, heap, saved);
+      replaceListedItem(queryClient, saved);
       dropStuckRow(queryClient, saved.id);
     },
     onError: (_error, item) => {
@@ -110,7 +110,7 @@ export function useRedoTurn(heap: HeapRef) {
       ),
     onSuccess: (saved) => {
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
-      replaceListedItem(queryClient, heap, saved);
+      replaceListedItem(queryClient, saved);
     },
     // Returned, so the caller's error handler runs once the item has been fetched again.
     onError: (error, { item }) => {

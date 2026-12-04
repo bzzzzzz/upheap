@@ -221,14 +221,14 @@ export function invalidateMe(queryClient: QueryClient) {
 }
 
 /**
- * Puts the item a turn write answered with into the heap's cached lists, so a row shows the turn, or its end, as soon as
+ * Puts the item a turn write answered with into every cached heap list (a heap's list can hold a child's rows), so a row shows the turn, or its end, as soon as
  * the write lands rather than when the refetch after it does: until then the row would still offer to send. Only the
  * ranked lists are changed; the blocker candidates share their key's prefix with another shape.
  */
-export function replaceListedItem(queryClient: QueryClient, heap: HeapRef, saved: Item) {
+export function replaceListedItem(queryClient: QueryClient, saved: Item) {
   const swap = (entries: RankedList["ranked"]) =>
     entries.map((entry) => (entry.item.id === saved.id ? { ...entry, item: saved } : entry));
-  queryClient.setQueriesData<RankedList>({ queryKey: rankedKey(heap) }, (list) =>
+  queryClient.setQueriesData<RankedList>({ queryKey: everyRankedKey }, (list) =>
     list && "pinned" in list
       ? { ...list, pinned: swap(list.pinned), ranked: swap(list.ranked), blocked: swap(list.blocked) }
       : list,

@@ -315,7 +315,12 @@ export function ItemRow({
               <Link
                 {...link}
                 replace={itemOpen}
-                state={(prev) => ({ ...prev, closesBack: itemOpen ? prev.closesBack : true })}
+                state={(prev) => ({
+                  ...prev,
+                  // A child's item opens over the list outside select mode.
+                  ...(heapLabel !== undefined && { selecting: undefined }),
+                  closesBack: itemOpen ? prev.closesBack : true,
+                })}
                 // The item opens over the list, which stays mounted, so the page keeps its place rather than going back
                 // to the top as a move to another page does.
                 resetScroll={false}

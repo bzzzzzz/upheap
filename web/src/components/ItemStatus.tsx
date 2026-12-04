@@ -98,7 +98,6 @@ export function StatusLine({
             <Link
               to="/teams/$team/heaps/$heap/items/$item"
               params={{ ...blockerHeap, item: blocker.key }}
-              search={true}
               {...overList(blockerHeap, blocker.key)}
               // In place of this item, so Back still closes the pane rather than walking back through the blockers.
               replace

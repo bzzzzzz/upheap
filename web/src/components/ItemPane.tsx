@@ -725,7 +725,6 @@ function ItemFrom({ item }: { item: Item }) {
       <Link
         to="/teams/$team/heaps/$heap/items/$item"
         params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
-        search={true}
         {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
         className="text-accent-ink underline"
       >

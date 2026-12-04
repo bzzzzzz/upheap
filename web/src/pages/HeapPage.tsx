@@ -161,7 +161,7 @@ export function HeapPage({
   const onScreen = list.data ? rowsOnScreen(shownSections(list.data, search)) : [];
   const index = onScreen.findIndex((item) => item.key === itemKey && item.heap_id === openHeapId);
   // With the items of heaps under this one in the list, keys alone don't say which item is next: addresses do.
-  const merged = view.children === "direct";
+  const merged = (list.data?.child_heaps.length ?? 0) > 0;
   const walkKey = (item: Item | undefined) => {
     const slug = list.data?.child_heaps.find((child) => child.id === item?.heap_id)?.slug ?? heapRef.heap;
     return item && (merged ? itemAddress({ team: heapRef.team, heap: slug }, item.key) : item.key);
@@ -321,7 +321,7 @@ function ListPage({
   // The Show section offers the heaps under this one only where there are some, as the Heaps group does.
   const teamHeaps = me?.teams.find((t) => t.slug === heapRef.team)?.heaps;
   const self = teamHeaps?.find((heap) => heap.slug === heapRef.heap);
-  const hasChildren = teamHeaps?.some((heap) => heap.parent_id === self?.id && !heap.archived) === true;
+  const hasChildren = self !== undefined && directChildren(teamHeaps, self.id).length > 0;
   if (list.isPending) {
     return <p className="py-16 text-center text-muted">Loading…</p>;
   }
@@ -382,7 +382,7 @@ function ListPage({
   // under it, with nothing searched for and no selecting, by someone who can edit its items, which the server says for all of them or none.
   const placing =
     isPrioritySort(view.sort) &&
-    view.children !== "direct" &&
+    list.data.child_heaps.length === 0 &&
     search.trim() === "" &&
     !select &&
     !list.isPlaceholderData &&
@@ -614,8 +614,7 @@ export function HiddenNote({
  */
 function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
   const { data: me } = useMe();
-  const children =
-    me?.teams.find((t) => t.slug === team)?.heaps.filter((heap) => heap.parent_id === heapId && !heap.archived) ?? [];
+  const children = directChildren(me?.teams.find((t) => t.slug === team)?.heaps, heapId);
   if (children.length === 0) return null;
   return (
     <Section title="Heaps">
@@ -657,6 +656,14 @@ function RankedRows({ list, placing, ...props }: ItemListProps & { list: RankedL
   return <ItemList {...props} placing={placing ? place : undefined} />;
 }
 
+/** The active heaps directly under the heap `parentId`, from a team's heaps. */
+function directChildren<H extends { parent_id?: string | null; archived: boolean }>(
+  heaps: H[] | undefined,
+  parentId: string,
+) {
+  return heaps?.filter((heap) => heap.parent_id === parentId && !heap.archived) ?? [];
+}
+
 /** What a row of a heap under this one needs to open its item over this list; nothing for this heap's own rows. */
 function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: string) {
   return child
@@ -668,7 +675,14 @@ function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: str
           search: (prev: object) => ({ ...prev, in: child.slug }),
         } satisfies LinkProps,
       }
-    : {};
+    : {
+        // Over a child's item, the parent's own row opens its item in the parent, not in the child `in` names.
+        link: {
+          to: "/teams/$team/heaps/$heap/items/$item",
+          params: { ...parent, item: key },
+          search: (prev: object) => ({ ...prev, in: undefined }),
+        } satisfies LinkProps,
+      };
 }
 
 type ItemListProps = {
@@ -730,6 +744,7 @@ function ItemList({
               itemOpen={itemKey !== undefined}
               compact={compact(entry)}
               filters={filters}
+              {...childRowProps(heapRef, undefined, entry.item.key)}
               onChangeState={onChangeState}
               place={placing?.rowPlace(entry.item.id, index)}
               selection={

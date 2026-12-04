@@ -15,6 +15,8 @@ export function useOverListLink() {
   return (heap: { team: string; heap: string }, key: string) => {
     const overList = open.item !== undefined && open.team === heap.team && open.heap === heap.heap;
     return {
+      // The target is in its own heap's list or this one's own rows, never a child's row over the merged list.
+      search: (prev: object) => ({ ...prev, in: undefined }),
       resetScroll: !overList,
       onClick: (event: MouseEvent) => {
         // A new tab or window leaves this page as it is.

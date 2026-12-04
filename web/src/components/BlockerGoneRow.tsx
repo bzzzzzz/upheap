@@ -88,6 +88,7 @@ export function BlockerGoneRow({
             to="/teams/$team/heaps/$heap/items/$item"
             params={{ ...blockerHeap, item: blocker.item.key }}
             {...overList(blockerHeap, blocker.item.key)}
+            search={{}}
             className="text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent"
           >
             {blocker.item.title}

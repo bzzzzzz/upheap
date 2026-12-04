@@ -1,7 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { AskQuestionRequest, Item, Question, QuestionReplyRequest, Waiting } from "../schema";
-import { rankedKey, closedKey, itemKey, waitingKey, acrossHeapsKey, acrossClosedKey, invalidateCounts } from "./keys";
+import {
+  everyRankedKey,
+  closedKey,
+  itemKey,
+  waitingKey,
+  acrossHeapsKey,
+  acrossClosedKey,
+  invalidateCounts,
+} from "./keys";
 
 /**
  * Asks a question or a request on the item `itemId` (its key). Not optimistic: the item the server returns, with the
@@ -26,7 +34,7 @@ export function useAskQuestion(heap: HeapRef, itemId: string) {
       void queryClient.invalidateQueries({ queryKey: itemKey(heap, itemId) });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: rankedKey(heap) });
+      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void invalidateCounts(queryClient);
     },
@@ -87,7 +95,7 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
     // The lists say which items wait for you, and Waiting for me what does. A reply that closed the item (Close as done)
     // moves it into the closed list.
     onSettled: (saved) => {
-      void queryClient.invalidateQueries({ queryKey: rankedKey(heap) });
+      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void invalidateCounts(queryClient);
       if (saved && (saved.state === "done" || saved.state === "wont_do")) {

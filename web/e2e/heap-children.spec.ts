@@ -110,6 +110,16 @@ test("a child's item opens over the list and is changed in its own heap", async 
   await expect(page.getByRole("link", { name: /^Fair queues/ })).toHaveAttribute("aria-current", /./);
   await expect(page.getByRole("link", { name: /^Own task/ })).not.toHaveAttribute("aria-current", /./);
 
+  // From a child's item, the parent's own row opens in the parent, and `in` doesn't stay. On a phone the item covers
+  // the list, so there is no row to click.
+  if (!isPhone(page)) {
+    await row(page, "Own task").getByRole("link", { name: "Own task" }).click();
+    await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Own task");
+    await expect(page).not.toHaveURL(/in=/);
+    await row(page, "Fair queues").getByRole("link", { name: "Fair queues" }).click();
+    await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Fair queues");
+  }
+
   // Closing returns to the parent's list, still with the children.
   await closeItem(page);
   await expect(page).toHaveURL(new RegExp(`${kernel.path}\\?.*children=direct`));
