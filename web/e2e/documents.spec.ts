@@ -301,7 +301,8 @@ test("a document draws its charts, with their numbers on hover or tap and in a t
     const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) * 0.85, (box?.y ?? 0) + (box?.height ?? 0) * 0.5];
     await page.mouse.move(x, y);
     await page.mouse.click(x, y);
-    await expect(chart.getByText("Oct 13: 18 runs reached, 1 runs failed")).toBeVisible();
+    // Labels first and as the author wrote them, as in the tooltip.
+    await expect(chart.getByText("Oct 13: Reached 18 runs, Failed 1 runs", { exact: true })).toBeVisible();
   } else {
     const plot = chart.locator("svg.recharts-surface").first();
     const box = await plot.boundingBox();

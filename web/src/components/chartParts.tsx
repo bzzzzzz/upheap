@@ -60,6 +60,25 @@ export function PhoneHint({ children }: { children: ReactNode }) {
   return <p className="min-h-5 text-[13px] text-ink-soft">{children}</p>;
 }
 
+/** One series' value in a picked row, for `phoneLine`: its label, its raw value, and how the chart writes a number. */
+export interface PhoneLineValue {
+  label: string;
+  value: unknown;
+  format: (value: number) => string;
+}
+
+/**
+ * What the line under a phone chart's title says for the picked row: "Oct 13: Reached 18 runs, Failed 1 runs". Each
+ * label comes first and as written, as in the tooltip, since an author's labels hold names and acronyms. A value that
+ * isn't a number (a gap) is left out; a zero is shown.
+ */
+export function phoneLine(title: string, values: PhoneLineValue[]): string {
+  const shown = values.flatMap(({ label, value, format }) =>
+    typeof value === "number" ? [`${label} ${format(value)}`] : [],
+  );
+  return `${title}: ${shown.join(", ")}`;
+}
+
 /** A chart's tooltip, hidden on a phone, where a tap says the numbers instead. `bars` shades the hovered bar's column. */
 export function chartTooltip({
   phone,

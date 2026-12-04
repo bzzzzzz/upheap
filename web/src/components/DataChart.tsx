@@ -13,6 +13,7 @@ import {
   X_AXIS,
   Y_AXIS,
   chartTooltip,
+  phoneLine,
   useChartPick,
 } from "./chartParts";
 
@@ -61,7 +62,16 @@ export function DataChart({
       <h2 id={titleId} className="text-sm font-semibold">
         {title}
       </h2>
-      {phone && <PhoneHint>{pickedRow ? describe(pickedRow, series, format) : "Tap a bar for its numbers."}</PhoneHint>}
+      {phone && (
+        <PhoneHint>
+          {pickedRow
+            ? phoneLine(
+                rowTitle(pickedRow),
+                series.map((s) => ({ label: s.label, value: pickedRow[s.key], format })),
+              )
+            : "Tap a bar for its numbers."}
+        </PhoneHint>
+      )}
       {empty !== null ? (
         <p className="flex h-[180px] items-center justify-center text-sm text-muted">{empty}</p>
       ) : (
@@ -121,11 +131,6 @@ export function DataChart({
       )}
     </ChartCard>
   );
-}
-
-/** "14 Nov · so far: 2 done, 1 won't do". */
-function describe(row: Row, series: DataSeries[], format: (value: number) => string): string {
-  return `${rowTitle(row)}: ${series.map((s) => `${format(Number(row[s.key]))} ${s.label.toLowerCase()}`).join(", ")}`;
 }
 
 /** "14 Nov · so far": a bucket's label, and whether it is still running. */

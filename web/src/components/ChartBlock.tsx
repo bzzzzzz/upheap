@@ -27,6 +27,7 @@ import {
   X_AXIS,
   Y_AXIS,
   chartTooltip,
+  phoneLine,
   useChartPick,
 } from "./chartParts";
 import { fenceContent } from "./fence";
@@ -41,8 +42,6 @@ interface Chart {
   series: { field: string; label: string; unit?: string }[];
   data: Record<string, string | number | null>[];
 }
-
-type Row = Chart["data"][number];
 
 /** The colours of a chart's series, or of a pie's slices, in order: design tokens, so the dark scheme has its own. */
 const CHART_COLORS = [
@@ -106,7 +105,20 @@ export function ChartBlock({ text }: { text: string }) {
           {chart.title}
         </p>
       )}
-      {phone && <PhoneHint>{pickedRow ? describe(pickedRow, chart) : `${tap} for its numbers.`}</PhoneHint>}
+      {phone && (
+        <PhoneHint>
+          {pickedRow
+            ? phoneLine(
+                String(pickedRow[x]),
+                series.map((s) => ({
+                  label: s.label,
+                  value: pickedRow[s.field],
+                  format: (value: number) => formatValue(value, s.unit),
+                })),
+              )
+            : `${tap} for its numbers.`}
+        </PhoneHint>
+      )}
       <div className={`mt-2 w-full ${phone ? "h-[220px]" : "h-[260px]"}`}>
         <ResponsiveContainer width="100%" height="100%">
           {type === "bar" ? (
@@ -169,14 +181,6 @@ export function ChartBlock({ text }: { text: string }) {
       {showData && <DataTable chart={chart} />}
     </ChartCard>
   );
-}
-
-/** "Oct 13: 18 runs reached, 1 runs failed": a row's values, the empty ones left out. */
-function describe(row: Row, { x, series }: Chart): string {
-  const values = series
-    .filter((s) => typeof row[s.field] === "number")
-    .map((s) => `${formatValue(row[s.field], s.unit)} ${s.label}`);
-  return `${row[x]}: ${values.join(", ")}`;
 }
 
 function SeriesLegend({ chart }: { chart: Chart }) {
