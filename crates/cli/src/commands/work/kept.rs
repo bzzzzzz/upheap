@@ -502,6 +502,21 @@ mod tests {
         std::fs::metadata(dir.join(MARKER)).ok()?.modified().ok()
     }
 
+    /// Takes `file`'s lock once it is free, expecting nothing to hold it. A child another test forks can still hold
+    /// a marker's lock until it execs, so it is tried again, for up to 10 s.
+    fn lock_once_free(file: &File) -> std::io::Result<()> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(()),
+                Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+
     /// Renames `dir` away once its marker is free, expecting no run to hold it. A child another test forks can
     /// still hold a marker's lock until it execs, so a `None` is tried again, for up to 10 s, before it counts.
     fn rename_away_once_free(
@@ -581,7 +596,7 @@ mod tests {
         let dir = root.path().join("ada/work/k3x9a");
         drop(prepare(&dir, "run-1", "t", "s")?);
         let sweeping = File::open(dir.join(MARKER))?;
-        sweeping.try_lock()?;
+        lock_once_free(&sweeping)?;
         let preparing = {
             let dir = dir.clone();
             std::thread::spawn(move || prepare(&dir, "run-2", "t", "s"))
