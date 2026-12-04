@@ -81,6 +81,9 @@ enum Target {
     ItemWithDocument,
     /// An item with one published document with one comment, in `{item}`, `{document}` and `{comment}`.
     ItemWithDocumentComment,
+    /// An item with one published document whose one block is an `html` block, in `{item}`, `{document}`, `{version}`
+    /// and `{key}`.
+    ItemWithHtmlBlock,
     /// An item with one uploaded image, in `{item}` and `{sha}`.
     ItemWithImage,
     /// An open note in `{item}`, and an open task of the heap, whose ID the body names.
@@ -1026,6 +1029,14 @@ fn endpoints() -> Vec<Endpoint> {
         ),
         row(
             Method::GET,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}",
+            view,
+            Target::ItemWithHtmlBlock,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::GET,
             "/teams/{team}/heaps/{heap}/items/{item}/documents",
             view,
             Target::OpenItem,
@@ -1773,6 +1784,12 @@ impl World {
 
     /// Creates an item as the admin and publishes a document on it. Returns its key.
     async fn create_item_with_document(&self) -> Result<String> {
+        Ok(self.create_item_with_source("# Plan\n\nDo it.\n").await?.0)
+    }
+
+    /// Creates an item as the admin and publishes a document of `source` on it. Returns its key and the key of the
+    /// document's first block.
+    async fn create_item_with_source(&self, source: &str) -> Result<(String, String)> {
         let (key, _) = self.create_item(false).await?;
         let published = self
             .app
@@ -1780,7 +1797,7 @@ impl World {
                 Method::POST,
                 &format!("{}/items/{key}/documents", self.heap_path()),
                 Some(&self.admin.session),
-                Some(json!({ "title": "Plan", "source": "# Plan\n\nDo it.\n" })),
+                Some(json!({ "title": "Plan", "source": source })),
             )
             .await?;
         anyhow::ensure!(
@@ -1788,7 +1805,8 @@ impl World {
             "publish failed: {}",
             published.body
         );
-        Ok(key)
+        let block = published.body["blocks"][0]["key"].as_str().context("no block")?;
+        Ok((key, block.to_owned()))
     }
 
     /// Creates an item as the admin with a context, and has `sender` (who puts the heap in their agent heaps) send it
@@ -2471,6 +2489,15 @@ impl World {
                 path = path.replace("{item}", &key).replace("{document}", "1");
                 target_key = Some(key);
             }
+            Target::ItemWithHtmlBlock => {
+                let (key, block) = self.create_item_with_source("```html\n<b>Mockup</b>\n```\n").await?;
+                path = path
+                    .replace("{item}", &key)
+                    .replace("{document}", "1")
+                    .replace("{version}", "1")
+                    .replace("{key}", &block);
+                target_key = Some(key);
+            }
             Target::ItemWithImage => {
                 let (key, _) = self.create_item(false).await?;
                 let uploaded = self
@@ -2633,6 +2660,10 @@ impl World {
         let mut headers = vec![("x-csrf-protection", "1")];
         if let Some(version) = &if_match {
             headers.push(("if-match", version));
+        }
+        // An HTML block is served only to a frame.
+        if matches!(endpoint.target, Target::ItemWithHtmlBlock) {
+            headers.push(("sec-fetch-dest", "iframe"));
         }
 
         match endpoint.body {

@@ -88,7 +88,8 @@ impl Services {
     /// In a run the heap must be made from the run's item, with a context, and the run must be live; it goes on
     /// afterwards. Without an origin that is [`RunForbidden::Person`], without a context
     /// [`RunForbidden::AddNeedsContext`], from another item [`RunError::WrongItem`]. A parent other than the heap of
-    /// the item is [`RunForbidden::Person`].
+    /// the item is [`RunForbidden::Person`]. The heap a run makes joins the run person's agent heaps, with
+    /// `agent_heap_added`.
     #[allow(clippy::too_many_arguments)] // Every one is a field of the new heap.
     pub async fn create_heap(
         &self,
@@ -212,6 +213,11 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        // A heap a run makes from its item joins the run person's agent heaps, so it stays in their agent's reach
+        // and shows in their set, whatever happens to the note later. A heap made by hand joins nothing.
+        if principal.run.is_some() {
+            self.join_agent_heaps(&txn, principal, heap.id, now).await?;
+        }
         // A heap made from a note starts with each person's priority for the note's heap. Nobody changed their
         // priority, so nothing is logged in their personal teams.
         let priority = match &origin_item {

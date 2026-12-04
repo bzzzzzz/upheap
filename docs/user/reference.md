@@ -59,7 +59,10 @@ The title is `--title`, or else the rest of the first `# ` line of the file. A p
 `revise` adds a version and the earlier ones stay readable. An image the file names by a local path, `![mockup](./mockup.png)`, is uploaded by `add` and `revise`, and its path
 is replaced by its address, `image:` and its hash, so the published source names it wherever it is read. A relative
 path is from the file's folder, or the current folder with `--file -`. PNG, JPEG, GIF and WebP are accepted; SVG is
-not. A source that already has `image:` addresses, as `doc show` prints it, publishes again with no upload. A ` ```mermaid `
+not. A source that already has `image:` addresses, as `doc show` prints it, publishes again with no upload. A ` ```html `
+block holds a mockup or widget: HTML with inline CSS, SVG and scripts, shown live in a sandboxed frame in the web app, where it can't
+reach your session or the network. Images go in only as `data:` URLs, a block holds at most 256 KB (a bigger one refuses
+the version, naming its line), and another info string, such as `text`, shows HTML as code. A ` ```mermaid `
 block is drawn as a diagram in the web app. A ` ```chart ` block holds one JSON object with `type`, `x`, `series`
 and `data` rows, and is drawn as a bar, line or pie chart; a broken one is refused, naming its line. Optional are a
 `title`, `stacked` for bars, a series' `unit`, and `null` in a row for a gap; a chart has 1 to 8 series and 1 to 1,000

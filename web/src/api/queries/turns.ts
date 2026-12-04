@@ -31,7 +31,7 @@ export function useSendToAgent() {
       replaceListedItem(queryClient, saved);
     },
     onError: (error, { heap, item }) => {
-      if (error instanceof ApiProblem && (error.code === "turn_open" || error.code === "turn_item_blocked")) {
+      if (error instanceof ApiProblem && error.code === "turn_open") {
         void queryClient.invalidateQueries({ queryKey: itemKey(heap, item.key) });
       }
     },

@@ -1064,9 +1064,9 @@ export interface paths {
         /**
          * Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
          *     open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
-         *     heap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under
-         *     that active heap of the team, and without it under the team's root heap; in a run only under the heap of the note it
-         *     is made from.
+         *     heap must be made from the run's item, with a `context`, and the run goes on; the heap joins the run person's agent
+         *     heaps. With `parent_id` the heap goes under that active heap of the team, and without it under the team's root heap;
+         *     in a run only under the heap of the note it is made from.
          */
         post: operations["create_heap"];
         delete?: never;
@@ -1401,6 +1401,32 @@ export interface paths {
         put?: never;
         /** Publishes the next version of a document. `{document}` is the document's number. */
         post: operations["publish_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
+         *     page's height to the window that frames it. It runs in a sandbox with no origin and can't reach the network, so
+         *     nothing in it acts as the reader. `{document}` and `{version}` are numbers, `{key}` is the block's key in that
+         *     version. Only a block of kind `frame` is served: no other kind is ever sent as HTML.
+         * @description Only to a frame (`Sec-Fetch-Dest: iframe`): opened as the page of a tab, the block would be the top of it, and no
+         *     sandbox stops a page navigating its own tab, so it could send what a reader types in it to any site. In a frame,
+         *     the web app's `frame-src 'self'` stops that. Anything else gets a 404; the web app shows a block full width in a
+         *     frame of its own page.
+         */
+        get: operations["read_block"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2857,13 +2883,14 @@ export interface components {
          *
          *     - `running`: with an agent, and a run is live now.
          *     - `queued`: with an agent, and no run is live.
+         *     - `blocked`: with an agent, but the item is blocked: no run starts until it's unblocked.
          *     - `waits`: an open turn that waits for the person: an open question, or a blocker that is gone.
          *     - `watching`: with an agent, whose run ended by watching a pull request; not in the queue until the watch fires.
          *     - `stuck`: an open turn whose runs keep failing.
          *     - `none`: no open turn.
          * @enum {string}
          */
-        AgentState: "running" | "queued" | "waits" | "watching" | "stuck" | "none";
+        AgentState: "running" | "queued" | "blocked" | "waits" | "watching" | "stuck" | "none";
         ArchiveOptionRequest: {
             /**
              * Format: uuid
@@ -3398,7 +3425,7 @@ export interface components {
          * @description What a top-level block is.
          * @enum {string}
          */
-        DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "chart" | "quote" | "rule" | "html";
+        DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "chart" | "frame" | "quote" | "rule" | "html";
         /** @description One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted. */
         DocumentComment: {
             /** @description The key of the block a root is on, in that version. `null` on a root on the whole document and on every reply. */
@@ -10008,7 +10035,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10393,8 +10420,68 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+                /**
+                 * @description The version's number within its document: a positive integer.
+                 * @example 1
+                 */
+                version: string;
+                /**
+                 * @description The block's key in that version, as in the version's `blocks`.
+                 * @example 3f2a9c04b1de
+                 */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The block's HTML, with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-cache` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description No such item, document or version, no block with that key in the version, a block that isn't an `html` block, or a request not made by a frame (`Sec-Fetch-Dest` other than `iframe`) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11331,7 +11418,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11463,7 +11550,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
+            /** @description `heap_archived`, `item_closed`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
             409: {
                 headers: {
                     [name: string]: unknown;

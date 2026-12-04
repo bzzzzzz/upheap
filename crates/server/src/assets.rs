@@ -4,6 +4,9 @@
 //! No page of the app may be shown in a frame on another site. Otherwise a page could frame the consent page that
 //! connects the CLI, `/oauth/authorize`, under something that gets the user to click Allow (RFC 6749 §10.13). Every
 //! response here says so, both the old way and the new: `X-Frame-Options` and CSP `frame-ancestors`.
+//!
+//! The app frames only its own addresses (`frame-src 'self'`): the HTML blocks of documents, which can't stop a frame
+//! from navigating itself to another site, and so the page showing it does.
 
 use axum::http::{HeaderName, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
@@ -17,7 +20,10 @@ struct WebAssets;
 /// What every response of the web app carries, so no other site can frame it.
 const NO_FRAMING: [(HeaderName, &str); 2] = [
     (header::X_FRAME_OPTIONS, "DENY"),
-    (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+    (
+        header::CONTENT_SECURITY_POLICY,
+        "frame-ancestors 'none'; frame-src 'self'",
+    ),
 ];
 
 pub async fn serve(uri: Uri) -> Response {
@@ -78,7 +84,7 @@ mod tests {
             );
             expect_that!(
                 headers.get(header::CONTENT_SECURITY_POLICY).map(|v| v.as_bytes()),
-                some(eq(b"frame-ancestors 'none'")),
+                some(eq(b"frame-ancestors 'none'; frame-src 'self'")),
                 "{path}"
             );
         }

@@ -368,9 +368,6 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::Turn(TurnError::NeedsNoteOrTask { .. }) => {
             simple(StatusCode::CONFLICT, "turn_needs_note_or_task", Category::Conflict)
         }
-        ServiceError::Turn(TurnError::Blocked { .. }) => {
-            simple(StatusCode::CONFLICT, "turn_item_blocked", Category::Conflict)
-        }
         ServiceError::Turn(TurnError::NothingToRedo { .. }) => {
             simple(StatusCode::CONFLICT, "nothing_to_redo", Category::Conflict)
         }
@@ -666,6 +663,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::UnsupportedImage => ("unsupported_image", Some(Field::Image.as_str())),
         ValidationError::TooManyImages { .. } => ("too_many_images", Some(Field::Source.as_str())),
         ValidationError::ChartInvalid { .. } => ("chart_invalid", Some(Field::Source.as_str())),
+        ValidationError::HtmlTooLarge { .. } => ("html_too_large", Some(Field::Source.as_str())),
         ValidationError::UnknownVersion => ("unknown_version", Some(Field::Version.as_str())),
         ValidationError::UnknownBlock => ("unknown_block", Some(Field::Block.as_str())),
         ValidationError::PickOutOfRange

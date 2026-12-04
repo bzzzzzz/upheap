@@ -123,7 +123,15 @@ The tables and columns are in the migrations. These are the conventions they fol
   wrong address is a broken image, never another item's. A `chart` fence is JSON, checked at publish in the domain and
   drawn by the web app with recharts from the data alone: no code or colours in it. A version published before the check
   keeps its block as code. Mermaid is loaded only on a document page with a diagram, in strict mode with no HTML labels,
-  and its SVG is shown in an `<img>`, where nothing in it can run. The limits on an image's size and a version's images
+  and its SVG is shown in an `<img>`, where nothing in it can run. An `html` fence is stored as a block of kind `frame`
+  (`html` is already the kind of raw HTML, which stays text) and is refused over 256 KB. It is served as a page of its
+  own (decisions.md, 57), per version and block key, with `Content-Security-Policy: sandbox allow-scripts`, loading only `data:` images:
+  the page has an opaque origin, so it can't use the reader's session or reach the app, and can't reach the network. The
+  web app frames that address, not `srcdoc`, which has no policy of its own. The address answers only a frame
+  (`Sec-Fetch-Dest: iframe`): as a tab's own page the block could navigate the tab, and so send what a reader types to
+  any site, which no sandbox stops. A block opened full width is a page of the web app that frames it. The page ends
+  with a script that posts its height to the window around it, and the app's own CSP says `frame-src 'self'`, because the
+  page's policy can't stop a frame from navigating itself to another site and the embedding page's can. The limits on an image's size and a version's images
   are settings; a version's source is at most 1 MB, under the request body limit.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never

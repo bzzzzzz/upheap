@@ -36,6 +36,8 @@ import { AuthPage } from "./pages/AuthPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { AllClosedPage, ClosedPage } from "./pages/ClosedPage";
 import { DocumentPage } from "./pages/DocumentPage";
+import { HtmlBlockPage } from "./pages/HtmlBlockPage";
+import { htmlBlockAddress } from "./components/HtmlFrame";
 import { DataPage, type DataSearch } from "./pages/DataPage";
 import { HeapPage } from "./pages/HeapPage";
 import { HeapContextSettings, HeapGeneralSettings, HeapSettingsLayout } from "./pages/HeapSettingsPage";
@@ -323,24 +325,53 @@ const authorizeRoute = createRoute({
   },
 });
 
+/** Sends someone who isn't signed in to sign-in, and back to `location` after. */
+async function requireSignIn({
+  context,
+  location,
+}: {
+  context: { queryClient: QueryClient };
+  location: { href: string };
+}): Promise<void> {
+  try {
+    await context.queryClient.ensureQueryData(meQuery);
+  } catch (error) {
+    if (isUnauthenticated(error)) {
+      // `href` is the router's, without the base path, as `redirect` wants it.
+      throw redirect({ to: "/login", search: signInSearch(location.href) });
+    }
+    if (isAccountNeeded(error)) {
+      throw redirect({ to: "/login/provider", search: signInSearch(location.href) });
+    }
+    throw error;
+  }
+}
+
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: async ({ context, location }) => {
-    try {
-      await context.queryClient.ensureQueryData(meQuery);
-    } catch (error) {
-      if (isUnauthenticated(error)) {
-        // `href` is the router's, without the base path, as `redirect` wants it.
-        throw redirect({ to: "/login", search: signInSearch(location.href) });
-      }
-      if (isAccountNeeded(error)) {
-        throw redirect({ to: "/login/provider", search: signInSearch(location.href) });
-      }
-      throw error;
-    }
-  },
+  beforeLoad: requireSignIn,
   component: AppLayout,
+});
+
+/**
+ * An HTML block of a version of a document, alone and full width, in a page of its own (ux.md, Documents). Outside the
+ * app's shell, so the frame takes the whole window. The block is always in a frame: its own address is served to
+ * frames only, and the frame can't navigate this tab.
+ */
+const htmlBlockRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teams/$team/heaps/$heap/items/$item/$document/versions/$version/blocks/$key",
+  beforeLoad: requireSignIn,
+  component: function HtmlBlockRoute() {
+    const { team, heap, item, document, version, key } = htmlBlockRoute.useParams();
+    const number = documentNumber(document);
+    const versionNumber = /^[1-9]\d*$/.test(version) ? Number(version) : undefined;
+    if (number === undefined || versionNumber === undefined) {
+      return <NotFound heading="Page not found" line="There's nothing at this address." />;
+    }
+    return <HtmlBlockPage address={htmlBlockAddress({ team, heap }, item, number, versionNumber, key)} />;
+  },
 });
 
 const indexRoute = createRoute({
@@ -743,6 +774,7 @@ const routeTree = rootRoute.addChildren([
   shortHeapRoute,
   shortItemRoute,
   shortDocumentRoute,
+  htmlBlockRoute,
   appRoute.addChildren([
     indexRoute,
     heapRoute.addChildren([itemRoute]),

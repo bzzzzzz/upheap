@@ -60,7 +60,9 @@ heap would sit there with nobody to work on it. `upheap item send` in such a hea
 Run the same command again with `--accept-heap` to put the heap among your agent's heaps and send in one step, or
 run `upheap work accept` first. `upheap item add --send` is refused the same way, and adds nothing. A heap made from an
 item of one of your agent's heaps counts as one of them, so it stays in your agent's reach through the heap it was made
-from, even after you take it out with `work leave`.
+from, even after you take it out with `work leave`. A heap your agent's run makes from the item it works on joins
+your agent's heaps outright: `work heaps` lists it, and it stays there, wherever the item goes, until you take it out
+with `work leave`.
 
 A heap set so agents prepare new notes prepares only what you add when your agent takes work from it. Otherwise the
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you
@@ -69,6 +71,12 @@ ask for changes to an agent's work, the new turn is yours and follows the same r
 In the web app, a send in such a heap (the item's Send to an agent form, or the robot on a row) says your agent doesn't
 take work from the heap and offers "Add <heap> and send". An add in a heap that prepares says the item was not sent
 and offers the same.
+
+A blocked item can be sent too. The agent holds it but doesn't start: `item send` says the turn waits until the item
+is unblocked, and the list and the item say "waits until unblocked". When its blocker is closed as done, the item is
+open again and the agent takes it with nothing more to do. If the blocker is closed as won't do, becomes other items
+or moves to another heap, the item stays blocked and waits for you, still with its turn; once you unblock it, the
+agent takes it.
 
 `upheap work leave` takes a heap out of your agent's heaps. If your agent holds items there, and in the heaps made from
 its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish

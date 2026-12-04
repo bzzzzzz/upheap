@@ -103,6 +103,7 @@ impl GoalDto {
 ///
 /// - `running`: with an agent, and a run is live now.
 /// - `queued`: with an agent, and no run is live.
+/// - `blocked`: with an agent, but the item is blocked: no run starts until it's unblocked.
 /// - `waits`: an open turn that waits for the person: an open question, or a blocker that is gone.
 /// - `watching`: with an agent, whose run ended by watching a pull request; not in the queue until the watch fires.
 /// - `stuck`: an open turn whose runs keep failing.
@@ -113,6 +114,7 @@ impl GoalDto {
 pub enum AgentStateDto {
     Running,
     Queued,
+    Blocked,
     Waits,
     Watching,
     Stuck,
@@ -129,6 +131,7 @@ impl From<AgentState> for AgentStateDto {
         match state {
             AgentState::Running => Self::Running,
             AgentState::Queued => Self::Queued,
+            AgentState::Blocked => Self::Blocked,
             AgentState::Waits => Self::Waits,
             AgentState::Watching => Self::Watching,
             AgentState::Stuck => Self::Stuck,
@@ -145,6 +148,7 @@ impl TryFrom<AgentStateDto> for AgentState {
         match state {
             AgentStateDto::Running => Ok(Self::Running),
             AgentStateDto::Queued => Ok(Self::Queued),
+            AgentStateDto::Blocked => Ok(Self::Blocked),
             AgentStateDto::Waits => Ok(Self::Waits),
             AgentStateDto::Watching => Ok(Self::Watching),
             AgentStateDto::Stuck => Ok(Self::Stuck),

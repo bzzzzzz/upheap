@@ -370,9 +370,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
    blocked row's title, or ", blocked: <reason>" when the item says why in words, and the button's tooltip carries
    the reason too; the row itself shows nothing more. Second **Done**, on every row. Third the **robot**: a button
    that sends the item to an agent, one step at once, with no line, when the server allows it and no agent has the
-   item; when an agent has it, a mark that shows whether a run is live or queued, whether it waits for the person,
-   and where the turn ends (or that it watches a pull request), with a tooltip that says it in words; empty otherwise
-   (a reminder, a blocked item, a reader). With a mouse, Done and the robot are muted until the row is hovered or has
+   item, a blocked one too; when an agent has it, a mark that shows whether a run is live or queued, whether it waits
+   for the person, and where the turn ends (or that it watches a pull request), with a tooltip that says it in words
+   ("Waits until unblocked" on a blocked item); empty otherwise (a reminder, a reader). With a mouse, Done and the robot are muted until the row is hovered or has
    focus within; with a finger they are always in full colour. A quick send offers Undo (The item point 15), gives
    focus to the row, and a failed one says why. A phone shows the state button only and swipes instead (point 5).
    Without permission to change the state, the buttons are absent and the slots stay empty. An undo toast follows
@@ -418,8 +418,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
 14. An open item an agent has shows the robot mark in its slot (point 3), with a dot while it waits for the person: an
     item that waits for the person is not the agent's, and says so in words (point 13). On a phone the mark, with
     where the turn ends, goes before the title; a dot alone stands for an item that waits for the person. A screen
-    reader hears ", with an agent, running now, going to defined", ", queued, going to with context" or ", watching
-    pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
+    reader hears ", with an agent, running now, going to defined", ", queued, going to with context", ", waits until
+    unblocked, going to done" or ", watching pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
     has an item never changes its place. The closed list never shows it.
     When someone else's agent has it, the mark's corner badge is their initials in their avatar colour, and the top
     right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches.
@@ -661,7 +661,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     Close as done); after a change a polite live region says Changed the reply to “<text>”. If it fails the controls
     stay with the draft and the reason shows under them.
 15. **Who has it** is a chip in the status line, shown only while an agent has the item: where the turn goes,
-    whether it waits for the person, or that it is stuck, in the amber tone. It opens a popover (a sheet on a phone)
+    whether it waits for the person or until the item is unblocked ("Agent · waits until unblocked"), or that it is
+    stuck, in the amber tone. It opens a popover (a sheet on a phone)
     that says since when an agent has it, where it is going and how far, the pull request it watches and what brings
     it back, the person's line, and whether the heap's setting sent it on add. When it waits for the person or is
     stuck it has no buttons: Retry and Take back are in Waits for you. **Take back** is in the popover, and asks first,
@@ -675,8 +676,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     item back, with no toast and no Undo: the banner and the chip go, the fields are editable and the focus goes to ⋯.
     A failure stays in the question. Everything else on the item reads without controls.
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
-    when the server allows it: not on a reminder, a closed item, in an archived heap, or on a blocked item, which
-    can't be sent until it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable
+    when the server allows it: not on a reminder, a closed item or in an archived heap. A blocked item can be
+    sent: the agent holds it and takes it once it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable
     state, on a note as written also defined, or all the way; on a defined task only done), an optional line for the
     agent, Send and Cancel. Cancel returns focus to the button and drops the line and the choice; closing the popover
     or the sheet keeps them for the next open. Send acts at once, closes the form, gives focus to the chip that
@@ -802,8 +803,14 @@ A document is an item's published Markdown, read on a page of its own, a version
    sideways inside the block; Hide data closes it, and the button is full width and 44px tall on a phone. It uses the
    app's colours with their dark values, with no white panel, and no animation. The rail heads a chart's threads `Chart:
    <title>`, or `Chart`, also when the thread is on an earlier version's chart. An image the document carries (`image:`
-   followed by its hash) shows at most the column's width; any other image is a link, as everywhere. A block of raw HTML
-   shows as preformatted text, not rendered.
+   followed by its hash) shows at most the column's width; any other image is a link, as everywhere. An HTML block (an
+   `html` fence) is drawn live in a frame the width of the column, with the column's rounded border, no padding and a
+   white panel in the dark scheme too. It is 160px tall until the page in it reports its height, at least 48px, and at
+   most 80% of the window's height or 1600px, whichever is less; past that it scrolls inside and `Scrolls inside` stands
+   under it. `Open full width ↗` under the frame, at the right, opens in a new tab a page with the block alone, in a
+   frame filling the window, outside the app's shell; the link is 44px tall on a phone. The frame is titled for screen readers with the HTML's `<title>`, or `HTML block`, and the rail heads its
+   threads `HTML: <title>`, or `HTML block`. A version published before HTML blocks keeps its `html` fence as a code
+   block. A block of raw HTML outside a fence still shows as preformatted text, not rendered.
 5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
 6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than
@@ -849,14 +856,17 @@ A document is an item's published Markdown, read on a page of its own, a version
 1. The Add item button beside the heap name, or a key, opens the Add dialog: a modal over the list on a wide screen
    and a tablet. On a phone the + in the middle of the tabs opens it as a sheet above the keyboard.
 2. The dialog has every field Add item takes: title (focused), context, need, effort, impact, due, tags, and the
-   parameters linked to the chosen tags, which appear as soon as a tag is added, each saying which tag asked. Each
-   is optional apart from the title and the need: Add stays off until a need is picked. Nothing is picked for you, so
-   every need is someone's choice. A line says what the picked need means. On a phone the need, effort, impact, tags
-   and due are chips in rows that scroll sideways, effort and impact opening a sheet of sizes; the context and the
-   parameters are folded away under More fields.
+   parameters linked to the chosen tags, which appear as soon as a tag is added, each saying which tag asked. Every
+   other parameter in use is behind **+ Add parameter**, after the parameter rows: a menu (a sheet on a phone) of
+   those not in the form yet, where a pick adds its picker. A parameter added this way, or given a value, stays until
+   the dialog clears, whatever the tags; a linked one with no value goes with its tag. The button hides once every
+   parameter in use is in the form. Each is optional apart from the title and the need: Add stays off until a need is
+   picked. Nothing is picked for you, so every need is someone's choice. A line says what the picked need means. On a
+   phone the need, effort, impact, tags and due are chips in rows that scroll sideways, effort and impact opening a
+   sheet of sizes; the context and the parameters, with + Add parameter, are folded away under More fields.
 3. It starts from where it was opened, silently: the heap on screen, and the list's filtered tags, and effort,
    impact or a parameter where the filters pick one value. No label explains the prefill; the tag picker's own
-   suggestions are enough. The dialog's title chooses another heap; tags and parameter values belong to a heap, so
+   suggestions are enough. The dialog's title chooses another heap; tags and parameters belong to a heap, so
    they clear, and the rest stays.
 4. Add saves and closes, and a toast says where the item landed, read from the list as the server ranks it, with a
    way to open it. With Add another ticked, the dialog stays open, says the same in a line of its own, and goes back

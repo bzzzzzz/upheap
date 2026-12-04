@@ -853,27 +853,52 @@ async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result
 
 #[gtest]
 #[tokio::test]
-async fn a_blocked_item_is_refused_a_send_until_it_is_unblocked() -> Result<()> {
+async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
     let blocked = patch_item(&app, &session, &heap, &key, json!({ "state": "blocked" })).await?;
 
     // Act
-    let refused = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
     let read = get(&app, &session, &heap, &key).await?;
     let audit = audit_actions(&app, &read).await?;
     patch_item(&app, &session, &heap, &key, json!({ "state": "open" })).await?;
     let unblocked = get(&app, &session, &heap, &key).await?;
-    let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Assert
-    expect_that!(actions(&blocked.body), not(contains(eq(&"send_to_agent"))));
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("turn_item_blocked")));
-    expect_that!(read["turn"], eq(&Value::Null));
-    expect_that!(audit, not(contains(eq("turn_opened"))));
-    expect_that!(actions(&unblocked), contains(eq(&"send_to_agent")));
+    expect_that!(actions(&blocked.body), contains(eq(&"send_to_agent")));
     expect_that!(sent.status, eq(StatusCode::CREATED));
+    expect_that!(sent.body["agent_state"], eq(&json!("blocked")));
+    expect_that!(sent.body["with_agent"], eq(&json!(true)));
+    expect_that!(audit, contains(eq("turn_opened")));
+    expect_that!(unblocked["agent_state"], eq(&json!("queued")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_added_blocked_and_sent_waits_until_it_is_unblocked() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
+    let blocker = app.new_item(&session, &heap, json!({ "title": "Pick a host" })).await?;
+
+    // Act
+    let created = app
+        .new_item(
+            &session,
+            &heap,
+            json!({
+                "title": "Ship the feed",
+                "blocked_by": blocker["id"],
+                "send": { "reach": "one" },
+            }),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(created["agent_state"], eq(&json!("blocked")));
     Ok(())
 }
 

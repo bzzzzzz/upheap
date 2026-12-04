@@ -137,6 +137,8 @@ pub enum DocumentBlockKindDto {
     Mermaid,
     /// A fenced code block whose info string starts with `chart`, checked at publish.
     Chart,
+    /// A fenced code block whose info string starts with `html`, drawn live in a sandboxed frame.
+    Frame,
     Quote,
     Rule,
     Html,
@@ -156,6 +158,7 @@ impl From<BlockKind> for DocumentBlockKindDto {
             BlockKind::Code => Self::Code,
             BlockKind::Mermaid => Self::Mermaid,
             BlockKind::Chart => Self::Chart,
+            BlockKind::Frame => Self::Frame,
             BlockKind::Quote => Self::Quote,
             BlockKind::Rule => Self::Rule,
             BlockKind::Html => Self::Html,

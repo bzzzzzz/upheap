@@ -12,9 +12,9 @@
 //! - A team with no heaps gets its root too.
 //!
 //! Safe to run again after a run that stopped part-way, which MySQL and SQLite don't roll back (they run it without a
-//! transaction; Postgres in one). A new root's ID is made from its team: a UUIDv7 with the team's creation time and the
-//! end of the team's ID, flipped. A second run finds that heap and moves what is left under it, instead of adding a second
-//! root. The time keeps the root below every later heap of the team in ID order, as a heap made since would be.
+//! transaction; Postgres in one). A new root's ID is made from its team: a UUIDv7 with the team's creation time and
+//! the end of the team's ID, flipped. A second run finds that heap and moves what is left under it, instead of adding
+//! a second root. The time keeps the root below every later heap of the team in ID order, as a heap made since would be.
 //!
 //! No audit entry is written: no data migration writes any, the entry's actor is required, and a team may have no
 //! members to be it. Forward only: an older server run on the migrated data could make top-level heaps again, and

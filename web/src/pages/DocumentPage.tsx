@@ -11,6 +11,7 @@ import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
 import { Markdown } from "../components/Markdown";
 import { ChartBlock } from "../components/ChartBlock";
+import { HtmlFrame, htmlBlockAddress, htmlBlockPage } from "../components/HtmlFrame";
 import { MermaidDiagram } from "../components/MermaidDiagram";
 import { NotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
@@ -76,6 +77,14 @@ function LoadedDocument({
   const images = useCallback(
     (sha: string) => `/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/images/${sha}`,
     [heap.team, heap.heap, item],
+  );
+  // A block's addresses, of the shown version, so they never change under it.
+  const frames = useCallback(
+    (key: string) => ({
+      address: htmlBlockAddress(heap, item, number, shown.number, key),
+      page: htmlBlockPage(heap, item, number, shown.number, key),
+    }),
+    [heap, item, number, shown.number],
   );
   // The item is usually cached already. Until it is here, nothing offers a form.
   const itemRead = useItem(heap, item);
@@ -157,7 +166,7 @@ function LoadedDocument({
                 <div key={block.key} className="group/block min-w-0">
                   <div className="flex items-start gap-1">
                     <div data-block-key={block.key} className="min-w-0 flex-1">
-                      <Block block={block} images={images} />
+                      <Block block={block} images={images} frames={frames} />
                     </div>
                     <BlockMargin ui={ui} blockKey={block.key} threads={threads} />
                   </div>
@@ -183,10 +192,19 @@ function LoadedDocument({
   );
 }
 
-/** A block: raw HTML as the text it is, a Mermaid diagram or a chart drawn, anything else as Markdown. */
-function Block({ block, images }: { block: DocumentBlock; images: (sha: string) => string }) {
+/** A block: raw HTML as the text it is, a Mermaid diagram, a chart or an HTML block drawn, anything else as Markdown. */
+function Block({
+  block,
+  images,
+  frames,
+}: {
+  block: DocumentBlock;
+  images: (sha: string) => string;
+  frames: (key: string) => { address: string; page: string };
+}) {
   if (block.kind === "mermaid") return <MermaidDiagram text={block.text} />;
   if (block.kind === "chart") return <ChartBlock text={block.text} />;
+  if (block.kind === "frame") return <HtmlFrame text={block.text} {...frames(block.key)} />;
   if (block.kind === "html") {
     return (
       <pre className="overflow-x-auto rounded-lg bg-sunken p-2 font-mono text-[13px] whitespace-pre-wrap">

@@ -481,31 +481,30 @@ test("a phone's row swipes left to Agent, which sends one step at once", async (
   await expect(heldRow(page, "Rotate the certs")).toBeVisible();
 });
 
-test("a blocked item has Unblock in its row, no robot and no Send button, and can't be sent", async ({
-  page,
-  heapPath,
-}) => {
+test("a blocked item can be sent, waits until unblocked, and is queued once it's open", async ({ page, heapPath }) => {
   const { key, item } = await seed(page, heapPath, "Rotate the certs");
   await setState(page, item, "blocked");
   // Blocked items are hidden from the list unless it shows them.
   await page.goto(`${heapPath}?blocked=shown`);
 
-  // The first button is the state button.
-  const unblock = row(page, "Rotate the certs").getByRole("button", { name: "Unblock Rotate the certs" });
+  // The first button is the state button, and the robot is there as on an open row.
   await expect(row(page, "Rotate the certs").getByRole("button").first()).toHaveAccessibleName(
     "Unblock Rotate the certs",
   );
-  await expect(robot(page, "Rotate the certs")).toHaveCount(0);
+  if (!isPhone(page)) await expect(robot(page, "Rotate the certs")).toBeVisible();
+
   await open(page, heapPath, key, "Rotate the certs");
   await expect(itemPane(page).getByRole("group", { name: "Status" })).toContainText("Blocked");
-  await expect(sendButton(page)).toHaveCount(0);
-  // The server refuses it too.
-  const refused = await page.request.post(`${item}/turn`, { headers, data: { reach: "one" } });
-  expect(refused.status()).toBe(409);
-  expect((await refused.json()).code).toBe("turn_item_blocked");
+  await openSendForm(page);
+  await sendForm(page).getByRole("button", { name: "Send", exact: true }).click();
+  // Only the saved turn brings the chip, and it says the turn is held.
+  await expect(chip(page)).toHaveAccessibleName(/waits until unblocked/);
 
   await page.goto(`${heapPath}?blocked=shown`);
-  await unblock.click();
+  await expect(
+    row(page, "Rotate the certs").getByRole("link", { name: /, with an agent, waits until unblocked, going to / }),
+  ).toBeVisible();
+  await row(page, "Rotate the certs").getByRole("button", { name: "Unblock Rotate the certs" }).click();
   await expect(page.getByRole("status").filter({ hasText: "“Rotate the certs” is open." })).toBeVisible();
-  if (!isPhone(page)) await expect(robot(page, "Rotate the certs")).toBeVisible();
+  await expect(heldRow(page, "Rotate the certs")).toBeVisible();
 });
