@@ -104,6 +104,19 @@ pub enum UsageError {
         "`{name}` is a parameter of the team {team}, so it is changed with --team {team}; its weight in a heap is set with `upheap heap weights`"
     )]
     TeamParameterInHeap { name: String, team: String },
+    #[error("can't read the image `{path}` (at {resolved}) named in the document")]
+    UnreadableImage {
+        path: String,
+        resolved: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(
+        "the image `{path}` is written with an escape or an entity, which can't be replaced safely; write its path as it is"
+    )]
+    ImagePathNotLiteral { path: String },
+    #[error("the server refused the image `{path}`: {reason}")]
+    ImageRefused { path: String, reason: String },
     #[error("--file has no `# ` heading to take the title from; add one or give --title")]
     NoDocumentTitle,
     #[error("give the reply: --pick a choice, or --comment")]

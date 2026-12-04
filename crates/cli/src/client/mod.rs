@@ -408,6 +408,23 @@ impl ApiClient {
         self.post_with_query(path, NO_QUERY, body, credential).await
     }
 
+    /// `POST /api/v1/<path>` with `bytes` as the body, as `application/octet-stream`, as the holder of `credential`.
+    pub async fn post_bytes<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        bytes: Vec<u8>,
+        credential: &Credential,
+    ) -> Result<Fetched<T>, ClientError> {
+        let request = credential.apply(
+            self.http
+                .post(self.api_url(path))
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(bytes),
+        );
+        let response = self.send(request).await?;
+        self.read_json(response).await
+    }
+
     /// [`ApiClient::post`] with `query` on the URL.
     pub async fn post_with_query<T: DeserializeOwned>(
         &self,

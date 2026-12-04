@@ -7,6 +7,7 @@ pub mod audit;
 pub mod comment;
 pub mod data;
 pub mod document;
+pub mod document_image;
 pub mod due;
 pub mod email_change;
 pub mod handle;

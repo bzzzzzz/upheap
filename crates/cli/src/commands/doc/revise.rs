@@ -1,10 +1,11 @@
 //! `upheap doc revise <doc> --file <FILE|->`: publish the next version of a document.
 //!
-//! One `POST`, with no read before it: the server owns every rule, and a `404` is the item or the document not being
-//! there.
+//! The local images the document names are uploaded first (see `images`). Then one `POST`, with no read before it:
+//! the server owns every rule, and a `404` is the item or the document not being there.
 
 use clap::Args;
 
+use super::images::upload_local_images;
 use super::{document_link, read_publication};
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
@@ -35,7 +36,7 @@ pub struct ReviseArgs {
 pub async fn run(args: ReviseArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = DocumentName::parse(&args.document)?;
     let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let publication = read_publication(&args.file, args.title, app).await?;
+    let (mut publication, base_dir) = read_publication(&args.file, args.title, app).await?;
     let server = app.server(&args.shared)?;
     let client = app.client(server.clone())?;
     let token = app.access_token(&client).await?;
@@ -45,6 +46,7 @@ pub async fn run(args: ReviseArgs, app: &App, out: &mut Output) -> Result<(), Cl
         token: &token,
         heap: &heap,
     };
+    publication.source = upload_local_images(&api, &name.item_typed, &at.key, &base_dir, &publication.source).await?;
     let published = api
         .post_document(&name.item_typed, &at.key, Some(name.number), &publication)
         .await?;
