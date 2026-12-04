@@ -2,17 +2,11 @@
 // server binary with the built web app embedded. The server runs on a fresh in-memory SQLite database, and each
 // test registers its own account, so tests share nothing and run in parallel.
 import { defineConfig } from "@playwright/test";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { projects } from "./e2e/projects";
 
 const port = 8139;
 const baseURL = `http://127.0.0.1:${port}`;
-
-/** The server binary CI's job has built, with the web app already in it (cargo's target directory). */
-const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BINARY = resolve(REPOSITORY_ROOT, process.env.CARGO_TARGET_DIR ?? "target", "debug", "upheap-server");
 
 export default defineConfig({
   testDir: "e2e",
@@ -27,9 +21,9 @@ export default defineConfig({
   },
   projects,
   webServer: {
-    // The web app is embedded at compile time, so it's built first. CI's job builds both in steps of their own
-    // and runs the binary.
-    command: process.env.CI ? JSON.stringify(BINARY) : "npm run build && cd .. && cargo run --locked -q -p server",
+    // The web app is built first: a release server embeds it, a debug one reads web/dist. CI's job builds both in
+    // steps of their own and names the binary in E2E_SERVER_BINARY.
+    command: process.env.E2E_SERVER_BINARY ?? "npm run build && cd .. && cargo run --locked -q -p server",
     url: `${baseURL}/readyz`,
     timeout: 10 * 60 * 1000,
     reuseExistingServer: false,

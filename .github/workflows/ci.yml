@@ -261,9 +261,9 @@ jobs:
             sleep $((i * 15))
           done
 
-      # The server embeds the web app at compile time, so the web app is built first. Both are built here rather
-      # than inside Playwright's server start-up, which in CI runs the built binary (web/playwright.config.ts), so
-      # their time shows and doesn't count against the start-up timeout.
+      # Built here rather than inside Playwright's server start-up, so their time shows and doesn't count against
+      # the start-up timeout. A debug server reads web/dist from disk, so the web app only has to be built before
+      # the tests run.
       - name: Build web
         working-directory: web
         run: npm run build
@@ -273,6 +273,8 @@ jobs:
 
       - name: Playwright
         working-directory: web
+        env:
+          E2E_SERVER_BINARY: ${{ github.workspace }}/target/debug/upheap-server
         run: npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload report
