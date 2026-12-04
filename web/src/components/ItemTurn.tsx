@@ -3,7 +3,8 @@ import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject
 import { Button, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
 
 import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
-import type { Goal, Item, Reach, Turn } from "../api/schema";
+import type { Goal, Item, Reach, Turn, UserRef } from "../api/schema";
+import { useMe } from "../api/queries/me";
 import { useRedoTurn, useSendToAgent, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
 import { chipClass, compactButtonClass } from "./buttons";
@@ -28,17 +29,31 @@ export const fieldClass =
   "field-sizing-content min-h-20 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
 
 /**
+ * Who holds the item when it is someone else's agent, else `null` (ux.md, The list §14, The item §15): the item has a
+ * turn, its holder isn't the viewer. While the viewer isn't known yet it is `null`, so everything reads as for one's own.
+ */
+export function useHeldBy(item: Item): UserRef | null {
+  const { data: me } = useMe();
+  return item.turn && item.holder && me && item.holder.id !== me.user.id ? item.holder : null;
+}
+
+/**
  * What the agent chip reads (ux.md, The item §15): where the turn is going, that it waits for the person, or that it is
  * stuck. A turn sent all the way names its reach: its goal is only the first stop, so "to with context" would mislead.
+ * Someone else's agent is named instead of "Agent".
  */
-const chipText = (item: Item, turn: Turn) =>
-  turn.stuck
-    ? "Agent stuck"
+const chipText = (item: Item, turn: Turn, heldBy: UserRef | null) => {
+  const agent = heldBy ? `${heldBy.display_name}'s agent` : "Agent";
+  return turn.stuck
+    ? heldBy
+      ? `${agent} · stuck`
+      : "Agent stuck"
     : item.waits_for_you
       ? "Agent · waiting for you"
       : turn.reach === "all_the_way"
-        ? "Agent · all the way"
-        : `Agent · to ${GOAL_LABELS[turn.goal]}`;
+        ? `${agent} · all the way`
+        : `${agent} · to ${GOAL_LABELS[turn.goal]}`;
+};
 
 /**
  * Who has the item, when an agent does (ux.md, The item §15): a chip in the status line that opens a popover on a wide
@@ -55,10 +70,12 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
   const focusAfterRender = useFocusAfterRender();
   const [open, setOpen] = useState(false);
   const { confirming, ask, cancel, dismiss, buttonRef: takeBackButton } = useConfirmation();
+  const heldBy = useHeldBy(item);
   const turn = item.turn;
   if (!turn) return null;
 
-  const canTakeBack = item.allowed_actions.includes("take_back") && !turn.stuck;
+  // On someone else's agent's item the held banner holds Take back, so the popover doesn't offer it twice.
+  const canTakeBack = item.allowed_actions.includes("take_back") && !turn.stuck && !heldBy;
   const confirmingTakeBack = canTakeBack && confirming;
   const close = () => {
     dismiss();
@@ -83,14 +100,14 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         data-agent-chip=""
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Who has it: ${chipText(item, turn)}`}
+        aria-label={`Who has it: ${chipText(item, turn, heldBy)}`}
         onClick={() => {
           takeBack.reset();
           setOpen(true);
         }}
         className={`${chipClass} ${turn.stuck ? "border-accent bg-accent/10 font-medium text-accent-ink" : ""}`}
       >
-        {chipText(item, turn)}
+        {chipText(item, turn, heldBy)}
       </button>
       {/* On a phone the question is a sheet of its own in place of the sheet that asked it. */}
       <PopoverSheet
@@ -101,7 +118,7 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         placement="bottom start"
         size="narrow"
       >
-        <TurnText item={item} turn={turn} />
+        <TurnText item={item} turn={turn} agent={heldBy ? `${heldBy.display_name}'s agent` : "an agent"} />
         {canTakeBack &&
           (confirmingTakeBack && !phone ? (
             <InlineConfirm
@@ -169,6 +186,62 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         </Sheet>
       )}
     </>
+  );
+}
+
+/**
+ * Says the item is held by someone else's agent (ux.md, The item §15): who, since when, and Take back for whoever may.
+ * Take back asks first, inline, at every width. `onTakenBack` runs once the turn is taken back, which removes the
+ * banner, so the caller that stays moves focus on.
+ */
+export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; item: Item; onTakenBack: () => void }) {
+  const takeBack = useTakeBack(heapRef);
+  const { confirming, ask, cancel, buttonRef } = useConfirmation();
+  const heldBy = useHeldBy(item);
+  if (!heldBy || !item.turn) return null;
+  const name = heldBy.display_name;
+  const canTakeBack = item.allowed_actions.includes("take_back");
+  return (
+    <section
+      aria-label="Who holds it"
+      className="flex flex-col gap-2.5 rounded-lg border border-agent/30 bg-agent-soft/50 px-3 py-2.5"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-60 items-start gap-2">
+          <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-agent" />
+          <p className="text-sm break-words">
+            <b className="font-semibold">
+              {name}'s agent has this item since {item.turn.opened_label}.
+            </b>{" "}
+            Only {name} can change it until the turn ends.
+          </p>
+        </div>
+        {canTakeBack && !confirming && (
+          <Button
+            ref={buttonRef}
+            onPress={() => {
+              takeBack.reset();
+              ask();
+            }}
+            className={`${compactButtonClass.bordered} ${focusClass}`}
+          >
+            Take back
+          </Button>
+        )}
+      </div>
+      {canTakeBack && confirming && (
+        <div className="border-t border-agent/30 pt-2.5">
+          <InlineConfirm
+            question={`Take it back from ${name}'s agent? Its run stops and the questions it asked are withdrawn.`}
+            confirmLabel="Take back"
+            pending={takeBack.isPending}
+            error={takeBack.error}
+            onConfirm={() => void takeBack.mutateAsync(item).then(onTakenBack, () => undefined)}
+            onCancel={cancel}
+          />
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -326,16 +399,17 @@ function SendToAgent({
  * What an agent having the item means: since when, where it is going, the pull request it watches, what the person
  * said and how it began.
  */
-function TurnText({ item, turn }: { item: Item; turn: Turn }) {
+function TurnText({ item, turn, agent }: { item: Item; turn: Turn; agent: string }) {
   const goal = GOAL_LABELS[turn.goal];
+  const Agent = agent.charAt(0).toUpperCase() + agent.slice(1);
   return (
     <>
       <p className="text-sm">
         {turn.stuck
-          ? `An agent is stuck, going to: ${goal}.`
+          ? `${Agent} is stuck, going to: ${goal}.`
           : item.waits_for_you
             ? `An agent is waiting for your answer, going to: ${goal}.`
-            : `With an agent since ${turn.opened_label}, going to: ${goal}${turn.reach === "all_the_way" ? ", all the way" : ""}`}
+            : `With ${agent} since ${turn.opened_label}, going to: ${goal}${turn.reach === "all_the_way" ? ", all the way" : ""}`}
       </p>
       {item.agent_state === "watching" && turn.watch && (
         <p className="text-sm">
