@@ -15,7 +15,7 @@ use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, UserId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_document_version;
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
@@ -90,6 +90,7 @@ impl Services {
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
+        ensure_not_held(&txn, principal, &found).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.

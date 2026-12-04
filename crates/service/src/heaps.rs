@@ -20,7 +20,9 @@ use std::collections::BTreeSet;
 use store::audit::NewAuditEntry;
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, authorize_team, begin_team_write, ensure_active};
+use crate::access::{
+    authorize_heap, authorize_heap_write, authorize_team, begin_team_write, ensure_active, ensure_not_held,
+};
 use crate::audit::{diff_parameters, diff_policies};
 use crate::error::handle_taken_on_duplicate;
 use crate::handles::{free_heap_slug, retry_derived_slug};
@@ -129,6 +131,11 @@ impl Services {
             Some(item_id) => Some(find_note_in_team(&txn, team_id, item_id).await?),
             None => None,
         };
+        // Making a heap from a note changes what a run's `became` counts, so it is the holder's to do. No heap lock is
+        // taken: only admins make heaps, and a send landing in the same instant is the one race left.
+        if let Some(note) = &origin_item {
+            ensure_not_held(&txn, principal, note).await?;
+        }
         if principal.run.is_some()
             && let Some(parent_id) = parent_id
             && origin_item.as_ref().map(|note| note.heap_id) != Some(parent_id)

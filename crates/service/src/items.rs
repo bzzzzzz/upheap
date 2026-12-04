@@ -9,7 +9,9 @@ use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
 use domain::item::{BlockerGone, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
 use domain::list_view::{Group, ListView, RemindersMode};
 use domain::parameter::{OptionLabel, Parameter, ParameterError, ParameterName, Weight, check_values, current_values};
-use domain::permission::{ItemAllowance, Permission, QuestionAction, allowed_question_actions, item_allowance};
+use domain::permission::{
+    ItemAllowance, OpenTurn, Permission, QuestionAction, allowed_question_actions, item_allowance,
+};
 use domain::question::{Question, QuestionState, changed_since, waits_for_you};
 use domain::ranking::{CURRENT_FORMULA, Contributor, HeldBack, ItemForRanking, RankedItem, rank};
 use domain::run::{LAPSE_FAILURE, Run, RunError, RunForbidden};
@@ -31,7 +33,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 pub use store::items::ClosedCursor;
 
-use crate::access::{authorize_heap, authorize_heap_write};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held};
 use crate::agent_heaps::takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
@@ -576,7 +578,11 @@ impl Services {
                 turn.as_ref().is_some_and(|turn| turn.running),
                 turn.as_ref().is_some_and(|turn| turn.turn.watch.is_some()),
             );
-            view.allowance = item_allowance(&view.item, &heap, role, turn.is_some(), stuck, None, now);
+            let open_turn = turn.as_ref().map(|turn| OpenTurn {
+                stuck,
+                held_by_another: turn.turn.is_held_by_another(caller),
+            });
+            view.allowance = item_allowance(&view.item, &heap, role, open_turn, None, now);
             view.turn = turn;
         }
 
@@ -736,7 +742,7 @@ impl Services {
             .into_iter()
             .map(|item| {
                 // Closed items have no open turn: closing ends it.
-                let allowance = item_allowance(&item, heap, role, false, false, None, now);
+                let allowance = item_allowance(&item, heap, role, None, None, now);
                 let step_progress = step_progress.remove(&item.id);
                 let tags = select_tags(&heap_tags, &item.tags);
                 let values = describe_values(&item, &parameters);
@@ -824,6 +830,9 @@ impl Services {
             Some(origin) => Some(self.find_origin(&txn, &fields, &access.heap, origin).await?),
             None => None,
         };
+        if let Some(origin) = &origin_item {
+            ensure_not_held(&txn, principal, origin).await?;
+        }
         if let Some(run) = &run {
             // A run splits only its own item, and gives no need above it (Moves §2 and §3).
             if let Some(origin) = &origin_item {
@@ -975,8 +984,11 @@ impl Services {
             &item,
             &access.heap,
             access.membership.role,
-            turn.is_some(),
-            false,
+            // The creator opened it, so it is theirs.
+            turn.is_some().then_some(OpenTurn {
+                stuck: false,
+                held_by_another: false,
+            }),
             None,
             now,
         );
@@ -1102,6 +1114,7 @@ impl Services {
         let access = authorize_heap_write(&txn, principal, current.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
+        ensure_not_held(&txn, principal, &current).await?;
         if principal.run.is_some() {
             check_run_patch(&patch)?;
             self.check_run_write(&txn, principal, item_id, self.now()).await?;
@@ -1467,7 +1480,11 @@ pub(crate) async fn build_item_view(
     } else {
         None
     };
-    let allowance = item_allowance(&item, heap, role, turn.is_some(), stuck, latest.as_ref(), now);
+    let held_by_another = turn
+        .as_ref()
+        .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
+    let open_turn = turn.as_ref().map(|_| OpenTurn { stuck, held_by_another });
+    let allowance = item_allowance(&item, heap, role, open_turn, latest.as_ref(), now);
     let tags = load_heap_tags(db, item.heap_id, &item.tags).await?;
     let parameters = store::parameters::list_parameters(db, item.heap_id).await?;
     let blocker = find_blocker(db, &item).await?;
@@ -1546,7 +1563,8 @@ pub(crate) async fn build_item_view(
         .filter(|(run, _)| run.ended.is_some())
         .map(|(run, _)| run.started_at)
         .max();
-    let questions = build_question_views(db, heap, role, &item, questions, last_ended_run_start).await?;
+    let questions =
+        build_question_views(db, heap, role, &item, held_by_another, questions, last_ended_run_start).await?;
     let comments = build_comment_views(db, comments).await?;
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, membership.user_id, &item).await?;
@@ -1681,13 +1699,14 @@ pub(crate) async fn turn_views(
 }
 
 /// `questions` of `item` with the users who asked and replied, what `role` may do with each and whether a changed reply
-/// is news since `last_ended_run_start`. The questions of
+/// is news since `last_ended_run_start`. `held_by_another` says another person's agent has the item. The questions of
 /// an item are few ([`domain::question::MAX_QUESTIONS`]) and so are the people who answer them.
 async fn build_question_views(
     db: &impl ConnectionTrait,
     heap: &Heap,
     role: Role,
     item: &Item,
+    held_by_another: bool,
     questions: Vec<Question>,
     last_ended_run_start: Option<Timestamp>,
 ) -> Result<Vec<QuestionView>, ServiceError> {
@@ -1715,7 +1734,7 @@ async fn build_question_views(
     Ok(questions
         .into_iter()
         .map(|question| QuestionView {
-            allowed_actions: allowed_question_actions(item, heap, role, question.state()),
+            allowed_actions: allowed_question_actions(item, heap, role, question.state(), held_by_another),
             changed_since_last_run: changed_since(&question, last_ended_run_start),
             asked_by: pick_user(&users, question.asked_by),
             replied_by: pick_user(&users, question.reply.as_ref().and_then(|reply| reply.replied_by)),

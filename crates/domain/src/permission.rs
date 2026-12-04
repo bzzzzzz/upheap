@@ -161,20 +161,37 @@ fn can_redo_turn(item: &Item, heap: &Heap, role: Role, latest: Option<&Turn>) ->
     !heap.is_archived() && Permission::EditItems.is_granted_to(role) && check_redo(item, latest).is_ok()
 }
 
-/// What `role` can do with `item` in `heap` at `now`, given whether it has an open turn and whether that turn is
-/// `stuck`. Empty for archived heaps.
+/// An item's open turn, as the reader sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenTurn {
+    /// The turn has made no progress for too long.
+    pub stuck: bool,
+    /// Someone other than the reader opened it, so the item is the opener's until the turn ends and the reader may
+    /// only take it back.
+    pub held_by_another: bool,
+}
+
+/// Whether `open_turn` is held by someone other than the reader.
+fn is_held_by_another(open_turn: Option<OpenTurn>) -> bool {
+    open_turn.is_some_and(|turn| turn.held_by_another)
+}
+
+/// What `role` can do with `item` in `heap` at `now`, given its `open_turn`. Empty for archived heaps. On an open item
+/// held by another, only taking it back.
 pub fn allowed_item_actions(
     item: &Item,
     heap: &Heap,
     role: Role,
-    has_open_turn: bool,
-    stuck: bool,
+    open_turn: Option<OpenTurn>,
     now: Timestamp,
 ) -> Vec<ItemAction> {
     if heap.is_archived() || !Permission::EditItems.is_granted_to(role) {
         return Vec::new();
     }
     if !item.is_closed() {
+        if is_held_by_another(open_turn) {
+            return vec![ItemAction::TakeBack];
+        }
         let mut actions = vec![ItemAction::Edit, ItemAction::Move, ItemAction::ChangeState];
         match item.kind {
             Kind::Note => actions.extend([ItemAction::MakeTask, ItemAction::Became]),
@@ -183,10 +200,10 @@ pub fn allowed_item_actions(
         }
         actions.push(ItemAction::AskQuestion);
         actions.push(ItemAction::Comment);
-        if has_open_turn && stuck {
+        if open_turn.is_some_and(|turn| turn.stuck) {
             actions.push(ItemAction::Retry);
         }
-        if has_open_turn {
+        if open_turn.is_some() {
             actions.push(ItemAction::TakeBack);
         } else if item.kind != Kind::Reminder && item.state.kind() != StateKind::Blocked {
             actions.push(ItemAction::SendToAgent);
@@ -199,9 +216,9 @@ pub fn allowed_item_actions(
     vec![ItemAction::Comment]
 }
 
-/// The stages `role` may set on `item` in `heap` now: none unless they may edit it.
-fn allowed_stage_choices(item: &Item, heap: &Heap, role: Role) -> Vec<Stage> {
-    if heap.is_archived() || !Permission::EditItems.is_granted_to(role) {
+/// The stages `role` may set on `item` in `heap` now: none unless they may edit it, and none while another holds it.
+fn allowed_stage_choices(item: &Item, heap: &Heap, role: Role, open_turn: Option<OpenTurn>) -> Vec<Stage> {
+    if heap.is_archived() || !Permission::EditItems.is_granted_to(role) || is_held_by_another(open_turn) {
         return Vec::new();
     }
     item.stage_choices()
@@ -214,10 +231,10 @@ pub enum StepAction {
     Edit,
 }
 
-/// What `role` can do with the steps of `item` in `heap`: edit them while the item is open and the heap is active.
-/// The same for every step of the item.
-fn allowed_step_actions(item: &Item, heap: &Heap, role: Role) -> Vec<StepAction> {
-    if item.is_closed() || !can_edit_heap_content(heap, role) {
+/// What `role` can do with the steps of `item` in `heap`: edit them while the item is open, the heap is active and no
+/// one else holds the item. The same for every step of the item.
+fn allowed_step_actions(item: &Item, heap: &Heap, role: Role, open_turn: Option<OpenTurn>) -> Vec<StepAction> {
+    if item.is_closed() || !can_edit_heap_content(heap, role) || is_held_by_another(open_turn) {
         return Vec::new();
     }
     vec![StepAction::Edit]
@@ -235,27 +252,25 @@ pub struct ItemAllowance {
     pub step_actions: Vec<StepAction>,
 }
 
-/// What `role` may do with `item` in `heap` at `now`, given whether it has an open turn, whether that turn is
-/// `stuck`, and its `latest` turn. `latest` is read only where asking for changes is offered: a list passes `None`,
+/// What `role` may do with `item` in `heap` at `now`, given its `open_turn` and its `latest` turn. `latest` is read only where asking for changes is offered: a list passes `None`,
 /// since it would need the latest turn of every row, and so offers no [`ItemAction::RedoTurn`].
 pub fn item_allowance(
     item: &Item,
     heap: &Heap,
     role: Role,
-    has_open_turn: bool,
-    stuck: bool,
+    open_turn: Option<OpenTurn>,
     latest: Option<&Turn>,
     now: Timestamp,
 ) -> ItemAllowance {
-    let mut actions = allowed_item_actions(item, heap, role, has_open_turn, stuck, now);
+    let mut actions = allowed_item_actions(item, heap, role, open_turn, now);
     // Changes can be asked only of an item with no turn open.
-    if !has_open_turn && can_redo_turn(item, heap, role, latest) {
+    if open_turn.is_none() && can_redo_turn(item, heap, role, latest) {
         actions.push(ItemAction::RedoTurn);
     }
     ItemAllowance {
         actions,
-        stage_choices: allowed_stage_choices(item, heap, role),
-        step_actions: allowed_step_actions(item, heap, role),
+        stage_choices: allowed_stage_choices(item, heap, role, open_turn),
+        step_actions: allowed_step_actions(item, heap, role, open_turn),
     }
 }
 
@@ -267,10 +282,16 @@ pub enum QuestionAction {
 }
 
 /// What `role` can do with a question of `item` in `heap`: reply to it while it is open or answered (an answered one
-/// has its reply changed), the item is open and the heap is active. A question of a closed item reads only until the
-/// item is reopened.
-pub fn allowed_question_actions(item: &Item, heap: &Heap, role: Role, state: QuestionState) -> Vec<QuestionAction> {
-    if item.is_closed() || state == QuestionState::Withdrawn || !can_edit_heap_content(heap, role) {
+/// has its reply changed), the item is open, no one else holds it (`held_by_another`) and the heap is active. A
+/// question of a closed item reads only until the item is reopened.
+pub fn allowed_question_actions(
+    item: &Item,
+    heap: &Heap,
+    role: Role,
+    state: QuestionState,
+    held_by_another: bool,
+) -> Vec<QuestionAction> {
+    if item.is_closed() || state == QuestionState::Withdrawn || held_by_another || !can_edit_heap_content(heap, role) {
         return Vec::new();
     }
     vec![QuestionAction::Reply]
@@ -977,6 +998,14 @@ mod tests {
         );
     }
 
+    /// An open turn the reader opened, or none.
+    fn own_turn(open: bool, stuck: bool) -> Option<OpenTurn> {
+        open.then_some(OpenTurn {
+            stuck,
+            held_by_another: false,
+        })
+    }
+
     fn item(kind: Kind, closed: bool) -> Item {
         use crate::item::{ItemState, NewItem, Title};
         use std::collections::{BTreeMap, BTreeSet};
@@ -1016,14 +1045,7 @@ mod tests {
     #[gtest]
     fn a_reminder_can_be_made_a_task_but_not_sent_to_an_agent_or_given_steps() {
         let now = Timestamp::EPOCH;
-        let allowed = allowed_item_actions(
-            &item(Kind::Reminder, false),
-            &heap(false),
-            Role::Member,
-            false,
-            false,
-            now,
-        );
+        let allowed = allowed_item_actions(&item(Kind::Reminder, false), &heap(false), Role::Member, None, now);
 
         expect_that!(allowed.contains(&ItemAction::MakeTask), eq(true));
         expect_that!(allowed.contains(&ItemAction::SendToAgent), eq(false));
@@ -1035,7 +1057,7 @@ mod tests {
     fn an_open_item_can_be_moved_by_someone_who_can_edit_in_an_active_heap() {
         let now = Timestamp::EPOCH;
         let has_move = |item: &Item, heap: &Heap, role| {
-            allowed_item_actions(item, heap, role, false, false, now).contains(&ItemAction::Move)
+            allowed_item_actions(item, heap, role, None, now).contains(&ItemAction::Move)
         };
 
         expect_that!(has_move(&item(Kind::Note, false), &heap(false), Role::Member), eq(true));
@@ -1048,7 +1070,7 @@ mod tests {
     fn only_an_open_note_can_be_made_a_task_by_someone_who_can_edit() {
         let now = Timestamp::EPOCH;
         let has_make_task = |item: &Item, heap: &Heap, role| {
-            allowed_item_actions(item, heap, role, false, false, now).contains(&ItemAction::MakeTask)
+            allowed_item_actions(item, heap, role, None, now).contains(&ItemAction::MakeTask)
         };
 
         expect_that!(
@@ -1073,7 +1095,7 @@ mod tests {
     fn steps_are_added_to_an_open_task_and_edited_while_the_item_is_open() {
         let now = Timestamp::EPOCH;
         let has_add_step = |item: &Item, heap: &Heap| {
-            allowed_item_actions(item, heap, Role::Member, false, false, now).contains(&ItemAction::AddStep)
+            allowed_item_actions(item, heap, Role::Member, None, now).contains(&ItemAction::AddStep)
         };
 
         expect_that!(has_add_step(&item(Kind::Task, false), &heap(false)), eq(true));
@@ -1082,15 +1104,15 @@ mod tests {
         expect_that!(has_add_step(&item(Kind::Task, false), &heap(true)), eq(false));
 
         expect_that!(
-            allowed_step_actions(&item(Kind::Task, false), &heap(false), Role::Member),
+            allowed_step_actions(&item(Kind::Task, false), &heap(false), Role::Member, None),
             elements_are![eq(&StepAction::Edit)]
         );
         expect_that!(
-            allowed_step_actions(&item(Kind::Task, true), &heap(false), Role::Member),
+            allowed_step_actions(&item(Kind::Task, true), &heap(false), Role::Member, None),
             is_empty()
         );
         expect_that!(
-            allowed_step_actions(&item(Kind::Task, false), &heap(true), Role::Member),
+            allowed_step_actions(&item(Kind::Task, false), &heap(true), Role::Member, None),
             is_empty()
         );
     }
@@ -1098,8 +1120,8 @@ mod tests {
     #[gtest]
     fn an_open_item_is_sent_without_a_turn_and_taken_back_with_one() {
         let now = Timestamp::EPOCH;
-        let actions = |item: &Item, heap: &Heap, has_turn| {
-            let actions = allowed_item_actions(item, heap, Role::Member, has_turn, false, now);
+        let actions = |item: &Item, heap: &Heap, has_turn: bool| {
+            let actions = allowed_item_actions(item, heap, Role::Member, own_turn(has_turn, false), now);
             (
                 actions.contains(&ItemAction::SendToAgent),
                 actions.contains(&ItemAction::TakeBack),
@@ -1128,8 +1150,8 @@ mod tests {
         use crate::item::ItemState;
         let now = Timestamp::EPOCH;
         let mut task = item(Kind::Task, false);
-        let sendable = |item: &Item, has_turn| {
-            let actions = allowed_item_actions(item, &heap(false), Role::Member, has_turn, false, now);
+        let sendable = |item: &Item, has_turn: bool| {
+            let actions = allowed_item_actions(item, &heap(false), Role::Member, own_turn(has_turn, false), now);
             (
                 actions.contains(&ItemAction::SendToAgent),
                 actions.contains(&ItemAction::TakeBack),
@@ -1149,13 +1171,13 @@ mod tests {
         let now = Timestamp::EPOCH;
         let task = item(Kind::Task, false);
 
-        let stuck = allowed_item_actions(&task, &heap(false), Role::Member, true, true, now);
+        let stuck = allowed_item_actions(&task, &heap(false), Role::Member, own_turn(true, true), now);
         expect_that!(stuck, contains(eq(&ItemAction::Retry)));
         expect_that!(stuck, contains(eq(&ItemAction::TakeBack)));
 
-        let running = allowed_item_actions(&task, &heap(false), Role::Member, true, false, now);
+        let running = allowed_item_actions(&task, &heap(false), Role::Member, own_turn(true, false), now);
         expect_that!(running, not(contains(eq(&ItemAction::Retry))));
-        let archived = allowed_item_actions(&task, &heap(true), Role::Member, true, true, now);
+        let archived = allowed_item_actions(&task, &heap(true), Role::Member, own_turn(true, true), now);
         expect_that!(archived, is_empty());
     }
 
@@ -1179,7 +1201,7 @@ mod tests {
     fn a_question_is_asked_on_an_open_item_and_replied_to_while_open() {
         let now = Timestamp::EPOCH;
         let can_ask = |item: &Item, heap: &Heap| {
-            allowed_item_actions(item, heap, Role::Member, false, false, now).contains(&ItemAction::AskQuestion)
+            allowed_item_actions(item, heap, Role::Member, None, now).contains(&ItemAction::AskQuestion)
         };
 
         expect_that!(can_ask(&item(Kind::Note, false), &heap(false)), eq(true));
@@ -1187,7 +1209,7 @@ mod tests {
         expect_that!(can_ask(&item(Kind::Task, true), &heap(false)), eq(false));
         expect_that!(can_ask(&item(Kind::Task, false), &heap(true)), eq(false));
 
-        let reply = |item: &Item, heap: &Heap, state| allowed_question_actions(item, heap, Role::Member, state);
+        let reply = |item: &Item, heap: &Heap, state| allowed_question_actions(item, heap, Role::Member, state, false);
         expect_that!(
             reply(&item(Kind::Task, false), &heap(false), QuestionState::Open),
             elements_are![eq(&QuestionAction::Reply)]
@@ -1217,7 +1239,7 @@ mod tests {
     #[gtest]
     fn a_comment_is_added_on_open_and_closed_items_but_not_in_an_archived_heap() {
         let now = Timestamp::EPOCH;
-        let actions = |item: &Item, heap: &Heap| allowed_item_actions(item, heap, Role::Member, false, false, now);
+        let actions = |item: &Item, heap: &Heap| allowed_item_actions(item, heap, Role::Member, None, now);
 
         expect_that!(
             actions(&item(Kind::Note, false), &heap(false)),
@@ -1239,8 +1261,7 @@ mod tests {
             &item(Kind::Task, true),
             &heap(false),
             Role::Member,
-            false,
-            false,
+            None,
             Timestamp::EPOCH
                 .checked_add(crate::time::Duration::from_days(30))
                 .expect("in range"),
@@ -1269,7 +1290,7 @@ mod tests {
         )
         .reached(user, now);
         let actions = |item: &Item, heap: &Heap, has_open_turn: bool, latest: Option<&Turn>| {
-            item_allowance(item, heap, Role::Member, has_open_turn, false, latest, now).actions
+            item_allowance(item, heap, Role::Member, own_turn(has_open_turn, false), latest, now).actions
         };
 
         expect_that!(
@@ -1296,12 +1317,15 @@ mod tests {
         let note = item(Kind::Note, false);
 
         expect_that!(
-            allowed_stage_choices(&note, &heap(false), Role::Member),
+            allowed_stage_choices(&note, &heap(false), Role::Member, None),
             elements_are![eq(&Stage::AsWritten), eq(&Stage::WithContext)]
         );
-        expect_that!(allowed_stage_choices(&note, &heap(true), Role::Member), is_empty());
         expect_that!(
-            allowed_stage_choices(&item(Kind::Task, true), &heap(false), Role::Member),
+            allowed_stage_choices(&note, &heap(true), Role::Member, None),
+            is_empty()
+        );
+        expect_that!(
+            allowed_stage_choices(&item(Kind::Task, true), &heap(false), Role::Member, None),
             is_empty()
         );
     }
@@ -1392,5 +1416,54 @@ mod tests {
                 is_empty()
             );
         }
+    }
+
+    fn held_by_another(stuck: bool) -> Option<OpenTurn> {
+        Some(OpenTurn {
+            stuck,
+            held_by_another: true,
+        })
+    }
+
+    #[gtest]
+    fn an_open_item_held_by_another_offers_only_taking_it_back_even_when_stuck() {
+        let now = Timestamp::EPOCH;
+        let task = item(Kind::Task, false);
+
+        for stuck in [false, true] {
+            let actions = item_allowance(&task, &heap(false), Role::Member, held_by_another(stuck), None, now);
+
+            expect_that!(actions.actions, elements_are![eq(&ItemAction::TakeBack)]);
+            expect_that!(actions.stage_choices, is_empty());
+            expect_that!(actions.step_actions, is_empty());
+        }
+    }
+
+    #[gtest]
+    fn an_item_the_reader_holds_keeps_its_actions_with_taking_it_back() {
+        let now = Timestamp::EPOCH;
+        let actions = allowed_item_actions(
+            &item(Kind::Task, false),
+            &heap(false),
+            Role::Member,
+            own_turn(true, false),
+            now,
+        );
+
+        expect_that!(actions, contains(eq(&ItemAction::Edit)));
+        expect_that!(actions, contains(eq(&ItemAction::TakeBack)));
+    }
+
+    #[gtest]
+    fn a_question_of_an_item_held_by_another_offers_no_reply() {
+        let actions = allowed_question_actions(
+            &item(Kind::Task, false),
+            &heap(false),
+            Role::Member,
+            QuestionState::Open,
+            true,
+        );
+
+        expect_that!(actions, is_empty());
     }
 }

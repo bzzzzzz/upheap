@@ -21,7 +21,7 @@ use domain::turn::{TakeBackWhy, TurnSource};
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held};
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
@@ -81,6 +81,7 @@ impl Services {
             .find(|locked| locked.id == found.heap_id)
             .ok_or(ServiceError::NotFound)?;
         ensure_active(heap).map_err(|error| in_run(principal, error))?;
+        ensure_not_held(&txn, principal, &found).await?;
         // The made heaps still active and still made from the note, as read under the lock. A heap the person
         // archived is theirs: it isn't checked and its items aren't defined.
         let made_heaps: Vec<Heap> = locked
@@ -322,6 +323,7 @@ impl Services {
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
+        ensure_not_held(&txn, principal, &found).await?;
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
         let heap = &access.heap;
@@ -336,6 +338,7 @@ impl Services {
             .await?
             .filter(|task| task.heap_id == heap.id)
             .ok_or(ServiceError::StepTaskNotInHeap { item_id: task_id })?;
+        ensure_not_held(&txn, principal, &task).await?;
         check_steps_editable(&task)?;
         let steps = store::steps::list_steps_locking(&txn, task.id).await?;
         let placement = place_step(&task, &steps, None)?;
