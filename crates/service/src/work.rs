@@ -195,30 +195,66 @@ impl Services {
     /// failed, and ends every candidate turn whose item is already at its goal as reached, credited to the caller,
     /// so no run is spent on it (a turn sent all the way may open a next one, which is then a candidate). The run
     /// belongs to the caller. Fails as `queue_for_agent` does.
+    ///
+    /// It also takes back the caller's turns in heaps outside their agent heaps whose runs have all lapsed: a run
+    /// that was live when the heap was taken out, then never finished. Their heaps are locked with the others, in
+    /// the same order, and those lapses written.
     pub async fn claim_run(&self, principal: Principal, heaps: &[String]) -> Result<ClaimView, ServiceError> {
         let mut heaps = self.resolve_queue_heaps(principal, heaps).await?;
+        let outside = self
+            .heaps_with_lapsed_turns_outside(&self.db, principal.user_id, self.now())
+            .await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // Locks first, so every read after them sees what committed while this waited, on MySQL too.
-        let mut lock_order: Vec<usize> = (0..heaps.len()).collect();
-        lock_order.sort_by_key(|&index| heaps[index].heap.id);
-        for index in lock_order {
-            let locked = store::heaps::lock_heap(&txn, heaps[index].heap.id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            ensure_active(&locked)?;
-            heaps[index].heap = locked;
+        // Locks first, so every read after them sees what committed while this waited, on MySQL too. The outside
+        // heaps aren't among the queue's, which are all agent heaps.
+        let mut lock_order: Vec<(HeapId, Option<usize>)> = heaps
+            .iter()
+            .enumerate()
+            .map(|(index, queue)| (queue.heap.id, Some(index)))
+            .chain(outside.iter().map(|&heap_id| (heap_id, None)))
+            .collect();
+        lock_order.sort_by_key(|&(heap_id, _)| heap_id);
+        let mut outside_heaps = Vec::new();
+        for (heap_id, index) in lock_order {
+            let locked = store::heaps::lock_heap(&txn, heap_id).await?;
+            match index {
+                Some(index) => {
+                    let locked = locked.ok_or(ServiceError::NotFound)?;
+                    ensure_active(&locked)?;
+                    heaps[index].heap = locked;
+                }
+                None => outside_heaps.extend(locked),
+            }
         }
 
         let now = self.now();
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let mut live = HashSet::new();
+        let mut lapsed = Vec::new();
         for run in store::runs::list_unended_runs_in_heaps(&txn, &heap_ids, true).await? {
             if run.is_lapsed(now) {
-                self.end_lapsed_run(&txn, &run, now).await?;
+                lapsed.push(run);
             } else {
                 live.insert(run.item_id);
             }
         }
+        if !lapsed.is_empty() {
+            let item_ids: Vec<ItemId> = lapsed.iter().map(|run| run.item_id).collect();
+            let heap_of: HashMap<ItemId, HeapId> = store::items::list_items_by_ids(&txn, &item_ids)
+                .await?
+                .into_iter()
+                .map(|item| (item.id, item.heap_id))
+                .collect();
+            for run in &lapsed {
+                let heap = heaps
+                    .iter()
+                    .find(|queue| heap_of.get(&run.item_id) == Some(&queue.heap.id))
+                    .ok_or(ServiceError::NotFound)?;
+                self.end_lapsed_run(&txn, &heap.heap, run, now).await?;
+            }
+        }
+        self.sweep_lapsed_turns_outside(&txn, principal.user_id, &outside_heaps, now)
+            .await?;
         // Every lapsed run was written above, so none is left to count.
         let mut queue = self
             .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
@@ -874,24 +910,29 @@ impl Services {
             .ok_or_else(|| RunError::Over.into())
     }
 
-    /// Writes the lapsed `run` as failed, and counts it against its turn.
+    /// Writes the lapsed `run` as failed, and counts it against its turn. A turn in a heap its holder no longer takes
+    /// work from is then taken back, as when a run there finishes (see
+    /// [`Services::release_if_outside_agent_heaps`]). Says whether it was. The caller holds the lock of `heap`, the
+    /// run's heap.
     pub(crate) async fn end_lapsed_run(
         &self,
         txn: &impl ConnectionTrait,
+        heap: &Heap,
         run: &Run,
         now: Timestamp,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<bool, ServiceError> {
         let ended = run.ended_as(RunEnd::Failed, now, None, Vec::new(), Some(LAPSE_FAILURE.to_owned()));
         if !store::runs::end_run(txn, &ended).await? {
-            return Ok(());
+            return Ok(false);
         }
-        if let Some(turn) = store::turns::find_open_turn_locking(txn, run.item_id)
+        let Some(turn) = store::turns::find_open_turn_locking(txn, run.item_id)
             .await?
             .filter(|turn| turn.id == run.turn_id)
-        {
-            self.record_failed_run(txn, &turn).await?;
-        }
-        Ok(())
+        else {
+            return Ok(false);
+        };
+        self.record_failed_run(txn, &turn).await?;
+        self.release_if_outside_agent_heaps(txn, heap, &turn, now).await
     }
 
     /// Counts one more failed run in a row against `turn`.

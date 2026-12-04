@@ -162,21 +162,25 @@ impl Services {
         }
         // A lapsed run counts as failed until it is written, so write it: left unended it would count again after
         // the reset.
+        let mut taken_back = false;
         for run in &lapsed {
-            self.end_lapsed_run(&txn, run, now).await?;
+            taken_back |= self.end_lapsed_run(&txn, &access.heap, run, now).await?;
         }
-        if !store::turns::set_failed_runs(&txn, turn.id, 0).await? {
-            return Err(TurnError::NotStuck { item_id: item.id }.into());
+        // A turn its holder's agent no longer takes work from is taken back by writing its lapse: nothing to retry.
+        if !taken_back {
+            if !store::turns::set_failed_runs(&txn, turn.id, 0).await? {
+                return Err(TurnError::NotStuck { item_id: item.id }.into());
+            }
+            let entry = self.item_audit_entry(
+                &access.heap,
+                principal,
+                AuditAction::TurnRetried,
+                &item,
+                describe_retry(&turn),
+                now,
+            );
+            store::audit::insert_audit_entry(&txn, &entry).await?;
         }
-        let entry = self.item_audit_entry(
-            &access.heap,
-            principal,
-            AuditAction::TurnRetried,
-            &item,
-            describe_retry(&turn),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read_locking(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, &access.membership, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
