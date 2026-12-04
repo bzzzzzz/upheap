@@ -180,13 +180,13 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
  * from the returned `error`.
  */
 export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
-  const send = useSendToAgent(heapRef);
+  const send = useSendToAgent();
   const takeBack = useTakeBack(heapRef);
   const setToast = useToast();
   const failed = (error: Error) =>
     setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
   const sendWithUndo = (item: Item, reach: Reach, line: string | null, goal?: Goal) =>
-    send.mutateAsync({ item, body: goal ? { reach, goal, line } : { reach, line } }).then(
+    send.mutateAsync({ heap: heapRef, item, body: goal ? { reach, goal, line } : { reach, line } }).then(
       (saved) => {
         setToast({
           message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",

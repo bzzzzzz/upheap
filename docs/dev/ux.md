@@ -439,8 +439,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     buttons, swipes and keys, and the question to take the item back from an agent, change that heap's item, with no
     offer to start the next one after Done. It opens the item over this list, with the address still under this heap
     (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
-    is on, and select mode leaves those rows as they are: no checkbox, and the bulk actions touch this heap's own
-    items. The Heaps group on top is the same either way.
+    is on. In select mode their rows are selected like this heap's own, and each bulk action changes them in their own
+    heap. Move to… still offers this heap as "here", so it can't take them up to it. The Heaps group on top is the
+    same either way.
 
 17. A tag in a row filters the list. Clicking it adds the tag to the tag filter (items with any of its tags), and
     clicking it again takes it off; the usual chip under the toolbar follows. While a tag is in the filter, its chips
@@ -1006,8 +1007,9 @@ come, and a tag or parameter filter only with a team chosen (§7).
 8. Closed and Activity go with the list, for every heap or one team's, reached from the views while on any of the
    three (Layout, All items). **Closed** is a heap's Closed page (Closed) over the same heaps, most recently closed
    first across them: each row ends with its heap's name, and its team's when the person is in more than one and none
-   is chosen. Reopen reopens the item in its own heap, and an item opens over its own heap's list, as from that heap's
-   Closed. **Activity** is a heap's Activity page over the same heaps, newest first across them, each entry showing
+   is chosen. The name is a link to that heap's Open list, as on the list's rows, the tab stop after the title, which
+   still opens the item. Reopen reopens the item in its own heap, and an item opens over its own heap's list, as from
+   that heap's Closed. **Activity** is a heap's Activity page over the same heaps, newest first across them, each entry showing
    what that heap's own Activity shows the person, by their role in its team, with the heap named the same way. The
    line under either heading names whose heaps they are, as the list's does. Neither has filters. Archived heaps have
    their closed items and activity on their own pages only.

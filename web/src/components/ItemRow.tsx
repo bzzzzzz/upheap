@@ -357,13 +357,13 @@ export function ItemRow({
                 className="hidden lg:inline-flex"
               />
             )}
-            {heapLabel && <HeapLink label={heapLabel} className="max-sm:hidden" />}
+            {heapLabel && <HeapLink label={heapLabel} plain={!!selection} className="max-sm:hidden" />}
           </div>
           {showContributors ? (
             <p className="mt-0.5 text-xs text-muted">
               {heapLabel && (
                 <span className="sm:hidden">
-                  <HeapLink label={heapLabel} /> ·{" "}
+                  <HeapLink label={heapLabel} plain={!!selection} /> ·{" "}
                 </span>
               )}
               {contributors.map((c) => c.label).join(" · ")}
@@ -372,7 +372,7 @@ export function ItemRow({
             // On a phone the heap label has the second line to itself.
             heapLabel && (
               <p className="mt-0.5 text-xs text-muted sm:hidden">
-                <HeapLink label={heapLabel} />
+                <HeapLink label={heapLabel} plain={!!selection} />
               </p>
             )
           )}
@@ -575,10 +575,12 @@ export function ComingRow({
 
 /**
  * The name of the heap a row is in, as a link to that heap's list in its own view. It sits above the row's link, so a
- * click on the name opens the heap and a click anywhere else on the row opens the item. Muted, as the row's other
+ * click on the name opens the heap and a click anywhere else on the row opens the item. Closed's rows use it too. Muted, as the row's other
  * quiet text, until hovered. The padding widens what a finger can hit without moving the text.
  */
-function HeapLink({ label, className = "" }: { label: HeapLabel; className?: string }) {
+export function HeapLink({ label, plain, className = "" }: { label: HeapLabel; plain?: boolean; className?: string }) {
+  // In select mode a tap anywhere on the row selects it, the name too, so the name is plain text.
+  if (plain) return <span className={`text-xs text-muted ${className}`}>{label.text}</span>;
   return (
     <Link
       to="/teams/$team/heaps/$heap"
