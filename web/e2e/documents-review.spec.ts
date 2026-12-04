@@ -55,7 +55,6 @@ test("a document review is opened from Waiting for me and answered on the docume
     data: {
       kind: "document_review",
       text: "Is the plan right?",
-      link: `http://localhost/h/x/y/${key}/d1`,
       document: 1,
     },
   });

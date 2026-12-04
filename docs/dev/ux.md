@@ -771,9 +771,9 @@ A document is an item's published Markdown, read on a page of its own, a version
     first." until the note isn't blank or the person has commented on this document since the review was asked. A review
     on another version than the one shown says `This review is on v2` with a link to it; the buttons still give the
     verdict on that version. A sent verdict removes the panel and the polite status says "Approved" or "Changes
-    requested". On a wide screen the panel is the first thing in the comments rail; on a narrower one it is a bar fixed
-    at the foot of the screen with the buttons and a **Note** toggle that opens the field, and the page keeps room
-    below so the bar covers nothing.
+    requested". On a wide screen the panel is the first thing in the comments rail; on a narrower one it is a bar stuck
+    to the foot of the screen, the last thing on the page, with the buttons and a **Note** toggle that opens the
+    field; it takes its own room, so it covers nothing of the comments above it.
 
 ## Adding an item
 

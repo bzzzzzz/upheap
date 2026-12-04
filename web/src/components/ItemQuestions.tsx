@@ -523,11 +523,11 @@ export function QuestionRow({
         context={context}
         summary={summary}
       />
-      {question.kind === "document_review" && (
+      {question.kind === "document_review" && question.document && (
         <Link
           to="/teams/$team/heaps/$heap/items/$item/$document"
-          params={{ ...heapRef, item: item.key, document: documentSegment(question.document?.number ?? 1) }}
-          search={question.document?.version ? { v: question.document.version } : {}}
+          params={{ ...heapRef, item: item.key, document: documentSegment(question.document.number) }}
+          search={question.document.version ? { v: question.document.version } : {}}
           aria-describedby={textId(item.id, question)}
           className={`${compactButtonClass.primary} ${focusClass} self-start max-sm:w-full`}
         >

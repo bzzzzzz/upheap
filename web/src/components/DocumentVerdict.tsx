@@ -25,17 +25,12 @@ function reviewOf(item: Item | undefined, number: number): Question | undefined 
   );
 }
 
-/** Whether the page shows the verdict bar on a narrow screen, so it makes room for it at its foot. */
-export function hasVerdict(item: Item | undefined, number: number) {
-  return reviewOf(item, number) !== undefined;
-}
-
 /**
  * The verdict on a document an agent asked for review of (ux.md, Documents): Approve, or Request changes with a note or
  * with comments made on the document since the review was asked. Shown while the item has such an open review the
- * person may reply to. On a wide screen it is a block at the top of the comments rail; on a narrow one, a bar at the foot
- * of the screen, which the page makes room for with {@link hasVerdict}. The status line outlives the
- * panel, which goes once the question is answered.
+ * person may reply to. On a wide screen it is a block at the top of the comments rail; on a narrow one, a bar stuck to the
+ * foot of the screen, the last thing on the page. The status line outlives the panel, which goes once the question is
+ * answered.
  */
 export function DocumentVerdict({
   heap,
@@ -196,7 +191,7 @@ export function DocumentVerdict({
   return (
     <section
       aria-label="Review"
-      className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-2 border-t border-line bg-surface p-3 shadow-lg"
+      className="sticky bottom-0 z-20 flex flex-col gap-2 border-t border-line bg-surface p-3 shadow-lg"
     >
       {status}
       {line}
