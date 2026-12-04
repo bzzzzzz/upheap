@@ -13,6 +13,17 @@ export const linkClass = "text-accent-ink underline";
  * image that loads is a document's own, `image:<sha256>`, from the item's images endpoint, and only where the caller
  * gives `images` (the document page).
  */
+/** An image as a link to it, never loaded. An `image:` address, which only a document's page loads, reads as its alt. */
+function LinkedImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  return typeof src === "string" && src !== "" && !src.startsWith("image:") ? (
+    <a href={src} target="_blank" rel="noopener noreferrer" className={linkClass}>
+      {alt || src}
+    </a>
+  ) : (
+    <>{alt}</>
+  );
+}
+
 const baseComponents: Components = {
   a: ({ href, children }) => {
     // A link the URL transform dropped (an unsafe one) reads as the text it was written over.
@@ -25,14 +36,7 @@ const baseComponents: Components = {
       </a>
     );
   },
-  img: ({ src, alt }) =>
-    typeof src === "string" && src !== "" && !src.startsWith("image:") ? (
-      <a href={src} target="_blank" rel="noopener noreferrer" className={linkClass}>
-        {alt || src}
-      </a>
-    ) : (
-      <>{alt}</>
-    ),
+  img: ({ src, alt }) => <LinkedImage src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={className?.includes("contains-task-list") ? "flex flex-col gap-0.5" : "list-disc pl-5"}>
       {children}
@@ -93,7 +97,7 @@ function documentImage(images: (sha: string) => string): Components["img"] {
     if (sha !== undefined) {
       return <img src={images(sha)} alt={alt ?? ""} loading="lazy" className="h-auto max-w-full" />;
     }
-    return baseComponents.img?.({ src, alt }) ?? null;
+    return <LinkedImage src={src} alt={alt} />;
   };
 }
 
