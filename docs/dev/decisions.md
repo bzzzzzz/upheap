@@ -163,9 +163,12 @@ case-insensitive uniqueness a lowercased key column, not a collation.
 
 **Instead of.** Native UUID, timestamp and JSON types, and each database's own search.
 
-**Consequences.** Every query works everywhere, and CI runs the suites on all three. The Postgres port needed only
-small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model). Full-text
-search, if ever needed, is the one place a per-database path is planned.
+**Consequences.** Every query works everywhere, and CI runs the suites on all three: on every push to main, which
+Deploy waits for, and on a pull request that changes `crates/store` or `crates/api`. Other pull requests run them on
+SQLite only, because the MySQL and Postgres runs took most of CI's time and SQL lives in those two crates; a
+portability bug from elsewhere, such as a dependency bump, is caught on main before it deploys. The Postgres port
+needed only small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model).
+Full-text search, if ever needed, is the one place a per-database path is planned.
 
 ## 13. Migrations run at startup, with a lock on Postgres and MySQL
 
