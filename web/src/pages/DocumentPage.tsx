@@ -5,6 +5,7 @@ import { isNotFound, type HeapRef } from "../api/client";
 import type { DocumentBlock, DocumentVersion } from "../api/schema";
 import { useDocumentComments, useDocumentVersion } from "../api/queries/documents";
 import { useItem } from "../api/queries/items";
+import { DocumentVerdict, hasVerdict } from "../components/DocumentVerdict";
 import { BlockMargin, BlockThreads, CommentsPanel, useCommentsUi } from "../components/DocumentComments";
 import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
@@ -97,11 +98,21 @@ function LoadedDocument({
       withBlocks={wide}
     />
   );
+  const verdict = (
+    <DocumentVerdict
+      heap={heap}
+      item={item}
+      number={number}
+      shown={shown.number}
+      comments={comments.data?.comments}
+      wide={wide}
+    />
+  );
   const versions = shown.document.versions;
   const latest = versions.at(-1)?.number ?? shown.number;
   const author = shown.created_by?.display_name ?? "Someone";
   return (
-    <div className="flex items-start gap-8 pt-4">
+    <div className={`flex items-start gap-8 pt-4 ${!wide && hasVerdict(itemRead.data, number) ? "pb-44" : ""}`}>
       <div className="flex min-w-0 max-w-3xl flex-1 flex-col gap-4">
         <article className="flex flex-col gap-4">
           <header className="flex flex-col gap-2">
@@ -156,9 +167,11 @@ function LoadedDocument({
           </div>
         </article>
         {!wide && <section aria-label="Comments">{panel}</section>}
+        {!wide && verdict}
       </div>
       {wide && (
         <aside aria-label="Comments" className="w-80 shrink-0">
+          {verdict}
           {panel}
         </aside>
       )}
