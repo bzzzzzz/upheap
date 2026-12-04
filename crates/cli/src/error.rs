@@ -698,6 +698,23 @@ mod tests {
     }
 
     #[gtest]
+    fn a_title_of_two_lines_is_two_error_lines() {
+        let ClientError::Problem { mut problem, body } = problem(422, "invalid_document") else {
+            unreachable!()
+        };
+        problem.title = "chart 1 is wrong\nchart 2 is wrong".to_owned();
+        let error = CliError::Client(ClientError::Problem { problem, body });
+
+        expect_that!(
+            error.to_message(),
+            elements_are![
+                eq("error: chart 1 is wrong"),
+                eq("error: chart 2 is wrong (invalid_document)")
+            ]
+        );
+    }
+
+    #[gtest]
     fn a_stale_edit_and_an_edit_of_a_closed_item_say_what_to_do_next() {
         let stale = refused(409, "version_conflict");
         let closed = refused(409, "item_closed");

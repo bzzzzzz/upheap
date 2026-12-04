@@ -34,7 +34,7 @@ interface Chart {
 type Row = Chart["data"][number];
 
 /** The colours of a chart's series, or of a pie's slices, in order: design tokens, so the dark scheme has its own. */
-export const CHART_COLORS = [
+const CHART_COLORS = [
   "var(--accent)",
   "var(--agent)",
   "var(--done)",
@@ -116,10 +116,10 @@ export function ChartBlock({ text }: { text: string }) {
           {pickedRow ? describe(pickedRow, chart) : `${tap} for its numbers.`}
         </p>
       )}
-      <div role="img" aria-label={name} className={`mt-2 w-full ${phone ? "h-[220px]" : "h-[260px]"}`}>
+      <div className={`mt-2 w-full ${phone ? "h-[220px]" : "h-[260px]"}`}>
         <ResponsiveContainer width="100%" height="100%">
           {type === "bar" ? (
-            <BarChart data={data} margin={margin} onClick={onChartClick}>
+            <BarChart data={data} title={name} margin={margin} onClick={onChartClick}>
               {axes}
               {tooltip}
               {series.map((s, index) => (
@@ -134,7 +134,7 @@ export function ChartBlock({ text }: { text: string }) {
               ))}
             </BarChart>
           ) : type === "line" ? (
-            <LineChart data={data} margin={margin} onClick={onChartClick}>
+            <LineChart data={data} title={name} margin={margin} onClick={onChartClick}>
               {axes}
               {tooltip}
               {series.map((s, index) => (
@@ -150,7 +150,7 @@ export function ChartBlock({ text }: { text: string }) {
               ))}
             </LineChart>
           ) : (
-            <PieChart>
+            <PieChart title={name}>
               {tooltip}
               <Pie
                 data={data}
@@ -160,7 +160,7 @@ export function ChartBlock({ text }: { text: string }) {
                 onClick={(_, index) => setPicked(index)}
               >
                 {data.map((_, index) => (
-                  <Cell key={index} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                  <Cell key={index} fill={CHART_COLORS[index]} />
                 ))}
               </Pie>
             </PieChart>
@@ -184,7 +184,7 @@ export function ChartBlock({ text }: { text: string }) {
 function describe(row: Row, { x, series }: Chart): string {
   const values = series
     .filter((s) => typeof row[s.field] === "number")
-    .map((s) => `${formatValue(row[s.field], s.unit)} ${s.label.toLowerCase()}`);
+    .map((s) => `${formatValue(row[s.field], s.unit)} ${s.label}`);
   return `${row[x]}: ${values.join(", ")}`;
 }
 
@@ -214,7 +214,7 @@ function PieLegend({ chart }: { chart: Chart }) {
         const share = typeof value === "number" && total > 0 ? ` · ${Math.round((value / total) * 100)}%` : "";
         return (
           <li key={index} className="flex items-center gap-1.5">
-            <Swatch color={CHART_COLORS[index % CHART_COLORS.length]} />
+            <Swatch color={CHART_COLORS[index]} />
             {`${row[chart.x]} ${formatValue(value, series.unit)}${share}`}
           </li>
         );
@@ -237,7 +237,7 @@ function TooltipBody({ active, activeIndex, chart }: TooltipContentProps & { cha
       <p className="font-semibold">{row[chart.x]}</p>
       {shown.map((s, position) => {
         if (typeof row[s.field] !== "number") return null;
-        const color = chart.type === "pie" ? index % CHART_COLORS.length : position;
+        const color = chart.type === "pie" ? index : position;
         return (
           <p key={position} className="flex items-center gap-1.5">
             <Swatch color={CHART_COLORS[color]} />

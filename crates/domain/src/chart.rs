@@ -123,7 +123,7 @@ fn check_counts(kind: &str, series: usize, rows: usize) -> Result<(), String> {
         return Err(format!("a pie chart has exactly one series, not {series}"));
     }
     if !(1..=MAX_ROWS).contains(&rows) {
-        return Err(format!("data needs from 1 to 1,000 rows, not {rows}"));
+        return Err(format!("data needs from 1 to {MAX_ROWS} rows, not {rows}"));
     }
     if kind == "pie" && rows > MAX_SLICES {
         return Err(format!("a pie chart has at most {MAX_SLICES} slices, not {rows}"));
@@ -258,14 +258,14 @@ mod tests {
             ),
             (
                 format!(r#"{{"type":"bar","x":"x",{one},"data":[]}}"#),
-                "data needs from 1 to 1,000 rows, not 0",
+                "data needs from 1 to 1000 rows, not 0",
             ),
             (
                 format!(
                     r#"{{"type":"bar","x":"x",{one},"data":[{}]}}"#,
                     [r#"{"x":"a","v":1}"#; 1001].join(",")
                 ),
-                "data needs from 1 to 1,000 rows, not 1001",
+                "data needs from 1 to 1000 rows, not 1001",
             ),
             (
                 format!(r#"{{"type":"bar","x":"x",{one},"data":[{{"x":"a","v":1}},{{"v":2}}]}}"#),

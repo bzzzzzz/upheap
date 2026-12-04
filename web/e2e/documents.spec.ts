@@ -295,7 +295,7 @@ test("a document draws its charts, with their numbers on hover or tap and in a t
   await expect(page.getByText("Agents 42 · 61%")).toBeVisible();
   if (isPhone(page)) {
     await expect(chart.getByText("Tap a bar for its numbers.")).toBeVisible();
-    const plot = chart.getByRole("img", { name: "Runs per week" });
+    const plot = chart.locator("svg.recharts-surface").first();
     const box = await plot.boundingBox();
     // A finger's tap reaches the page as a pointer move, then a click, so the chart knows which bar is under it.
     const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) * 0.85, (box?.y ?? 0) + (box?.height ?? 0) * 0.5];
@@ -303,7 +303,7 @@ test("a document draws its charts, with their numbers on hover or tap and in a t
     await page.mouse.click(x, y);
     await expect(chart.getByText("Oct 13: 18 runs reached, 1 runs failed")).toBeVisible();
   } else {
-    const plot = chart.getByRole("img", { name: "Runs per week" });
+    const plot = chart.locator("svg.recharts-surface").first();
     const box = await plot.boundingBox();
     await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) * 0.85, (box?.y ?? 0) + (box?.height ?? 0) * 0.5);
     await expect(chart.getByText("Reached: 18 runs")).toBeVisible();
@@ -312,8 +312,11 @@ test("a document draws its charts, with their numbers on hover or tap and in a t
   const show = chart.getByRole("button", { name: "Show data" });
   await show.click();
   await expect(chart.getByRole("button", { name: "Hide data" })).toHaveAttribute("aria-expanded", "true");
-  await expect(chart.getByRole("cell", { name: "18 runs" }).or(chart.getByRole("cell", { name: "18" }))).toBeVisible();
-  const width = await chart.evaluate((section) => section.getBoundingClientRect().right);
-  expect(Math.round(width)).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(chart.getByRole("cell", { name: "18", exact: true })).toBeVisible();
+  await expect
+    .poll(() => chart.evaluate((section) => Math.round(section.getBoundingClientRect().right)))
+    .toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+    .toBeLessThanOrEqual(0);
 });
