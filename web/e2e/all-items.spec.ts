@@ -106,6 +106,19 @@ test("an item opens over the list from its own heap, in the address, and survive
   await expect(link).toBeFocused();
 });
 
+test("a row's heap name opens that heap's list", async ({ page, heapPath }) => {
+  const launch = await makeLaunchHeap(page);
+  await seed(page, heapPath, "Rotate the certs");
+  await seed(page, launch, "Plan the launch");
+  await page.goto("/all");
+
+  await row(page, "Plan the launch").getByRole("link", { name: "Open heap Launch · Acme" }).click();
+  await expect(page.getByRole("heading", { name: "Launch", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === launch && url.search === "");
+  await expect(row(page, "Plan the launch")).toBeVisible();
+  await expect(row(page, "Rotate the certs")).toHaveCount(0);
+});
+
 test("an item value that is not team/heap/key opens nothing", async ({ page, heapPath }) => {
   await seed(page, heapPath, "Rotate the certs");
   await page.goto("/all?item=nonsense");

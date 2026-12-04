@@ -435,7 +435,7 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     **Heaps under it** is the last row of Show, Off or Direct children (Off by default, a chip when on, saved in
     views). It is offered only on a heap with active heaps directly under it, never on All items. On, the Open list also
     holds the items of those heaps, merged and ranked together by the server, and each of their rows names its heap
-    after the tags, as All items does (plain text, as there). A row of a heap under it acts in its own heap: its
+    after the tags, as All items does, as a link to that heap. A row of a heap under it acts in its own heap: its
     buttons, swipes and keys, and the question to take the item back from an agent, change that heap's item, with no
     offer to start the next one after Done. It opens the item over this list, with the address still under this heap
     (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
@@ -972,7 +972,9 @@ come, and a tag or parameter filter only with a team chosen (§7).
 1. The heading carries the count (none at zero). The groups are the list's: the pinned one titled as there, Up next
    only under a pinned one, and Blocked. Past 500 rows the page says how many there are.
 2. A row is the list's row, with the name of its heap after the tags on a tablet or wide screen and first on the
-   second line on a phone; the team's name follows only when the person is in more than one team. It shows no tag or
+   second line on a phone; the team's name follows only when the person is in more than one team. The name is a link
+   to that heap's Open list in its own view: muted, underlined on hover, its own tab stop after the row's link, read
+   as "Open heap" and the name. A click or tap anywhere else on the row opens the item. It shows no tag or
    parameter chips. Start, Pause, Unblock, Done, sending to an agent, the keys, the swipes and Undo work as in the
    list, in the item's own heap. Done offers no start of the next item.
 3. An item opens over the list as on a heap's list (a pane, a panel, a sheet), and nothing switches heap. The address

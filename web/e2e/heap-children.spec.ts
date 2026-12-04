@@ -178,6 +178,8 @@ test("a child's row is selected and marked done in its own heap with this heap's
   await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
   // In select mode the child's row has no Done button, as this heap's own rows don't.
   await expect(page.getByRole("button", { name: "Mark Fair queues done" })).toHaveCount(0);
+  // Its heap's name is plain text, so a tap on it selects the row rather than leaving the page.
+  await expect(row(page, "Fair queues").getByRole("link", { name: /^Open heap/ })).toHaveCount(0);
 
   const childDone = page.waitForResponse(
     (response) => response.request().method() === "PATCH" && response.url().includes(`${scheduler.path}/items/${key}`),
@@ -252,4 +254,37 @@ test("a child's item the server refuses is listed and stays selected", async ({ 
   await panel.getByRole("button", { name: "Close" }).filter({ hasText: "Close" }).click();
   await expect(page.getByRole("status").filter({ hasText: "1 selected" })).toBeVisible();
   await expect(checkbox(page, "Fair queues")).toBeChecked();
+});
+
+test("a child's heap name opens that heap by click or keyboard, and the rest of its row opens the item", async ({
+  page,
+  heapPath,
+}) => {
+  const { kernel, scheduler, key } = await seedHeaps(page, heapPath);
+
+  await page.goto(`${kernel.path}?children=direct`);
+  const name = row(page, "Fair queues").getByRole("link", { name: "Open heap Scheduler" });
+  await expect(name).toBeVisible();
+  await expect(row(page, "Own task").getByRole("link", { name: /^Open heap/ })).toHaveCount(0);
+
+  // A click on the row away from its name and its buttons opens the item.
+  const box = await row(page, "Fair queues").boundingBox();
+  await row(page, "Fair queues").click({ position: { x: Math.round(box?.width ?? 0) - 70, y: 12 } });
+  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Fair queues");
+  await expect(page).toHaveURL(new RegExp(`${kernel.path}/items/${key}\\?.*in=${scheduler.slug}`));
+  await closeItem(page);
+
+  // The name is the tab stop after the row's link, and opens the heap's own list, in its own view, not this one's.
+  await row(page, "Fair queues").getByRole("link", { name: "Fair queues" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Scheduler", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === scheduler.path && url.search === "");
+  await expect(row(page, "Fair queues")).toBeVisible();
+
+  // And by a click or tap.
+  await page.goBack();
+  await name.click();
+  await expect(page.getByRole("heading", { name: "Scheduler", level: 1 })).toBeVisible();
 });

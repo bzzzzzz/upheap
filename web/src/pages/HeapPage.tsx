@@ -664,7 +664,7 @@ function directChildren<H extends { parent_id?: string | null; archived: boolean
 function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: string) {
   return child
     ? {
-        heapLabel: child.name,
+        heapLabel: { text: child.name, heap: { team: parent.team, heap: child.slug } },
         link: {
           to: "/teams/$team/heaps/$heap/items/$item",
           params: { ...parent, item: key },

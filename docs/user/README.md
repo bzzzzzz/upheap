@@ -55,7 +55,8 @@ level). `upheap heap list` shows each heap under its parent, and `upheap heap sh
 In the web app an admin sets the parent in the heap's Settings, under General, and a heap's Open list starts with the
 heaps under it. `upheap item list infra/ops --children direct` lists the heap together with the items of the heaps
 directly under it, ranked by your heap priorities, each of theirs marked with its heap; a saved view can keep it.
-In the web app, the same is Filters → Show → "Heaps under it".
+In the web app, the same is Filters → Show → "Heaps under it", and a row's heap name there, as on All items, opens
+that heap's own list.
 
 `upheap heap archive infra/ops` makes a heap read-only. One with active heaps under it is refused, naming them, until
 you add `--with-descendants`, which archives them too. `upheap heap unarchive` makes it writable again, with the heaps
