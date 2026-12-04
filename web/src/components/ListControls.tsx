@@ -2,7 +2,17 @@ import { SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import type { HeapRef } from "../api/client";
-import type { BlockedLayout, Me, Parameter, ParameterList, RemindersMode, Size, StateMode, Tag } from "../api/schema";
+import type {
+  BlockedLayout,
+  ChildrenMode,
+  Me,
+  Parameter,
+  ParameterList,
+  RemindersMode,
+  Size,
+  StateMode,
+  Tag,
+} from "../api/schema";
 import { useParameters, useTeamParameters } from "../api/queries/parameters";
 import { heapTags, useTags, useTeamTags } from "../api/queries/tags";
 import { TeamMark } from "./TeamMark";
@@ -25,6 +35,9 @@ import { Section } from "./Section";
 import { teamName } from "./teamName";
 import {
   DEFAULT_MODES,
+  CHILDREN_LABELS,
+  CHILDREN_MODES,
+  DEFAULT_CHILDREN,
   DEFAULT_REMINDERS,
   filterCount,
   isBlockedShown,
@@ -101,6 +114,7 @@ export function ListControls({
   counts,
   team,
   extra,
+  hasChildren,
 }: {
   heapRef?: HeapRef;
   view: ListSearch;
@@ -114,6 +128,8 @@ export function ListControls({
   team?: TeamScope;
   /** More controls after Filters. */
   extra?: ReactNode;
+  /** Whether the heap has active heaps directly under it, which the Show section then offers to list too. */
+  hasChildren?: boolean;
 }) {
   const phone = useMedia(PHONE);
   const parameters = useParameters(heapRef ?? NO_HEAP, heapRef !== undefined);
@@ -233,7 +249,12 @@ export function ListControls({
           </>
         )}
         {phone && heapRef && <SortSection view={view} parameters={parameters.data} onChange={onChange} />}
-        <ShowSection view={view} reminders={heapRef !== undefined} onChange={onChange} />
+        <ShowSection
+          view={view}
+          reminders={heapRef !== undefined}
+          heapsUnder={hasChildren === true}
+          onChange={onChange}
+        />
         <hr className="border-line" />
         <NarrowSection heapRef={heapRef} view={view} onChange={onChange} team={team} />
         <PanelFooter phone={phone} filtered={filterCount(view) > 0} counts={counts} onDone={close} />
@@ -367,6 +388,9 @@ function describeSetting(view: ListSearch, setting: ViewSetting): [string, strin
   if (setting === "reminders") {
     return ["Reminders to come", REMINDERS_LABELS[view.reminders ?? DEFAULT_REMINDERS].toLowerCase()];
   }
+  if (setting === "children") {
+    return ["Heaps under it", CHILDREN_LABELS[view.children ?? DEFAULT_CHILDREN].toLowerCase()];
+  }
   return [STATE_LABELS[setting], MODE_LABELS[view[setting] ?? DEFAULT_MODES[setting]].toLowerCase()];
 }
 
@@ -396,11 +420,14 @@ function SortSection({
 function ShowSection({
   view,
   reminders,
+  heapsUnder,
   onChange,
 }: {
   view: ListSearch;
   /** Whether the list has reminders to come to show. */
   reminders: boolean;
+  /** Whether the heap has heaps under it to list too. */
+  heapsUnder: boolean;
   onChange: (view: ListSearch) => void;
 }) {
   const blockedShown = isBlockedShown(view);
@@ -437,6 +464,17 @@ function ShowSection({
           value={view.reminders ?? DEFAULT_REMINDERS}
           onChange={(mode: RemindersMode) =>
             onChange({ ...view, reminders: mode === DEFAULT_REMINDERS ? undefined : mode })
+          }
+        />
+      )}
+      {heapsUnder && (
+        <Segmented
+          label="Heaps under it"
+          changed={view.children !== undefined}
+          options={CHILDREN_MODES.map((mode) => ({ value: mode, label: CHILDREN_LABELS[mode] }))}
+          value={view.children ?? DEFAULT_CHILDREN}
+          onChange={(mode: ChildrenMode) =>
+            onChange({ ...view, children: mode === DEFAULT_CHILDREN ? undefined : mode })
           }
         />
       )}

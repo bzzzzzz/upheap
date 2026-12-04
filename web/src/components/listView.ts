@@ -4,6 +4,7 @@ import type { HeapRef, ListViewQuery } from "../api/client";
 import type {
   AgentState,
   BlockedLayout,
+  ChildrenMode,
   Goal,
   ItemState,
   ListSort,
@@ -25,6 +26,8 @@ export type ListSearch = {
   blocked_layout?: BlockedLayout;
   /** Whether the reminders to come get a group under the list. */
   reminders?: RemindersMode;
+  /** Whether the heap's list also holds the items of the heaps directly under it. */
+  children?: ChildrenMode;
   sort?: ListSort;
   /** The parameter ID the list is sorted by; set exactly when `sort` is `parameter`. */
   sort_parameter?: string;
@@ -54,13 +57,18 @@ export const STATE_MODES: readonly StateMode[] = ["pinned", "shown", "hidden"];
 export const MODE_LABELS: Record<StateMode, string> = { pinned: "Pinned", shown: "Shown", hidden: "Hidden" };
 
 /** The view settings besides the sort, which the Filters panel's Show section sets. */
-export type ViewSetting = ShownState | "blocked_layout" | "reminders";
-export const VIEW_SETTINGS: readonly ViewSetting[] = [...SHOWN_STATES, "blocked_layout", "reminders"];
+export type ViewSetting = ShownState | "blocked_layout" | "reminders" | "children";
+export const VIEW_SETTINGS: readonly ViewSetting[] = [...SHOWN_STATES, "blocked_layout", "reminders", "children"];
 
 export const REMINDERS_MODES: readonly RemindersMode[] = ["hidden", "shown"];
 export const REMINDERS_LABELS: Record<RemindersMode, string> = { hidden: "Hidden", shown: "Shown" };
 /** What the server does when `reminders` is left out. */
 export const DEFAULT_REMINDERS: RemindersMode = "hidden";
+
+export const CHILDREN_MODES: readonly ChildrenMode[] = ["off", "direct"];
+export const CHILDREN_LABELS: Record<ChildrenMode, string> = { off: "Off", direct: "Direct children" };
+/** What the server does when `children` is left out. */
+export const DEFAULT_CHILDREN: ChildrenMode = "off";
 
 /** Whether blocked items are in the list on their own, the one case where their layout matters. */
 export const isBlockedShown = (search: ListSearch) => (search.blocked ?? DEFAULT_MODES.blocked) === "shown";
@@ -82,6 +90,7 @@ export const withoutViewChanges = (search: ListSearch): ListSearch => ({
   blocked: undefined,
   blocked_layout: undefined,
   reminders: undefined,
+  children: undefined,
 });
 
 /** The sorts that need no parameter. Sorting by a parameter is offered once per parameter. */
@@ -102,6 +111,7 @@ const oneOf =
 const mode = oneOf(STATE_MODES);
 const layout = oneOf<BlockedLayout>(["grouped", "mixed"]);
 const remindersMode = oneOf(REMINDERS_MODES);
+const childrenMode = oneOf(CHILDREN_MODES);
 const sort = oneOf<ListSort>([...SORTS, "parameter"]);
 const list = (raw: unknown) => (typeof raw === "string" && raw !== "" ? raw : undefined);
 
@@ -135,6 +145,7 @@ export function parseListSearch(raw: Record<string, unknown>): ListSearch {
     blocked,
     blocked_layout: blockedLayout === "grouped" ? undefined : blockedLayout,
     reminders: remindersMode(raw.reminders) === DEFAULT_REMINDERS ? undefined : remindersMode(raw.reminders),
+    children: childrenMode(raw.children) === DEFAULT_CHILDREN ? undefined : childrenMode(raw.children),
     sort: sortBy === "priority" ? undefined : sortBy,
     sort_parameter: sortBy === "parameter" ? sortParameter : undefined,
     tag: ids(raw.tag),
@@ -227,6 +238,7 @@ export function toListQuery(search: ListSearch): ListViewQuery {
     blocked: search.blocked,
     blocked_layout: search.blocked_layout,
     reminders: search.reminders,
+    children: search.children,
     sort: search.sort,
     sort_parameter: search.sort_parameter,
     tag: splitList(search.tag),
@@ -320,11 +332,13 @@ export function matchesSearch(entry: Pick<RankedItem, "item">, text: string): bo
 
 /**
  * Where an item sits in the list, as the server ranked it: its entry, with its position within its group, and the
- * group's title, if it shows one. For the item pane's "#3 · Up next" and Add's "Added at #4 in Up next".
+ * group's title, if it shows one. Keys are unique only within a heap, so a list with the items of several heaps takes
+ * the item's `heapId` too. For the item pane's "#3 · Up next" and Add's "Added at #4 in Up next".
  */
 export function placeOf(
   list: RankedList,
   itemKey: string,
+  heapId?: string,
 ): { entry: RankedItem; section: string | undefined } | undefined {
   const sections: [RankedItem[], string | undefined][] = [
     [list.pinned, pinnedTitle(list.pinned)],
@@ -332,7 +346,7 @@ export function placeOf(
     [list.blocked, "Blocked"],
   ];
   for (const [entries, section] of sections) {
-    const entry = entries.find((e) => e.item.key === itemKey);
+    const entry = entries.find((e) => e.item.key === itemKey && (heapId === undefined || e.item.heap_id === heapId));
     if (entry) return { entry, section };
   }
   return undefined;

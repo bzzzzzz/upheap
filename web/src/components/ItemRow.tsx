@@ -482,12 +482,17 @@ export function ComingRow({
   selected,
   itemOpen,
   filters,
+  link = { to: "/teams/$team/heaps/$heap/items/$item", params: { ...heapRef, item: item.key }, search: true },
+  heapLabel,
 }: {
   item: Item;
   heapRef: HeapRef;
   selected: boolean;
   itemOpen: boolean;
   filters: RowFilters;
+  /** Opens the item somewhere other than over its heap's list, as `ItemRow`'s `link` does. */
+  link?: LinkProps;
+  heapLabel?: string;
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -513,9 +518,7 @@ export function ComingRow({
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
             )}
             <Link
-              to="/teams/$team/heaps/$heap/items/$item"
-              params={{ ...heapRef, item: item.key }}
-              search={true}
+              {...link}
               replace={itemOpen}
               state={(prev) => ({ ...prev, selecting: undefined, closesBack: itemOpen ? prev.closesBack : true })}
               resetScroll={false}
@@ -537,6 +540,7 @@ export function ComingRow({
               </span>
             )}
             <TagChips tags={item.tags} active={filters.tags} onToggle={filters.toggleTag} />
+            {heapLabel && <span className="text-xs text-muted">{heapLabel}</span>}
           </div>
         </div>
         {item.waits_for_you && (

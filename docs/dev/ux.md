@@ -431,6 +431,16 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     setting says, so the search finds a reminder with a wrong date; they show in that group, and clearing the search
     puts the list back as it was.
 
+    **Heaps under it** is the last row of Show, Off or Direct children (Off by default, a chip when on, saved in
+    views). It is offered only on a heap with active heaps directly under it, never on All items. On, the Open list also
+    holds the items of those heaps, merged and ranked together by the server, and each of their rows names its heap
+    after the tags, as All items does (plain text, as there). A row of a heap under it acts in its own heap: its
+    buttons, swipes and keys, and the question to take the item back from an agent, change that heap's item, with no
+    offer to start the next one after Done. It opens the item over this list, with the address still under this heap
+    (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
+    is on, and select mode leaves those rows as they are: no checkbox, and the bulk actions touch this heap's own
+    items. The Heaps group on top is the same either way.
+
 17. A tag in a row filters the list. Clicking it adds the tag to the tag filter (items with any of its tags), and
     clicking it again takes it off; the usual chip under the toolbar follows. While a tag is in the filter, its chips
     in every row keep their colour and are marked as on. A parameter chip does the same with its option: it joins the

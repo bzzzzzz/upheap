@@ -12,6 +12,7 @@ import {
   redirect,
   useLocation,
   useParams,
+  useSearch,
   useRouter,
 } from "@tanstack/react-router";
 
@@ -22,7 +23,7 @@ import { useHeap } from "./api/queries/heaps";
 import { meQuery } from "./api/queries/me";
 import { BASE } from "./basePath";
 import { leaveAfterSignOut, takeKeptPage } from "./signOutRedirect";
-import { parseAcrossSearch, parseListSearch } from "./components/listView";
+import { parseAcrossSearch, parseListSearch, type ListSearch } from "./components/listView";
 import { HeapNotFound, NotFound } from "./components/NotFound";
 import { RequestId } from "./components/RequestId";
 import { AllItemsPage } from "./pages/AllItemsPage";
@@ -382,6 +383,8 @@ const heapRoute = createRoute({
     const { team, heap } = heapRoute.useParams();
     // The item route is a child, so the list stays mounted, and keeps its place, while an item opens over it.
     const { item } = useParams({ strict: false });
+    // The heap under this one that the open item is in, set by the item route.
+    const { in: itemHeap } = useSearch({ strict: false });
     const view = heapRoute.useSearch();
     const navigate = heapRoute.useNavigate();
     // A new key per heap resets the session-stable ranking time. View changes replace the history entry, so Back
@@ -391,11 +394,14 @@ const heapRoute = createRoute({
         key={`${team}/${heap}`}
         heap={{ team, heap }}
         itemKey={item}
+        itemHeap={itemHeap}
         view={view}
         // Select mode stays, so changing the view doesn't leave it; the rest of the history state goes, as before.
         onViewChange={(next) =>
           void navigate({
-            search: parseListSearch(next),
+            // The open item stays: `in` is not a view setting, but without it the item would be another one.
+            // (The route's own search type doesn't list the item route's `in`.)
+            search: { ...parseListSearch(next), in: itemHeap } as ListSearch,
             replace: true,
             state: (prev) => (prev.selecting ? { selecting: true } : {}),
           })
@@ -410,8 +416,11 @@ const itemRoute = createRoute({
   getParentRoute: () => heapRoute,
   path: "items/$item",
   // `full=1` shows the item full screen (ux.md, The item); any other value means nothing.
-  validateSearch: (search: Record<string, unknown>): { full?: 1 } =>
-    search.full === 1 || search.full === "1" ? { full: 1 } : {},
+  // `in` is the slug of the heap under this one that the item is in, when the list shows its items too (ux.md, The list).
+  validateSearch: (search: Record<string, unknown>): { full?: 1; in?: string } => ({
+    ...(search.full === 1 || search.full === "1" ? { full: 1 as const } : {}),
+    ...(typeof search.in === "string" && search.in !== "" ? { in: search.in } : {}),
+  }),
 });
 
 /** `d3` as a document's number, 3; anything else isn't a document. */

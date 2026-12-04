@@ -47,6 +47,11 @@ export const EVERY_NON_CLOSED_ITEM: ListViewQuery = { open: "shown", in_progress
 // Heaps and teams are cached by their slugs, as their paths name them; a new slug is a new path, and the app moves
 // there. Every list query of a heap sits under `apiKey(ITEMS, { path: heap })`, so one invalidation covers them all.
 export const rankedKey = (heap: HeapRef) => apiKey(ITEMS, { path: heapPath(heap) });
+/**
+ * Every heap's lists, by prefix: a list can hold the items of the heaps under its heap, so a change to an item stales
+ * the lists of other heaps too.
+ */
+export const everyRankedKey = apiKey(ITEMS);
 export const rankedViewKey = (heap: HeapRef, view: ListViewQuery) =>
   apiKey(ITEMS, { path: heapPath(heap), query: view });
 // The marker keeps the candidates apart from a list view whose query is `EVERY_NON_CLOSED_ITEM`, which would share
@@ -124,8 +129,8 @@ export const POLL_INTERVAL = 30_000;
 
 export function invalidateHeap(queryClient: QueryClient, heap: HeapRef) {
   return Promise.all([
-    // Every view of the list, by prefix.
-    queryClient.invalidateQueries({ queryKey: rankedKey(heap) }),
+    // Every view of every list, by prefix.
+    queryClient.invalidateQueries({ queryKey: everyRankedKey }),
     queryClient.invalidateQueries({ queryKey: acrossHeapsKey }),
     queryClient.invalidateQueries({ queryKey: closedKey(heap) }),
     queryClient.invalidateQueries({ queryKey: acrossClosedKey }),
