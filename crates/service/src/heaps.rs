@@ -22,6 +22,7 @@ use store::{StoreError, TransactionTrait};
 
 use crate::access::{
     authorize_heap, authorize_heap_write, authorize_team, begin_team_write, ensure_active, ensure_not_held,
+    find_item_locking_in,
 };
 use crate::audit::{diff_parameters, diff_policies};
 use crate::error::handle_taken_on_duplicate;
@@ -158,10 +159,18 @@ impl Services {
                 check_parent(None, &locked, &[])?;
             }
         }
-        // Making a heap from a note changes what a run's `became` counts, so it is the holder's to do.
-        if let Some(note) = &origin_item {
-            ensure_not_held(&txn, principal, note).await?;
-        }
+        // The note was found before the lock: read it again under it, refused if it moved meanwhile, and check it is
+        // still an open note. Making a heap from a note changes what a run's `became` counts, so it is the holder's to
+        // do.
+        let origin_item = match origin_item {
+            Some(found) => {
+                let note = find_item_locking_in(&txn, found.id, found.heap_id, found.version).await?;
+                check_origin_note(&note)?;
+                ensure_not_held(&txn, principal, &note).await?;
+                Some(note)
+            }
+            None => None,
+        };
         let slug = match slug {
             Some(slug) => slug,
             None => free_heap_slug(&txn, team_id, &name).await?,
@@ -799,13 +808,19 @@ async fn find_note_in_team(
     if !in_team {
         return Err(ServiceError::NotFound);
     }
-    if note.kind != Kind::Note {
-        return Err(ServiceError::OriginNotANote { item_id });
+    check_origin_note(&note)?;
+    Ok(note)
+}
+
+/// Refuses an origin that isn't an open note ([`ServiceError::OriginNotANote`], [`ServiceError::OriginClosed`]).
+const fn check_origin_note(note: &Item) -> Result<(), ServiceError> {
+    if !matches!(note.kind, Kind::Note) {
+        return Err(ServiceError::OriginNotANote { item_id: note.id });
     }
     if note.is_closed() {
-        return Err(ServiceError::OriginClosed { item_id });
+        return Err(ServiceError::OriginClosed { item_id: note.id });
     }
-    Ok(note)
+    Ok(())
 }
 
 /// The heap as read under its row lock.

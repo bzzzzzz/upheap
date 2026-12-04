@@ -830,9 +830,6 @@ impl Services {
             Some(origin) => Some(self.find_origin(&txn, &fields, &access.heap, origin).await?),
             None => None,
         };
-        if let Some(origin) = &origin_item {
-            ensure_not_held(&txn, principal, origin).await?;
-        }
         if let Some(run) = &run {
             // A run splits only its own item, and gives no need above it (Moves §2 and §3).
             if let Some(origin) = &origin_item {
@@ -849,6 +846,10 @@ impl Services {
             if let Some(blocker) = fields.blocked_by {
                 ensure_made_in_turn(&txn, blocker, run).await?;
             }
+        }
+        // After the run's checks, so a run splitting another item hears that first.
+        if let Some(origin) = &origin_item {
+            ensure_not_held(&txn, principal, origin).await?;
         }
         let tags = load_heap_tags(&txn, heap_id, &fields.tags).await?;
         let parameters = store::parameters::list_parameters_locking(&txn, heap_id).await?;

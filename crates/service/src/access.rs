@@ -238,7 +238,7 @@ pub(crate) async fn ensure_not_held(
     let Some(turn) = store::turns::find_open_turn_locking(db, item.id).await? else {
         return Ok(());
     };
-    let Some(holder) = turn.opened_by.filter(|holder| *holder != principal.user_id) else {
+    let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(principal.user_id)) else {
         return Ok(());
     };
     let holder = store::users::find_user(db, holder)

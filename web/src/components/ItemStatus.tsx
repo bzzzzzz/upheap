@@ -146,8 +146,8 @@ export function StatusLine({
 }
 
 /**
- * Says the item was put in its place by hand, with Reset for someone who can edit it or take it back (ux.md, The item). Reset takes the
- * placing away and offers Undo, which puts the item next to the row it had above it (below it, when it was first)
+ * Says the item was put in its place by hand, with Reset for someone who can edit it or take it back (ux.md, The
+ * item). Reset takes the placing away and offers Undo, which puts the item next to the row it had above it (below it, when it was first)
  * in the ranked group on screen; with the item not in that group, there is no Undo.
  */
 function PlacedLine({
