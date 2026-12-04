@@ -363,6 +363,49 @@ test("a parameter the filters pick one option of starts with it, under More fiel
   await expect(page.getByRole("status").filter({ hasText: "Added “Renew the contract” at #1." })).toBeVisible();
 });
 
+test("a parameter no tag suggests is added through Add parameter; a linked one comes with its tag", async ({
+  page,
+}) => {
+  await addParameter(page, "Energy", 50, ["Low", "High"]);
+  await page.getByRole("combobox", { name: "Tags that suggest Energy" }).fill("errand");
+  await page.getByRole("option", { name: "Create heap tag “errand”" }).click();
+  await expect(page.getByText("No tags suggest Energy yet.")).toHaveCount(0);
+  await addParameter(page, "Client", 50, ["Acme", "Globex"]);
+  await goTo(page, "Open");
+
+  await openAdd(page);
+  const dialog = addDialog(page);
+  const phone = isPhone(page);
+  await fillIn(page, "Order the parts");
+  if (phone) await dialog.getByRole("button", { name: "More fields" }).click();
+  const energy = dialog.getByRole("radiogroup", { name: "Energy" });
+  const client = dialog.getByRole("radiogroup", { name: "Client" });
+  await expect(energy).toHaveCount(0);
+  await expect(client).toHaveCount(0);
+
+  // The tag brings its parameter forward; Add parameter offers the one no tag suggests, and only that one.
+  if (phone) await dialog.getByRole("button", { name: "+ Tag" }).click();
+  const tagScope = phone ? page.getByRole("dialog", { name: "Tags", exact: true }) : dialog;
+  await tagScope.getByLabel("Add a tag").fill("errand");
+  await (phone ? tagScope : page).getByRole("option", { name: "errand", exact: true }).click();
+  if (phone) await tagScope.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(energy).toBeVisible();
+  await dialog.getByRole("button", { name: "Add parameter" }).click();
+  const menu = page.getByRole("menu", { name: "Add parameter" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["Client"]);
+  await menu.getByRole("menuitem", { name: "Client" }).click();
+  await expect(client).toBeVisible();
+  // Nothing is left to add, so the button goes.
+  await expect(dialog.getByRole("button", { name: "Add parameter" })).toHaveCount(0);
+
+  // A picked parameter stays with the tag removed; the linked one with no value goes.
+  await dialog.getByRole("button", { name: "Remove tag errand" }).click();
+  await expect(energy).toHaveCount(0);
+  await client.getByRole("radio", { name: "Globex", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(row(page, "Order the parts")).toContainText("Client: Globex");
+});
+
 test("the message names the group the item went into when something is pinned", async ({ page }) => {
   await addItem(page, "Under way");
   await openItem(page, "Under way");

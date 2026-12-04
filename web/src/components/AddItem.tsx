@@ -10,7 +10,16 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { Dialog, Modal, ModalOverlay, ToggleButton, ToggleButtonGroup } from "react-aria-components";
+import {
+  Button,
+  Dialog,
+  Menu,
+  MenuTrigger,
+  Modal,
+  ModalOverlay,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "react-aria-components";
 
 import { requestIdOf, type HeapRef } from "../api/client";
 import type { DueInput, Goal, Item, ItemTag, Me, Need, Parameter, Size } from "../api/schema";
@@ -31,6 +40,7 @@ import { fieldClass } from "./ItemTurn";
 import { GOAL_LABELS, SIZE_LABELS, SIZES } from "./labels";
 import { itemAddress, listQueryFor, matchesSearch, placeOf, splitList, type ListSearch } from "./listView";
 import { PHONE, useMedia } from "./media";
+import { MenuEntry, MenuPopover } from "./Menu";
 import { Kbd, MAC, WIDE_HINT } from "./Kbd";
 import { NeedPicker } from "./NeedPicker";
 import { ParameterPicker } from "./ParameterPicker";
@@ -144,6 +154,8 @@ type Draft = {
   tags: ItemTag[];
   /** Option ID by parameter ID. */
   values: Record<string, string | null>;
+  /** The parameters added through Add parameter, which stay in the form whatever the tags. */
+  picked: string[];
   /** Whether the note is sent to an agent as it's added, and how far. Never sent for a reminder. */
   agent: AgentChoice;
   /** What to tell the agent with it; only with an agent picked. */
@@ -161,6 +173,7 @@ const EMPTY: Draft = {
   date: null,
   tags: [],
   values: {},
+  picked: [],
   agent: "none",
   agentLine: "",
 };
@@ -226,7 +239,7 @@ function changedSince(edits: Partial<Draft>, sent: Partial<Draft>): Partial<Draf
 
 /**
  * Every field Add item takes, the title focused (product.md, Add item). The title and the need are required. Picking
- * a tag brings up the parameters linked to it. Enter in the title or ⌘↵ adds; with Add another ticked the dialog
+ * a tag brings up the parameters linked to it; Add parameter brings up any other. Enter in the title or ⌘↵ adds; with Add another ticked the dialog
  * clears for the next item instead of closing. Closing with a title typed asks first, so a stray tap outside doesn't
  * lose it.
  *
@@ -309,11 +322,15 @@ export function AddItemDialog({
   const heapName = heapNameOf(me, target);
   const showMore = moreFields ?? Object.keys(draft.values).length > 0;
 
-  // The parameters linked to a chosen tag, and any already given a value.
-  const suggested = (parameters.data?.parameters ?? []).filter(
-    (parameter) =>
-      parameter.tag_ids.some((id) => draft.tags.some((tag) => tag.id === id)) || draft.values[parameter.id],
-  );
+  // The parameters in use; in the form are those linked to a chosen tag, those added through Add parameter, and any
+  // already given a value. The rest are offered by Add parameter.
+  const inUse = (parameters.data?.parameters ?? []).filter((parameter) => parameter.archived_at == null);
+  const inForm = (parameter: Parameter) =>
+    parameter.tag_ids.some((id) => draft.tags.some((tag) => tag.id === id)) ||
+    draft.picked.includes(parameter.id) ||
+    Boolean(draft.values[parameter.id]);
+  const shown = inUse.filter(inForm);
+  const addable = inUse.filter((parameter) => !inForm(parameter));
   const askedBecause = (parameter: Parameter) => {
     const names = draft.tags.filter((tag) => parameter.tag_ids.includes(tag.id)).map((tag) => tag.name);
     if (names.length === 0) return undefined;
@@ -434,7 +451,7 @@ export function AddItemDialog({
           }),
           tag_ids: draft.tags.map((tag) => tag.id),
           parameter_values: Object.fromEntries(
-            suggested.flatMap((parameter) => {
+            shown.flatMap((parameter) => {
               const option = draft.values[parameter.id];
               return option ? [[parameter.id, option]] : [];
             }),
@@ -604,14 +621,32 @@ export function AddItemDialog({
     </label>
   );
 
+  const addParameter = addable.length > 0 && (
+    <MenuTrigger>
+      <Button className="inline-flex min-h-9 items-center gap-1.5 self-start rounded-lg border border-dashed border-line px-3 text-sm text-ink-soft outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11">
+        <Plus aria-hidden="true" className="size-4" />
+        Add parameter
+      </Button>
+      <MenuPopover placement="bottom start">
+        <Menu aria-label="Add parameter" className="outline-none">
+          {addable.map((parameter) => (
+            <MenuEntry
+              key={parameter.id}
+              id={parameter.id}
+              onAction={() => set("picked", [...draft.picked, parameter.id])}
+            >
+              {parameter.name}
+            </MenuEntry>
+          ))}
+        </Menu>
+      </MenuPopover>
+    </MenuTrigger>
+  );
+
   const parameterPickers = (layout: "stack" | "grid") =>
-    suggested.length > 0 && (
-      <div
-        role="group"
-        aria-label="Parameters for these tags"
-        className={layout === "grid" ? "contents" : "flex flex-col gap-3"}
-      >
-        {suggested.map((parameter) => (
+    shown.length > 0 && (
+      <div role="group" aria-label="Parameters" className={layout === "grid" ? "contents" : "flex flex-col gap-3"}>
+        {shown.map((parameter) => (
           <ParameterPicker
             key={parameter.id}
             parameter={parameter}
@@ -751,6 +786,7 @@ export function AddItemDialog({
                     <div id={moreId} className="flex flex-col gap-3">
                       {description}
                       {parameterPickers("stack")}
+                      {addParameter}
                     </div>
                   )}
                   {error}
@@ -840,6 +876,7 @@ export function AddItemDialog({
                       onChange={(tags) => set("tags", tags)}
                     />
                     {parameterPickers("grid")}
+                    {addParameter && <div className="col-start-2">{addParameter}</div>}
                     {!reminder && (
                       <FieldFrame layout="grid" label={<FieldLabel id={agentLabelId}>Agent</FieldLabel>}>
                         <ToggleButtonGroup
