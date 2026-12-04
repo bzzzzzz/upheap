@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use sha2::{Digest, Sha256};
 
+use crate::chart::check_charts;
 use crate::comment::CommentBody;
 use crate::ids::coded_enum;
 use crate::item::Title;
@@ -134,6 +135,8 @@ coded_enum! {
         Code = "code",
         /// A fenced code block whose info string starts with `mermaid`.
         Mermaid = "mermaid",
+        /// A fenced code block whose info string starts with `chart`, checked when the version is published.
+        Chart = "chart",
         Quote = "quote",
         Rule = "rule",
         Html = "html",
@@ -190,7 +193,7 @@ pub struct NewDocumentVersion {
 }
 
 impl NewDocumentVersion {
-    /// Checks the title, then the source's length and blocks ([`split_blocks`]). The source is kept exactly as sent.
+    /// Checks the title, then the source's length and blocks ([`split_blocks`]), then its charts. The source is kept exactly as sent.
     pub fn parse(title: &str, source: &str) -> Result<Self, ValidationError> {
         let title = Title::parse(title)?;
         if source.len() > MAX_SOURCE_BYTES {
@@ -199,9 +202,11 @@ impl NewDocumentVersion {
                 max: MAX_SOURCE_BYTES,
             });
         }
+        let blocks = split_blocks(source)?;
+        check_charts(source, &blocks)?;
         Ok(Self {
             title,
-            blocks: split_blocks(source)?,
+            blocks,
             source: source.to_owned(),
         })
     }
@@ -267,6 +272,7 @@ fn tag_kind(tag: &Tag<'_>) -> BlockKind {
         Tag::BlockQuote(_) => BlockKind::Quote,
         Tag::HtmlBlock => BlockKind::Html,
         Tag::CodeBlock(CodeBlockKind::Fenced(info)) if is_mermaid(info) => BlockKind::Mermaid,
+        Tag::CodeBlock(CodeBlockKind::Fenced(info)) if is_chart(info) => BlockKind::Chart,
         Tag::CodeBlock(_) => BlockKind::Code,
         _ => BlockKind::Paragraph,
     }
@@ -279,9 +285,17 @@ fn line_start(source: &str, start: usize) -> usize {
 }
 
 fn is_mermaid(info: &str) -> bool {
+    first_word_is(info, "mermaid")
+}
+
+fn is_chart(info: &str) -> bool {
+    first_word_is(info, "chart")
+}
+
+fn first_word_is(info: &str, word: &str) -> bool {
     info.split_whitespace()
         .next()
-        .is_some_and(|word| word.eq_ignore_ascii_case("mermaid"))
+        .is_some_and(|first| first.eq_ignore_ascii_case(word))
 }
 
 /// The first [`KEY_HEX_CHARS`] hex characters of the SHA-256 of `text` without its trailing whitespace.
@@ -307,7 +321,7 @@ mod tests {
     use super::*;
 
     const EVERY_KIND: &str = "# Title\n\nA paragraph.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\
-        ```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```Mermaid graph\nA-->C\n```\n\n    indented\n\n\
+        ```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```Mermaid graph\nA-->C\n```\n\n```Chart\n{}\n```\n\n    indented\n\n\
         > quoted\n\n---\n\n<div>raw</div>\n";
 
     fn blocks(source: &str) -> Vec<Block> {
@@ -335,6 +349,7 @@ mod tests {
                 eq(&BlockKind::Code),
                 eq(&BlockKind::Mermaid),
                 eq(&BlockKind::Mermaid),
+                eq(&BlockKind::Chart),
                 eq(&BlockKind::Code),
                 eq(&BlockKind::Quote),
                 eq(&BlockKind::Rule),
@@ -351,6 +366,7 @@ mod tests {
                 eq(&"```rust\nlet x = 1;\n```"),
                 eq(&"```mermaid\ngraph TD; A-->B\n```"),
                 eq(&"```Mermaid graph\nA-->C\n```"),
+                eq(&"```Chart\n{}\n```"),
                 eq(&"    indented"),
                 eq(&"> quoted"),
                 eq(&"---"),
@@ -370,7 +386,8 @@ mod tests {
                 eq(&7),
                 eq(&8),
                 eq(&9),
-                eq(&10)
+                eq(&10),
+                eq(&11)
             ]
         );
     }

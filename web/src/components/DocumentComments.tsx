@@ -7,6 +7,7 @@ import { useAddDocumentComment, useAddDocumentReply } from "../api/queries/docum
 import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
 import { compactButtonClass } from "./buttons";
+import { chartTitle } from "./ChartBlock";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { itemProblem } from "./itemProblems";
 import { focusClass } from "./ItemQuestions";
@@ -269,10 +270,36 @@ const Quote = ({ text, lines }: { text: string; lines: 1 | 3 }) => (
   </p>
 );
 
+/** What a thread's quote shows for a chart block: `Chart: <title>`, or `Chart`. */
+function chartHeading(text: string): string {
+  let title: string | undefined;
+  try {
+    title = chartTitle(text);
+  } catch {
+    // An earlier version's text may be a code block that was never checked.
+  }
+  return title ? `Chart: ${title}` : "Chart";
+}
+
+/** Whether a block's text is a `chart` fence: its first line's info word is `chart`. */
+function isChartFence(text: string): boolean {
+  return /^\s*(`{3,}|~{3,})\s*chart(\s|$)/i.test(text.split("\n")[0] ?? "");
+}
+
+/** The line a thread's quote starts with: a chart's heading, otherwise the block's first line with text. */
+function quoteLine(text: string, isChart: boolean): string {
+  return isChart ? chartHeading(text) : (text.split("\n").find((line) => line.trim() !== "") ?? "").trim();
+}
+
 /** A thread on a block of the shown version, in the rail, with a short quote of the block so it reads on its own. */
 function BlockThreadView({ ui, thread, block }: { ui: CommentsUi; thread: Thread; block: DocumentBlock }) {
-  const first = block.text.split("\n").find((line) => line.trim() !== "") ?? "";
-  return <ThreadView ui={ui} thread={thread} above={<Quote text={first.trim()} lines={1} />} />;
+  return (
+    <ThreadView
+      ui={ui}
+      thread={thread}
+      above={<Quote text={quoteLine(block.text, block.kind === "chart")} lines={1} />}
+    />
+  );
 }
 
 /** A thread on a block the shown version doesn't have: the version it was made on and that block's text there. */
@@ -285,7 +312,14 @@ function OtherVersionThreadView({ ui, thread }: { ui: CommentsUi; thread: Thread
       above={
         <div className="flex flex-col gap-0.5 border-l-2 border-line pl-2">
           <p className="text-xs font-semibold text-ink-soft">v{thread.root.version}</p>
-          <Quote text={thread.root.block_text ?? ""} lines={3} />
+          <Quote
+            text={
+              isChartFence(thread.root.block_text ?? "")
+                ? chartHeading(thread.root.block_text ?? "")
+                : (thread.root.block_text ?? "")
+            }
+            lines={3}
+          />
         </div>
       }
     />

@@ -265,7 +265,13 @@ impl CliError {
             Self::WriteRefused { lines, .. } => return lines.clone(),
             _ => {}
         }
-        let mut lines = vec![format!("error: {}", self.with_causes())];
+        // A title can span lines (a refused document names each broken chart on its own line), and printing a line
+        // break would make it a replacement character, so each line is a message of its own.
+        let mut lines: Vec<String> = self
+            .with_causes()
+            .lines()
+            .map(|line| format!("error: {line}"))
+            .collect();
         if let Some(problem) = self.problem()
             && problem.status >= 500
             && let Some(request_id) = &problem.request_id
@@ -689,6 +695,23 @@ mod tests {
             name: "k3x9a".to_owned(),
             source: problem(status, code),
         }
+    }
+
+    #[gtest]
+    fn a_title_of_two_lines_is_two_error_lines() {
+        let ClientError::Problem { mut problem, body } = problem(422, "invalid_document") else {
+            unreachable!()
+        };
+        problem.title = "chart 1 is wrong\nchart 2 is wrong".to_owned();
+        let error = CliError::Client(ClientError::Problem { problem, body });
+
+        expect_that!(
+            error.to_message(),
+            elements_are![
+                eq("error: chart 1 is wrong"),
+                eq("error: chart 2 is wrong (invalid_document)")
+            ]
+        );
     }
 
     #[gtest]

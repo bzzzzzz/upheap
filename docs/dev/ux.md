@@ -787,11 +787,18 @@ A document is an item's published Markdown, read on a page of its own, a version
    history, so Back returns to the version before. Nothing else says an earlier version is shown.
 4. The text is shown as its blocks, in order, each in its own element carrying the block's key. A block is Markdown
    text as everywhere (see Toolkit), with the headings of a document: the text's `#` reads as a large second-level
-   heading, below the page's own title. Unlike elsewhere, a single line break joins, as Markdown has it: a document
-   is usually written in an editor and hard-wrapped. A Mermaid block is drawn as a diagram, on a white panel so it reads in the dark scheme too; while it draws, or if it
-   can't be drawn, it shows as its code block. An image the document carries (`image:` followed by its hash) shows at
-   most the column's width; any other image is a link, as everywhere. A block of raw HTML shows as
-   preformatted text, not rendered.
+   heading, below the page's own title. Unlike elsewhere, a single line break joins, as Markdown has it: a document is
+   usually written in an editor and hard-wrapped. A Mermaid block is drawn as a diagram, on a white panel so it reads in
+   the dark scheme too; while it draws, or if it can't be drawn, it shows as its code block. A chart block (JSON in a
+   `chart` fence) is the Data page's card in the document column: the title if it has one, a 260px plot (220px on a
+   phone), a legend for two or more series, and for a pie a legend with each slice's value and share (`Agents 42 ·
+   61%`). Hovering or focusing shows a row's values; on a phone a line under the title says `Tap a bar for its numbers.`
+   (a point, a slice) until a tap, then shows the tapped row. Show data opens a table of every number, which scrolls
+   sideways inside the block; Hide data closes it, and the button is full width and 44px tall on a phone. It uses the
+   app's colours with their dark values, with no white panel, and no animation. The rail heads a chart's threads `Chart:
+   <title>`, or `Chart`, also when the thread is on an earlier version's chart. An image the document carries (`image:`
+   followed by its hash) shows at most the column's width; any other image is a link, as everywhere. A block of raw HTML
+   shows as preformatted text, not rendered.
 5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
 6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than

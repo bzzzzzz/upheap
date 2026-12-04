@@ -10,6 +10,7 @@ import { BlockMargin, BlockThreads, CommentsPanel, useCommentsUi } from "../comp
 import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
 import { Markdown } from "../components/Markdown";
+import { ChartBlock } from "../components/ChartBlock";
 import { MermaidDiagram } from "../components/MermaidDiagram";
 import { NotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
@@ -182,9 +183,10 @@ function LoadedDocument({
   );
 }
 
-/** A block: raw HTML as the text it is, a Mermaid diagram drawn, anything else as Markdown. */
+/** A block: raw HTML as the text it is, a Mermaid diagram or a chart drawn, anything else as Markdown. */
 function Block({ block, images }: { block: DocumentBlock; images: (sha: string) => string }) {
   if (block.kind === "mermaid") return <MermaidDiagram text={block.text} />;
+  if (block.kind === "chart") return <ChartBlock text={block.text} />;
   if (block.kind === "html") {
     return (
       <pre className="overflow-x-auto rounded-lg bg-sunken p-2 font-mono text-[13px] whitespace-pre-wrap">

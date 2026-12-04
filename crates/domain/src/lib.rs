@@ -4,6 +4,7 @@
 //! result is reproducible.
 
 pub mod audit;
+mod chart;
 pub mod comment;
 pub mod data;
 pub mod document;

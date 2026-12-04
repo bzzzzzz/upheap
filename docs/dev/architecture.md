@@ -114,13 +114,14 @@ The tables and columns are in the migrations. These are the conventions they fol
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
   `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
-  found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They
-  are served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached
-  as immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so
-  a wrong address is a broken image, never another item's. Mermaid is loaded only on a document page with a diagram,
-  in strict mode with no HTML labels, and its SVG is shown in an `<img>`, where nothing in it can run. The limits on
-  an image's size and a version's images are settings; a version's source is at most 1 MB, under the request body
-  limit.
+  found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
+  served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
+  immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
+  wrong address is a broken image, never another item's. A `chart` fence is JSON, checked at publish in the domain and
+  drawn by the web app with recharts from the data alone: no code or colours in it. A version published before the check
+  keeps its block as code. Mermaid is loaded only on a document page with a diagram, in strict mode with no HTML labels,
+  and its SVG is shown in an `<img>`, where nothing in it can run. The limits on an image's size and a version's images
+  are settings; a version's source is at most 1 MB, under the request body limit.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,

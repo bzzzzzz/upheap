@@ -3386,7 +3386,7 @@ export interface components {
          * @description What a top-level block is.
          * @enum {string}
          */
-        DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "quote" | "rule" | "html";
+        DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "chart" | "quote" | "rule" | "html";
         /** @description One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted. */
         DocumentComment: {
             /** @description The key of the block a root is on, in that version. `null` on a root on the whole document and on every reply. */

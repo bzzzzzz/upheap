@@ -135,6 +135,8 @@ pub enum DocumentBlockKindDto {
     Code,
     /// A fenced code block whose info string starts with `mermaid`.
     Mermaid,
+    /// A fenced code block whose info string starts with `chart`, checked at publish.
+    Chart,
     Quote,
     Rule,
     Html,
@@ -153,6 +155,7 @@ impl From<BlockKind> for DocumentBlockKindDto {
             BlockKind::Table => Self::Table,
             BlockKind::Code => Self::Code,
             BlockKind::Mermaid => Self::Mermaid,
+            BlockKind::Chart => Self::Chart,
             BlockKind::Quote => Self::Quote,
             BlockKind::Rule => Self::Rule,
             BlockKind::Html => Self::Html,

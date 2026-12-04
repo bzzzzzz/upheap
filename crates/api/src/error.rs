@@ -661,6 +661,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::NotAllowed { field } => ("field_not_allowed", Some(field.as_str())),
         ValidationError::UnsupportedImage => ("unsupported_image", Some(Field::Image.as_str())),
         ValidationError::TooManyImages { .. } => ("too_many_images", Some(Field::Source.as_str())),
+        ValidationError::ChartInvalid { .. } => ("chart_invalid", Some(Field::Source.as_str())),
         ValidationError::UnknownVersion => ("unknown_version", Some(Field::Version.as_str())),
         ValidationError::UnknownBlock => ("unknown_block", Some(Field::Block.as_str())),
         ValidationError::PickOutOfRange
