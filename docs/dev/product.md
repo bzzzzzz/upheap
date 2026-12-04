@@ -140,7 +140,8 @@ What it is not:
    with their other heaps' wherever several heaps are shown together (all their items, what waits for them, and the
    agents' queue). Teammates in a shared heap each have their own.
 7. A heap can sit under another heap of the same team, at any depth, to group related heaps. Each heap keeps its own
-   list, ranking, tags and parameters: nothing from a heap under another is rolled up into it.
+   list, ranking, tags and parameters. A person can choose to see a heap's list together with the items of the
+   heaps directly under it, merged by their own heap priorities (§6); it is off unless they ask for it.
 
 ## Items
 

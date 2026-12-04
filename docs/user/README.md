@@ -53,7 +53,8 @@ A heap can sit under another heap of its team, at any depth: `upheap heap add "R
 `upheap heap edit infra/runbooks --parent infra/ops` for one that exists (`--no-parent` takes it back to the top
 level). `upheap heap list` shows each heap under its parent, and `upheap heap show` names its parent and the heaps under it.
 In the web app an admin sets the parent in the heap's Settings, under General, and a heap's Open list starts with the
-heaps under it.
+heaps under it. `upheap item list infra/ops --children direct` lists the heap together with the items of the heaps
+directly under it, ranked by your heap priorities, each of theirs marked with its heap; a saved view can keep it.
 
 `upheap heap archive infra/ops` makes a heap read-only. One with active heaps under it is refused, naming them, until
 you add `--with-descendants`, which archives them too. `upheap heap unarchive` makes it writable again, with the heaps

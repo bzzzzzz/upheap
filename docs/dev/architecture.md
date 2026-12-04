@@ -275,6 +275,11 @@ taken out. Tags and parameters are a team's, so they filter only with a `team`, 
 team's heaps before any is ranked. A team the caller can't see answers as every handle lookup does, so teams can't
 be probed. The list has a cap instead of paging, under the size assumption in `MAX_ACROSS_HEAPS_ROWS`.
 
+A heap's own list with `children=direct` uses the same merge for the heap and its active direct children. The heap
+is checked against the view as usual; each child is ranked with the parent's view as given, so a filter on the
+parent's own tags or parameters matches nothing there, and a child that can't hold a filtered option is left out.
+Then the view's sort applies to the merged groups, with the parent's parameters.
+
 The closed items and the history across the same heaps are not merges of per-heap reads: one query reads a page
 over all the heaps, paged by the cursor a single heap's read uses, and each row is then built as its own heap builds
 it. The history reads each team's heaps with the actions the caller's role in that team may see.

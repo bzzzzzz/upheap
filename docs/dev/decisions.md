@@ -678,4 +678,20 @@ which §36 rejected for the same reason.
 
 **Consequences.** A roll-up mixes heaps with different weights, tags and parameters into one order that no policy
 describes. With a tree that only groups, nothing about ranking changes, and a heap moves under another without
-touching its items.
+touching its items. (54 adds a merge of the direct children's items that each person can choose to see.)
+
+## 54. A heap's list can include its direct children's items, by each person's choice
+
+**Context.** Since 53, related heaps sit in a tree. Seeing what's next across a project and the heaps under it means
+opening each one, or using the list across all heaps, which mixes in every other heap too.
+
+**Decision.** A field of the list view adds the items of a heap's active direct children to its list, merged by the
+rule of 52: score in its own heap times the person's heap priority. It is off unless the person chooses it in a
+view; nothing is stored per person. The tree itself still only groups, and each heap keeps its own ranking.
+
+**Instead of.** A parent that always ranks its subtree, which 53 rejected; or a heap setting that turns the merge on
+for everyone in the heap.
+
+**Consequences.** The merge takes on 52's assumption that scores compare across heaps, with the person's heap
+priorities as the correction, and no new ranking rule. A filter on the parent's own tag or parameter matches nothing
+in the children. Heaps further down are left out.

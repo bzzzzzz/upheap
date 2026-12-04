@@ -4409,7 +4409,7 @@
         "tags": [
           "items"
         ],
-        "summary": "The heap's non-closed items, ranked, with the reasons for each position. Ranking runs over every non-closed\nitem except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items\nkeep their relative order. With `reminders=shown` the response also lists the reminders to come, by date.",
+        "summary": "The heap's non-closed items, ranked, with the reasons for each position. Ranking runs over every non-closed\nitem except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items\nkeep their relative order. With `reminders=shown` the response also lists the reminders to come, by date. With\n`children=direct` the list also holds the items of the heap's active direct child heaps, merged by your heap\npriorities, and `child_heaps` names those heaps.",
         "operationId": "list_ranked",
         "parameters": [
           {
@@ -4485,6 +4485,15 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/RemindersMode"
+            }
+          },
+          {
+            "name": "children",
+            "in": "query",
+            "description": "Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your\nheap priorities: `off` or `direct`. Defaults to `off`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ChildrenMode"
             }
           },
           {
@@ -13387,6 +13396,14 @@
         },
         "additionalProperties": false
       },
+      "ChildrenMode": {
+        "type": "string",
+        "description": "Whether a heap's list also holds the items of the heaps directly under it, merged by your heap priorities.",
+        "enum": [
+          "off",
+          "direct"
+        ]
+      },
       "Claim": {
         "type": "object",
         "description": "A claim: the run started on the first item of the queue.",
@@ -16195,6 +16212,7 @@
           "blocked",
           "blocked_layout",
           "reminders",
+          "children",
           "sort",
           "tag",
           "effort",
@@ -16208,6 +16226,9 @@
           },
           "blocked_layout": {
             "$ref": "#/components/schemas/BlockedLayout"
+          },
+          "children": {
+            "$ref": "#/components/schemas/ChildrenMode"
           },
           "effort": {
             "type": "array",
@@ -16270,7 +16291,7 @@
       },
       "ListViewInput": {
         "type": "object",
-        "description": "A list view to save. Leave a setting out for its default: in-progress items pinned, open items shown, blocked\nitems hidden and grouped, reminders to come hidden, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.",
+        "description": "A list view to save. Leave a setting out for its default: in-progress items pinned, open items shown, blocked\nitems hidden and grouped, reminders to come hidden, only the heap's own items, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.",
         "properties": {
           "blocked": {
             "oneOf": [
@@ -16289,6 +16310,16 @@
               },
               {
                 "$ref": "#/components/schemas/BlockedLayout"
+              }
+            ]
+          },
+          "children": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChildrenMode"
               }
             ]
           },
@@ -18165,6 +18196,7 @@
           "ranked",
           "blocked",
           "reminders",
+          "child_heaps",
           "hidden_count",
           "unfiltered_count",
           "in_progress_count"
@@ -18181,6 +18213,13 @@
               "$ref": "#/components/schemas/RankedItem"
             },
             "description": "Shown blocked items, when they're grouped. Empty by default, because blocked items are hidden."
+          },
+          "child_heaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapSummary"
+            },
+            "description": "The heaps directly under this one whose items the list includes, when `children` is `direct`; empty\notherwise. A row whose `item.heap_id` isn't `heap.id` is from the child with that ID."
           },
           "heap": {
             "$ref": "#/components/schemas/HeapSummary"
