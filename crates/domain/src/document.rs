@@ -137,6 +137,9 @@ coded_enum! {
         Mermaid = "mermaid",
         /// A fenced code block whose info string starts with `chart`, checked when the version is published.
         Chart = "chart",
+        /// A fenced code block whose info string starts with `html`: a mockup or widget the web app draws live in a
+        /// sandboxed frame. It is `frame` and not `html` because `html` is the kind of raw HTML, shown as text.
+        Frame = "frame",
         Quote = "quote",
         Rule = "rule",
         Html = "html",
@@ -193,7 +196,7 @@ pub struct NewDocumentVersion {
 }
 
 impl NewDocumentVersion {
-    /// Checks the title, then the source's length and blocks ([`split_blocks`]), then its charts. The source is kept exactly as sent.
+    /// Checks the title, then the source's length and blocks ([`split_blocks`]), then its charts and HTML blocks. The source is kept exactly as sent.
     pub fn parse(title: &str, source: &str) -> Result<Self, ValidationError> {
         let title = Title::parse(title)?;
         if source.len() > MAX_SOURCE_BYTES {
@@ -204,6 +207,7 @@ impl NewDocumentVersion {
         }
         let blocks = split_blocks(source)?;
         check_charts(source, &blocks)?;
+        check_html_sizes(source, &blocks)?;
         Ok(Self {
             title,
             blocks,
@@ -273,6 +277,7 @@ fn tag_kind(tag: &Tag<'_>) -> BlockKind {
         Tag::HtmlBlock => BlockKind::Html,
         Tag::CodeBlock(CodeBlockKind::Fenced(info)) if is_mermaid(info) => BlockKind::Mermaid,
         Tag::CodeBlock(CodeBlockKind::Fenced(info)) if is_chart(info) => BlockKind::Chart,
+        Tag::CodeBlock(CodeBlockKind::Fenced(info)) if is_html(info) => BlockKind::Frame,
         Tag::CodeBlock(_) => BlockKind::Code,
         _ => BlockKind::Paragraph,
     }
@@ -292,10 +297,47 @@ fn is_chart(info: &str) -> bool {
     first_word_is(info, "chart")
 }
 
+fn is_html(info: &str) -> bool {
+    first_word_is(info, "html")
+}
+
 fn first_word_is(info: &str, word: &str) -> bool {
     info.split_whitespace()
         .next()
         .is_some_and(|first| first.eq_ignore_ascii_case(word))
+}
+
+/// The text between the fence lines of a fenced code block `text`.
+pub fn fence_content(text: &str) -> String {
+    Parser::new(text)
+        .filter_map(|event| match event {
+            Event::Text(content) => Some(content.into_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The most bytes an HTML block's whole fence may hold.
+const MAX_HTML_BLOCK_BYTES: usize = 262_144;
+
+/// Checks the size of every `frame` block of `source`, which `blocks` were split from. Fails with
+/// [`ValidationError::HtmlTooLarge`], one problem per too big block, in source order, each naming the 1-based line of
+/// the block's opening fence.
+fn check_html_sizes(source: &str, blocks: &[Block]) -> Result<(), ValidationError> {
+    let problems: Vec<String> = blocks
+        .iter()
+        .filter(|block| block.kind == BlockKind::Frame && block.end - block.start > MAX_HTML_BLOCK_BYTES)
+        .map(|block| {
+            let line = source[..block.start].matches('\n').count() + 1;
+            let kb = (block.end - block.start).div_ceil(1024);
+            format!("html block at line {line} is {kb} KB; a block may hold at most 256 KB")
+        })
+        .collect();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(ValidationError::HtmlTooLarge { problems })
+    }
 }
 
 /// The first [`KEY_HEX_CHARS`] hex characters of the SHA-256 of `text` without its trailing whitespace.
@@ -321,7 +363,7 @@ mod tests {
     use super::*;
 
     const EVERY_KIND: &str = "# Title\n\nA paragraph.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\
-        ```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```Mermaid graph\nA-->C\n```\n\n```Chart\n{}\n```\n\n    indented\n\n\
+        ```rust\nlet x = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n```Mermaid graph\nA-->C\n```\n\n```Chart\n{}\n```\n\n```HTML\n<b>x</b>\n```\n\n    indented\n\n\
         > quoted\n\n---\n\n<div>raw</div>\n";
 
     fn blocks(source: &str) -> Vec<Block> {
@@ -350,6 +392,7 @@ mod tests {
                 eq(&BlockKind::Mermaid),
                 eq(&BlockKind::Mermaid),
                 eq(&BlockKind::Chart),
+                eq(&BlockKind::Frame),
                 eq(&BlockKind::Code),
                 eq(&BlockKind::Quote),
                 eq(&BlockKind::Rule),
@@ -367,6 +410,7 @@ mod tests {
                 eq(&"```mermaid\ngraph TD; A-->B\n```"),
                 eq(&"```Mermaid graph\nA-->C\n```"),
                 eq(&"```Chart\n{}\n```"),
+                eq(&"```HTML\n<b>x</b>\n```"),
                 eq(&"    indented"),
                 eq(&"> quoted"),
                 eq(&"---"),
@@ -387,7 +431,52 @@ mod tests {
                 eq(&8),
                 eq(&9),
                 eq(&10),
-                eq(&11)
+                eq(&11),
+                eq(&12)
+            ]
+        );
+    }
+
+    /// An `html` fence of exactly `bytes` bytes, with no line after it.
+    fn html_fence(bytes: usize) -> String {
+        let filler = bytes - "```html\n\n```".len();
+        format!("```html\n{}\n```", "x".repeat(filler))
+    }
+
+    #[gtest]
+    fn an_html_block_may_hold_exactly_256_kb() {
+        let source = html_fence(MAX_HTML_BLOCK_BYTES);
+
+        expect_that!(NewDocumentVersion::parse("T", &source), ok(anything()));
+    }
+
+    #[gtest]
+    fn an_html_block_one_byte_over_is_refused_with_its_line_and_size() {
+        let source = format!("Text.\n\n{}", html_fence(MAX_HTML_BLOCK_BYTES + 1));
+
+        expect_that!(
+            NewDocumentVersion::parse("T", &source),
+            err(matches_pattern!(ValidationError::HtmlTooLarge {
+                problems: elements_are![eq("html block at line 3 is 257 KB; a block may hold at most 256 KB")]
+            }))
+        );
+    }
+
+    #[gtest]
+    fn two_too_big_html_blocks_are_two_problems_in_order() {
+        let big = html_fence(MAX_HTML_BLOCK_BYTES + 1);
+        let source = format!("{big}\n\nText.\n\n{big}");
+
+        let problems = match NewDocumentVersion::parse("T", &source) {
+            Err(ValidationError::HtmlTooLarge { problems }) => problems,
+            other => panic!("expected HtmlTooLarge, got {other:?}"),
+        };
+
+        expect_that!(
+            problems,
+            elements_are![
+                eq("html block at line 1 is 257 KB; a block may hold at most 256 KB"),
+                eq("html block at line 7 is 257 KB; a block may hold at most 256 KB")
             ]
         );
     }

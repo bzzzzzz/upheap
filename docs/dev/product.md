@@ -248,7 +248,7 @@ What it is not:
    unchanged. Comments are never changed or deleted.
 4. Document comments are open to every member at any time, also while an agent has the item: the exception to The agent
    loop §6.
-5. A document carries Mermaid diagrams, charts drawn from data, and images, drawn in the web app. Nothing a document carries runs in the app.
+5. A document carries Mermaid diagrams, charts drawn from data, images, and mockups and widgets in HTML, drawn live in a sandbox, in the web app. Nothing a document carries runs as the reader or in the app.
 
 ## The agent loop
 

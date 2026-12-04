@@ -386,6 +386,9 @@ impl CliError {
         {
             return Some("open the server in a browser once to pick a username, then try again".to_owned());
         }
+        if self.problem().is_some_and(|problem| problem.code == "html_too_large") {
+            return Some("split it into smaller html blocks, or make its data: images smaller".to_owned());
+        }
         if let Some(problem) = self.problem()
             && !in_run
             && problem.code == "item_held"
@@ -695,6 +698,18 @@ mod tests {
             name: "k3x9a".to_owned(),
             source: problem(status, code),
         }
+    }
+
+    #[gtest]
+    fn a_too_large_html_block_gets_a_hint() {
+        let error = refused(422, "html_too_large");
+
+        expect_that!(
+            error.to_message().last(),
+            some(eq(
+                "hint: split it into smaller html blocks, or make its data: images smaller"
+            ))
+        );
     }
 
     #[gtest]

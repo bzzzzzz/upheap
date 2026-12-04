@@ -8,6 +8,7 @@ import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
 import { compactButtonClass } from "./buttons";
 import { chartTitle } from "./ChartBlock";
+import { htmlTitle } from "./fence";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { itemProblem } from "./itemProblems";
 import { focusClass } from "./ItemQuestions";
@@ -286,20 +287,19 @@ function isChartFence(text: string): boolean {
   return /^\s*(`{3,}|~{3,})\s*chart(\s|$)/i.test(text.split("\n")[0] ?? "");
 }
 
-/** The line a thread's quote starts with: a chart's heading, otherwise the block's first line with text. */
-function quoteLine(text: string, isChart: boolean): string {
-  return isChart ? chartHeading(text) : (text.split("\n").find((line) => line.trim() !== "") ?? "").trim();
+/** The line a thread's quote starts with: a chart's or an HTML block's heading, otherwise the block's first line with text. */
+function quoteLine(block: DocumentBlock): string {
+  if (block.kind === "chart") return chartHeading(block.text);
+  if (block.kind === "frame") {
+    const title = htmlTitle(block.text);
+    return title ? `HTML: ${title}` : "HTML block";
+  }
+  return (block.text.split("\n").find((line) => line.trim() !== "") ?? "").trim();
 }
 
 /** A thread on a block of the shown version, in the rail, with a short quote of the block so it reads on its own. */
 function BlockThreadView({ ui, thread, block }: { ui: CommentsUi; thread: Thread; block: DocumentBlock }) {
-  return (
-    <ThreadView
-      ui={ui}
-      thread={thread}
-      above={<Quote text={quoteLine(block.text, block.kind === "chart")} lines={1} />}
-    />
-  );
+  return <ThreadView ui={ui} thread={thread} above={<Quote text={quoteLine(block)} lines={1} />} />;
 }
 
 /** A thread on a block the shown version doesn't have: the version it was made on and that block's text there. */

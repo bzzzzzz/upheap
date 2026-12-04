@@ -1,5 +1,7 @@
 // An item's documents: listed in the item pane, read on their own page, a version at a time, and commented on. Published
 // through the API as the CLI does. Server build only.
+import type { Page } from "@playwright/test";
+
 import { expect, fillEditor, isPhone, itemPane, openItem, test } from "./fixtures";
 
 const headers = { "x-csrf-protection": "1" };
@@ -320,4 +322,182 @@ test("a document draws its charts, with their numbers on hover or tap and in a t
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
     .toBeLessThanOrEqual(0);
+});
+
+/** Publishes a document of `source` on a new item and answers its key and the addresses of each of its blocks. */
+async function publishBlocks(page: Page, heapPath: string, title: string, source: string) {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, { headers, data: { title, need: "expected" } });
+  const { key } = (await created.json()) as { key: string };
+  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
+    headers,
+    data: { title, source },
+  });
+  expect(published.status()).toBe(201);
+  const { blocks } = (await published.json()) as { blocks: { key: string }[] };
+  const addresses = blocks.map((block) => `/api/v1${heapPath}/items/${key}/documents/1/versions/1/blocks/${block.key}`);
+  // The web app's page showing each block alone, full width.
+  const pages = blocks.map((block) => `${heapPath}/items/${key}/d1/versions/1/blocks/${block.key}`);
+  return { key, addresses, pages };
+}
+
+test("a document shows an html block live in a frame, sized to its content", async ({ page, heapPath }) => {
+  const source = [
+    "```html",
+    '<title>Filter bar</title><div style="height:300px;background:#fde68a">Filters</div>',
+    "```",
+    "",
+    "```html",
+    '<div style="height:3000px">Tall</div>',
+    "```",
+    "",
+  ].join("\n");
+  const { key, pages } = await publishBlocks(page, heapPath, "The mockup", source);
+  await page.emulateMedia({ colorScheme: "dark" });
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+
+  const frame = page.locator('iframe[title="Filter bar"]');
+  await expect(page.frameLocator('iframe[title="Filter bar"]').getByText("Filters")).toBeVisible();
+  await expect.poll(async () => Math.round((await frame.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(300);
+  expect(Math.round((await frame.boundingBox())?.height ?? 0)).toBeLessThan(400);
+  // A panel of its own colour in dark mode too.
+  await expect(frame).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const links = page.getByRole("link", { name: "Open full width ↗" });
+  await expect(links.first()).toHaveAttribute("href", pages[0] ?? "");
+  await expect(links.first()).toHaveAttribute("target", "_blank");
+  await expect(page.getByText("Scrolls inside")).toHaveCount(1);
+
+  const tall = page.locator('iframe[title="HTML block"]');
+  const cap = await page.evaluate(() => Math.min(Math.round(0.8 * window.innerHeight), 1600));
+  await expect.poll(async () => Math.round((await tall.boundingBox())?.height ?? 0)).toBe(cap);
+  await expect(page.getByText("Scrolls inside")).toBeVisible();
+  await expect(links.nth(1)).toHaveAttribute("href", pages[1] ?? "");
+  if (isPhone(page)) {
+    expect(Math.round((await links.first().boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("the script of an html block can't reach the reader's session, the network or the page around it", async ({
+  page,
+  heapPath,
+  context,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
+  const script = `
+const out = [];
+const note = (name, blocked) => out.push(name + ":" + (blocked ? "blocked" : "LEAK"));
+const attempt = (name, fn) => { try { fn(); note(name, false); } catch { note(name, true); } };
+attempt("cookie", () => { if (!document.cookie) throw 0; });
+attempt("storage", () => { localStorage.getItem("a"); sessionStorage.getItem("a"); });
+attempt("parent", () => window.parent.document);
+const rejects = (promise) => promise.then(() => false, () => true);
+(async () => {
+  note("fetch-api", await rejects(fetch("/api/v1/me")));
+  note("fetch-net", await rejects(fetch("http://evil.test/x")));
+  new Image().src = "http://evil.test/img";
+  note("popup", window.open("http://evil.test/pop") === null);
+  try { window.top.location = "http://evil.test/top"; out.push("top:LEAK"); } catch { out.push("top:blocked"); }
+  const form = document.createElement("form");
+  form.action = "http://evil.test/form";
+  form.method = "post";
+  document.body.append(form);
+  form.submit();
+  document.getElementById("r").textContent = out.join("\\n") + "\\ndone";
+})();`;
+  const source = ["```html", '<pre id="r"></pre>', `<script>${script}</script>`, "```", ""].join("\n");
+  const { key } = await publishBlocks(page, heapPath, "The probe", source);
+  let requests = 0;
+  await page.route("http://evil.test/**", (route) => {
+    requests += 1;
+    return route.abort();
+  });
+  let pages = 0;
+  context.on("page", () => {
+    pages += 1;
+  });
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+  const url = page.url();
+
+  const result = page.frameLocator('iframe[title="HTML block"]').locator("#r");
+  await expect(result).toContainText("done");
+  await expect(result).toHaveText(
+    [
+      "cookie:blocked",
+      "storage:blocked",
+      "parent:blocked",
+      "fetch-api:blocked",
+      "fetch-net:blocked",
+      "popup:blocked",
+      "top:blocked",
+      "done",
+    ].join("\n"),
+  );
+  expect(page.url()).toBe(url);
+  // The frame can't navigate itself to another site: the page's frame-src stops it before any request, and Chromium
+  // shows an error page in the frame. Navigating is done from here, after the results are read, so they are not lost.
+  const inner = page.frames().find((frame) => frame.url().includes("/blocks/"));
+  await inner?.evaluate(() => {
+    location.href = "http://evil.test/nav";
+  });
+  await expect.poll(() => inner?.url()).toBe("chrome-error://chromewebdata/");
+  expect(requests).toBe(0);
+  expect(pages).toBe(0);
+});
+
+test("an html block is served only to a frame, and shows full width in a sandboxed frame of its own page", async ({
+  page,
+  heapPath,
+  context,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
+  const script = `
+const out = [];
+try { out.push(document.cookie ? "cookie:LEAK" : "cookie:blocked"); } catch { out.push("cookie:blocked"); }
+try { localStorage.getItem("a"); out.push("storage:LEAK"); } catch { out.push("storage:blocked"); }
+document.getElementById("r").textContent = out.join(" ");`;
+  const source = ["```html", '<pre id="r"></pre>', `<script>${script}</script>`, "```", ""].join("\n");
+  const { addresses, pages } = await publishBlocks(page, heapPath, "The own page", source);
+  let requests = 0;
+  await page.route("http://evil.test/**", (route) => {
+    requests += 1;
+    return route.abort();
+  });
+  let opened = 0;
+  context.on("page", () => {
+    opened += 1;
+  });
+
+  // Opened as a tab's page, the block could navigate the tab anywhere, so its address answers frames only.
+  const direct = await page.goto(addresses[0] ?? "");
+  expect(direct?.status()).toBe(404);
+
+  await page.goto(pages[0] ?? "");
+
+  const frame = page.locator('iframe[title="HTML block"]');
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(page.frameLocator('iframe[title="HTML block"]').locator("#r")).toHaveText(
+    "cookie:blocked storage:blocked",
+  );
+  const viewport = page.viewportSize();
+  await expect.poll(async () => Math.round((await frame.boundingBox())?.width ?? 0)).toBe(viewport?.width ?? -1);
+  expect(Math.round((await frame.boundingBox())?.height ?? 0)).toBe(viewport?.height ?? -1);
+  const url = page.url();
+  const inner = page
+    .frames()
+    .find((candidate) => candidate.url().includes("/blocks/") && candidate !== page.mainFrame());
+  expect(await inner?.evaluate(() => origin)).toBe("null");
+  // Neither the frame nor the tab around it goes anywhere.
+  await inner?.evaluate(() => {
+    try {
+      if (window.top) window.top.location.href = "http://evil.test/top";
+    } catch {
+      // Refused by the sandbox.
+    }
+    location.href = "http://evil.test/nav";
+  });
+  await expect.poll(() => inner?.url()).toBe("chrome-error://chromewebdata/");
+  expect(page.url()).toBe(url);
+  expect(requests).toBe(0);
+  expect(opened).toBe(0);
 });

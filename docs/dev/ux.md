@@ -801,8 +801,14 @@ A document is an item's published Markdown, read on a page of its own, a version
    sideways inside the block; Hide data closes it, and the button is full width and 44px tall on a phone. It uses the
    app's colours with their dark values, with no white panel, and no animation. The rail heads a chart's threads `Chart:
    <title>`, or `Chart`, also when the thread is on an earlier version's chart. An image the document carries (`image:`
-   followed by its hash) shows at most the column's width; any other image is a link, as everywhere. A block of raw HTML
-   shows as preformatted text, not rendered.
+   followed by its hash) shows at most the column's width; any other image is a link, as everywhere. An HTML block (an
+   `html` fence) is drawn live in a frame the width of the column, with the column's rounded border, no padding and a
+   white panel in the dark scheme too. It is 160px tall until the page in it reports its height, at least 48px, and at
+   most 80% of the window's height or 1600px, whichever is less; past that it scrolls inside and `Scrolls inside` stands
+   under it. `Open full width ↗` under the frame, at the right, opens in a new tab a page with the block alone, in a
+   frame filling the window, outside the app's shell; the link is 44px tall on a phone. The frame is titled for screen readers with the HTML's `<title>`, or `HTML block`, and the rail heads its
+   threads `HTML: <title>`, or `HTML block`. A version published before HTML blocks keeps its `html` fence as a code
+   block. A block of raw HTML outside a fence still shows as preformatted text, not rendered.
 5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
 6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than
