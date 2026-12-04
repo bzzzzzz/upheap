@@ -65,10 +65,7 @@ fn is_local(destination: &str) -> bool {
     }
     let mut chars = destination.chars();
     let has_scheme = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars
-            .skip_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-            .next()
-            == Some(':');
+        && chars.find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))) == Some(':');
     !has_scheme
 }
 
