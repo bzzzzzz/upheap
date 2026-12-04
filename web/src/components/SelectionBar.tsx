@@ -79,7 +79,7 @@ export function SelectionBars({
     setRefused(null);
   };
   const moveTo = async (to: HeapRef & { id: string }, name: string) => {
-    // Items already in `to` aren't sent: the server would answer them as moved, and the toast would count them.
+    // Items already in `to` aren't sent: there is nothing to move.
     const sent = chosen.filter((item) => item.heap_id !== to.id);
     try {
       const answer = await move.mutateAsync({ items: sent, to, heapOf });

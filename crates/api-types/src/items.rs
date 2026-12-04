@@ -886,7 +886,13 @@ pub struct ItemNotMovedDto {
 pub struct ItemsMovedDto {
     /// The items that moved, in the order of the request.
     pub moved: Vec<ItemDto>,
-    /// The items that didn't, in the order of the request.
+    /// The items that were in the target heap already, as they are, in the order of the request. Nothing changed for
+    /// them.
+    // Defaults so this client reads a server older than this list, which answers those items in `moved`.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub unchanged: Vec<ItemDto>,
+    /// The items that didn't move, in the order of the request.
     pub not_moved: Vec<ItemNotMovedDto>,
 }
 

@@ -2152,9 +2152,10 @@ export interface paths {
          *     the order given, in its own transaction. One that can't move doesn't stop the others and doesn't undo them. Each item
          *     carries its own `version`, so there is no `If-Match`. `{team}` is the target heap's team, and the items may come
          *     from any heap the single move would take them from. The response lists the items that moved, as the single move
-         *     answers, and the ones that didn't with the problem the single move would have answered with for each, both in the
-         *     order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
-         *     see, or the whole request is refused with `heap_not_in_team`.
+         *     answers; the ones that were in the target heap already, as they are; and the ones that didn't move, with the
+         *     problem the single move would have answered with for each; all in the order of the request. An empty list moves
+         *     nothing and succeeds. The target must be a heap of `{team}` the caller can see, or the whole request is refused
+         *     with `heap_not_in_team`.
          */
         post: operations["move_items"];
         delete?: never;
@@ -4329,8 +4330,13 @@ export interface components {
         ItemsMoveResponse: {
             /** @description The items that moved, in the order of the request. */
             moved: components["schemas"]["Item"][];
-            /** @description The items that didn't, in the order of the request. */
+            /** @description The items that didn't move, in the order of the request. */
             not_moved: components["schemas"]["ItemNotMoved"][];
+            /**
+             * @description The items that were in the target heap already, as they are, in the order of the request. Nothing changed for
+             *     them.
+             */
+            unchanged: components["schemas"]["Item"][];
         };
         /**
          * @description What an item is. A note or a reminder becomes a task in place; a task never goes back, and a note and a reminder
