@@ -655,7 +655,7 @@ async fn going_to_done_matches_a_note_sent_all_the_way() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn an_open_question_makes_the_item_wait_and_a_blocked_item_with_a_turn_is_queued() -> Result<()> {
+async fn an_open_question_makes_the_item_wait_and_a_blocked_item_with_a_turn_is_held() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
@@ -678,18 +678,14 @@ async fn an_open_question_makes_the_item_wait_and_a_blocked_item_with_a_turn_is_
     let waits = list(&app, &session, &heap, "agent=waits").await?;
     let queued = list(&app, &session, &heap, "agent=queued").await?;
     let queued_with_blocked = list(&app, &session, &heap, "agent=queued&blocked=shown").await?;
+    let held = list(&app, &session, &heap, "agent=blocked&blocked=shown").await?;
 
     // Assert
     expect_that!(titles(&waits.body["ranked"]), elements_are![eq("Asked")]);
     expect_that!(waits.body["ranked"][0]["item"]["agent_state"], eq(&json!("waits")));
     expect_that!(titles(&queued.body["ranked"]), is_empty());
-    expect_that!(
-        titles(&queued_with_blocked.body["blocked"]),
-        elements_are![eq("Blocked")]
-    );
-    expect_that!(
-        queued_with_blocked.body["blocked"][0]["item"]["agent_state"],
-        eq(&json!("queued"))
-    );
+    expect_that!(titles(&queued_with_blocked.body["blocked"]), is_empty());
+    expect_that!(titles(&held.body["blocked"]), elements_are![eq("Blocked")]);
+    expect_that!(held.body["blocked"][0]["item"]["agent_state"], eq(&json!("blocked")));
     Ok(())
 }
