@@ -1,10 +1,10 @@
 import { hashKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { Item, ItemToStepRequest } from "../schema";
-import { distinctHeaps } from "./items";
 import {
   everyItemKey,
-  rankedKey,
+  everyRankedKey,
+  distinctHeaps,
   closedKey,
   itemKey,
   acrossHeapsKey,
@@ -55,7 +55,8 @@ export function useMoveItem(heap: HeapRef) {
     onSuccess: (saved, { to }) => queryClient.setQueryData(itemKey(to, saved.key), saved),
     onSettled: (saved, _error, { item, to }) => {
       const gone = hashKey(itemKey(heap, item.key));
-      for (const queryKey of [rankedKey(heap), rankedKey(to), closedKey(heap), closedKey(to)]) {
+      // Every list, as a parent heap's list can hold the items of both heaps.
+      for (const queryKey of [everyRankedKey, closedKey(heap), closedKey(to)]) {
         void queryClient.invalidateQueries({ queryKey });
       }
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
@@ -103,8 +104,9 @@ export function useMoveItems(team: string) {
         }),
       ),
     onSettled: (_response, _error, { items, to, heapOf }) => {
+      // Every list, as a parent heap's list can hold the items of the heaps under it.
+      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
       for (const heap of distinctHeaps([...items.map(heapOf), to])) {
-        void queryClient.invalidateQueries({ queryKey: rankedKey(heap) });
         void queryClient.invalidateQueries({ queryKey: closedKey(heap) });
       }
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });

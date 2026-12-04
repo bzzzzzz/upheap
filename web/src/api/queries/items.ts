@@ -6,6 +6,8 @@ import {
   itemKey,
   invalidateHeap,
   replaceListedItem,
+  closedKey,
+  distinctHeaps,
   dropWaitingRows,
   itemEditsScope,
   itemEditKey,
@@ -138,14 +140,15 @@ export function useChangeStates() {
       }
       return { changed, refused };
     },
-    onSettled: (_answer, _error, { items, heapOf }) =>
-      Promise.all(distinctHeaps(items.map(heapOf)).map((heap) => invalidateHeap(queryClient, heap))),
+    // `invalidateHeap` fetches every list again; the other heaps add only their closed lists.
+    onSettled: (_answer, _error, { items, heapOf }) => {
+      const [first, ...others] = distinctHeaps(items.map(heapOf));
+      return Promise.all([
+        first && invalidateHeap(queryClient, first),
+        ...others.map((heap) => queryClient.invalidateQueries({ queryKey: closedKey(heap) })),
+      ]);
+    },
   });
-}
-
-/** The heaps in `heaps`, each once. */
-export function distinctHeaps(heaps: HeapRef[]) {
-  return [...new Map(heaps.map((heap) => [`${heap.team}/${heap.heap}`, heap])).values()];
 }
 
 /** Reads an item of `heap` as it is cached now, without fetching it. */

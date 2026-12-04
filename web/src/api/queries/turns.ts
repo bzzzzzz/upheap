@@ -4,9 +4,9 @@ import type { Item, SendToAgentRequest } from "../schema";
 import { everyRankedKey, itemKey, acrossHeapsKey, invalidateCounts, replaceListedItem, dropStuckRow } from "./keys";
 
 /**
- * Sends the item, of `heap`, to an agent. The answer is the whole item, with its turn, and replaces the cached one and the lists'
- * copies; sending needs no version, as a turn is its own row. A send refused because someone else sent the item first,
- * or blocked it, fetches it again.
+ * Sends the item, of `heap`, to an agent. The answer is the whole item, with its turn, and replaces the cached one and
+ * the lists' copies; sending needs no version, as a turn is its own row. A send refused because someone else sent the
+ * item first, or blocked it, fetches it again.
  */
 export function useSendToAgent() {
   const queryClient = useQueryClient();

@@ -214,6 +214,20 @@ test("a selection across this heap and a child moves to another heap at once", a
   await expect(row(page, "Fair queues")).toBeVisible();
 });
 
+test("a selection of only a child's rows leaves this heap's list once moved", async ({ page, heapPath }) => {
+  const { kernel } = await seedHeaps(page, heapPath);
+  await makeHeap(page, heapPath, "Elsewhere");
+  await selectWithChildren(page, kernel.path, ["Fair queues"]);
+
+  await page.getByRole("button", { name: "Move to…" }).click();
+  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  await picker.getByRole("menuitem", { name: "Elsewhere" }).click();
+  await picker.getByRole("button", { name: "Move 1", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Moved 1 item to Elsewhere." })).toBeVisible();
+  await expect(row(page, "Fair queues")).toHaveCount(0);
+  await expect(row(page, "Own task")).toBeVisible();
+});
+
 test("a child's item the server refuses is listed and stays selected", async ({ page, heapPath }) => {
   const { kernel, scheduler, key } = await seedHeaps(page, heapPath);
   await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);

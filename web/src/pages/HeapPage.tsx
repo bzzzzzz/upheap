@@ -767,7 +767,8 @@ function ItemList({
 /**
  * A row of an item of a heap under this one. It changes the item's state in its own heap, so each row has its own
  * change, and the question to take the item back from an agent, as the rows of All items do. It opens the item over
- * this list, with the heap in `in`, and is selected in select mode like this heap's own rows. No offer to start the next item after Done: this heap's list isn't the child's.
+ * this list, with the heap in `in`, and is selected in select mode like this heap's own rows. No offer to start the
+ * next item after Done: this heap's list isn't the child's.
  */
 function ChildRow({
   entry,

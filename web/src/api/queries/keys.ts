@@ -41,6 +41,11 @@ const ITEMS = "/api/v1/teams/{team}/heaps/{heap}/items";
  */
 export const heapPath = (heap: HeapRef): HeapRef => ({ team: heap.team, heap: heap.heap });
 
+/** The heaps in `heaps`, each once, as paths. */
+export const distinctHeaps = (heaps: HeapRef[]) => [
+  ...new Map(heaps.map((heap) => [`${heap.team}/${heap.heap}`, heapPath(heap)])).values(),
+];
+
 /** Every non-closed item, unfiltered: what an item can be blocked by, whatever the list view shows. */
 export const EVERY_NON_CLOSED_ITEM: ListViewQuery = { open: "shown", in_progress: "shown", blocked: "shown" };
 

@@ -129,11 +129,11 @@ function SendToAgentForm({
 
 /**
  * Done, Won't do, Start / Pause and Send to an agent… on the selection (ux.md, The list §19). Each goes item by item
- * through the single-item endpoint of the item's own heap, `heapOf(item)`; an item the server refuses is listed with its reason and stays selected. `chosen`
- * are the selected rows in the list's order. `begin` starts an action from the button that was pressed, which gets the
- * focus back when a question or the send form is cancelled; `overlays` holds the questions, the send form and the
- * panel of refused items, and is rendered once. Closing the send form keeps its how-far choice and line for the next
- * open (ux.md, Rules §1); Cancel and a finished Send clear them.
+ * through the single-item endpoint of the item's own heap, `heapOf(item)`; an item the server refuses is listed with its
+ * reason and stays selected. `chosen` are the selected rows in the list's order. `begin` starts an action from the
+ * button that was pressed, which gets the focus back when a question or the send form is cancelled; `overlays` holds
+ * the questions, the send form and the panel of refused items, and is rendered once. Closing the send form keeps its
+ * how-far choice and line for the next open (ux.md, Rules §1); Cancel and a finished Send clear them.
  */
 export function useBulkActions({
   heapOf,
