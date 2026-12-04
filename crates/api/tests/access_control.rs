@@ -1558,8 +1558,8 @@ struct World {
 impl World {
     async fn build() -> Result<Self> {
         let app = TestApp::start().await?;
-        let (admin_session, _) = app.register("admin@example.test").await?;
-        let (member_session, _) = app.register("member@example.test").await?;
+        let (admin_session, _) = app.register_as("admin@example.test", "Ada").await?;
+        let (member_session, _) = app.register_as("member@example.test", "Ben").await?;
         let (outsider_session, _) = app.register("outsider@example.test").await?;
 
         // A personal team takes no members, so the shared team is one of its own.
@@ -1812,15 +1812,15 @@ impl World {
 
     /// Creates an item with context, sends it to an agent and has a run end by watching a pull request. Returns the
     /// turn's ID.
-    async fn create_watching_turn(&self) -> Result<String> {
-        let key = self.create_item_with_turn(&self.admin.session, "critical").await?;
-        let run = self.claim_item(&self.admin.session, &key).await?;
+    async fn create_watching_turn(&self, sender: &str) -> Result<String> {
+        let key = self.create_item_with_turn(sender, "critical").await?;
+        let run = self.claim_item(sender, &key).await?;
         let watched = self
             .app
             .send(
                 Method::POST,
                 &format!("/api/v1/work/runs/{run}/watch"),
-                Some(&self.admin.session),
+                Some(sender),
                 Some(json!({ "url": "https://example.test/acme/app/pull/1" })),
             )
             .await?;
@@ -1830,7 +1830,7 @@ impl World {
             .send(
                 Method::GET,
                 &format!("/api/v1/work/watches?heaps={}/{}", self.team_slug, self.heap_slug),
-                Some(&self.admin.session),
+                Some(sender),
                 None,
             )
             .await?;
@@ -1843,16 +1843,16 @@ impl World {
         Ok(found["turn_id"].as_str().context("no turn id")?.to_owned())
     }
 
-    async fn create_stuck_item(&self) -> Result<String> {
-        let key = self.create_item_with_turn(&self.admin.session, "critical").await?;
+    async fn create_stuck_item(&self, sender: &str) -> Result<String> {
+        let key = self.create_item_with_turn(sender, "critical").await?;
         for _ in 0..3 {
-            let run = self.claim_item(&self.admin.session, &key).await?;
+            let run = self.claim_item(sender, &key).await?;
             let finished = self
                 .app
                 .send(
                     Method::POST,
                     &format!("/api/v1/work/runs/{run}/finish"),
-                    Some(&self.admin.session),
+                    Some(sender),
                     Some(json!({ "failure": "crashed" })),
                 )
                 .await?;
@@ -2190,8 +2190,32 @@ impl World {
         }
     }
 
+    /// The session that sends the item an endpoint works on: the one `held` names, else the caller's own so the hold
+    /// doesn't refuse them, or the admin's when they can't send (an outsider or no one).
+    fn sender<'a>(&'a self, session: Option<&'a str>, caller: Caller, held: Option<Caller>) -> &'a str {
+        if let Some(account) = held.and_then(|holder| self.account(holder)) {
+            return &account.session;
+        }
+        match session {
+            Some(session) if !matches!(caller, Caller::Outsider) => session,
+            _ => &self.admin.session,
+        }
+    }
+
     /// Prepares what `endpoint` needs, then calls it as `caller`, with the heap archived for the call when asked.
     async fn call(&self, endpoint: &Endpoint, caller: Caller, archived: bool) -> Result<TestResponse> {
+        self.call_with(endpoint, caller, archived, None).await
+    }
+
+    /// As [`Self::call`], and when `held` names a caller, the target item is first made theirs: they send it to their
+    /// agent, so they hold it and the others are teammates. A target that is no open item is left alone.
+    async fn call_with(
+        &self,
+        endpoint: &Endpoint,
+        caller: Caller,
+        archived: bool,
+        held: Option<Caller>,
+    ) -> Result<TestResponse> {
         // A send is refused in a heap outside the sender's agent heaps, and an earlier call may have taken it out.
         for session in [&self.admin.session, &self.member.session] {
             self.app.accept_heap(session, &self.heap).await?;
@@ -2206,6 +2230,8 @@ impl World {
         let mut new_user = None;
         let mut parameter = Value::Null;
         let mut code = None;
+        // The key of the open item the request writes to, to hold it when asked.
+        let mut target_key: Option<String> = None;
         match endpoint.target {
             Target::Nothing | Target::Heap => {}
             Target::Search => path.push_str("?q=rotate"),
@@ -2304,8 +2330,15 @@ impl World {
                 };
                 self.create_item_with_turn(sender, "critical").await?;
             }
-            Target::StuckItem => path = path.replace("{item}", &self.create_stuck_item().await?),
-            Target::WatchingTurn => path = path.replace("{turn}", &self.create_watching_turn().await?),
+            // Held by their sender: the caller's own, or the admin's when the caller can't send.
+            Target::StuckItem => {
+                let sender = self.sender(session.as_deref(), caller, held);
+                path = path.replace("{item}", &self.create_stuck_item(sender).await?);
+            }
+            Target::WatchingTurn => {
+                let sender = self.sender(session.as_deref(), caller, held);
+                path = path.replace("{turn}", &self.create_watching_turn(sender).await?);
+            }
             Target::ReachedItem => path = path.replace("{item}", &self.create_reached_item().await?),
             Target::OwnRun => {
                 let run = match session.as_deref() {
@@ -2323,10 +2356,14 @@ impl World {
                 let (key, version) = self.create_item(matches!(endpoint.target, Target::ClosedItem)).await?;
                 path = path.replace("{item}", &key);
                 if_match = Some(version);
+                if matches!(endpoint.target, Target::OpenItem) {
+                    target_key = Some(key);
+                }
             }
             Target::ItemAndSecondHeap => {
                 let (key, version) = self.create_item(false).await?;
                 path = path.replace("{item}", &key);
+                target_key = Some(key);
                 if_match = Some(version);
                 // The body reads the heap's ID from here, as it reads a parameter's.
                 parameter = self.create_heap().await?;
@@ -2334,12 +2371,14 @@ impl World {
             Target::ItemAndAnchor => {
                 let (key, version) = self.create_item(false).await?;
                 path = path.replace("{item}", &key);
+                target_key = Some(key);
                 if_match = Some(version);
                 // The body reads the anchor's ID from here.
                 parameter = self.create_task().await?;
             }
             Target::ItemsAndSecondHeap => {
                 let (key, _) = self.create_item(false).await?;
+                target_key = Some(key.clone());
                 let item = self
                     .app
                     .send(
@@ -2356,30 +2395,36 @@ impl World {
             Target::TaskWithStep => {
                 let (key, version) = self.create_task_with_step().await?;
                 path = path.replace("{item}", &key).replace("{step}", "1");
+                target_key = Some(key);
                 if_match = Some(version);
             }
             Target::NoteAndTask => {
                 let (key, _) = self.create_item(false).await?;
                 path = path.replace("{item}", &key);
+                target_key = Some(key);
                 // The body reads the task's ID from here.
                 parameter = self.create_task().await?;
             }
             Target::NoteForHeap => {
-                let (_, note) = self.create_note().await?;
+                let (key, note) = self.create_note().await?;
+                target_key = Some(key);
                 // The body reads the note's ID from here.
                 parameter = note;
             }
             Target::NoteWithTaskMade => {
                 let key = self.create_note_with_task_made().await?;
                 path = path.replace("{item}", &key);
+                target_key = Some(key);
             }
             Target::ItemWithDocument => {
                 let key = self.create_item_with_document().await?;
                 path = path.replace("{item}", &key).replace("{document}", "1");
+                target_key = Some(key);
             }
             Target::ItemWithQuestion => {
                 let (key, version) = self.create_item_with_question().await?;
                 path = path.replace("{item}", &key).replace("{question}", "1");
+                target_key = Some(key);
                 if_match = Some(version);
             }
             Target::Tag => {
@@ -2478,6 +2523,18 @@ impl World {
                 };
             }
         }
+        if let (Some(holder), Some(key)) = (held.and_then(|holder| self.account(holder)), &target_key) {
+            let sent = self
+                .app
+                .send(
+                    Method::POST,
+                    &format!("{}/items/{key}/turn", self.heap_path()),
+                    Some(&holder.session),
+                    Some(json!({ "reach": "one" })),
+                )
+                .await?;
+            anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        }
         let mut headers = vec![("x-csrf-protection", "1")];
         if let Some(version) = &if_match {
             headers.push(("if-match", version));
@@ -2566,6 +2623,99 @@ async fn archived_heaps_refuse_writes_and_allow_reads() -> Result<()> {
                     endpoint.method, endpoint.path
                 ));
             }
+        }
+    }
+
+    // Assert
+    expect_that!(mismatches, is_empty());
+    Ok(())
+}
+
+/// What the teammate of the item's holder gets from `endpoint`, whose target an admin's agent holds.
+enum Teammate {
+    /// The write is refused with `item_held`.
+    Refused,
+    /// The row's own success: a read, or a write the hold leaves open.
+    Open,
+}
+
+#[gtest]
+#[tokio::test]
+async fn held_items_refuse_writes_by_everyone_but_the_holder() -> Result<()> {
+    // Arrange: the rows that work on one item, a note for a heap or a watch of one. Redo is left out: it is refused
+    // unless no turn is open, so its item is never held.
+    let world = World::build().await?;
+    let on_item = |endpoint: &Endpoint| {
+        (endpoint.path.contains("{item}") || endpoint.path == "/work/watches/{turn}/fire")
+            && !endpoint.path.ends_with("/turn/redo")
+    };
+    let rows: Vec<Endpoint> = endpoints()
+        .into_iter()
+        .filter(|endpoint| {
+            on_item(endpoint) || matches!(endpoint.target, Target::NoteForHeap | Target::ItemsAndSecondHeap)
+        })
+        .collect();
+    let mut mismatches = Vec::new();
+
+    // Act
+    for endpoint in &rows {
+        let teammate = if matches!(endpoint.method, Method::GET)
+            || endpoint.path.ends_with("/place")
+            || (endpoint.method == Method::DELETE && endpoint.path.ends_with("/turn"))
+            // A closed item has no open turn.
+            || matches!(endpoint.target, Target::ClosedItem)
+        {
+            Teammate::Open
+        } else {
+            Teammate::Refused
+        };
+        // Making a heap is for admins, so there the teammate is the admin and the member holds the note.
+        let (holder, teammate_caller, held_name) = if matches!(endpoint.target, Target::NoteForHeap) {
+            (Caller::Member, Caller::Admin, "Ben")
+        } else {
+            (Caller::Admin, Caller::Member, "Ada")
+        };
+        let name = format!("{} {}", endpoint.method, endpoint.path);
+        let refused = world.call_with(endpoint, teammate_caller, false, Some(holder)).await?;
+        match teammate {
+            Teammate::Refused => {
+                let bulk = matches!(endpoint.target, Target::ItemsAndSecondHeap);
+                let problem = if bulk {
+                    &refused.body["not_moved"][0]["problem"]
+                } else {
+                    &refused.body
+                };
+                let ok = refused.status == if bulk { StatusCode::OK } else { StatusCode::CONFLICT }
+                    && problem["code"] == "item_held"
+                    && problem["title"].as_str().is_some_and(|title| title.contains(held_name))
+                    && problem["item_key"].is_string();
+                if !ok {
+                    mismatches.push(format!(
+                        "{name} as the teammate: got {} {}",
+                        refused.status, refused.body
+                    ));
+                }
+            }
+            Teammate::Open => {
+                if Outcome::of(&refused) != Outcome::success(endpoint.success) {
+                    mismatches.push(format!(
+                        "{name} as the teammate: got {} {}",
+                        refused.status, refused.body
+                    ));
+                }
+            }
+        }
+        // The holder, on a fresh item, does what the row does, and a send finds the turn open.
+        let own = world
+            .call_with(endpoint, Caller::Admin, false, Some(Caller::Admin))
+            .await?;
+        let wanted = if endpoint.path.ends_with("/items/{item}/turn") && endpoint.method == Method::POST {
+            Outcome::problem(StatusCode::CONFLICT, "turn_open")
+        } else {
+            Outcome::success(endpoint.success)
+        };
+        if Outcome::of(&own) != wanted {
+            mismatches.push(format!("{name} as the holder: got {} {}", own.status, own.body));
         }
     }
 
