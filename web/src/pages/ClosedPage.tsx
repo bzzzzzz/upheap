@@ -9,6 +9,7 @@ import { useMe } from "../api/queries/me";
 import { acrossSubtitle } from "../components/acrossHeaps";
 import { becameWords, CLOSED_GROUP_LABELS, STATE_LABELS } from "../components/labels";
 import { useUserName } from "../components/userName";
+import { HeapLink, type HeapLabel } from "../components/ItemRow";
 import { HeapNotFound, TeamNotFound } from "../components/NotFound";
 import { teamName } from "../components/teamName";
 import { RequestId } from "../components/RequestId";
@@ -18,7 +19,7 @@ import { Saving } from "../components/Saving";
 interface ClosedEntry {
   item: Item;
   heapRef: HeapRef;
-  heapLabel?: string;
+  heapLabel?: HeapLabel;
 }
 
 /** A run of entries next to each other with the same `closed_group`, as the server groups them. */
@@ -99,10 +100,14 @@ export function AllClosedPage({ team }: { team: string | undefined }) {
       entries={closed.data.pages.flatMap((page) =>
         page.items.map(({ item, heap }) => {
           const ofTeam = me?.teams.find((t) => t.slug === heap.team_slug);
+          const heapRef = { team: heap.team_slug, heap: heap.slug };
           return {
             item,
-            heapRef: { team: heap.team_slug, heap: heap.slug },
-            heapLabel: several && me && ofTeam ? `${heap.name} · ${teamName(ofTeam, me)}` : heap.name,
+            heapRef,
+            heapLabel: {
+              text: several && me && ofTeam ? `${heap.name} · ${teamName(ofTeam, me)}` : heap.name,
+              heap: heapRef,
+            },
           };
         }),
       )}
@@ -243,7 +248,12 @@ function ClosedRow({
         <p className="text-xs break-words text-muted max-sm:text-[13px]">
           {became ? becameText(item) : STATE_LABELS[item.state]} · {item.closed_label}
           {by && ` by ${by}`}
-          {heapLabel && ` · ${heapLabel}`}
+          {heapLabel && (
+            <>
+              {" · "}
+              <HeapLink label={heapLabel} className="max-sm:text-[13px]" />
+            </>
+          )}
         </p>
       </div>
       {item.allowed_actions.includes("reopen") && (
