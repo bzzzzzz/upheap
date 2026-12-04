@@ -236,4 +236,3 @@ async fn query_i64(db: &DatabaseConnection, backend: DbBackend, sql: &str) -> Re
         .transpose()?
         .flatten())
 }
-// Temporary: makes this PR run the MySQL and Postgres jobs once. Reverted before review.
