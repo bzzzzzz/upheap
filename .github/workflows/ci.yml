@@ -97,6 +97,9 @@ jobs:
 
   # The store and API suites again, on MySQL. Each test creates its own database on this server
   # (crates/store/src/testing.rs), so SQLite-only assumptions in migrations and queries fail here.
+  # The server is started with `docker run` because a service container can't take server flags. It skips the binary
+  # log, the doublewrite buffer and the flush on every commit: the data is throwaway. Not on tmpfs: the suites leave
+  # about 7 GB of test databases behind, which is more memory than a runner can spare.
   mysql:
     name: MySQL
     needs: changes
@@ -106,22 +109,15 @@ jobs:
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.db == 'true')
     runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd "mysqladmin ping -uroot -proot --silent"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     env:
       TEST_DATABASE_URL: mysql://root:root@127.0.0.1:3306
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start MySQL
+        run: >-
+          docker run -d --name mysql -e MYSQL_ROOT_PASSWORD=root -p 3306:3306 mysql:8.4
+          --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=OFF
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -131,11 +127,24 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # Over TCP: the image's init phase runs a temporary server that listens on the socket only.
+      - name: Wait for MySQL
+        run: |
+          for _ in $(seq 60); do
+            docker exec mysql mysql -h127.0.0.1 -uroot -proot -e 'SELECT 1' >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs mysql
+          exit 1
+
       - name: Test on MySQL
         run: cargo test -p store -p api --locked
 
   # The same suites on Postgres, which production runs on (operations.md). It catches what neither
   # SQLite nor MySQL does: stricter types, ambiguous names in upserts, and a failed statement ending its transaction.
+  # Started with `docker run` for the same reason as MySQL: a service container can't take server flags. fsync and
+  # full-page writes are off because the data is throwaway. Not on tmpfs: the suites leave about 10 GB of test
+  # databases behind, which is more memory than a runner can spare.
   postgres:
     name: Postgres
     needs: changes
@@ -143,22 +152,15 @@ jobs:
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.db == 'true')
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start Postgres
+        run: >-
+          docker run -d --name postgres -e POSTGRES_PASSWORD=postgres
+          -p 5432:5432 postgres:17 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -167,6 +169,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Wait for Postgres
+        run: |
+          for _ in $(seq 60); do
+            docker exec postgres pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs postgres
+          exit 1
 
       - name: Test on Postgres
         run: cargo test -p store -p api --locked

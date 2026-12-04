@@ -36,7 +36,7 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 | Auth          | argon2id for local passwords; an own session table with hashed random tokens for the web app; own OAuth 2.0 authorization-code endpoints with PKCE for non-web clients, and personal tokens for machines with no browser. One OpenID Connect provider per server, through the `openidconnect` crate, next to local accounts |
 | Web app       | React, Vite, TanStack Query and Router, Tailwind, React Aria Components, Motion; embedded in the binary with rust-embed                                                                                                                                                                                                     |
 | Observability | `tracing` with JSON logs, request IDs, `/healthz` and `/readyz`                                                                                                                                                                                                                                                             |
-| Testing       | `cargo test` with googletest matchers, proptest for ranking invariants, MySQL and Postgres service containers in CI, Playwright end to end                                                                                                                                                                                  |
+| Testing       | `cargo test` with googletest matchers, proptest for ranking invariants, MySQL and Postgres containers in CI, Playwright end to end                                                                                                                                                                                          |
 | Packaging     | A static binary in a minimal Alpine image; docker-compose with SQLite on a volume; Cloud Run with Neon Postgres in production; the CLI and the server as static binaries on GitHub Releases, with a Homebrew cask for the CLI ([operations.md](../operator/operations.md))                                                  |
 
 ## Workspace
@@ -725,8 +725,8 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    without a row fails the test.
 3. **Store and service:** the store and API suites (the API suite drives the services) run against in-memory
    SQLite, and again against MySQL and Postgres in CI. `TEST_DATABASE_URL` points them at a server, and each test
-   creates its own database there. Service containers rather than testcontainers keep `cargo test` free of Docker
-   and the tests free of container start-up.
+   gets its own database there, copied from a template migrated once per run (`store::testing`). Containers CI
+   starts, rather than testcontainers, keep `cargo test` free of Docker and the tests free of container start-up.
 4. **API contract:** `openapi.json` and the generated TypeScript types are checked in, and CI fails if either
    changes without being regenerated.
 5. **End to end:** Playwright covers the golden paths (sign up and sign in, add and rank, block and unblock, close
