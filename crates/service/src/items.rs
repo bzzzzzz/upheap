@@ -376,7 +376,8 @@ impl Services {
     }
 
     /// [`list_ranked`](Self::list_ranked) after the caller's right to view `heap` is settled: `role` is their role in
-    /// its team, `caller` their user, `as_of` the time to rank at and `now` the time their labels and actions are worked out at.
+    /// its team, `caller` their user, `as_of` the time to rank at and `now` the time their labels and actions are
+    /// worked out at.
     pub(crate) async fn rank_heap_list(
         &self,
         heap: Heap,
@@ -998,7 +999,16 @@ impl Services {
             questions: Some(Vec::new()),
             comments: Some(Vec::new()),
             runs: Some(Vec::new()),
-            turns: None,
+            // Its one turn, if it was sent as it was added.
+            turns: Some(
+                turn.iter()
+                    .map(|view| ItemTurnView {
+                        turn: view.turn.clone(),
+                        held_by: view.opened_by.clone(),
+                        ended_by: None,
+                    })
+                    .collect(),
+            ),
             waits_for_you: false,
             // A new item has no questions, so an open turn is an agent having it.
             with_agent: turn.is_some(),

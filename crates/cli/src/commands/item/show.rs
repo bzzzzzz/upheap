@@ -191,7 +191,7 @@ fn turn_end_text(turn: &ItemTurnDto) -> String {
     format!("{word}{by}{when}")
 }
 
-/// Whose agent has the item and where it stands, as `Ada's, queued since 2 hours ago, no run`; none when no agent has
+/// Whose agent has the item and where it stands, as `Ada's, queued since 14:02, no run`; none when no agent has
 /// it. An unknown holder reads `an agent`, and an unknown person `its person`.
 fn agent_text(item: &ItemDto) -> Option<String> {
     let holder = item.holder.as_ref().map(|holder| holder.display_name.as_str());
