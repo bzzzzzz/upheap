@@ -17,7 +17,7 @@ use domain::turn::{
 use domain::{ItemId, Timestamp, TurnId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_goal_met, describe_new_turn, describe_reached, describe_redone, describe_retry,
@@ -51,6 +51,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -147,6 +148,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         let now = self.now();
         let open = store::turns::find_open_turn_locking(&txn, item.id)

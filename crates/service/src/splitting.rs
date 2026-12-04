@@ -21,7 +21,7 @@ use domain::turn::{TakeBackWhy, TurnSource};
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held};
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
@@ -90,6 +90,7 @@ impl Services {
             .collect();
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?
             .filter(|note| note.heap_id == heap.id)
@@ -324,6 +325,7 @@ impl Services {
             .map_err(|error| in_run(principal, error))?;
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let heap = &access.heap;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?
@@ -336,6 +338,7 @@ impl Services {
             .await?
             .filter(|task| task.heap_id == heap.id)
             .ok_or(ServiceError::StepTaskNotInHeap { item_id: task_id })?;
+        ensure_not_held(&txn, principal, &task).await?;
         check_steps_editable(&task)?;
         let steps = store::steps::list_steps_locking(&txn, task.id).await?;
         let placement = place_step(&task, &steps, None)?;

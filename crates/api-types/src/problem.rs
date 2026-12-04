@@ -23,7 +23,7 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
     /// The key of the item the error is about, when it is one other than the item asked for: the item a run holds,
-    /// for `run_wrong_item`.
+    /// for `run_wrong_item`; the held item, for `item_held`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_key: Option<String>,
     /// The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits.

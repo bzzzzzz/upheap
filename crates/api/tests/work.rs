@@ -2474,7 +2474,9 @@ async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
 
     // Assert
     expect_that!(by_member.status, eq(StatusCode::NOT_FOUND));
+    // The run is looked at before the hold, so a run that isn't theirs is not found.
     expect_that!(write_by_member.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(write_by_member.body["code"], eq(&json!("not_found")));
     Ok(())
 }
 

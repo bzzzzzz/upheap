@@ -395,7 +395,7 @@ struct WatchParams {
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 403, description = "`forbidden`, or from inside a run `run_forbidden`", body = Problem),
         (status = 404, description = "No such turn, or not in the caller's teams", body = Problem),
-        (status = 409, description = "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`", body = Problem),
+        (status = 409, description = "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "`field_empty` or `field_too_long` (`field` `what`, or `body` when the whole comment is too long)", body = Problem),
     ))]
 async fn fire_watch(

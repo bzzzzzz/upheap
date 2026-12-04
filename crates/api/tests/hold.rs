@@ -1,0 +1,567 @@
+//! The hold on a held item: while one person's agent has an item, every write to it by anyone else is refused with
+//! `item_held`, naming them, and what the reader may do is their own. The table of every route is in
+//! `access_control.rs`.
+
+mod common;
+
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
+use common::{CSRF, TestApp, TestResponse};
+use domain::team::Role;
+use googletest::prelude::*;
+use serde_json::{Value, json};
+
+const PR: &str = "https://example.test/pull/1";
+
+/// Ada and Ben in one shared team with one heap, which is among both their agent heaps. Ben is an admin, so an admin
+/// gets nothing extra here, and he can remove Ada from the team.
+struct World {
+    app: TestApp,
+    ada: String,
+    ben: String,
+    ada_id: String,
+    team: String,
+    heap: String,
+    /// `team/heap` by slug, as the queue names it.
+    heap_ref: String,
+}
+
+async fn world() -> Result<World> {
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (ben, _) = app.register_as("ben@example.test", "Ben").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let ada_id = user_id(&app, &ada).await?;
+    let ben_id = user_id(&app, &ben).await?;
+    app.add_member(&team, &ben_id, Role::Admin).await?;
+    for session in [&ada, &ben] {
+        let accepted = app.accept_heap(session, &heap).await?;
+        anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+    }
+    let url = app.heap_url(&heap).await?;
+    let heap_ref = url
+        .strip_prefix("/api/v1/teams/")
+        .context("heap url")?
+        .replace("/heaps/", "/");
+    Ok(World {
+        app,
+        ada,
+        ben,
+        ada_id,
+        team,
+        heap,
+        heap_ref,
+    })
+}
+
+async fn user_id(app: &TestApp, session: &str) -> Result<String> {
+    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+    Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
+}
+
+fn code(response: &TestResponse) -> Option<&str> {
+    response.body["code"].as_str()
+}
+
+fn title(response: &TestResponse) -> &str {
+    response.body["title"].as_str().unwrap_or_default()
+}
+
+fn actions(value: &Value) -> Vec<&str> {
+    value["allowed_actions"]
+        .as_array()
+        .map(|all| all.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+impl World {
+    async fn item_path(&self, key: &str) -> Result<String> {
+        Ok(format!("{}/items/{key}", self.app.heap_url(&self.heap).await?))
+    }
+
+    async fn get(&self, session: &str, key: &str) -> Result<Value> {
+        let path = self.item_path(key).await?;
+        Ok(self.app.send(Method::GET, &path, Some(session), None).await?.body)
+    }
+
+    /// A note, with a description so an agent can take it.
+    async fn note(&self, session: &str, title: &str) -> Result<String> {
+        let item = self
+            .app
+            .new_item(session, &self.heap, json!({ "title": title, "description": "Why" }))
+            .await?;
+        Ok(item["key"].as_str().context("no key")?.to_owned())
+    }
+
+    /// A defined task with one step, so a turn sent now goes to done.
+    async fn defined_task(&self, session: &str, title: &str) -> Result<String> {
+        let key = self.note(session, title).await?;
+        let made = self.edit(session, &key, json!({ "kind": "task" })).await?;
+        anyhow::ensure!(made.status == StatusCode::OK, "to task failed: {}", made.body);
+        let step = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/steps", self.item_path(&key).await?),
+                Some(session),
+                Some(json!({ "title": "Order the certs" })),
+            )
+            .await?;
+        anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+        let defined = self.edit(session, &key, json!({ "stage": "defined" })).await?;
+        anyhow::ensure!(defined.status == StatusCode::OK, "stage failed: {}", defined.body);
+        Ok(key)
+    }
+
+    /// Edits the item at the version `session` reads.
+    async fn edit(&self, session: &str, key: &str, body: Value) -> Result<TestResponse> {
+        let version = self.get(session, key).await?["version"].clone();
+        self.app
+            .patch(session, &self.item_path(key).await?, &version, body)
+            .await
+    }
+
+    async fn comment(&self, session: &str, key: &str) -> Result<TestResponse> {
+        self.app
+            .send(
+                Method::POST,
+                &format!("{}/comments", self.item_path(key).await?),
+                Some(session),
+                Some(json!({ "body": "Use the internal CA." })),
+            )
+            .await
+    }
+
+    async fn send(&self, session: &str, key: &str, body: Value) -> Result<TestResponse> {
+        self.app
+            .send(
+                Method::POST,
+                &format!("{}/turn", self.item_path(key).await?),
+                Some(session),
+                Some(body),
+            )
+            .await
+    }
+
+    /// Ada sends the item to her agent and her loop claims it. Returns the run.
+    async fn ada_sends_and_claims(&self, key: &str) -> Result<String> {
+        let sent = self.send(&self.ada, key, json!({ "reach": "one" })).await?;
+        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        self.claim_for_ada().await
+    }
+
+    async fn claim_for_ada(&self) -> Result<String> {
+        let claimed = self
+            .app
+            .send(
+                Method::POST,
+                "/api/v1/work/runs",
+                Some(&self.ada),
+                Some(json!({ "heaps": [self.heap_ref] })),
+            )
+            .await?;
+        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+        Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
+    }
+
+    async fn run_call(&self, run: &str, action: &str, body: Value) -> Result<TestResponse> {
+        self.app
+            .send(
+                Method::POST,
+                &format!("/api/v1/work/runs/{run}/{action}"),
+                Some(&self.ada),
+                Some(body),
+            )
+            .await
+    }
+
+    /// Asks a question or a review in `run`, on its item.
+    async fn ask_in_run(&self, run: &str, key: &str, body: Value) -> Result<()> {
+        let asked = self
+            .app
+            .send_with(
+                Method::POST,
+                &format!("{}/questions", self.item_path(key).await?),
+                Some(&self.ada),
+                Some(body),
+                &[CSRF, ("upheap-run", run)],
+            )
+            .await?;
+        anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+        Ok(())
+    }
+
+    async fn reply(&self, session: &str, key: &str) -> Result<TestResponse> {
+        let item = self.get(session, key).await?;
+        let version = item["questions"][0]["version"].clone();
+        self.app
+            .patch(
+                session,
+                &format!("{}/questions/1", self.item_path(key).await?),
+                &version,
+                json!({ "reply": { "comment": "Internal" } }),
+            )
+            .await
+    }
+
+    async fn take_back(&self, session: &str, key: &str) -> Result<TestResponse> {
+        self.app
+            .send(
+                Method::DELETE,
+                &format!("{}/turn", self.item_path(key).await?),
+                Some(session),
+                None,
+            )
+            .await
+    }
+
+    /// The item with `key` as the heap's list shows it to `session`.
+    async fn listed(&self, session: &str, key: &str) -> Result<Value> {
+        let listed = self
+            .app
+            .send(
+                Method::GET,
+                &format!("{}/items", self.app.heap_url(&self.heap).await?),
+                Some(session),
+                None,
+            )
+            .await?;
+        ["pinned", "ranked", "blocked"]
+            .iter()
+            .filter_map(|group| listed.body[group].as_array())
+            .flatten()
+            .find(|row| row["item"]["key"] == json!(key))
+            .map(|row| row["item"].clone())
+            .context("the item isn't listed")
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_teammates_edit_comment_and_reply_are_refused_and_change_nothing() -> Result<()> {
+    // Arrange: Ada's agent holds the item and has asked a question on it.
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    let run = w.ada_sends_and_claims(&key).await?;
+    w.ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
+        .await?;
+    let before = w.get(&w.ben, &key).await?;
+
+    // Act
+    let edit = w.edit(&w.ben, &key, json!({ "title": "Rotate all the certs" })).await?;
+    let comment = w.comment(&w.ben, &key).await?;
+    let reply = w.reply(&w.ben, &key).await?;
+    let after = w.get(&w.ben, &key).await?;
+
+    // Assert
+    for refused in [&edit, &comment, &reply] {
+        expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
+        expect_that!(code(refused), some(eq("item_held")));
+        expect_that!(title(refused), eq("Ada's agent has this item"));
+        expect_that!(refused.body["item_key"], eq(&json!(key)));
+    }
+    expect_that!(after["version"], eq(&before["version"]));
+    expect_that!(after["title"], eq(&before["title"]));
+    expect_that!(after["comments"], eq(&json!([])));
+    expect_that!(after["questions"][0]["state"], eq(&json!("open")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_holder_edits_and_comments_while_the_item_is_held() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    w.ada_sends_and_claims(&key).await?;
+
+    // Act
+    let edit = w.edit(&w.ada, &key, json!({ "title": "Rotate all the certs" })).await?;
+    let comment = w.comment(&w.ada, &key).await?;
+
+    // Assert
+    expect_that!(edit.status, eq(StatusCode::OK), "{}", edit.body);
+    expect_that!(comment.status, eq(StatusCode::CREATED), "{}", comment.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn placing_blocking_by_it_renaming_its_tags_and_the_heaps_context_stay_open_to_a_teammate() -> Result<()> {
+    // Arrange: Ada's agent holds an item that carries a tag, and there is another item to place and block.
+    let w = world().await?;
+    let tag = w.app.new_tag_id(&w.ada, &w.heap, "Infra").await?;
+    let held = w
+        .app
+        .new_item(
+            &w.ada,
+            &w.heap,
+            json!({ "title": "Rotate the certs", "description": "Why", "tag_ids": [tag] }),
+        )
+        .await?;
+    let key = held["key"].as_str().context("no key")?;
+    let other = w.note(&w.ada, "Tidy the wiki").await?;
+    w.ada_sends_and_claims(key).await?;
+    let held = w.get(&w.ben, key).await?;
+    let other_item = w.get(&w.ben, &other).await?;
+    let heap_url = w.app.heap_url(&w.heap).await?;
+
+    // Act
+    let placed = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/place", w.item_path(key).await?),
+            Some(&w.ben),
+            Some(json!({ "anchor": other_item["id"], "side": "below" })),
+            &[CSRF, ("if-match", &held["version"].to_string())],
+        )
+        .await?;
+    let reset = w
+        .app
+        .send_with(
+            Method::DELETE,
+            &format!("{}/place", w.item_path(key).await?),
+            Some(&w.ben),
+            None,
+            &[CSRF, ("if-match", &w.get(&w.ben, key).await?["version"].to_string())],
+        )
+        .await?;
+    let blocked = w
+        .edit(
+            &w.ben,
+            &other,
+            json!({ "state": "blocked", "blocked_by_item_id": held["id"] }),
+        )
+        .await?;
+    let tags = w
+        .app
+        .send(Method::GET, &format!("{heap_url}/tags"), Some(&w.ben), None)
+        .await?;
+    let tag_version = tags.body["tags"][0]["version"].clone();
+    let renamed = w
+        .app
+        .patch(
+            &w.ben,
+            &format!("{heap_url}/tags/{tag}"),
+            &tag_version,
+            json!({ "name": "Platform" }),
+        )
+        .await?;
+    let heap = w.app.send(Method::GET, &heap_url, Some(&w.ben), None).await?;
+    let context = w
+        .app
+        .patch(
+            &w.ben,
+            &heap_url,
+            &heap.body["version"],
+            json!({ "context": "Where the work is reviewed" }),
+        )
+        .await?;
+
+    // Assert
+    for (what, response) in [
+        ("place", &placed),
+        ("reset", &reset),
+        ("block", &blocked),
+        ("rename tag", &renamed),
+        ("context", &context),
+    ] {
+        expect_that!(response.status, eq(StatusCode::OK), "{what}: {}", response.body);
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_held_item_offers_a_teammate_only_taking_it_back_and_its_holder_the_usual() -> Result<()> {
+    // Arrange: Ada's agent holds a task with a step and a question.
+    let w = world().await?;
+    let key = w.defined_task(&w.ada, "Rotate the certs").await?;
+    let run = w.ada_sends_and_claims(&key).await?;
+    w.ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
+        .await?;
+
+    // Act
+    let by_ben = w.get(&w.ben, &key).await?;
+    let listed_for_ben = w.listed(&w.ben, &key).await?;
+    let by_ada = w.get(&w.ada, &key).await?;
+
+    // Assert
+    for read in [&by_ben, &listed_for_ben] {
+        expect_that!(actions(read), elements_are![eq(&"take_back")]);
+        expect_that!(read["stage_choices"], eq(&json!([])));
+    }
+    expect_that!(by_ben["steps"][0]["allowed_actions"], eq(&json!([])));
+    expect_that!(by_ben["questions"][0]["allowed_actions"], eq(&json!([])));
+    expect_that!(actions(&by_ada), contains(eq(&"edit")));
+    expect_that!(actions(&by_ada), contains(eq(&"take_back")));
+    expect_that!(by_ada["steps"][0]["allowed_actions"], eq(&json!(["edit"])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_stays_held_while_its_run_finishes_after_the_heap_was_taken_out() -> Result<()> {
+    // Arrange: Ada's agent has a run on the item, then she takes the heap out of her agent heaps.
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    w.ada_sends_and_claims(&key).await?;
+    let url = format!("{}/agent?take_back=true", w.app.heap_url(&w.heap).await?);
+    let left = w.app.send(Method::DELETE, &url, Some(&w.ada), None).await?;
+    anyhow::ensure!(
+        left.body["finishing"][0]["key"] == json!(key),
+        "not finishing: {}",
+        left.body
+    );
+
+    // Act
+    let edit = w.edit(&w.ben, &key, json!({ "title": "Rotate all the certs" })).await?;
+
+    // Assert
+    expect_that!(edit.status, eq(StatusCode::CONFLICT), "{}", edit.body);
+    expect_that!(code(&edit), some(eq("item_held")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_teammate_writes_once_the_holder_is_removed_from_the_team() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    w.ada_sends_and_claims(&key).await?;
+    let refused = w.edit(&w.ben, &key, json!({ "title": "Rotate all the certs" })).await?;
+
+    // Act
+    let removed = w
+        .app
+        .send(
+            Method::DELETE,
+            &w.app.member_url(&w.team, &w.ada_id).await?,
+            Some(&w.ben),
+            None,
+        )
+        .await?;
+    let edit = w.edit(&w.ben, &key, json!({ "title": "Rotate all the certs" })).await?;
+
+    // Assert
+    expect_that!(code(&refused), some(eq("item_held")));
+    expect_that!(removed.status, eq(StatusCode::NO_CONTENT));
+    expect_that!(edit.status, eq(StatusCode::OK), "{}", edit.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_next_turn_of_a_send_all_the_way_is_held_at_once() -> Result<()> {
+    // Arrange: Ada sends a note all the way, and her run makes it a defined task.
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    let sent = w.send(&w.ada, &key, json!({ "reach": "all_the_way" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let run = w.claim_for_ada().await?;
+    let path = w.item_path(&key).await?;
+    let version = w.get(&w.ada, &key).await?["version"].to_string();
+    let task = w
+        .app
+        .send_with(
+            Method::PATCH,
+            &path,
+            Some(&w.ada),
+            Some(json!({ "kind": "task" })),
+            &[CSRF, ("upheap-run", &run), ("if-match", &version)],
+        )
+        .await?;
+    anyhow::ensure!(task.status == StatusCode::OK, "to task failed: {}", task.body);
+    let step = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{path}/steps"),
+            Some(&w.ada),
+            Some(json!({ "title": "Order the certs" })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+
+    // Act
+    let reached = w
+        .run_call(&run, "reached", json!({ "result": "Defined it", "stage": "defined" }))
+        .await?;
+    let edit = w.edit(&w.ben, &key, json!({ "title": "Rotate all the certs" })).await?;
+    let item = w.get(&w.ben, &key).await?;
+
+    // Assert
+    expect_that!(reached.status, eq(StatusCode::OK), "{}", reached.body);
+    expect_that!(item["holder"]["id"], eq(&json!(w.ada_id)));
+    expect_that!(edit.status, eq(StatusCode::CONFLICT), "{}", edit.body);
+    expect_that!(code(&edit), some(eq("item_held")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn taking_back_an_item_in_review_lets_the_teammate_write_and_send_it() -> Result<()> {
+    // Arrange: Ada's agent asks for a review of a task.
+    let w = world().await?;
+    let key = w.defined_task(&w.ada, "Rotate the certs").await?;
+    let run = w.ada_sends_and_claims(&key).await?;
+    w.ask_in_run(
+        &run,
+        &key,
+        json!({ "kind": "review", "text": "The change", "link": PR }),
+    )
+    .await?;
+
+    // Act
+    let taken = w.take_back(&w.ben, &key).await?;
+    let after_take_back = w.get(&w.ben, &key).await?;
+    let edit = w.edit(&w.ben, &key, json!({ "title": "Rotate all the certs" })).await?;
+    let sent = w
+        .send(&w.ben, &key, json!({ "reach": "one", "accept_heap": true }))
+        .await?;
+    let item = w.get(&w.ben, &key).await?;
+
+    // Assert
+    expect_that!(taken.status, eq(StatusCode::OK), "{}", taken.body);
+    expect_that!(after_take_back["holder"], eq(&Value::Null));
+    expect_that!(after_take_back["questions"][0]["state"], eq(&json!("withdrawn")));
+    expect_that!(edit.status, eq(StatusCode::OK), "{}", edit.body);
+    expect_that!(sent.status, eq(StatusCode::CREATED), "{}", sent.body);
+    expect_that!(item["holder"]["display_name"], eq(&json!("Ben")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_whose_item_was_taken_back_and_sent_again_hears_the_run_refusal_not_the_hold() -> Result<()> {
+    // Arrange: Ada's run is on the item, then Ben takes it back and sends it himself.
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    let run = w.ada_sends_and_claims(&key).await?;
+    let taken = w.take_back(&w.ben, &key).await?;
+    anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+    let sent = w
+        .send(&w.ben, &key, json!({ "reach": "one", "accept_heap": true }))
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let comment = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/comments", w.item_path(&key).await?),
+            Some(&w.ada),
+            Some(json!({ "body": "Use the internal CA." })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+
+    // Assert
+    expect_that!(comment.status, eq(StatusCode::CONFLICT), "{}", comment.body);
+    expect_that!(code(&comment), some(eq("run_over")), "{}", comment.body);
+    Ok(())
+}

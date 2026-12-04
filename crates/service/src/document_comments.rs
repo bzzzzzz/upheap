@@ -19,7 +19,7 @@ use domain::validation::ValidationError;
 use domain::{DocumentCommentId, DocumentVersionId, ItemId, UserId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_document_comment;
 use crate::documents::{load_users, read_block_texts};
 use crate::items::in_run;
@@ -166,6 +166,7 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;

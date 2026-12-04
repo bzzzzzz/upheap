@@ -29,7 +29,7 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
     responses(
         (status = 201, body = DocumentImageDto),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
+        (status = 409, description = "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 413, description = "`image_too_large`: over the server's limit", body = Problem),
         (status = 422, description = "`unsupported_image` (`field` `image`): empty, or not a PNG, JPEG, GIF or WebP image. An SVG is refused", body = Problem),
     ))]

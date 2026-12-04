@@ -1214,7 +1214,7 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn a_turn_stays_when_its_person_may_edit_in_the_target_team_and_is_taken_back_otherwise() -> Result<()> {
+async fn a_turn_stays_when_its_person_moves_the_item_and_another_person_may_not_move_it() -> Result<()> {
     // Arrange: Ada's turn on one item, Bob's, who is not in the second team, on another.
     let w = across().await?;
     let bobs = w.app.new_item(&w.ada, &w.from, json!({ "title": "Bob's" })).await?;
@@ -1237,18 +1237,12 @@ async fn a_turn_stays_when_its_person_may_edit_in_the_target_team_and_is_taken_b
     let adas_moved = w.moved().await?;
     let bobs_moved = move_current(&w.app, &w.ada, &w.app.item_url(id(&bobs)).await?, &w.to).await?;
     let log = w.app.audit_entries(&id(&bobs)).await?;
-    let heaps = w.app.audit_heaps(&id(&bobs)).await?;
 
     // Assert
     expect_that!(adas_moved.body["turn"].is_object(), eq(true));
-    expect_that!(bobs_moved.status, eq(StatusCode::OK));
-    expect_that!(bobs_moved.body["turn"], eq(&Value::Null));
-    let taken_back = log.iter().position(|(action, _)| action == "turn_taken_back");
-    expect_that!(taken_back, some(anything()));
-    let at = taken_back.unwrap_or_default();
-    expect_that!(log[at].1["why"], eq(&json!("moved")));
-    // Recorded in the heap the turn belonged to, before the item left it.
-    expect_that!(heaps[at].1, eq(&Some(w.from.clone())));
+    expect_that!(bobs_moved.status, eq(StatusCode::CONFLICT));
+    expect_that!(bobs_moved.body["code"], eq(&json!("item_held")));
+    expect_that!(log.iter().any(|(action, _)| action == "turn_taken_back"), eq(false));
     Ok(())
 }
 

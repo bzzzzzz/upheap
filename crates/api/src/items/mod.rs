@@ -188,7 +188,7 @@ async fn list_closed(
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 403, description = "From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again)", body = Problem),
+        (status = 409, description = "`heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (a `kind` the server doesn't know), `reminder_needs_date` (`due`, for a reminder without a date), `tag_not_in_heap`, `parameter_not_in_heap` or `option_not_in_parameter`, `invalid_fields` (`origin`, on a reminder), `origin_not_in_heap`, or `blocker_not_in_heap` and `blocker_closed` (`blocked_by`), or `field_not_allowed` (`goal`, a goal in `send` the new item can't be sent to)", body = Problem),
     ))]
 async fn create_item(
@@ -243,7 +243,7 @@ async fn get_item(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_forbidden` (a field or state a run may not set), `run_wrong_item` (another item than the run's, named in `item_key`) or `run_done_needs_review`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (a `kind` or `stage` the server doesn't know), `tag_not_in_heap`, `parameter_not_in_heap`, `option_not_in_parameter`, `reminder_needs_date` (`due` cleared on a reminder), `item_not_blocked`, `blocker_not_in_heap`, `blocker_closed` or `blocking_cycle`", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]
@@ -268,7 +268,7 @@ async fn update_item(
     responses(
         (status = 200, body = ItemDto),
         (status = 404, body = Problem),
-        (status = 409, description = "`reopen_window_expired` or `version_conflict`", body = Problem),
+        (status = 409, description = "`reopen_window_expired` or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
     ))]
 async fn reopen_item(
     State(state): State<AppState>,
@@ -302,7 +302,7 @@ async fn reopen_item(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_forbidden`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team)", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 400, description = "A body that isn't a `heap_id`", body = Problem),
         (status = 422, description = "`heap_not_in_team`: the heap doesn't exist or isn't in a team you're in", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
@@ -458,7 +458,7 @@ async fn move_items(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_wrong_item` (another item than the run's, named in `item_key`)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "From inside a run: `not_reached`, naming the first open question or made task that isn't ready", body = Problem),
     ))]
 async fn became_item(
@@ -484,7 +484,7 @@ async fn became_item(
         (status = 200, description = "The note, closed as became, with `became_steps` naming the step", body = ItemDto),
         (status = 403, description = "From inside a run: `run_wrong_item` (another item than the run's, named in `item_key`)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "`step_task_not_in_heap` (`task_id` is no item of the note's heap), or from inside a run `not_reached`, naming the open question", body = Problem),
     ))]
 async fn note_to_step(

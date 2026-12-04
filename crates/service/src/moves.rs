@@ -11,7 +11,7 @@ use domain::turn::{TakeBackWhy, Turn};
 use domain::{HeapId, ItemId, Timestamp, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, ensure_active, find_item_locking_in};
+use crate::access::{authorize_heap, ensure_active, ensure_not_held, find_item_locking_in};
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
@@ -87,6 +87,7 @@ impl Services {
         } else {
             (second, first)
         };
+        ensure_not_held(&txn, principal, &current).await?;
 
         let item = find_item_locking_in(&txn, item_id, from_heap, expected).await?;
         if item.version != expected {
