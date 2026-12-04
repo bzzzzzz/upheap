@@ -20,6 +20,7 @@ import { useRefetchRankedList } from "../api/queries/lists";
 import { useMe } from "../api/queries/me";
 import { useParameters } from "../api/queries/parameters";
 import { heapTags, useTags } from "../api/queries/tags";
+import { useSendToAgent } from "../api/queries/turns";
 import { useAddAnother } from "./addAnother";
 import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass } from "./ChoiceButtons";
 import { DateField } from "./DateField";
@@ -39,7 +40,7 @@ import { Saving } from "./Saving";
 import { Sheet, SheetChoice } from "./Sheet";
 import { TagPicker } from "./TagPicker";
 import { tagChipColor } from "./tagColor";
-import { teamName } from "./teamName";
+import { heapNameOf, teamName } from "./teamName";
 import { useToast, useToastCount } from "./UndoToast";
 
 /** What is on screen over the page, so a key that opens another dialog waits: a dialog, or a confirmation. */
@@ -175,24 +176,27 @@ type Added = {
   joins: string | undefined;
   /** Where the agent it was sent to is going, when it was sent with the add. */
   sentTo: Goal | undefined;
+  /** Whether the heap prepares new notes but this person's agent doesn't take work from it, so nothing was sent. */
+  notSent: boolean;
 };
 
 /**
  * "Added “Title” at #4 in Up next.", or where it went when the list on screen doesn't show it. A reminder to come says
  * when it joins the list instead.
  */
-const addedMessage = ({ title, heapName, place, joins, sentTo }: Added) => {
+const addedMessage = ({ title, heapName, place, joins, sentTo, notSent }: Added) => {
   if (joins) return `Added. It joins the list on ${joins}.`;
   const sent = sentTo ? `, sent to an agent going to: ${GOAL_LABELS[sentTo]}` : "";
-  return place
+  const added = place
     ? `Added “${title}” at #${place.position}${place.section ? ` in ${place.section}` : ""}${sent}.`
     : `Added “${title}” to ${heapName}${sent}.`;
+  return notSent ? `${added} Not sent to an agent: your agent doesn't take work from ${heapName}.` : added;
 };
 
 /** The same, short enough for the corner of a phone's sheet. */
-const addedNote = ({ title, heapName, place, joins, sentTo }: Added) => {
+const addedNote = ({ title, heapName, place, joins, sentTo, notSent }: Added) => {
   if (joins) return `“${title}” joins the list on ${joins}`;
-  const sent = sentTo ? " · sent" : "";
+  const sent = sentTo ? " · sent" : notSent ? " · not sent" : "";
   return place ? `“${title}” added at #${place.position}${sent}` : `“${title}” added to ${heapName}${sent}`;
 };
 
@@ -274,6 +278,7 @@ export function AddItemDialog({
   const [target, setTarget] = useState(heapRef);
   const onScreen = sameHeap(target, heapRef);
   const create = useCreateItem();
+  const send = useSendToAgent();
   const parameters = useParameters(target);
   const targetHeap = useHeap(target);
   const prefill = usePrefill(heapRef, view);
@@ -483,17 +488,33 @@ export function AddItemDialog({
       joins,
       // Only a send the person chose: the heap's prepare turn was already said in the dialog.
       sentTo: add.sending ? item.turn?.going_to : undefined,
+      notSent: item.not_sent === "heap_not_agents",
     };
     if (!add.addAnother || !open.current) {
       // Not over a toast about something done since, such as a row marked done.
       if (toastCount() === add.toasts) {
-        showToast({ message: addedMessage(result), action: { label: "Open it", run: () => openItem(result) } });
+        showToast({
+          message: addedMessage(result),
+          action: result.notSent
+            ? { label: `Add ${result.heapName} and send`, run: () => void addAndSend(item, result) }
+            : { label: "Open it", run: () => openItem(result) },
+        });
       }
     } else if (latest.current === add.number) {
       // Under another heap's title, it says which heap it went into.
       setAdded(sameHeap(add.heap, chosenHeap.current) ? result : { ...result, place: undefined });
     }
   };
+
+  /** Sends the item added in a heap that prepares, one step, adding the heap to the agent's heaps as it goes. */
+  const addAndSend = (item: Item, result: Added) =>
+    send.mutateAsync({ heap: result.heap, item, body: { reach: "one", accept_heap: true } }).then(
+      (saved) =>
+        showToast({
+          message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
+        }),
+      (error: Error) => showToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) }),
+    );
 
   /**
    * When the server refuses the item: the dialog says so, with the draft still there to try again, as nothing clears
@@ -871,11 +892,6 @@ export function AddItemDialog({
       </Modal>
     </ModalOverlay>
   );
-}
-
-/** The name of a heap, from the caller's teams. */
-function heapNameOf(me: Me | undefined, heap: HeapRef): string {
-  return me?.teams.find((team) => team.slug === heap.team)?.heaps.find((h) => h.slug === heap.heap)?.name ?? heap.heap;
 }
 
 /**

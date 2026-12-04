@@ -15,6 +15,7 @@ import { PHONE, useMedia } from "./media";
 import { PopoverSheet } from "./PopoverSheet";
 import { Saving } from "./Saving";
 import { Sheet } from "./Sheet";
+import { heapNameOf } from "./teamName";
 import { useToast } from "./UndoToast";
 import { useConfirmation } from "./useConfirmation";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -256,22 +257,48 @@ export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
   const send = useSendToAgent();
   const takeBack = useTakeBack(heapRef);
   const setToast = useToast();
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
-  const sendWithUndo = (item: Item, reach: Reach, line: string | null, goal?: Goal) =>
-    send.mutateAsync({ heap: heapRef, item, body: goal ? { reach, goal, line } : { reach, line } }).then(
-      (saved) => {
-        setToast({
-          message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
-          undo: () => void takeBack.mutateAsync(saved).then(undefined, failed),
-        });
-        return saved;
-      },
-      (error: Error) => {
-        if (toastErrors) failed(error);
-        return undefined;
-      },
-    );
+  const { data: me } = useMe();
+  const sendWithUndo = (
+    item: Item,
+    reach: Reach,
+    line: string | null,
+    goal?: Goal,
+    acceptHeap?: boolean,
+  ): Promise<Item | undefined> =>
+    send
+      .mutateAsync({
+        heap: heapRef,
+        item,
+        body: { reach, line, ...(goal && { goal }), ...(acceptHeap && { accept_heap: true }) },
+      })
+      .then(
+        (saved) => {
+          setToast({
+            message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
+            undo: () =>
+              void takeBack
+                .mutateAsync(saved)
+                .then(undefined, (error: Error) =>
+                  setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) }),
+                ),
+          });
+          return saved;
+        },
+        (error: Error) => {
+          if (!toastErrors) return undefined;
+          if (error instanceof ApiProblem && error.code === "heap_not_agents") {
+            const heapName = heapNameOf(me, heapRef);
+            setToast({
+              message: `Your agent doesn't take work from ${heapName}.`,
+              action: {
+                label: `Add ${heapName} and send`,
+                run: () => void sendWithUndo(item, reach, line, goal, true),
+              },
+            });
+          } else setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+          return undefined;
+        },
+      );
   return { sendWithUndo, pending: send.isPending, error: send.error };
 }
 
@@ -349,10 +376,19 @@ function SendToAgent({
   // The form's draft lives here, not in the form the popover unmounts, so closing it keeps the draft (ux.md, Rules
   // §1). Send and Cancel clear it.
   const [draft, setDraft] = useState<SendDraft>(emptySendDraft);
+  const { data: me } = useMe();
+  // The send was refused because the heap isn't one of the agent's: the form offers to add it. It stays offered while
+  // the send that adds it is on its way, when the mutation has no error to show.
+  const refused = error instanceof ApiProblem && error.code === "heap_not_agents";
+  const [adding, setAdding] = useState(false);
+  const offered = refused || adding;
 
   const sendNow = (reach: Reach, line: string, picked?: Goal) => {
     sent.current = false;
-    return sendWithUndo(item, reach, line.trim() === "" ? null : line, picked).then((saved) => {
+    const acceptHeap = offered;
+    setAdding(acceptHeap);
+    return sendWithUndo(item, reach, line.trim() === "" ? null : line, picked, acceptHeap).then((saved) => {
+      setAdding(false);
       if (!saved) return;
       sent.current = true;
       setDraft(emptySendDraft);
@@ -376,6 +412,7 @@ function SendToAgent({
         goalChoices={goalChoices}
         pending={pending}
         draft={draft}
+        acceptHeap={offered ? heapNameOf(me, heapRef) : undefined}
         onDraftChange={setDraft}
         onSend={(reach, line, picked) => void sendNow(reach, line, picked)}
         onCancel={() => {
@@ -383,7 +420,7 @@ function SendToAgent({
           onClose(false);
         }}
       />
-      {error && (
+      {error && !refused && (
         <>
           <p role="alert" className="text-sm text-overdue-ink">
             {itemProblem(error)}
@@ -463,6 +500,7 @@ function SendForm({
   goalChoices,
   pending,
   draft,
+  acceptHeap,
   onDraftChange,
   onSend,
   onCancel,
@@ -471,6 +509,8 @@ function SendForm({
   goalChoices: Goal[];
   pending: boolean;
   draft: SendDraft;
+  /** The name of the heap the send was refused in, which the button row then offers to add. */
+  acceptHeap?: string | undefined;
   onDraftChange: (draft: SendDraft) => void;
   onSend: (reach: Reach, line: string, goal?: Goal) => void;
   onCancel: () => void;
@@ -510,10 +550,15 @@ function SendForm({
         <Label className={labelClass}>A line for the agent (optional)</Label>
         <TextArea rows={3} className={fieldClass} />
       </TextField>
+      {acceptHeap !== undefined && (
+        <p role="alert" className="text-sm break-words">
+          Your agent doesn't take work from {acceptHeap}.
+        </p>
+      )}
       <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
         <Button type="submit" isPending={pending} className={`${compactButtonClass.primary} ${focusClass}`}>
           <Saving pending={pending} />
-          Send
+          {acceptHeap === undefined ? "Send" : `Add ${acceptHeap} and send`}
         </Button>
         <Button onPress={onCancel} className={`${compactButtonClass.quiet} ${focusClass}`}>
           Cancel

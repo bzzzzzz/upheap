@@ -332,12 +332,22 @@ pub struct FinishRequestDto {
     pub model: Option<String>,
 }
 
+/// A heap the agent takes work from, with how many open turns the caller opened in it.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentHeap)]
+pub struct AgentHeapDto {
+    #[serde(flatten)]
+    pub heap: ItemHeapDto,
+    /// Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.
+    pub held: u32,
+}
+
 /// The heaps a person's agent takes work from.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = AgentHeaps)]
 pub struct AgentHeapsDto {
     /// Heaps of the teams the person is in now, archived ones included, by team slug then heap slug.
-    pub heaps: Vec<ItemHeapDto>,
+    pub heaps: Vec<AgentHeapDto>,
 }
 
 /// An item the agent holds, with where it is.
@@ -357,7 +367,7 @@ pub struct AgentHeapChangeDto {
     /// Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out).
     pub changed: bool,
     /// The whole set after the request, as `GET /me/agent-heaps` gives it.
-    pub heaps: Vec<ItemHeapDto>,
+    pub heaps: Vec<AgentHeapDto>,
     /// The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
     /// items that the set reached only through it. With `changed` false, what would be. Always present, and empty
     /// when adding.

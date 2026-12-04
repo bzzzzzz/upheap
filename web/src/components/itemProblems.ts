@@ -21,6 +21,7 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   question_answered: "Someone else replied to this question meanwhile.",
   question_withdrawn: "This question was withdrawn.",
   turn_item_blocked: "This item is blocked. Unblock it before sending it to an agent.",
+  heap_not_agents: "Your agent doesn't take work from this heap.",
   turn_open: "Someone already sent this to an agent.",
   turn_not_stuck: "Someone else changed this meanwhile.",
   nothing_to_redo: "The agent's work changed meanwhile: there's nothing to send back.",

@@ -84,6 +84,7 @@ export const acrossHeapsKey = apiKey("/api/v1/me/items");
 /** The closed items across heaps, of every team and of each one, by prefix. */
 export const acrossClosedKey = apiKey("/api/v1/me/items/closed");
 export const meKey = apiKey("/api/v1/me");
+export const agentHeapsKey = apiKey("/api/v1/me/agent-heaps");
 /** Every cached item, in every heap. */
 export const everyItemKey = apiKey("/api/v1/teams/{team}/heaps/{heap}/items/{item}");
 

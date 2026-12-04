@@ -1,14 +1,24 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Plus } from "lucide-react";
+import { useRef, useState } from "react";
+import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
-import type { HeapRef } from "../api/client";
-import type { DecisionRow, Me, ResultRow } from "../api/schema";
+import { requestIdOf, type HeapRef } from "../api/client";
+import type { AgentHeap, AgentHeapChange, DecisionRow, Me, ResultRow } from "../api/schema";
+import { useAddAgentHeap, useAgentHeaps, useRemoveAgentHeap } from "../api/queries/agentHeaps";
 import { useDecisions, useMe, useResults } from "../api/queries/me";
 import { readDecisionsFolded, writeDecisionsFolded } from "../components/agentsStorage";
+import { compactButtonClass } from "../components/buttons";
+import { InlineConfirm } from "../components/InlineConfirm";
+import { itemProblem } from "../components/itemProblems";
 import { KIND_LABELS, STAGE_LABELS } from "../components/labels";
-import { titleTeam } from "../components/teamName";
+import { MenuEntry, MenuHeading, MenuPopover } from "../components/Menu";
 import { RequestId } from "../components/RequestId";
+import { Saving } from "../components/Saving";
+import { teamName, titleTeam } from "../components/teamName";
+import { useToast } from "../components/UndoToast";
+import { useConfirmation } from "../components/useConfirmation";
+import { useFocusAfterRender } from "../components/useFocusAfterRender";
 
 /** How many Your decision rows show before "Show N more". */
 const FIRST_DECISIONS = 5;
@@ -45,7 +55,8 @@ const stageWords = (row: DecisionRow) =>
   `${KIND_LABELS[row.item.kind].toLowerCase()}${row.item.stage ? `, ${STAGE_LABELS[row.item.stage].toLowerCase()}` : ""}`;
 
 /**
- * What agents finished across the person's heaps (ux.md, Agents): Your decision, the items an agent brought to a stable
+ * What agents finished across the person's heaps (ux.md, Agents): My agent's heaps, the heaps the person's agent takes
+ * work from, folded at first, then Your decision, the items an agent brought to a stable
  * state that wait for the person, then the history of the runs that ended as reached, by day.
  */
 export function AgentsPage() {
@@ -65,6 +76,7 @@ export function AgentsPage() {
         <h1 className="text-[22px] font-semibold tracking-[-0.015em]">Agents</h1>
         <p className="text-[13px] text-ink-soft max-sm:text-sm">What agents finished, across your heaps.</p>
       </div>
+      <AgentHeapsSection me={me} />
       {pending ? (
         <p className="py-16 text-center text-muted">Loading…</p>
       ) : failed ? (
@@ -230,5 +242,200 @@ function HistorySection({
         <p className="text-[13px] text-muted">That's the last 30 days. Older runs are on their items.</p>
       )}
     </section>
+  );
+}
+
+const heapsIn = (count: number) => (count === 0 ? "no heaps" : count === 1 ? "1 heap" : `${count} heaps`);
+
+/**
+ * My agent's heaps: the heaps the person's agent takes work from, with how many items it holds in each, Add a heap and
+ * Remove. Folded on every visit. Taking out a heap where the agent holds items asks first, naming what is taken back.
+ */
+function AgentHeapsSection({ me }: { me: Me }) {
+  const heaps = useAgentHeaps();
+  const add = useAddAgentHeap();
+  const setToast = useToast();
+  const focusAfterRender = useFocusAfterRender();
+  const [folded, setFolded] = useState(true);
+  const heading = useRef<HTMLButtonElement>(null);
+  const set = heaps.data?.heaps;
+  const failed = (error: Error) =>
+    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+
+  const addable = me.teams.map((team) => ({
+    team,
+    heaps: team.heaps.filter((heap) => !heap.archived && !set?.some((taken) => taken.id === heap.id)),
+  }));
+  const addableTeams = addable.filter(({ heaps }) => heaps.length > 0);
+  const put = (heap: HeapRef) => add.mutateAsync(heap).then(undefined, failed);
+
+  return (
+    <section aria-label="My agent's heaps" className="flex flex-col gap-1">
+      <h2 className="text-base font-semibold">
+        <button
+          ref={heading}
+          type="button"
+          aria-expanded={!folded}
+          onClick={() => setFolded(!folded)}
+          className="-ml-1 flex min-h-11 items-center gap-1.5 rounded-lg px-1 outline-none focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <ChevronDown aria-hidden="true" className={`size-4 text-ink-soft ${folded ? "-rotate-90" : ""}`} />
+          {set ? `My agent works in ${heapsIn(set.length)}` : "My agent's heaps"}
+        </button>
+      </h2>
+      {!folded &&
+        (heaps.isPending ? (
+          <p className="text-muted">Loading…</p>
+        ) : !set ? (
+          <>
+            <p role="alert" className="text-overdue-ink">
+              {heaps.error?.message}
+            </p>
+            <RequestId error={heaps.error} />
+          </>
+        ) : (
+          <>
+            {set.length === 0 ? (
+              <div>
+                <p>Your agent takes no work yet. Add a heap, then start a loop in a terminal:</p>
+                <pre className="mt-2 w-fit rounded-lg border border-line bg-sunken px-3 py-2 text-left font-mono text-[13px]">
+                  upheap work run
+                </pre>
+              </div>
+            ) : (
+              <ul className="flex flex-col divide-y divide-line">
+                {set.map((heap) => (
+                  <AgentHeapRow
+                    key={heap.id}
+                    me={me}
+                    agentHeap={heap}
+                    onRemoved={() => focusAfterRender(() => heading.current)}
+                    onUndo={put}
+                  />
+                ))}
+              </ul>
+            )}
+            {addableTeams.length > 0 && (
+              <MenuTrigger>
+                <Button
+                  isPending={add.isPending}
+                  className={`${compactButtonClass.bordered} self-start outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
+                >
+                  <Saving pending={add.isPending} />
+                  <Plus aria-hidden="true" className="size-4" />
+                  Add a heap
+                </Button>
+                <MenuPopover placement="bottom start">
+                  <Menu aria-label="Add a heap" className="outline-none">
+                    {me.teams.length > 1
+                      ? addableTeams.map(({ team, heaps: choices }) => (
+                          <MenuSection key={team.id} aria-label={teamName(team, me)}>
+                            <MenuHeading>{teamName(team, me)}</MenuHeading>
+                            {choices.map((heap) => (
+                              <MenuEntry
+                                key={heap.id}
+                                id={heap.id}
+                                onAction={() => void put({ team: team.slug, heap: heap.slug })}
+                              >
+                                {heap.name}
+                              </MenuEntry>
+                            ))}
+                          </MenuSection>
+                        ))
+                      : addableTeams.flatMap(({ team, heaps: choices }) =>
+                          choices.map((heap) => (
+                            <MenuEntry
+                              key={heap.id}
+                              id={heap.id}
+                              onAction={() => void put({ team: team.slug, heap: heap.slug })}
+                            >
+                              {heap.name}
+                            </MenuEntry>
+                          )),
+                        )}
+                  </Menu>
+                </MenuPopover>
+              </MenuTrigger>
+            )}
+          </>
+        ))}
+    </section>
+  );
+}
+
+/** What taking the heap out would take back and wait for, as the confirm says it: "Taken back now (2): A, B." */
+function confirmQuestion(name: string, preview: AgentHeapChange) {
+  const group = (label: string, items: AgentHeapChange["taken_back"]) =>
+    items && items.length > 0 ? ` ${label} (${items.length}): ${items.map((item) => item.title).join(", ")}.` : "";
+  return `Remove ${name} from your agent's heaps?${group("Taken back now", preview.taken_back)}${group("Finishes its run first", preview.finishing)}`;
+}
+
+/** One heap of the set: its name, what the agent holds there, and Remove. */
+function AgentHeapRow({
+  me,
+  agentHeap,
+  onRemoved,
+  onUndo,
+}: {
+  me: Me;
+  agentHeap: AgentHeap;
+  /** Runs once the row is gone, for the caller that moves focus on. */
+  onRemoved: () => void;
+  onUndo: (heap: HeapRef) => Promise<unknown>;
+}) {
+  const remove = useRemoveAgentHeap();
+  const setToast = useToast();
+  const { confirming, ask, cancel, buttonRef } = useConfirmation();
+  const [preview, setPreview] = useState<AgentHeapChange | null>(null);
+  const heap: HeapRef = { team: agentHeap.team_slug, heap: agentHeap.slug };
+  // A personal heap goes without its team, whose stored name is the person's (as the page's other rows name a heap).
+  const team = me.teams.length > 1 ? titleTeam(me, heap) : undefined;
+  const label = team ? `${agentHeap.name} · ${team}` : agentHeap.name;
+  const failed = (error: Error) =>
+    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const out = (undo?: () => void) => {
+    setToast({ message: `${agentHeap.name} is out of your agent's heaps.`, ...(undo && { undo }) });
+    onRemoved();
+  };
+
+  const press = () =>
+    remove.mutateAsync({ heap, takeBack: false }).then((answer) => {
+      if (!answer.changed && ((answer.taken_back ?? []).length > 0 || (answer.finishing ?? []).length > 0)) {
+        setPreview(answer);
+        ask();
+      } else out(() => void onUndo(heap));
+    }, failed);
+  const confirm = () => remove.mutateAsync({ heap, takeBack: true }).then(() => out(), failed);
+
+  return (
+    <li data-heap={agentHeap.id} className="flex flex-col gap-2 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="min-w-0 break-words">{label}</span>
+        <span className="flex items-center gap-3">
+          <span className="text-xs text-muted tabular-nums">{agentHeap.held} held</span>
+          <Button
+            ref={buttonRef}
+            isPending={remove.isPending && !confirming}
+            isDisabled={remove.isPending}
+            aria-label={`Remove ${agentHeap.name}`}
+            onPress={press}
+            className={`${compactButtonClass.bordered} outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
+          >
+            <Saving pending={remove.isPending && !confirming} />
+            Remove
+          </Button>
+        </span>
+      </div>
+      {confirming && preview && (
+        <InlineConfirm
+          question={confirmQuestion(agentHeap.name, preview)}
+          confirmLabel="Remove"
+          pending={remove.isPending}
+          error={null}
+          onConfirm={() => void confirm()}
+          onCancel={cancel}
+        />
+      )}
+    </li>
   );
 }

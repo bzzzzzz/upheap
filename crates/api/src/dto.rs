@@ -13,7 +13,7 @@ use api_types::common::{
 };
 use api_types::turns::{GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
-use api_types::work::ItemRunDto;
+use api_types::work::{AgentHeapDto, ItemRunDto};
 use domain::Timestamp;
 use domain::due::{describe_ago, describe_date, describe_due, describe_since, group_closed};
 use domain::heap::Heap;
@@ -188,10 +188,13 @@ pub(crate) fn to_item_heap_dto(heap: &Heap, team: &Team) -> ItemHeapDto {
     }
 }
 
-pub(crate) fn to_agent_heap_dtos(heaps: &[AgentHeap]) -> Vec<ItemHeapDto> {
+pub(crate) fn to_agent_heap_dtos(heaps: &[AgentHeap]) -> Vec<AgentHeapDto> {
     heaps
         .iter()
-        .map(|agent| to_item_heap_dto(&agent.heap, &agent.team))
+        .map(|agent| AgentHeapDto {
+            heap: to_item_heap_dto(&agent.heap, &agent.team),
+            held: agent.held,
+        })
         .collect()
 }
 

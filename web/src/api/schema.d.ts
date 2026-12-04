@@ -2818,6 +2818,14 @@ export interface components {
          * @enum {string}
          */
         Age: "keep" | "new";
+        /** @description A heap the agent takes work from, with how many open turns the caller opened in it. */
+        AgentHeap: components["schemas"]["ItemHeap"] & {
+            /**
+             * Format: int32
+             * @description Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.
+             */
+            held: number;
+        };
         /** @description What adding a heap to the agent's heaps, or taking one out, did. */
         AgentHeapChange: {
             /** @description Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out). */
@@ -2828,7 +2836,7 @@ export interface components {
              */
             finishing?: components["schemas"]["HeldItem"][];
             /** @description The whole set after the request, as `GET /me/agent-heaps` gives it. */
-            heaps: components["schemas"]["ItemHeap"][];
+            heaps: components["schemas"]["AgentHeap"][];
             /**
              * @description The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
              *     items that the set reached only through it. With `changed` false, what would be. Always present, and empty
@@ -2839,7 +2847,7 @@ export interface components {
         /** @description The heaps a person's agent takes work from. */
         AgentHeaps: {
             /** @description Heaps of the teams the person is in now, archived ones included, by team slug then heap slug. */
-            heaps: components["schemas"]["ItemHeap"][];
+            heaps: components["schemas"]["AgentHeap"][];
         };
         /**
          * @description Where an item stands with the agents, for the list's `agent` filter.
@@ -6164,6 +6172,7 @@ export type AddMemberRequest = components['schemas']['AddMemberRequest'];
 export type AddOptionRequest = components['schemas']['AddOptionRequest'];
 export type AddStepRequest = components['schemas']['AddStepRequest'];
 export type Age = components['schemas']['Age'];
+export type AgentHeap = components['schemas']['AgentHeap'];
 export type AgentHeapChange = components['schemas']['AgentHeapChange'];
 export type AgentHeaps = components['schemas']['AgentHeaps'];
 export type AgentState = components['schemas']['AgentState'];

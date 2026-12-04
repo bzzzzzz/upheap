@@ -13423,6 +13423,28 @@
           "new"
         ]
       },
+      "AgentHeap": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ItemHeap"
+          },
+          {
+            "type": "object",
+            "required": [
+              "held"
+            ],
+            "properties": {
+              "held": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "A heap the agent takes work from, with how many open turns the caller opened in it."
+      },
       "AgentHeapChange": {
         "type": "object",
         "description": "What adding a heap to the agent's heaps, or taking one out, did.",
@@ -13445,7 +13467,7 @@
           "heaps": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ItemHeap"
+              "$ref": "#/components/schemas/AgentHeap"
             },
             "description": "The whole set after the request, as `GET /me/agent-heaps` gives it."
           },
@@ -13468,7 +13490,7 @@
           "heaps": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ItemHeap"
+              "$ref": "#/components/schemas/AgentHeap"
             },
             "description": "Heaps of the teams the person is in now, archived ones included, by team slug then heap slug."
           }
