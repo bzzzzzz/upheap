@@ -709,8 +709,8 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    without a row fails the test.
 3. **Store and service:** the store and API suites (the API suite drives the services) run against in-memory
    SQLite, and again against MySQL and Postgres in CI. `TEST_DATABASE_URL` points them at a server, and each test
-   creates its own database there. Service containers rather than testcontainers keep `cargo test` free of Docker
-   and the tests free of container start-up.
+   gets its own database there, copied from a template migrated once per run (`store::testing`). Containers CI
+   starts, rather than testcontainers, keep `cargo test` free of Docker and the tests free of container start-up.
 4. **API contract:** `openapi.json` and the generated TypeScript types are checked in, and CI fails if either
    changes without being regenerated.
 5. **End to end:** Playwright covers the golden paths (sign up and sign in, add and rank, block and unblock, close

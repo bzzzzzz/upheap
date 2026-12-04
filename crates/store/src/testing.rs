@@ -64,7 +64,7 @@ const TEST_POOL_SIZE: u32 = 10;
 const TEMPLATE: &str = "upheap_test_template";
 
 /// Held on the server while a process creates or migrates the template, so processes running in parallel don't
-/// both create it, and none connects to it while another copies it.
+/// both create it. On Postgres, a copy holds it shared: Postgres refuses to copy a template someone is connected to.
 const POSTGRES_TEMPLATE_LOCK_KEY: i64 = 0x7570_7465_6d70;
 const MYSQL_TEMPLATE_LOCK: &str = "upheap_test_template";
 const MYSQL_TEMPLATE_LOCK_WAIT_SECS: u32 = 600;
@@ -115,8 +115,18 @@ async fn copy_of_template(server: &str) -> Result<DatabaseConnection, StoreError
         copy.close().await?;
     } else {
         admin
-            .execute_unprepared(&format!("CREATE DATABASE \"{name}\" TEMPLATE {TEMPLATE}"))
+            .execute_unprepared(&format!("SELECT pg_advisory_lock_shared({POSTGRES_TEMPLATE_LOCK_KEY})"))
             .await?;
+        let created = admin
+            .execute_unprepared(&format!("CREATE DATABASE \"{name}\" TEMPLATE {TEMPLATE}"))
+            .await;
+        // Released before the error is returned, as in `ensure_template`.
+        admin
+            .execute_unprepared(&format!(
+                "SELECT pg_advisory_unlock_shared({POSTGRES_TEMPLATE_LOCK_KEY})"
+            ))
+            .await?;
+        created?;
         admin.close().await?;
     }
     crate::connect(&format!("{server}/{name}"), TEST_POOL_SIZE).await

@@ -79,6 +79,9 @@ TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433 cargo test -p stor
 docker stop upheap-test-postgres
 ```
 
+Each test's database is a copy of `upheap_test_template`, which the run migrates first and keeps on the server. After
+editing a migration that the template already has, start a new server, or drop that database.
+
 After changing the API, regenerate the spec and the TypeScript types, and commit both:
 
 ```sh
