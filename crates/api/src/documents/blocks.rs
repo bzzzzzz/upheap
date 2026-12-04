@@ -24,7 +24,20 @@ const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src '
 /// Appended after the block's HTML, so a `<!doctype html>` page stays in standards mode: tells the page showing the
 /// frame how tall the content is. `"*"` because the frame's origin is opaque and it doesn't know the app's; the
 /// message carries only a height. Opened in a tab, `parent` is the window itself and the message is ignored.
-const HEIGHT_SCRIPT: &str = r#"<script>new ResizeObserver(()=>parent.postMessage({upheapFrameHeight:document.documentElement.scrollHeight},"*")).observe(document.documentElement);</script>"#;
+///
+/// The height is where the body's content ends, not `scrollHeight`: that is never less than the frame, and a page
+/// whose body fills the window (`min-height: 100vh`) would grow with the frame up to its cap. The end is the lowest
+/// bottom of the body's children and text, with the last margin and the body's padding, border and margin below it
+/// (margins collapse into one when the body has no padding or border). The children are watched as well as the
+/// root, since a body that fills the window doesn't resize when its content does.
+const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const d=document.documentElement,b=document.body,px=(e,p)=>parseFloat(getComputedStyle(e)[p])||0;
+const height=()=>{if(!b)return d.scrollHeight;const r=document.createRange();r.selectNodeContents(b);
+const below=px(b,"paddingBottom")+px(b,"borderBottomWidth"),bm=px(b,"marginBottom");
+let end=r.getBoundingClientRect().bottom+below+bm;
+for(const c of b.children){const m=px(c,"marginBottom");end=Math.max(end,c.getBoundingClientRect().bottom+(below?m+below+bm:Math.max(m,bm)));}
+return Math.ceil(end+scrollY);};
+const o=new ResizeObserver(()=>parent.postMessage({upheapFrameHeight:height()},"*"));o.observe(d);
+if(b){o.observe(b);for(const c of b.children)o.observe(c);new MutationObserver(l=>{for(const m of l)for(const n of m.addedNodes)if(n instanceof Element)o.observe(n);}).observe(b,{childList:true});}})();</script>"#;
 
 /// An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
 /// page's height to the window that frames it. It runs in a sandbox with no origin and can't reach the network, so

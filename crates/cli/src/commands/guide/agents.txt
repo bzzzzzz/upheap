@@ -106,7 +106,8 @@ The usual order of work
    {"type":"bar","title":"Runs","x":"week","series":[{"field":"n","label":"Runs"}],"data":[{"week":"Oct 6","n":12}]}
    A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS, SVG and scripts,
    shown live in a sandboxed frame. Nothing loads from the network, images go in only as `data:` URLs, and a block
-   holds at most 256 KB. The frame grows to the page's height, so don't size the page to the window (`100vh`). To show
+   holds at most 256 KB. The frame grows to the height of the content: a body that fills the window (`min-height: 100vh`)
+   is fine, but an element sized to the window (`height: 100vh`, `height: 100%`) grows it to its cap. To show
    HTML as code, use another info string, such as `text`. For example:
 
    ```html

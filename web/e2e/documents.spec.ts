@@ -377,6 +377,27 @@ test("a document shows an html block live in a frame, sized to its content", asy
   }
 });
 
+test("an html block whose body fills the window is sized to its content, not to the cap", async ({
+  page,
+  heapPath,
+}) => {
+  const source = [
+    "```html",
+    '<title>Full page</title><style>body{min-height:100vh}</style><div style="height:120px">Short</div>',
+    "```",
+    "",
+  ].join("\n");
+  const { key } = await publishBlocks(page, heapPath, "The page", source);
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+
+  const frame = page.locator('iframe[title="Full page"]');
+  await expect(page.frameLocator('iframe[title="Full page"]').getByText("Short")).toBeVisible();
+  // The content and the body's default 8px margins, smaller than the frame starts at.
+  await expect.poll(async () => Math.round((await frame.boundingBox())?.height ?? 0)).toBe(136);
+  await expect(page.getByText("Scrolls inside")).toHaveCount(0);
+});
+
 test("the script of an html block can't reach the reader's session, the network or the page around it", async ({
   page,
   heapPath,
