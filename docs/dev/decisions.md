@@ -695,3 +695,18 @@ its predecessor by similarity so that comments follow it.
 **Consequences.** Nothing guesses where a comment went, and a comment's anchor never moves, even if the Markdown parser
 changes (the blocks' places are stored too). An edit to a block leaves its comments behind on the earlier version, to be
 read there. Stored anchors depend on the hash and the key's form, so changing either means keeping both.
+
+## 55. A document's images are stored in the database, by item and hash of their bytes
+
+**Context.** Documents carry images (mockups, screenshots), and the server runs on hosts with no lasting disk.
+
+**Decision.** An image is uploaded to an item and stored in the database, named by the SHA-256 of its bytes. A
+document's source names it `image:<sha256>`. The operator limits an image's size and how many a version names.
+
+**Instead of.** Files on the server's disk or in an object store; images sent inside the version's request, or named
+per version.
+
+**Consequences.** One backup holds everything, and it works on every host the server runs on today. The limits keep
+the database's size sane. An unchanged image keeps its block's key across versions, and a source read back with
+`doc show` publishes again with no upload. Moving the bytes to a disk or an object store later is a migration of every
+stored image. Uploads no version names stay; nothing cleans them up.
