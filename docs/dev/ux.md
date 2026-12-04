@@ -796,7 +796,8 @@ A document is an item's published Markdown, read on a page of its own, a version
    `chart` fence) is the Data page's card in the document column: the title if it has one, a 260px plot (220px on a
    phone), a legend for two or more series, and for a pie a legend with each slice's value and share (`Agents 42 ·
    61%`). Hovering or focusing shows a row's values; on a phone a line under the title says `Tap a bar for its numbers.`
-   (a point, a slice) until a tap, then shows the tapped row. Show data opens a table of every number, which scrolls
+   (a point, a slice) until a tap, then shows the tapped row as the Data page does, labels as the author wrote them
+   (`Oct 13: Reached 18 runs, Failed 1 runs`). Show data opens a table of every number, which scrolls
    sideways inside the block; Hide data closes it, and the button is full width and 44px tall on a phone. It uses the
    app's colours with their dark values, with no white panel, and no animation. The rail heads a chart's threads `Chart:
    <title>`, or `Chart`, also when the thread is on an earlier version's chart. An image the document carries (`image:`
@@ -1071,9 +1072,10 @@ counting until it closes again); runs are by how they ended, "other" being taken
 usage limit and still running. An item counts in the heap it is in now, for all its past.
 
 Hovering or focusing a bar (arrow keys move between bars) shows its values, zeros included. On a phone a tap on a bar
-puts its values in a line under the chart's title instead. Each chart has its title as its name and its numbers in a
-table for screen readers. While another choice loads, the figures stay, dimmed; a failed first load shows the problem
-with Try again.
+puts its values in a line under the chart's title instead, each label first, as in the tooltip, and never lowercased
+(`14 Nov · so far: Done 2, Won't do 1`); a gap is left out, a zero is shown. Each chart has its title as its name and
+its numbers in a table for screen readers. While another choice loads, the figures stay, dimmed; a failed first load
+shows the problem with Try again.
 
 ## Teams and Team
 
