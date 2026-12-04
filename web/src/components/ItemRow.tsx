@@ -575,10 +575,10 @@ export function ComingRow({
 
 /**
  * The name of the heap a row is in, as a link to that heap's list in its own view. It sits above the row's link, so a
- * click on the name opens the heap and a click anywhere else on the row opens the item. Muted, as the row's other
+ * click on the name opens the heap and a click anywhere else on the row opens the item. Closed's rows use it too. Muted, as the row's other
  * quiet text, until hovered. The padding widens what a finger can hit without moving the text.
  */
-function HeapLink({ label, className = "" }: { label: HeapLabel; className?: string }) {
+export function HeapLink({ label, className = "" }: { label: HeapLabel; className?: string }) {
   return (
     <Link
       to="/teams/$team/heaps/$heap"
