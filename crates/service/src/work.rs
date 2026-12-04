@@ -206,7 +206,8 @@ impl Services {
             .await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         // Locks first, so every read after them sees what committed while this waited, on MySQL too. The outside
-        // heaps aren't among the queue's, which are all agent heaps.
+        // heaps are normally not among the queue's, which are agent heaps; one that is (a leave in between) is
+        // locked twice in this transaction, which is harmless.
         let mut lock_order: Vec<(HeapId, Option<usize>)> = heaps
             .iter()
             .enumerate()
@@ -932,7 +933,17 @@ impl Services {
             return Ok(false);
         };
         self.record_failed_run(txn, &turn).await?;
-        self.release_if_outside_agent_heaps(txn, heap, &turn, now).await
+        let taken_back = self.release_if_outside_agent_heaps(txn, heap, &turn, now).await?;
+        if taken_back {
+            tracing::info!(
+                heap_id = %heap.id,
+                item_id = %run.item_id,
+                run_id = %run.id,
+                user_id = %run.user_id,
+                "lapsed turn taken back outside the agent heaps"
+            );
+        }
+        Ok(taken_back)
     }
 
     /// Counts one more failed run in a row against `turn`.

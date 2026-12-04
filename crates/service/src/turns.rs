@@ -137,8 +137,10 @@ impl Services {
     }
 
     /// Lets the agents try again at an item whose turn is stuck: the count of failed runs goes back to 0, so the item is
-    /// in the queue again, and `turn_retried` is recorded. Any member may. Fails with [`TurnError::NotStuck`] when the
-    /// item has no open turn or its turn is not stuck, and with [`ServiceError::HeapArchived`] in an archived heap.
+    /// in the queue again, and `turn_retried` is recorded. Any member may. A turn in a heap its holder's agent no longer
+    /// takes work from is taken back instead, by writing its lapsed run (see [`Services::end_lapsed_run`]), and nothing
+    /// is retried. Fails with [`TurnError::NotStuck`] when the item has no open turn or its turn is not stuck, and with
+    /// [`ServiceError::HeapArchived`] in an archived heap.
     pub async fn retry_turn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
@@ -190,6 +192,7 @@ impl Services {
             item_id = %item_id,
             user_id = %principal.user_id,
             failed_runs = turn.failed_runs,
+            taken_back,
             "turn retried"
         );
         Ok(view)

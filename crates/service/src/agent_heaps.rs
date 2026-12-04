@@ -351,9 +351,9 @@ impl Services {
         )
     }
 
-    /// Ends the turn of a run whose heap is outside its holder's agent heaps, if the run's end left it open and no
-    /// other run of it is live: taken back as the holder, with `agent_heap_removed`. Says whether it took it back.
-    /// The caller holds the heap's lock and has written the run's end.
+    /// Ends the turn of a run whose heap is outside its holder's agent heaps, if the run's end left it open: taken
+    /// back as the holder, with `agent_heap_removed`. Says whether it took it back. The caller holds the heap's lock
+    /// and has written the run's end, the turn's only unended run (a claim never starts a second).
     pub(crate) async fn release_if_outside_agent_heaps(
         &self,
         txn: &impl ConnectionTrait,
@@ -367,13 +367,6 @@ impl Services {
         if takes_work_from(txn, holder, heap.id).await? {
             return Ok(false);
         }
-        let live = store::runs::list_unended_runs_for_turn_locking(txn, turn.id)
-            .await?
-            .iter()
-            .any(|run| run.is_live(now));
-        if live {
-            return Ok(false);
-        }
         let holder = Principal {
             user_id: holder,
             run: None,
@@ -382,9 +375,10 @@ impl Services {
             .await
     }
 
-    /// The heaps outside `user_id`'s effective agent heaps where they hold an open turn whose unended runs include a
-    /// lapsed one and no live one: what their claim sweeps (see [`Services::claim_run`]). Plain reads, ordered by heap
-    /// ID: the caller locks them and reads again.
+    /// The heaps outside `user_id`'s effective agent heaps where they hold an open turn whose run has lapsed: what
+    /// their claim sweeps (see [`Services::claim_run`]). Plain reads, ordered by heap ID: the caller locks them and
+    /// reads again. Runs on every claim; reading the person's open turns assumes they hold few, and that the turns
+    /// table stays small enough to scan by opener.
     pub(crate) async fn heaps_with_lapsed_turns_outside(
         &self,
         db: &impl ConnectionTrait,
@@ -402,18 +396,15 @@ impl Services {
             return Ok(Vec::new());
         }
         let turn_ids: Vec<TurnId> = outside.iter().map(|(_, turn)| turn.id).collect();
-        let mut live = HashSet::new();
-        let mut lapsed = HashSet::new();
-        for run in store::runs::list_unended_runs_for_turns(db, &turn_ids, false).await? {
-            if run.is_live(now) {
-                live.insert(run.turn_id);
-            } else {
-                lapsed.insert(run.turn_id);
-            }
-        }
+        let lapsed: HashSet<TurnId> = store::runs::list_unended_runs_for_turns(db, &turn_ids, false)
+            .await?
+            .into_iter()
+            .filter(|run| run.is_lapsed(now))
+            .map(|run| run.turn_id)
+            .collect();
         let mut heaps: Vec<HeapId> = outside
             .into_iter()
-            .filter(|(_, turn)| lapsed.contains(&turn.id) && !live.contains(&turn.id))
+            .filter(|(_, turn)| lapsed.contains(&turn.id))
             .map(|(heap_id, _)| heap_id)
             .collect();
         heaps.sort();

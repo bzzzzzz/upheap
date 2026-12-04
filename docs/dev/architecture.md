@@ -147,7 +147,8 @@ The tables and columns are in the migrations. These are the conventions they fol
   **There is no lock to give up: a claim lapses.** A run is live while it hasn't ended and was heard from, by a
   heartbeat or a write made in it, less than `CLAIM_LAPSE` ago. Past that it counts as ended, failed, wherever it is
   read, and is written as failed only when something next touches it (a claim over its heap, its own `finish`, a
-  take back); no job sweeps for them, so an agent that dies costs nothing but the wait. A turn is stuck after
+  take back, a retry, or its holder's claim when the heap has left their agent heaps, which then takes the turn
+  back); no job sweeps for them, so an agent that dies costs nothing but the wait. A turn is stuck after
   `STUCK_AFTER` failed runs in a row, and every read of a turn counts a lapsed run not yet written
   (`Turn::counting_lapse`), so a turn whose last run went quiet is stuck at once, everywhere. A stuck turn leaves the
   queue and waits for the person.
