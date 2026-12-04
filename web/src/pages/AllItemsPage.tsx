@@ -7,7 +7,7 @@ import type { AcrossHeapsItem, AcrossHeapsList, RankedList } from "../api/schema
 import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
-import { focusFirstRow, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
+import { focusFirstRow, type HeapLabel, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
 import { ItemPane, useFullScreenShown } from "../components/ItemPane";
 import { FilterChips, ListControls, type Panel, type TeamScope } from "../components/ListControls";
 import { useListSearch } from "../components/listSearch";
@@ -101,9 +101,10 @@ export function AllItemsPage({
     // A team's tags and parameters' options mean nothing in another team's list.
     onChange: (slug) => onViewChange({ ...view, team: slug, tag: undefined, param: undefined }),
   };
-  const heapLabel = (row: AcrossHeapsItem) => {
-    const team = manyTeams && !chosen ? titleTeam(me, heapOf(row)) : undefined;
-    return team ? `${row.heap.name} · ${team}` : row.heap.name;
+  const heapLabel = (row: AcrossHeapsItem): HeapLabel => {
+    const heap = heapOf(row);
+    const team = manyTeams && !chosen ? titleTeam(me, heap) : undefined;
+    return { text: team ? `${row.heap.name} · ${team}` : row.heap.name, heap };
   };
 
   const data = list.data;
@@ -265,7 +266,7 @@ function AcrossRow({
   selected: boolean;
   itemOpen: boolean;
   compact: boolean;
-  heapLabel: string;
+  heapLabel: HeapLabel;
 }) {
   const heapRef = heapOf(row);
   const changeState = useChangeState(heapRef, undefined);
