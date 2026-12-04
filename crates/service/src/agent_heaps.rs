@@ -308,6 +308,19 @@ impl Services {
         if !accept_heap {
             return Err(ServiceError::HeapNotAgents { heap_id });
         }
+        self.join_agent_heaps(txn, principal, heap_id, now).await
+    }
+
+    /// Puts the heap in `principal`'s set, with `agent_heap_added` in their personal team when the row is new. Like
+    /// [`Self::require_agent_heap`], it doesn't take the personal team's lock: the caller holds the heap's lock, or
+    /// made the heap in the same transaction.
+    pub(crate) async fn join_agent_heaps(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        heap_id: HeapId,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
         let user = store::users::find_user(txn, principal.user_id)
             .await?
             .ok_or(ServiceError::Unauthenticated)?;

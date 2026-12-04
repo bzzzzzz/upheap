@@ -283,9 +283,52 @@ async fn a_send_in_a_heap_made_from_an_item_of_an_agent_heap_needs_no_accept() -
         .await?;
     let set = w.agent_heaps(&w.ada).await?;
 
-    // Assert
+    // Assert: a heap made by hand, outside a run, doesn't join the set.
     expect_that!(sent.status, eq(StatusCode::CREATED));
     expect_that!(set, elements_are![eq(&w.heap)]);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_a_run_makes_from_its_item_joins_the_persons_agent_heaps_and_stays_when_the_origin_heap_leaves()
+-> Result<()> {
+    // Arrange: Ada's run holds a note of the heap in her set.
+    let w = world().await?;
+    w.accept(&w.ada).await?;
+    let note = w.add_sent(&w.ada, "A move").await?;
+    let note_id = w.get(&w.ada, &note).await?["id"].clone();
+    let run = w.claim(&w.ada).await?;
+
+    // Act: the run makes a heap from its note, then Ada takes the note's heap out.
+    let made = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/heaps", w.app.team_url(&w.team).await?),
+            Some(&w.ada),
+            Some(json!({ "name": "Blog move", "context": "A move.", "origin_id": note_id })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    let made_id = made.body["id"].as_str().context("made heap id")?.to_owned();
+    let set = w.agent_heaps(&w.ada).await?;
+    let entries = w.app.audit_entries(&user_id(&w.app, &w.ada).await?).await?;
+    let left = w.leave(&w.ada, true).await?;
+    let set_after_leaving = w.agent_heaps(&w.ada).await?;
+
+    // Assert
+    expect_that!(made.status, eq(StatusCode::CREATED));
+    expect_that!(set, unordered_elements_are![eq(&w.heap), eq(&made_id)]);
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, diff)| action == "agent_heap_added" && diff["heap_id"]["after"] == json!(made_id))
+            .count(),
+        eq(1)
+    );
+    expect_that!(left.body["changed"], eq(true));
+    expect_that!(set_after_leaving, elements_are![eq(&made_id)]);
     Ok(())
 }
 
