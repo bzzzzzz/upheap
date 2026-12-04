@@ -15,7 +15,7 @@ async function seed(page: Page, heapPath: string, title: string, need: Need = "e
   return (await created.json()) as { key: string; version: number };
 }
 
-/** Adds an item to the heap at `heapPath` and closes it as done, through the API. */
+/** Adds an item to the heap at `heapPath` and closes it as done, through the API, and returns it. */
 async function seedClosed(page: Page, heapPath: string, title: string) {
   const item = await seed(page, heapPath, title);
   const closed = await page.request.patch(`/api/v1${heapPath}/items/${item.key}`, {
@@ -23,6 +23,7 @@ async function seedClosed(page: Page, heapPath: string, title: string) {
     data: { state: "done" },
   });
   expect(closed.status()).toBe(200);
+  return item;
 }
 
 /** Goes to Closed or Activity from the views on screen: the sidebar's or the rail's, or the phone's More. */
@@ -355,6 +356,42 @@ test("Closed and Activity from All heaps cover every heap, each row with its hea
   await expect(entries.filter({ hasText: "Rotate the certs" }).first()).toContainText(personal);
 });
 
+test("a Closed row's heap name opens that heap by click or keyboard, and its title opens the item", async ({
+  page,
+  heapPath,
+}) => {
+  const launch = await makeLaunchHeap(page);
+  const personal = await heapName(page, heapPath);
+  const certs = await seedClosed(page, heapPath, "Rotate the certs");
+  await seedClosed(page, launch, "Plan the launch");
+  await seed(page, launch, "Still open");
+  const closedRow = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title });
+
+  // By keyboard: the name is the tab stop after the title, and Enter opens the heap's Open list in its own view.
+  await page.goto("/all/closed");
+  await closedRow("Plan the launch").getByRole("link", { name: "Plan the launch" }).focus();
+  await page.keyboard.press("Tab");
+  const name = closedRow("Plan the launch").getByRole("link", { name: "Open heap Launch · Acme" });
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Launch", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === launch && url.search === "");
+  await expect(row(page, "Still open")).toBeVisible();
+
+  // By click or tap.
+  await page.goto("/all/closed");
+  await closedRow("Rotate the certs")
+    .getByRole("link", { name: `Open heap ${personal}` })
+    .click();
+  await expect(page.getByRole("heading", { name: personal, level: 1 })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === heapPath && url.search === "");
+
+  // The title still opens the item.
+  await page.goto("/all/closed");
+  await closedRow("Rotate the certs").getByRole("link", { name: "Rotate the certs" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === `${heapPath}/items/${certs.key}`);
+});
+
 test("Closed and Activity from a team's items cover that team's heaps only", async ({ page, heapPath }) => {
   const launch = await makeLaunchHeap(page);
   const team = launch.split("/")[2];
@@ -368,6 +405,7 @@ test("Closed and Activity from a team's items cover that team's heaps only", asy
   await expect(page.getByRole("button", { name: "Switch heap: All Acme items", exact: true })).toBeVisible();
   // The heap alone names the row: the team is the one chosen.
   await expect(page.getByRole("main").getByRole("listitem")).toHaveText([/Plan the launch.*· Launch(?! · Acme)/]);
+  await expect(page.getByRole("link", { name: "Open heap Launch", exact: true })).toBeVisible();
   await expect(page.getByText("Acme's heaps, newest first.")).toBeVisible({ visible: !isPhone(page) });
 
   await openView(page, "Activity");

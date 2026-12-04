@@ -55,6 +55,9 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 (cd web && npm run typecheck && npm run lint && npm run format:check)
 ```
 
+CI runs the same tests with [cargo-nextest](https://nexte.st) (`.github/workflows/ci.yml`), which runs the test
+binaries in parallel. `cargo test` runs the same tests.
+
 End-to-end tests of the golden paths, in Chromium. Playwright builds the web app and starts the server on port 8139
 with an in-memory database:
 

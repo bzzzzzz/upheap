@@ -1019,8 +1019,9 @@ come, and a tag or parameter filter only with a team chosen (§7).
 8. Closed and Activity go with the list, for every heap or one team's, reached from the views while on any of the
    three (Layout, All items). **Closed** is a heap's Closed page (Closed) over the same heaps, most recently closed
    first across them: each row ends with its heap's name, and its team's when the person is in more than one and none
-   is chosen. Reopen reopens the item in its own heap, and an item opens over its own heap's list, as from that heap's
-   Closed. **Activity** is a heap's Activity page over the same heaps, newest first across them, each entry showing
+   is chosen. The name is a link to that heap's Open list, as on the list's rows, the tab stop after the title, which
+   still opens the item. Reopen reopens the item in its own heap, and an item opens over its own heap's list, as from
+   that heap's Closed. **Activity** is a heap's Activity page over the same heaps, newest first across them, each entry showing
    what that heap's own Activity shows the person, by their role in its team, with the heap named the same way. The
    line under either heading names whose heaps they are, as the list's does. Neither has filters. Archived heaps have
    their closed items and activity on their own pages only.
