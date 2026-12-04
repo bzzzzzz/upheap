@@ -16,11 +16,12 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 use crate::access::authorize_heap;
 use crate::{Principal, ServiceError, Services};
 
-/// A heap in the set, with its team.
+/// A heap in the set, with its team and how many open turns the caller opened in it.
 #[derive(Debug)]
 pub struct AgentHeap {
     pub heap: Heap,
     pub team: Team,
+    pub held: u32,
 }
 
 /// The set after a write, and whether the write changed it.
@@ -446,12 +447,19 @@ impl Services {
             .into_iter()
             .map(|(team, _)| team)
             .collect();
+        let mut held: HashMap<HeapId, u32> = HashMap::new();
+        for (heap_id, turn) in store::turns::list_open_turns_in_heaps(db, &ids, false).await? {
+            if turn.opened_by == Some(principal.user_id) {
+                *held.entry(heap_id).or_default() += 1;
+            }
+        }
         let mut heaps: Vec<AgentHeap> = store::heaps::find_heaps(db, &ids)
             .await?
             .into_iter()
             .filter_map(|heap| {
                 let team = teams.iter().find(|team| team.id == heap.team_id)?.clone();
-                Some(AgentHeap { heap, team })
+                let held = held.get(&heap.id).copied().unwrap_or(0);
+                Some(AgentHeap { heap, team, held })
             })
             .collect();
         heaps.sort_by(|a, b| {

@@ -79,8 +79,8 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
     match out.mode() {
         Mode::Json => out.json(&set.body)?,
         Mode::Quiet => {
-            for heap in &set.value.heaps {
-                out.line(&format!("{}/{}", heap.team_slug, heap.slug))?;
+            for agent in &set.value.heaps {
+                out.line(&format!("{}/{}", agent.heap.team_slug, agent.heap.slug))?;
             }
         }
         Mode::Human if set.value.heaps.is_empty() => {
@@ -88,7 +88,8 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
         }
         Mode::Human => {
             let mut rows = vec![vec![Cell::toned("HEAP", Tone::Dim), Cell::toned("NAME", Tone::Dim)]];
-            rows.extend(set.value.heaps.iter().map(|heap| {
+            rows.extend(set.value.heaps.iter().map(|agent| {
+                let heap = &agent.heap;
                 vec![
                     Cell::toned(format!("{}/{}", heap.team_slug, heap.slug), Tone::Strong),
                     Cell::new(heap.name.clone()),

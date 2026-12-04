@@ -48,6 +48,11 @@ and `work run` adds them to your agent's heaps. Without either, they take work f
 `work run` adds your default heap (`upheap heap use`) to them first. A heap named that isn't one of your agent's
 heaps gives no work to `work next`, `work queue` and `work claim`: add it with `work accept`.
 
+The web app's Agents page has the same set under "My agent's heaps", folded at first. It lists each heap with how many
+items your agent holds there, and has Add a heap and Remove. Remove acts at once, with Undo, when your agent holds
+nothing there. When it does hold items, Remove asks first, naming what is taken back now and what finishes its run
+first.
+
 ## Sending, and heaps your agent doesn't take work from
 
 A send opens a turn for your agent, so it only makes sense in a heap your agent takes work from: a turn in any other
@@ -60,6 +65,10 @@ from, even after you take it out with `work leave`.
 A heap set so agents prepare new notes prepares only what you add when your agent takes work from it. Otherwise the
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you
 ask for changes to an agent's work, the new turn is yours and follows the same rule.
+
+In the web app, a send in such a heap (the item's Send to an agent form, or the robot on a row) says your agent doesn't
+take work from the heap and offers "Add <heap> and send". An add in a heap that prepares says the item was not sent
+and offers the same.
 
 `upheap work leave` takes a heap out of your agent's heaps. If your agent holds items there, and in the heaps made from
 its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish

@@ -105,6 +105,7 @@ pub(super) async fn agent_heaps(client: &ApiClient, token: &Credential) -> Resul
         .value
         .heaps
         .into_iter()
+        .map(|agent| agent.heap)
         .map(|heap| NamedHeap {
             handle: format!("{}/{}", heap.team_slug, heap.slug),
             path: HeapHandle {

@@ -26,3 +26,8 @@ export function titleTeam(me: Me | undefined, heapRef: HeapRef | undefined): str
   const team = me?.teams.find((t) => t.slug === heapRef?.team);
   return me && team && !team.personal ? teamName(team, me) : undefined;
 }
+
+/** The name of a heap, from the caller's teams; its slug until `me` holds it. */
+export function heapNameOf(me: Me | undefined, heap: HeapRef): string {
+  return me?.teams.find((team) => team.slug === heap.team)?.heaps.find((h) => h.slug === heap.heap)?.name ?? heap.heap;
+}

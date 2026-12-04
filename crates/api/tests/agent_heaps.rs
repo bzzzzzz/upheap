@@ -258,3 +258,54 @@ async fn a_heap_of_a_team_the_person_left_is_no_longer_listed() -> Result<()> {
     expect_that!(ids(&list(&s.app, &grace).await?.body)?, is_empty());
     Ok(())
 }
+
+impl Setup {
+    /// Adds an item to `first` as `session` and sends it, adding the heap to that person's set as it goes.
+    async fn send_one(&self, session: &str, title: &str) -> Result<()> {
+        let item = self
+            .app
+            .new_item(session, &self.first, json!({ "title": title, "description": "Why" }))
+            .await?;
+        let key = item["key"].as_str().context("no key")?;
+        let path = format!("{}/items/{key}/turn", self.app.heap_url(&self.first).await?);
+        let sent = self
+            .app
+            .send(
+                Method::POST,
+                &path,
+                Some(session),
+                Some(json!({ "reach": "one", "accept_heap": true })),
+            )
+            .await?;
+        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        Ok(())
+    }
+
+    async fn held(&self, session: &str) -> Result<Value> {
+        Ok(list(&self.app, session).await?.body["heaps"][0]["held"].clone())
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn held_counts_the_callers_open_turns_in_the_heap_and_not_a_teammates() -> Result<()> {
+    // Arrange
+    let s = setup().await?;
+    let (grace, _) = s.app.register("grace@example.test").await?;
+    let me = s.app.send(Method::GET, "/api/v1/me", Some(&grace), None).await?;
+    let grace_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    s.app.add_member(&s.team, &grace_id, Role::Member).await?;
+    s.app.accept_heap(&s.session, &s.first).await?;
+    let nothing_sent = s.held(&s.session).await?;
+
+    // Act
+    s.send_one(&s.session, "Rotate the certs").await?;
+    s.send_one(&s.session, "Update the footer").await?;
+    s.send_one(&grace, "Fix the header").await?;
+
+    // Assert
+    expect_that!(nothing_sent, eq(&json!(0)));
+    expect_that!(s.held(&s.session).await?, eq(&json!(2)));
+    expect_that!(s.held(&grace).await?, eq(&json!(1)));
+    Ok(())
+}
