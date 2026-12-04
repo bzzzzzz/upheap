@@ -18,9 +18,6 @@ export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  // Playwright's default is half the cores. The tests spend most of their time waiting on the browser and the
-  // server, so CI runs one worker per core.
-  workers: process.env.CI ? "100%" : undefined,
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL,
