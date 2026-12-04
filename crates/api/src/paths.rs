@@ -7,7 +7,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use domain::InviteLinkId;
 use domain::UserId;
-use domain::document::{DocumentCommentNumber, DocumentNumber};
+use domain::document::{DocumentCommentNumber, DocumentNumber, VersionNumber};
 use domain::handle::{Handle, ItemKey};
 use domain::question::QuestionNumber;
 use domain::step::StepNumber;
@@ -267,6 +267,63 @@ impl FromRequestParts<AppState> for DocumentPath {
             principal,
             item_id,
             number,
+        })
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(crate) struct DocumentBlockParams {
+    /// The team's slug.
+    #[param(example = "my-team")]
+    team: String,
+    /// The heap's slug, unique within the team.
+    #[param(example = "backlog")]
+    heap: String,
+    /// The item's key, unique within the heap.
+    #[param(example = "k3x9a")]
+    item: String,
+    /// The document's number within its item: a positive integer, given when the document was published.
+    #[param(example = 1)]
+    document: String,
+    /// The version's number within its document: a positive integer.
+    #[param(example = 1)]
+    version: String,
+    /// The block's key in that version, as in the version's `blocks`.
+    #[param(example = "3f2a9c04b1de")]
+    key: String,
+}
+
+/// `{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}`: a block of a version of a
+/// document, as [`ItemPath`] finds the item. Neither the document, the version nor the block is looked up here:
+/// whether they exist is the service's to say.
+pub(crate) struct DocumentBlockPath {
+    pub principal: Principal,
+    pub item_id: ItemId,
+    pub number: DocumentNumber,
+    pub version: VersionNumber,
+    pub key: String,
+}
+
+impl FromRequestParts<AppState> for DocumentBlockPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
+        let ApiPath(params) = ApiPath::<DocumentBlockParams>::from_request_parts(parts, state).await?;
+        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
+        let item_id = state
+            .services
+            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
+            .await?;
+        let number = DocumentNumber::parse(&params.document).ok_or(ServiceError::NotFound)?;
+        let version = VersionNumber::parse(&params.version).ok_or(ServiceError::NotFound)?;
+        Ok(Self {
+            principal,
+            item_id,
+            number,
+            version,
+            key: params.key,
         })
     }
 }

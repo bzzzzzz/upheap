@@ -473,11 +473,11 @@ impl TestApp {
             .map(str::to_owned);
         let headers = response.headers().clone();
         let bytes = response.into_body().collect().await?.to_bytes();
-        let is_image = headers
+        let is_raw = headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("image/"));
-        let body = if bytes.is_empty() || is_image {
+            .is_some_and(|v| v.starts_with("image/") || v.starts_with("text/html"));
+        let body = if bytes.is_empty() || is_raw {
             Value::Null
         } else {
             serde_json::from_slice(&bytes)?

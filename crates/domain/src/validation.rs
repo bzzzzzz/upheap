@@ -91,6 +91,9 @@ pub enum ValidationError {
     /// A document has charts that fail their checks: one problem per bad chart, each naming the chart's line.
     #[error("{}", problems.join("\n"))]
     ChartInvalid { problems: Vec<String> },
+    /// A document has HTML blocks over the size a block may have: one problem per block, each naming its line.
+    #[error("{}", problems.join("\n"))]
+    HtmlTooLarge { problems: Vec<String> },
     /// A comment on a document names a version the document doesn't have.
     #[error("the document has no such version")]
     UnknownVersion,

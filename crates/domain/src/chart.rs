@@ -3,11 +3,10 @@
 //! no colours or sizes. A chart that doesn't pass is refused when the version is published, so a broken chart never
 //! reaches a reader and the app can draw every stored `chart` block without checking it again.
 
-use pulldown_cmark::{Event, Parser};
 use serde_json::{Map, Value};
 
 use crate::ValidationError;
-use crate::document::{Block, BlockKind};
+use crate::document::{Block, BlockKind, fence_content};
 
 const CHART_KEYS: [&str; 6] = ["type", "title", "x", "stacked", "series", "data"];
 const SERIES_KEYS: [&str; 3] = ["field", "label", "unit"];
@@ -35,16 +34,6 @@ pub(crate) fn check_charts(source: &str, blocks: &[Block]) -> Result<(), Validat
     } else {
         Err(ValidationError::ChartInvalid { problems })
     }
-}
-
-/// The text between the fence lines of a fenced code block `text`.
-fn fence_content(text: &str) -> String {
-    Parser::new(text)
-        .filter_map(|event| match event {
-            Event::Text(content) => Some(content.into_string()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The first problem of the chart in `content`, if it has one.

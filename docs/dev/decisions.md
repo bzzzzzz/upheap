@@ -729,3 +729,21 @@ for everyone in the heap.
 **Consequences.** The merge takes on 52's assumption that scores compare across heaps, with the person's heap
 priorities as the correction, and no new ranking rule. A filter on the parent's own tag or parameter matches nothing
 in the children. Heaps further down are left out.
+
+## 57. HTML blocks run in an opaque-origin sandbox on the same host, not on a separate origin
+
+**Context.** Agents write mockups and widgets as HTML, and teammates need to use them in the document, with hover, tabs
+and a phone's width. What an agent writes must never act as the reader.
+
+**Decision.** An `html` fence is served from its own API address with `Content-Security-Policy: sandbox allow-scripts`
+and no loads but `data:` images, and the document page frames it in `<iframe sandbox="allow-scripts">`. The page has an
+opaque origin: no cookies or storage, no calls as the reader, no reach into the app, no network.
+
+**Instead of.** A separate origin that the operator sets up, which is stronger against browser bugs and side channels,
+but every operator would need a second DNS name and certificate. `srcdoc`, which has no policy of its own. Serving the
+block's address to a tab as well, which would let the block navigate the tab to any site with what the reader typed:
+the address answers frames only, and the full-width view is a page of the app that frames it.
+
+**Consequences.** Isolation rests on the browser's sandbox and CSP, with no second line of defence behind a flaw in
+either. Nothing to set up, except that a reverse proxy leaves `/api/v1/` headers alone. If that trade turns out
+wrong, moving to a separate origin changes only the address the frame loads.

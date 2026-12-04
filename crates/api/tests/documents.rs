@@ -1021,3 +1021,96 @@ async fn a_good_chart_is_a_chart_block_and_a_bad_one_is_refused() -> Result<()> 
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let source = "```rust\nlet x = 1;\n```\n\n```html\n<title>T</title><b>Hi</b>\n```\n";
+
+    // Act
+    let published = publish(&app, &session, &path, "Mockup", source).await?;
+    let blocks = &published.body["blocks"];
+    let code_key = blocks[0]["key"].as_str().context("code key")?;
+    let frame_key = blocks[1]["key"].as_str().context("frame key")?;
+    let block_path = |version: u32, key: &str| format!("{path}/1/versions/{version}/blocks/{key}");
+    let in_frame = |key: &str, version: u32| {
+        let path = block_path(version, key);
+        let app = &app;
+        let session = &session;
+        async move {
+            app.send_with(Method::GET, &path, Some(session), None, &[("sec-fetch-dest", "iframe")])
+                .await
+        }
+    };
+    let served = in_frame(frame_key, 1).await?;
+    let in_tab = app
+        .send_with(
+            Method::GET,
+            &block_path(1, frame_key),
+            Some(&session),
+            None,
+            &[("sec-fetch-dest", "document")],
+        )
+        .await?;
+    let no_dest = get(&app, &session, &block_path(1, frame_key)).await?;
+    let code = in_frame(code_key, 1).await?;
+    let unknown_key = in_frame("000000000000", 1).await?;
+    let unknown_version = in_frame(frame_key, 2).await?;
+
+    // Assert
+    expect_that!(blocks[1]["kind"], eq(&json!("frame")));
+    expect_that!(served.status, eq(StatusCode::OK));
+    let header = |name: &str| {
+        served
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    expect_that!(header("content-type"), some(eq("text/html; charset=utf-8")));
+    expect_that!(header("x-content-type-options"), some(eq("nosniff")));
+    expect_that!(
+        header("content-security-policy"),
+        some(eq(
+            "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+        ))
+    );
+    expect_that!(header("cache-control"), some(eq("private, no-cache")));
+    expect_that!(header("referrer-policy"), some(eq("no-referrer")));
+    expect_that!(header("x-frame-options"), none());
+    let body = String::from_utf8(served.raw)?;
+    expect_that!(body, starts_with("<title>T</title><b>Hi</b>\n<script>"));
+    expect_that!(body, contains_substring("upheapFrameHeight"));
+    expect_that!(body, not(contains_substring("```")));
+    expect_that!(in_tab.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(no_dest.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(code.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(unknown_key.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(unknown_version.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_html_block_over_256_kb_is_refused_with_its_line() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let source = format!("Text.\n\n```html\n{}\n```\n", "x".repeat(262_144));
+
+    // Act
+    let refused = publish(&app, &session, &path, "Big", &source).await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(refused.body["code"], eq(&json!("html_too_large")));
+    expect_that!(refused.body["field"], eq(&json!("source")));
+    expect_that!(
+        refused.body["title"].as_str(),
+        some(eq("html block at line 3 is 257 KB; a block may hold at most 256 KB"))
+    );
+    Ok(())
+}

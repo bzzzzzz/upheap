@@ -104,6 +104,14 @@ The usual order of work
    as a bar, line or pie chart; a broken one is refused with its line. One JSON object (optional: title, stacked,
    a series' unit), for example
    {"type":"bar","title":"Runs","x":"week","series":[{"field":"n","label":"Runs"}],"data":[{"week":"Oct 6","n":12}]}
+   A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS, SVG and scripts,
+   shown live in a sandboxed frame. Nothing loads from the network, images go in only as `data:` URLs, and a block
+   holds at most 256 KB. The frame grows to the page's height, so don't size the page to the window (`100vh`). To show
+   HTML as code, use another info string, such as `text`. For example:
+
+   ```html
+   <style>b{color:#d97706}</style><b>Hello</b>
+   ```
    Keep the link review for pull requests and work outside Upheap. When nothing is
    left, propose closing with `upheap question propose-done k3x9a "<what was done>"`; the person replies Close as
    done, which closes the task, or Not yet. Both are refused outside a run on a task, and the refusal says what to
