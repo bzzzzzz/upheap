@@ -410,12 +410,16 @@ async fn an_item_already_in_the_heap_is_sent_and_said_to_be_there() -> Result<()
 
     // Assert
     let body: Value = serde_json::from_str(&moved.stdout)?;
-    expect_that!(body["moved"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(body["moved"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(body["moved"][0]["key"], eq(first));
+    expect_that!(body["unchanged"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(body["unchanged"][0]["key"], eq(second));
     expect_that!(moved.exited(0), eq(true));
+    // Both are in ada/other by now, so neither counts as moved.
     expect_that!(
         human.stdout,
         eq(&format!(
-            "{second} is already in ada/other.\n{first} is already in ada/other.\nMoved 2 of 2 items.\n"
+            "{second} is already in ada/other.\n{first} is already in ada/other.\nMoved 0 of 2 items.\n"
         ))
     );
     Ok(())

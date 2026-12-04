@@ -395,8 +395,8 @@ async fn reset_placement(
 /// the order given, in its own transaction. One that can't move doesn't stop the others and doesn't undo them. Each item
 /// carries its own `version`, so there is no `If-Match`. `{team}` is the target heap's team, and the items may come
 /// from any heap the single move would take them from. The response lists the items that moved, as the single move
-/// answers, and the ones that didn't with the problem the single move would have answered with for each, both in the
-/// order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
+/// answers; the ones that were in the target heap already, as they are; and the ones that didn't move with the problem
+/// the single move would have answered with for each, all in the order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
 /// see, or the whole request is refused with `heap_not_in_team`.
 #[utoipa::path(post, path = "/teams/{team}/items/move", tag = "items", security(("session" = [])),
     params(TeamParams, TimeZoneHeader), request_body = ItemsMoveDto,
@@ -423,6 +423,7 @@ async fn move_items(
         return Err(not_in_team().into());
     }
     let mut moved = Vec::new();
+    let mut unchanged = Vec::new();
     let mut not_moved = Vec::new();
     for item in body.items {
         let result = state
@@ -435,6 +436,11 @@ async fn move_items(
             )
             .await;
         match result {
+            // A move writes the item and bumps its version, so one answered at the version sent was in the target
+            // heap already and nothing changed.
+            Ok(view) if view.item.version == Version::new(item.version) => {
+                unchanged.push(to_item_dto(view, state.services.now(), &tz));
+            }
             Ok(view) => moved.push(to_item_dto(view, state.services.now(), &tz)),
             Err(err) => not_moved.push(ItemNotMovedDto {
                 id: item.id,
@@ -442,7 +448,11 @@ async fn move_items(
             }),
         }
     }
-    Ok(Json(ItemsMovedDto { moved, not_moved }))
+    Ok(Json(ItemsMovedDto {
+        moved,
+        unchanged,
+        not_moved,
+    }))
 }
 
 /// Closes a note as became, because items were made from it (`POST …/items` with an `origin`). Declarative: it says

@@ -181,20 +181,21 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
     let target_text = target.to_string();
     let mut first_failure = None;
     let mut moved_count = 0;
-    // The server answers both lists in the order of the request, so each item takes the next answer for its ID: an
+    // The server answers each list in the order of the request, so each item takes the next answer for its ID: an
     // item named twice is moved once and refused once, as it was.
     let mut moved = answer.value.moved.iter().peekable();
+    let mut unchanged = answer.value.unchanged.iter().peekable();
     let mut not_moved = answer.value.not_moved.iter().peekable();
     for (before, heap) in &sent {
-        if let Some(after) = moved.next_if(|after| after.id == before.id) {
+        let done = if let Some(after) = moved.next_if(|after| after.id == before.id) {
             moved_count += 1;
-            // A move changes the item, so one the server left as it was is in the heap already, whichever handle
-            // named it.
-            let lines = if after.version == before.version {
-                vec![format!("{} is already in {target_text}.", after.key)]
-            } else {
-                moved_lines(before, after, &target_text)
-            };
+            Some((after, moved_lines(before, after, &target_text)))
+        } else {
+            unchanged
+                .next_if(|after| after.id == before.id)
+                .map(|after| (after, vec![format!("{} is already in {target_text}.", after.key)]))
+        };
+        if let Some((after, lines)) = done {
             match out.mode() {
                 Mode::Json => {}
                 Mode::Quiet => out.line(&after.key)?,
