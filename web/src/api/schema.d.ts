@@ -4080,7 +4080,7 @@ export interface components {
              */
             ended_at?: number | null;
             ended_by?: null | components["schemas"]["UserRef"];
-            /** @description When the turn ended, as an age. `null` while it is open. */
+            /** @description When the turn ended, as the time today or the date ("14:02", "3 Nov"). `null` while it is open. */
             ended_label?: string | null;
             goal: components["schemas"]["Goal"];
             held_by?: null | components["schemas"]["UserRef"];
@@ -4089,7 +4089,7 @@ export interface components {
              * @description UTC milliseconds: when the turn opened.
              */
             opened_at: number;
-            /** @description When the turn opened, as an age ("2 hours ago"). */
+            /** @description When the turn opened, as the time today or the date ("14:02", "3 Nov"). */
             opened_label: string;
             reach: components["schemas"]["Reach"];
         };

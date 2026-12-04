@@ -284,7 +284,7 @@ pub struct ItemTurnDto {
     pub goal: GoalDto,
     /// UTC milliseconds: when the turn opened.
     pub opened_at: i64,
-    /// When the turn opened, as an age ("2 hours ago").
+    /// When the turn opened, as the time today or the date ("14:02", "3 Nov").
     pub opened_label: String,
     /// Who held the turn, the person whose agent had the item: its opener. `null` when it can't be traced.
     pub held_by: Option<UserRefDto>,
@@ -292,7 +292,7 @@ pub struct ItemTurnDto {
     pub end: Option<TurnEndDto>,
     /// UTC milliseconds: when the turn ended. `null` while it is open.
     pub ended_at: Option<i64>,
-    /// When the turn ended, as an age. `null` while it is open.
+    /// When the turn ended, as the time today or the date ("14:02", "3 Nov"). `null` while it is open.
     pub ended_label: Option<String>,
     /// Who ended the turn. `null` while it is open, and when it can't be traced.
     pub ended_by: Option<UserRefDto>,

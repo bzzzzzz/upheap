@@ -169,7 +169,7 @@ fn render_turns(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
     Ok(())
 }
 
-/// How a turn ended and when, as `taken back by Ben, 2 hours ago`; `open` while it is.
+/// How a turn ended and when, as `taken back by Ben, 14:02`; `open` while it is.
 fn turn_end_text(turn: &ItemTurnDto) -> String {
     let word = match turn.end {
         None => return "open".to_owned(),

@@ -94,7 +94,7 @@ async fn item_show_says_an_agent_has_the_item_and_where_it_is_going() -> Result<
     expect_that!(value_of(&shown.stdout, "Agent"), some(ends_with(", no run")));
     expect_that!(
         shown.stdout,
-        contains_substring("\nTurns 1\n  today  to defined, all the way  held by Ada  open\n")
+        contains_regex(r"\nTurns 1\n  \d\d:\d\d  to defined, all the way  held by Ada  open\n")
     );
     expect_that!(
         shown.stdout,

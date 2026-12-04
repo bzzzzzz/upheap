@@ -16147,7 +16147,7 @@
               "string",
               "null"
             ],
-            "description": "When the turn ended, as an age. `null` while it is open."
+            "description": "When the turn ended, as the time today or the date (\"14:02\", \"3 Nov\"). `null` while it is open."
           },
           "goal": {
             "$ref": "#/components/schemas/Goal"
@@ -16170,7 +16170,7 @@
           },
           "opened_label": {
             "type": "string",
-            "description": "When the turn opened, as an age (\"2 hours ago\")."
+            "description": "When the turn opened, as the time today or the date (\"14:02\", \"3 Nov\")."
           },
           "reach": {
             "$ref": "#/components/schemas/Reach"

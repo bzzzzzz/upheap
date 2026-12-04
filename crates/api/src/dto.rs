@@ -212,11 +212,11 @@ fn to_item_turn_dto(view: ItemTurnView, as_of: Timestamp, tz: &TimeZone) -> Item
         reach: turn.reach.into(),
         goal: turn.goal.into(),
         opened_at: turn.opened_at.as_millis(),
-        opened_label: describe_ago(turn.opened_at, as_of, tz),
+        opened_label: describe_since(turn.opened_at, as_of, tz),
         held_by: view.held_by.as_ref().map(UserRefDto::from),
         end: ended.map(|ended| ended.end.into()),
         ended_at: ended.map(|ended| ended.at.as_millis()),
-        ended_label: ended.map(|ended| describe_ago(ended.at, as_of, tz)),
+        ended_label: ended.map(|ended| describe_since(ended.at, as_of, tz)),
         ended_by: view.ended_by.as_ref().map(UserRefDto::from),
     }
 }
