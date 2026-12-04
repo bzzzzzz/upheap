@@ -107,7 +107,8 @@ The usual order of work
    A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS, SVG and scripts,
    shown live in a sandboxed frame. Nothing loads from the network, images go in only as `data:` URLs, and a block
    holds at most 256 KB. The frame grows to the height of the content: a body that fills the window (`min-height: 100vh`)
-   is fine, but an element sized to the window (`height: 100vh`, `height: 100%`) grows it to its cap. To show
+   is fine, but anything that stretches to fill the window (`height: 100vh`, `height: 100%`, a `flex: 1` child of a
+   full-height body) grows the frame to its cap. To show
    HTML as code, use another info string, such as `text`. For example:
 
    ```html

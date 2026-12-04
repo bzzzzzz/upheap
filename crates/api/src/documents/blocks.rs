@@ -27,17 +27,22 @@ const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src '
 ///
 /// The height is where the body's content ends, not `scrollHeight`: that is never less than the frame, and a page
 /// whose body fills the window (`min-height: 100vh`) would grow with the frame up to its cap. The end is the lowest
-/// bottom of the body's children and text, with the last margin and the body's padding, border and margin below it
-/// (margins collapse into one when the body has no padding or border). The children are watched as well as the
-/// root, since a body that fills the window doesn't resize when its content does.
-const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const d=document.documentElement,b=document.body,px=(e,p)=>parseFloat(getComputedStyle(e)[p])||0;
-const height=()=>{if(!b)return d.scrollHeight;const r=document.createRange();r.selectNodeContents(b);
-const below=px(b,"paddingBottom")+px(b,"borderBottomWidth"),bm=px(b,"marginBottom");
-let end=r.getBoundingClientRect().bottom+below+bm;
-for(const c of b.children){const m=px(c,"marginBottom");end=Math.max(end,c.getBoundingClientRect().bottom+(below?m+below+bm:Math.max(m,bm)));}
-return Math.ceil(end+scrollY);};
-const o=new ResizeObserver(()=>parent.postMessage({upheapFrameHeight:height()},"*"));o.observe(d);
-if(b){o.observe(b);for(const c of b.children)o.observe(c);new MutationObserver(l=>{for(const m of l)for(const n of m.addedNodes)if(n instanceof Element)o.observe(n);}).observe(b,{childList:true});}})();</script>"#;
+/// bottom, with its margin, of the body's descendants and of the text directly in it, then the body's and the root's
+/// padding and border and the body's margin. Margins are added, not collapsed: a few pixels too many rather than
+/// content cut off. `position: fixed` boxes are left out, since they sit on the frame and would follow it down, and
+/// a box that clips its overflow counts with its own bottom only. Every box measured is watched for resizes, and the
+/// body for changes, since a body that fills the window doesn't resize when its content does.
+const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const d=document.documentElement,b=document.body,px=(s,p)=>parseFloat(s[p])||0;
+const height=()=>{if(!b)return d.scrollHeight;let end=0;
+const walk=p=>{for(const n of p.childNodes){
+if(n.nodeType===3){if(p===b&&n.textContent.trim()){const r=document.createRange();r.selectNode(n);end=Math.max(end,r.getBoundingClientRect().bottom);}continue;}
+if(n.nodeType!==1)continue;const s=getComputedStyle(n);if(s.display==="none"||s.position==="fixed")continue;
+o.observe(n);end=Math.max(end,n.getBoundingClientRect().bottom+px(s,"marginBottom"));if(s.overflowY==="visible")walk(n);}};
+walk(b);const bs=getComputedStyle(b),ds=getComputedStyle(d);
+return Math.ceil(end+scrollY+px(bs,"paddingBottom")+px(bs,"borderBottomWidth")+px(bs,"marginBottom")+px(ds,"paddingBottom")+px(ds,"borderBottomWidth"));};
+const post=()=>parent.postMessage({upheapFrameHeight:height()},"*");
+const o=new ResizeObserver(post);o.observe(d);
+if(b)new MutationObserver(post).observe(b,{childList:true,subtree:true,attributes:true,characterData:true});})();</script>"#;
 
 /// An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
 /// page's height to the window that frames it. It runs in a sandbox with no origin and can't reach the network, so

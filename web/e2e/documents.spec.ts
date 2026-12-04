@@ -377,7 +377,7 @@ test("a document shows an html block live in a frame, sized to its content", asy
   }
 });
 
-test("an html block whose body fills the window is sized to its content, not to the cap", async ({
+test("an html block is sized to its content: a body that fills the window, a fixed overlay, a dropdown", async ({
   page,
   heapPath,
 }) => {
@@ -386,15 +386,29 @@ test("an html block whose body fills the window is sized to its content, not to 
     '<title>Full page</title><style>body{min-height:100vh}</style><div style="height:120px">Short</div>',
     "```",
     "",
+    "```html",
+    '<title>Modal</title><div style="height:200px">Page</div>',
+    '<div style="position:fixed;inset:0;background:#0006">Dialog</div>',
+    "```",
+    "",
+    "```html",
+    '<title>Dropdown</title><div style="position:relative"><button>Menu</button>',
+    '<div style="position:absolute;top:40px;height:300px">Options</div></div>',
+    "```",
+    "",
   ].join("\n");
   const { key } = await publishBlocks(page, heapPath, "The page", source);
 
   await page.goto(`${heapPath}/items/${key}/d1`);
 
-  const frame = page.locator('iframe[title="Full page"]');
+  const height = async (title: string) =>
+    Math.round((await page.locator(`iframe[title="${title}"]`).boundingBox())?.height ?? 0);
   await expect(page.frameLocator('iframe[title="Full page"]').getByText("Short")).toBeVisible();
-  // The content and the body's default 8px margins, smaller than the frame starts at.
-  await expect.poll(async () => Math.round((await frame.boundingBox())?.height ?? 0)).toBe(136);
+  // Each is its content and the body's default 8px margins: the fixed overlay doesn't count, the panel hanging
+  // below its parent does.
+  await expect.poll(() => height("Full page")).toBe(136);
+  await expect.poll(() => height("Modal")).toBe(216);
+  await expect.poll(() => height("Dropdown")).toBe(356);
   await expect(page.getByText("Scrolls inside")).toHaveCount(0);
 });
 
