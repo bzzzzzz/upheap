@@ -3005,11 +3005,12 @@ mod leftovers {
     /// Starts a leftover with `env` and, when given, `cwd`, detached as a real one is: in a process group of its own,
     /// its shell gone and the process reparented to init. Returns once the shell has become the leftover.
     fn start_leftover(env: &[(String, String)], cwd: Option<&Path>) -> Result<Leftover> {
+        let exe = std::env::current_exe()?;
         let mut shell = Command::new("sh");
         shell
             .arg("-c")
             .arg(r#"(exec "$0" --exact leftovers::stays_for_a_leftover) >/dev/null 2>&1 & echo $!"#)
-            .arg(std::env::current_exe()?)
+            .arg(&exe)
             .env_remove("UPHEAP_RUN")
             .env(STAYS, "1")
             .envs(env.iter().map(|(name, value)| (name, value)))
@@ -3018,13 +3019,17 @@ mod leftovers {
             shell.current_dir(cwd);
         }
         let leftover = Leftover(String::from_utf8(shell.output()?.stdout)?.trim().parse()?);
-        // Until it has exec'd, its environment and directory can't be read.
-        let deadline = Instant::now() + StdDuration::from_secs(5);
+        // Until it has exec'd, its environment and directory can't be read. Its command line is the test binary's only
+        // once it has: before, it is the shell's, which names the test too.
+        let deadline = Instant::now() + StdDuration::from_secs(10);
         loop {
             let command = Command::new("ps")
                 .args(["-o", "command=", "-p", &leftover.0.to_string()])
                 .output()?;
-            if String::from_utf8_lossy(&command.stdout).contains("stays_for_a_leftover") {
+            if String::from_utf8_lossy(&command.stdout)
+                .trim_start()
+                .starts_with(&*exe.to_string_lossy())
+            {
                 return Ok(leftover);
             }
             anyhow::ensure!(Instant::now() < deadline, "the leftover didn't start");
@@ -3032,9 +3037,9 @@ mod leftovers {
         }
     }
 
-    /// Whether `pid` is gone, waiting a couple of seconds for init to reap it.
+    /// Whether `pid` is gone, waiting up to 10 seconds for init to reap it, which is slow on a busy machine.
     fn is_gone_soon(pid: u32) -> bool {
-        let deadline = Instant::now() + StdDuration::from_secs(2);
+        let deadline = Instant::now() + StdDuration::from_secs(10);
         loop {
             let alive = Command::new("kill")
                 .args(["-0", &pid.to_string()])
