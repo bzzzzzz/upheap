@@ -1,7 +1,7 @@
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { ApiProblem, isNotFound, requestIdOf, type HeapRef } from "../api/client";
 import type { HeapSummary, Item, ItemPatchRequest, RankedItem, RankedList } from "../api/schema";
@@ -96,13 +96,7 @@ export function HeapPage({
   // The last row toggled, where a Shift-click's range starts.
   const [anchor, setAnchor] = useState<string | null>(null);
   const selectable = useMemo(
-    () =>
-      list.data
-        ? everyEntry(shownSections(list.data, search))
-            .map((entry) => entry.item)
-            // The items of heaps under this one aren't selected (ux.md, The list §19).
-            .filter((item) => item.heap_id === list.data.heap.id)
-        : [],
+    () => (list.data ? everyEntry(shownSections(list.data, search)).map((entry) => entry.item) : []),
     [list.data, search],
   );
   const selectableIds = selectable.map((item) => item.id).join(",");
@@ -460,6 +454,7 @@ function ListPage({
             <div className="sm:hidden">{controls}</div>
             <SelectionBars
               heapRef={heapRef}
+              childHeaps={childHeaps}
               items={select.items}
               selected={select.selected}
               onSelect={select.onSelect}
@@ -725,6 +720,10 @@ function ItemList({
         {entries.map((entry, index) => {
           const child = childHeaps.get(entry.item.heap_id);
           const selected = entry.item.key === itemKey && child?.slug === itemHeap;
+          const selection = select && {
+            selected: select.selected.has(entry.item.id),
+            onToggle: (range: boolean) => select.onToggle(entry.item.id, range),
+          };
           return child ? (
             <ChildRow
               key={entry.item.id}
@@ -735,6 +734,7 @@ function ItemList({
               itemOpen={itemKey !== undefined}
               compact={compact(entry)}
               filters={filters}
+              selection={selection}
             />
           ) : (
             <ItemRow
@@ -748,12 +748,7 @@ function ItemList({
               {...childRowProps(heapRef, undefined, entry.item.key)}
               onChangeState={onChangeState}
               place={placing?.rowPlace(entry.item.id, index)}
-              selection={
-                select && {
-                  selected: select.selected.has(entry.item.id),
-                  onToggle: (range) => select.onToggle(entry.item.id, range),
-                }
-              }
+              selection={selection}
             />
           );
         })}
@@ -772,7 +767,7 @@ function ItemList({
 /**
  * A row of an item of a heap under this one. It changes the item's state in its own heap, so each row has its own
  * change, and the question to take the item back from an agent, as the rows of All items do. It opens the item over
- * this list, with the heap in `in`. No offer to start the next item after Done: this heap's list isn't the child's.
+ * this list, with the heap in `in`, and is selected in select mode like this heap's own rows. No offer to start the next item after Done: this heap's list isn't the child's.
  */
 function ChildRow({
   entry,
@@ -782,6 +777,7 @@ function ChildRow({
   itemOpen,
   compact,
   filters,
+  selection,
 }: {
   entry: RankedItem;
   parent: HeapRef;
@@ -790,6 +786,7 @@ function ChildRow({
   itemOpen: boolean;
   compact: boolean;
   filters: RowFilters;
+  selection: ComponentProps<typeof ItemRow>["selection"];
 }) {
   const heapRef = { team: parent.team, heap: child.slug };
   const changeState = useChangeState(heapRef, undefined);
@@ -803,6 +800,7 @@ function ChildRow({
         itemOpen={itemOpen}
         compact={compact}
         filters={filters}
+        selection={selection}
         onChangeState={agentConfirm.onChangeState}
         {...childRowProps(parent, child, entry.item.key)}
       />

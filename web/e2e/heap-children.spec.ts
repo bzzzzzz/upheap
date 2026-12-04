@@ -158,3 +158,84 @@ test("a view saved with the heaps under it turns them on again", async ({ page, 
       .getByRole("button", { name: "Remove view setting Heaps under it direct children" }),
   ).toBeVisible();
 });
+
+// Select mode (ux.md, The list §19) over the items of the heaps under this one: each bulk action changes an item in its
+// own heap.
+
+const checkbox = (page: Page, title: string) => page.getByRole("checkbox", { name: new RegExp(`^${title}`) });
+
+/** Goes into select mode on the list at `path`, with the heaps under it, and selects the rows titled `titles`. */
+async function selectWithChildren(page: Page, path: string, titles: string[]) {
+  await page.goto(`${path}?children=direct`);
+  await expect(row(page, "Fair queues")).toBeVisible();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const title of titles) await checkbox(page, title).click();
+  await expect(page.getByRole("status").filter({ hasText: `${titles.length} selected` })).toBeVisible();
+}
+
+test("a child's row is selected and marked done in its own heap with this heap's", async ({ page, heapPath }) => {
+  const { kernel, scheduler, key } = await seedHeaps(page, heapPath);
+  await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
+  // In select mode the child's row has no Done button, as this heap's own rows don't.
+  await expect(page.getByRole("button", { name: "Mark Fair queues done" })).toHaveCount(0);
+
+  const childDone = page.waitForResponse(
+    (response) => response.request().method() === "PATCH" && response.url().includes(`${scheduler.path}/items/${key}`),
+  );
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "Mark 2 items done?" })
+    .getByRole("button", { name: "Mark 2 done" })
+    .click();
+  expect((await childDone).status()).toBe(200);
+  await expect(page.getByRole("status").filter({ hasText: "Marked 2 items done." })).toBeVisible();
+  await expect(row(page, "Fair queues")).toHaveCount(0);
+  await expect(row(page, "Own task")).toHaveCount(0);
+
+  // The child's own list doesn't have it either.
+  await page.goto(scheduler.path);
+  await expect(page.getByText("Nothing here yet.")).toBeVisible();
+});
+
+test("a selection across this heap and a child moves to another heap at once", async ({ page, heapPath }) => {
+  const { kernel } = await seedHeaps(page, heapPath);
+  const elsewhere = await makeHeap(page, heapPath, "Elsewhere");
+  await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
+
+  await page.getByRole("button", { name: "Move to…" }).click();
+  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  await picker.getByRole("menuitem", { name: "Elsewhere" }).click();
+  await picker.getByRole("button", { name: "Move 2", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Moved 2 items to Elsewhere." })).toBeVisible();
+  await expect(row(page, "Fair queues")).toHaveCount(0);
+
+  await page.goto(elsewhere.path);
+  await expect(row(page, "Own task")).toBeVisible();
+  await expect(row(page, "Fair queues")).toBeVisible();
+});
+
+test("a child's item the server refuses is listed and stays selected", async ({ page, heapPath }) => {
+  const { kernel, scheduler, key } = await seedHeaps(page, heapPath);
+  await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
+
+  // Another edit makes the page's copy of the child's item stale.
+  const current = await page.request.get(`/api/v1${scheduler.path}/items/${key}`);
+  const { version } = (await current.json()) as { version: number };
+  const edited = await page.request.patch(`/api/v1${scheduler.path}/items/${key}`, {
+    headers: { ...headers, "if-match": `"${version}"` },
+    data: { effort: "l" },
+  });
+  expect(edited.status()).toBe(200);
+
+  await page.getByRole("button", { name: "Won't do", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "Close 2 items as won't do?" })
+    .getByRole("button", { name: "Close 2", exact: true })
+    .click();
+  const panel = page.getByRole("dialog", { name: "Not changed", exact: true });
+  await expect(panel.getByRole("heading", { name: "Closed 1 of 2 items as won't do." })).toBeVisible();
+  await expect(panel).toContainText("Fair queues — ");
+  await panel.getByRole("button", { name: "Close" }).filter({ hasText: "Close" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "1 selected" })).toBeVisible();
+  await expect(checkbox(page, "Fair queues")).toBeChecked();
+});

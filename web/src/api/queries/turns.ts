@@ -4,25 +4,25 @@ import type { Item, SendToAgentRequest } from "../schema";
 import { everyRankedKey, itemKey, acrossHeapsKey, invalidateCounts, replaceListedItem, dropStuckRow } from "./keys";
 
 /**
- * Sends the item to an agent. The answer is the whole item, with its turn, and replaces the cached one and the lists'
+ * Sends the item, of `heap`, to an agent. The answer is the whole item, with its turn, and replaces the cached one and the lists'
  * copies; sending needs no version, as a turn is its own row. A send refused because someone else sent the item first,
  * or blocked it, fetches it again.
  */
-export function useSendToAgent(heap: HeapRef) {
+export function useSendToAgent() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ item, body }: { item: Item; body: SendToAgentRequest }) =>
+    mutationFn: async ({ heap, item, body }: { heap: HeapRef; item: Item; body: SendToAgentRequest }) =>
       unwrap(
         await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/turn", {
           params: { path: { ...heap, item: item.key } },
           body,
         }),
       ),
-    onSuccess: (saved) => {
+    onSuccess: (saved, { heap }) => {
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
       replaceListedItem(queryClient, saved);
     },
-    onError: (error, { item }) => {
+    onError: (error, { heap, item }) => {
       if (error instanceof ApiProblem && (error.code === "turn_open" || error.code === "turn_item_blocked")) {
         void queryClient.invalidateQueries({ queryKey: itemKey(heap, item.key) });
       }

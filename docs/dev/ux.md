@@ -439,8 +439,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     buttons, swipes and keys, and the question to take the item back from an agent, change that heap's item, with no
     offer to start the next one after Done. It opens the item over this list, with the address still under this heap
     (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
-    is on, and select mode leaves those rows as they are: no checkbox, and the bulk actions touch this heap's own
-    items. The Heaps group on top is the same either way.
+    is on. In select mode their rows are selected like this heap's own, and each bulk action changes them in their own
+    heap. Move to… still offers this heap as "here", so it can't take them up to it. The Heaps group on top is the
+    same either way.
 
 17. A tag in a row filters the list. Clicking it adds the tag to the tag filter (items with any of its tags), and
     clicking it again takes it off; the usual chip under the toolbar follows. While a tag is in the filter, its chips

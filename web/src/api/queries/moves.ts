@@ -1,6 +1,7 @@
 import { hashKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { Item, ItemToStepRequest } from "../schema";
+import { distinctHeaps } from "./items";
 import {
   everyItemKey,
   rankedKey,
@@ -69,30 +70,42 @@ export function useMoveItem(heap: HeapRef) {
 }
 
 /**
- * Moves several items of `heap` to another heap of its team, `to`, in one request. Each carries the newest
- * version known, as `useMoveItem` sends it, and moves on its own: the answer lists the items that moved and those that
- * didn't, with the problem for each. Nothing navigates, as the list stays where it is.
+ * Moves several items of one team, each from its own heap `heapOf(item)`, to another heap of the team, `to`, in one
+ * request. Each carries the newest version known, as `useMoveItem` sends it, and moves on its own: the answer lists the
+ * items that moved and those that didn't, with the problem for each. Nothing navigates, as the list stays where it is.
  */
-export function useMoveItems(heap: HeapRef) {
+export function useMoveItems(team: string) {
   const queryClient = useQueryClient();
   return useMutation({
     scope: itemEditsScope,
-    mutationFn: async ({ items, to }: { items: Item[]; to: HeapRef & { id: string } }) =>
+    mutationFn: async ({
+      items,
+      to,
+      heapOf,
+    }: {
+      items: Item[];
+      to: HeapRef & { id: string };
+      heapOf: (item: Item) => HeapRef;
+    }) =>
       unwrap(
         await api.POST("/api/v1/teams/{team}/items/move", {
-          params: { path: { team: heap.team } },
+          params: { path: { team } },
           body: {
             heap_id: to.id,
             items: items.map((item) => ({
               id: item.id,
-              version: Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0),
+              version: Math.max(
+                item.version,
+                queryClient.getQueryData<Item>(itemKey(heapOf(item), item.key))?.version ?? 0,
+              ),
             })),
           },
         }),
       ),
-    onSettled: (_response, _error, { to }) => {
-      for (const queryKey of [rankedKey(heap), rankedKey(to), closedKey(heap), closedKey(to)]) {
-        void queryClient.invalidateQueries({ queryKey });
+    onSettled: (_response, _error, { items, to, heapOf }) => {
+      for (const heap of distinctHeaps([...items.map(heapOf), to])) {
+        void queryClient.invalidateQueries({ queryKey: rankedKey(heap) });
+        void queryClient.invalidateQueries({ queryKey: closedKey(heap) });
       }
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void queryClient.invalidateQueries({ queryKey: acrossClosedKey });
