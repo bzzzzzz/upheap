@@ -255,8 +255,13 @@ jobs:
             sleep $((i * 15))
           done
 
-      # Compiled here rather than inside Playwright's server start-up, so its time shows and doesn't count
-      # against the start-up timeout.
+      # The server embeds the web app at compile time, so the web app is built first. Both are built here rather
+      # than inside Playwright's server start-up, which in CI runs the built binary (web/playwright.config.ts), so
+      # their time shows and doesn't count against the start-up timeout.
+      - name: Build web
+        working-directory: web
+        run: npm run build
+
       - name: Build server
         run: cargo build --locked -p server
 
