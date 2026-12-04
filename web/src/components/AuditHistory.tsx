@@ -169,7 +169,6 @@ export function AgentMark({
       to="/teams/$team/heaps/$heap/items/$item"
       params={{ team, heap, item }}
       hash={`run-${runId}`}
-      search={true}
       replace={itemOpen}
       {...overList({ team, heap }, item)}
       // A fresh value on each click makes each one a new location, which the item's Runs section acts on.

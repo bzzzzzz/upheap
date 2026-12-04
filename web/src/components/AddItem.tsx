@@ -348,7 +348,7 @@ export function AddItemDialog({
       params: { ...item.heap, item: item.key },
       // Over the list, the item opens over it as it is by then, and the page keeps its place; elsewhere, the list
       // starts afresh at the top.
-      search: overList ? (prev) => prev : {},
+      search: overList ? (prev) => ({ ...prev, in: undefined }) : {},
       resetScroll: !overList,
       state: (prev) => ({ ...prev, selecting: undefined, closesBack: true }),
     });

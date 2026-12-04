@@ -153,7 +153,7 @@ export function useUnblock(heap: HeapRef) {
       patchAtNewestVersion(queryClient, heap, item, { state: "open" }),
     onSuccess: (saved) => {
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
-      replaceListedItem(queryClient, heap, saved);
+      replaceListedItem(queryClient, saved);
       dropWaitingRows(queryClient, saved.id, "blocker_gone");
       dropWaitingRows(queryClient, saved.id, "blocker_left_team");
     },
