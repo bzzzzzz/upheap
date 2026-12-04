@@ -137,8 +137,10 @@ impl Services {
     }
 
     /// Lets the agents try again at an item whose turn is stuck: the count of failed runs goes back to 0, so the item is
-    /// in the queue again, and `turn_retried` is recorded. Any member may. Fails with [`TurnError::NotStuck`] when the
-    /// item has no open turn or its turn is not stuck, and with [`ServiceError::HeapArchived`] in an archived heap.
+    /// in the queue again, and `turn_retried` is recorded. Any member may. A turn in a heap its holder's agent no longer
+    /// takes work from is taken back instead, by writing its lapsed run (see [`Services::end_lapsed_run`]), and nothing
+    /// is retried. Fails with [`TurnError::NotStuck`] when the item has no open turn or its turn is not stuck, and with
+    /// [`ServiceError::HeapArchived`] in an archived heap.
     pub async fn retry_turn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
@@ -162,21 +164,25 @@ impl Services {
         }
         // A lapsed run counts as failed until it is written, so write it: left unended it would count again after
         // the reset.
+        let mut taken_back = false;
         for run in &lapsed {
-            self.end_lapsed_run(&txn, run, now).await?;
+            taken_back |= self.end_lapsed_run(&txn, &access.heap, run, now).await?;
         }
-        if !store::turns::set_failed_runs(&txn, turn.id, 0).await? {
-            return Err(TurnError::NotStuck { item_id: item.id }.into());
+        // A turn its holder's agent no longer takes work from is taken back by writing its lapse: nothing to retry.
+        if !taken_back {
+            if !store::turns::set_failed_runs(&txn, turn.id, 0).await? {
+                return Err(TurnError::NotStuck { item_id: item.id }.into());
+            }
+            let entry = self.item_audit_entry(
+                &access.heap,
+                principal,
+                AuditAction::TurnRetried,
+                &item,
+                describe_retry(&turn),
+                now,
+            );
+            store::audit::insert_audit_entry(&txn, &entry).await?;
         }
-        let entry = self.item_audit_entry(
-            &access.heap,
-            principal,
-            AuditAction::TurnRetried,
-            &item,
-            describe_retry(&turn),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read_locking(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, &access.membership, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
@@ -186,6 +192,7 @@ impl Services {
             item_id = %item_id,
             user_id = %principal.user_id,
             failed_runs = turn.failed_runs,
+            taken_back,
             "turn retried"
         );
         Ok(view)

@@ -81,7 +81,8 @@ agent takes it.
 `upheap work leave` takes a heap out of your agent's heaps. If your agent holds items there, and in the heaps made from
 its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish
 that run first. A turn whose run ends without reaching its goal is taken back then, and a turn sent all the way opens
-no further stage in the heap. Run it again with `--take-back` to go on.
+no further stage in the heap. If the run goes quiet instead (its loop stopped), the turn is taken back once the run
+lapses, at your loop's next claim or a teammate's claim in that heap. Run it again with `--take-back` to go on.
 
 ## Items a teammate sent
 

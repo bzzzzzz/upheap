@@ -7,6 +7,7 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
+use domain::Duration;
 use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -688,6 +689,155 @@ async fn a_run_in_a_taken_out_heap_that_watches_has_its_turn_taken_back() -> Res
         w.taken_back_whys(&w.ada, &key).await?,
         elements_are![eq("agent_heap_removed")]
     );
+    Ok(())
+}
+
+/// Ada's agent asks a question in a live run on an item, then the heap is taken out while the run is live. Returns the
+/// item's key.
+async fn running_when_taken_out(w: &World) -> Result<String> {
+    w.accept(&w.ada).await?;
+    let key = w.add_sent(&w.ada, "Rotate the certs").await?;
+    let run = w.claim(&w.ada).await?;
+    w.ask_in_run(&w.ada, &run, &key).await?;
+    let left = w.leave(&w.ada, true).await?;
+    anyhow::ensure!(
+        left.body["finishing"][0]["key"] == json!(key),
+        "not finishing: {}",
+        left.body
+    );
+    Ok(key)
+}
+
+/// A claim over every agent heap of `session`, which may find no work.
+async fn claim_any(w: &World, session: &str) -> Result<TestResponse> {
+    w.app
+        .send(Method::POST, "/api/v1/work/runs", Some(session), Some(json!({})))
+        .await
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_that_lapses_after_its_heap_was_taken_out_has_its_turn_taken_back_on_the_holders_next_claim() -> Result<()>
+{
+    // Arrange
+    let w = world().await?;
+    let key = running_when_taken_out(&w).await?;
+    w.app.clock.advance(Duration::from_minutes(31));
+
+    // Act
+    let claimed = claim_any(&w, &w.ada).await?;
+    let item = w.get(&w.ada, &key).await?;
+
+    // Assert
+    expect_that!(claimed.status, eq(StatusCode::OK), "claim: {}", claimed.body);
+    expect_that!(item["turn"], eq(&Value::Null));
+    expect_that!(item["questions"][0]["state"], eq(&json!("withdrawn")));
+    expect_that!(
+        w.taken_back_whys(&w.ada, &key).await?,
+        elements_are![eq("agent_heap_removed")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_that_lapses_after_its_heap_was_taken_out_has_its_turn_taken_back_when_another_claim_writes_the_lapse()
+-> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = running_when_taken_out(&w).await?;
+    w.accept(&w.bob).await?;
+    w.app.clock.advance(Duration::from_minutes(31));
+
+    // Act
+    let claimed = claim_any(&w, &w.bob).await?;
+    let item = w.get(&w.ada, &key).await?;
+
+    // Assert
+    expect_that!(claimed.status, eq(StatusCode::OK), "claim: {}", claimed.body);
+    expect_that!(item["turn"], eq(&Value::Null));
+    expect_that!(item["questions"][0]["state"], eq(&json!("withdrawn")));
+    expect_that!(
+        w.taken_back_whys(&w.ada, &key).await?,
+        elements_are![eq("agent_heap_removed")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn retrying_a_turn_stuck_by_a_lapse_after_its_heap_was_taken_out_takes_it_back() -> Result<()> {
+    // Arrange: two runs fail, the third is live when the heap is taken out, then lapses, so the turn is stuck.
+    let w = world().await?;
+    w.accept(&w.ada).await?;
+    let key = w.add_sent(&w.ada, "Rotate the certs").await?;
+    for _ in 0..2 {
+        let run = w.claim(&w.ada).await?;
+        let failed = w.run_call(&w.ada, &run, "finish", json!({})).await?;
+        anyhow::ensure!(failed.status == StatusCode::OK, "finish failed: {}", failed.body);
+    }
+    w.claim(&w.ada).await?;
+    w.leave(&w.ada, true).await?;
+    w.app.clock.advance(Duration::from_minutes(31));
+
+    // Act
+    let retried = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/turn/retry", w.item_path(&w.heap, &key).await?),
+            Some(&w.ada),
+            None,
+        )
+        .await?;
+
+    // Assert
+    expect_that!(retried.status, eq(StatusCode::OK), "retry: {}", retried.body);
+    expect_that!(retried.body["turn"], eq(&Value::Null));
+    expect_that!(
+        w.taken_back_whys(&w.ada, &key).await?,
+        elements_are![eq("agent_heap_removed")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_live_run_in_a_taken_out_heap_keeps_its_turn_through_the_holders_claim() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = running_when_taken_out(&w).await?;
+    w.app.clock.advance(Duration::from_minutes(29));
+
+    // Act
+    let claimed = claim_any(&w, &w.ada).await?;
+    let item = w.get(&w.ada, &key).await?;
+
+    // Assert
+    expect_that!(claimed.status, eq(StatusCode::OK), "claim: {}", claimed.body);
+    expect_that!(item["turn"], not(eq(&Value::Null)));
+    expect_that!(w.taken_back_whys(&w.ada, &key).await?, is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_that_lapses_in_an_agent_heap_leaves_its_turn_open() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    w.accept(&w.ada).await?;
+    let key = w.add_sent(&w.ada, "Rotate the certs").await?;
+    let first = w.claim(&w.ada).await?;
+    w.app.clock.advance(Duration::from_minutes(31));
+
+    // Act
+    let second = w.claim(&w.ada).await?;
+    let item = w.get(&w.ada, &key).await?;
+
+    // Assert
+    expect_that!(second, not(eq(&first)));
+    expect_that!(item["turn"], not(eq(&Value::Null)));
+    expect_that!(w.taken_back_whys(&w.ada, &key).await?, is_empty());
     Ok(())
 }
 
