@@ -31,6 +31,7 @@ export function ItemDocuments({ heapRef, item }: { heapRef: HeapRef; item: Item 
               </Link>
               <span className="shrink-0 text-xs text-muted">
                 {item.key}.d{document.number} · v{latest.number}
+                {document.comments > 0 && ` · ${document.comments} ${document.comments === 1 ? "comment" : "comments"}`}
               </span>
             </li>
           );

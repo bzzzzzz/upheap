@@ -37,7 +37,7 @@ pub(crate) const RUN_HEADER: &str = "upheap-run";
 /// context, to any heap the person can edit; one it makes from its own item (a split) may start blocked by another
 /// it made. It closes its own item as became once something was made from it, or makes it a step of a task of the heap.
 /// It makes a heap from its own item, with a context, and never edits a heap after. It publishes documents and versions
-/// of them on its own item.
+/// of them, and comments on and replies in their threads, on its own item.
 ///
 /// Templates are those the routes are registered with, under `/api/v1`.
 const RUN_ALLOWED_WRITES: &[(Method, &str)] = &[
@@ -51,6 +51,14 @@ const RUN_ALLOWED_WRITES: &[(Method, &str)] = &[
     (Method::POST, "/teams/{team}/heaps/{heap}/items/{item}/questions"),
     (Method::POST, "/teams/{team}/heaps/{heap}/items/{item}/comments"),
     (Method::POST, "/teams/{team}/heaps/{heap}/items/{item}/documents"),
+    (
+        Method::POST,
+        "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments",
+    ),
+    (
+        Method::POST,
+        "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies",
+    ),
     (
         Method::POST,
         "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions",

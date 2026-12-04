@@ -5663,6 +5663,395 @@
         ]
       }
     },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The comments of a document, every one in number order. `{document}` is the document's number.",
+        "description": "Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.\nRevisit if one ever carries thousands.\n\nWith `since_version`, only the threads with a comment created at or after the time that version was published.",
+        "operationId": "list_document_comments",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "description": "The document's number within its item: a positive integer, given when the document was published.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 1
+          },
+          {
+            "name": "since_version",
+            "in": "query",
+            "description": "A version's number, from 1: only the threads (a root and all its replies) with a comment created at or after\nthe time that version was published, whatever version the comment was made on. Every thread when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentCommentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `since_version` that isn't a positive integer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item, document or `since_version`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with the new\ncomment's `number` and every comment of the document. Comments are never changed or\ndeleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.",
+        "operationId": "add_document_comment",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "description": "The document's number within its item: a positive integer, given when the document was published.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 1
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDocumentCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentCommentAdded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_body`, such as an unknown field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A blank or too long `body`, a `version` the document doesn't have (`unknown_version`) or a `block` the version doesn't have (`unknown_block`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's\n`number` and every comment of the document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.",
+        "operationId": "add_document_reply",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "description": "The document's number within its item: a positive integer, given when the document was published.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 1
+          },
+          {
+            "name": "comment",
+            "in": "path",
+            "description": "The comment's number within its document: a positive integer, given when the comment was added.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 3
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDocumentReplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentCommentAdded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_body`, such as an unknown field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item, document or comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A blank or too long `body` (`field` `body`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
       "post": {
         "tags": [
@@ -12721,6 +13110,50 @@
         },
         "additionalProperties": false
       },
+      "AddDocumentCommentRequest": {
+        "type": "object",
+        "description": "A comment to add on a document, on one of its blocks or on the whole of it.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "block": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of a block of that version to comment on. The whole document when left out. `unknown_block` (field\n`block`) if the version has no block with that key."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept."
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version the comment is made on, from 1. The latest when left out. `unknown_version` (field `version`) if\nthe document has no such version.",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddDocumentReplyRequest": {
+        "type": "object",
+        "description": "A reply to a comment on a document.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddMemberRequest": {
         "type": "object",
         "required": [
@@ -13010,6 +13443,7 @@
           "question_withdrawn",
           "comment_added",
           "document_published",
+          "document_comment_added",
           "turn_opened",
           "turn_taken_back",
           "turn_reached",
@@ -14131,9 +14565,23 @@
         "description": "A document of an item, named by its item's key and its number, as `k3x9a.d1`.",
         "required": [
           "number",
-          "versions"
+          "versions",
+          "comments",
+          "new_comments"
         ],
         "properties": {
+          "comments": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comments it has, replies included.",
+            "minimum": 0
+          },
+          "new_comments": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of them were added at or after its latest version was published.",
+            "minimum": 0
+          },
           "number": {
             "type": "integer",
             "format": "int32",
@@ -14185,6 +14633,125 @@
           "rule",
           "html"
         ]
+      },
+      "DocumentComment": {
+        "type": "object",
+        "description": "One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted.",
+        "required": [
+          "number",
+          "version",
+          "body",
+          "created_at",
+          "created_label"
+        ],
+        "properties": {
+          "block": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of the block a root is on, in that version. `null` on a root on the whole document and on every reply."
+          },
+          "block_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a root on a block: that block's text in the version the comment was made on, to quote it where the block\nisn't shown. `null` otherwise."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown, as written."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds."
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who wrote it. `null` only if they can't be found."
+              }
+            ]
+          },
+          "created_label": {
+            "type": "string",
+            "description": "When it was added, ready to show in the request's timezone: the time (\"14:02\") for today, else the date\n(\"yesterday\", \"3 Nov\")."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The comment's number within its document, given when it was added and never changed or reused. It is named by\nits document and this number, as `k3x9a.d1 c3`.",
+            "minimum": 0
+          },
+          "reply_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the root of the thread a reply is in. `null` on a root.",
+            "minimum": 0
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run an agent wrote it in; `null` for a comment a person wrote themselves."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the version it was made on. A reply's is the document's latest when it was posted.",
+            "minimum": 0
+          }
+        }
+      },
+      "DocumentCommentAdded": {
+        "type": "object",
+        "description": "What adding a comment answers.",
+        "required": [
+          "added",
+          "comments"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The `number` of the comment just added.",
+            "minimum": 0
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentComment"
+            },
+            "description": "Every comment of the document in number order, the new one included."
+          }
+        }
+      },
+      "DocumentCommentList": {
+        "type": "object",
+        "description": "The comments of a document.",
+        "required": [
+          "comments"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentComment"
+            },
+            "description": "Every comment in number order. Flat: a reply has the `reply_to` of its thread's root."
+          }
+        }
       },
       "DocumentList": {
         "type": "object",

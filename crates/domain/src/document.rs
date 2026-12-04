@@ -13,11 +13,12 @@ use std::collections::HashMap;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use sha2::{Digest, Sha256};
 
+use crate::comment::CommentBody;
 use crate::ids::coded_enum;
 use crate::item::Title;
 use crate::text::parse_positive;
 use crate::validation::Field;
-use crate::{DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId, ValidationError};
+use crate::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId, ValidationError};
 
 /// Declares a number that is given when a row is added, never changes or repeats, and starts at 1.
 macro_rules! number_type {
@@ -75,6 +76,10 @@ number_type!(
     /// A version's number within its document.
     VersionNumber
 );
+number_type!(
+    /// A comment's number within its document, as in `k3x9a.d1 c3`.
+    DocumentCommentNumber
+);
 
 /// A document of an item. Who made it and when are its first version's.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +99,27 @@ pub struct DocumentVersion {
     pub created_by: UserId,
     pub created_at: Timestamp,
     /// The run an agent published it in. `None` for a version a person published themselves.
+    pub run_id: Option<RunId>,
+}
+
+/// A comment on a document: a thread root, or a reply in a root's thread. Append-only like the rest of a document,
+/// so it has no `version` to check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentComment {
+    pub id: DocumentCommentId,
+    pub document_id: DocumentId,
+    pub number: DocumentCommentNumber,
+    /// The version it was made on: for a root, the one its block is of; for a reply, the latest when it was posted.
+    pub version_id: DocumentVersionId,
+    /// The key of the block a root is on, in `version_id`'s version. `None` on a root on the whole document and on
+    /// every reply.
+    pub block: Option<BlockKey>,
+    /// The root of the thread a reply is in. `None` on a root. A reply is never to a reply.
+    pub reply_to: Option<DocumentCommentNumber>,
+    pub body: CommentBody,
+    pub created_by: UserId,
+    pub created_at: Timestamp,
+    /// The run an agent wrote it in. `None` for a comment a person wrote themselves.
     pub run_id: Option<RunId>,
 }
 
