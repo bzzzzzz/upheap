@@ -735,8 +735,8 @@ in the children. Heaps further down are left out.
 **Context.** A team could have many top-level heaps, and a new team had none, so nothing was the team's one home heap or
 the one parent of its tree.
 
-**Decision.** Every team has exactly one root heap: its only heap with no parent, named and slugged after the team, and
-every other heap sits under it. The service keeps it one: `create_team` makes the root, no write clears a heap's parent,
+**Decision.** Every team has exactly one root heap: its only heap with no parent, named after the team (a personal team's
+is "Personal"), with the team's slug where it is free, and every other heap sits under it. The service keeps it one: `create_team` makes the root, no write clears a heap's parent,
 and the root can't be renamed or archived on its own.
 
 **Instead of.** A `teams.root_heap_id`, or a flag column on heaps.

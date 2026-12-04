@@ -152,6 +152,29 @@ async fn a_personal_teams_personal_heap_stays_the_root_and_the_others_move_under
 
 #[gtest]
 #[tokio::test]
+async fn a_personal_teams_first_heap_is_the_root_whatever_its_slug() -> Result<()> {
+    // Arrange: the heap sign-up made was re-slugged, and a later one took "personal".
+    let db = store::testing::database_before_migration(BEFORE_ROOTS).await?;
+    insert_user(&db, 1).await?;
+    insert_team(&db, 10, "user1", "User", Some(1)).await?;
+    insert_heap(&db, 20, 10, "inbox", None, false).await?;
+    insert_heap(&db, 21, 10, "personal", None, false).await?;
+
+    // Act
+    store::run_migrations(&db).await?;
+
+    // Assert
+    let roots = roots(&db, 10).await?;
+    expect_that!(
+        roots.iter().map(|heap| heap.id).collect::<Vec<_>>(),
+        elements_are![eq(&HeapId::from_uuid(id(20)))]
+    );
+    expect_that!(heap(&db, 21).await?.parent_id, some(eq(HeapId::from_uuid(id(20)))));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_personal_team_without_its_personal_heap_in_place_gets_a_new_one() -> Result<()> {
     // Arrange: "personal" was archived.
     let db = store::testing::database_before_migration(BEFORE_ROOTS).await?;

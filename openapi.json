@@ -3701,7 +3701,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays\nopen until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the\nheap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under\nthat active heap of the team; in a run only under the heap of the note it is made from.",
+        "summary": "Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays\nopen until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the\nheap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under\nthat active heap of the team, and without it under the team's root heap; in a run only under the heap of the note it\nis made from.",
         "operationId": "create_heap",
         "parameters": [
           {
@@ -14356,7 +14356,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "An active heap of this team to put the new heap under. In a run it must be the heap of the note the heap is\nmade from."
+            "description": "An active heap of this team to put the new heap under; left out, it goes under the team's root heap. In a run\nit must be the heap of the note the heap is made from."
           },
           "slug": {
             "type": [

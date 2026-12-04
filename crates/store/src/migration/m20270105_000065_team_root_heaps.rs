@@ -6,9 +6,13 @@
 //!   its heaps, and the default weights. Every heap of the team that had no parent, archived ones included, now sits
 //!   under it. Their `archived_at` and `archived_with_id` are kept, so an archived heap stays archived and can be
 //!   unarchived later, since the root is active.
-//! - A personal team keeps its heap with the slug `personal` as the root if that heap is active and has no parent.
-//!   Otherwise it gets a new heap named "Personal" as above. Every other top-level heap moves under the root.
+//! - A personal team keeps its first heap, the one sign-up made, as the root if that heap is active and has no parent,
+//!   whatever it is called now. Otherwise it gets a new heap named "Personal" as above. Every other top-level heap
+//!   moves under the root.
 //! - A team with no heaps gets its root too.
+//!
+//! It runs in one transaction on every database, so a run that stops part-way leaves nothing behind and the next start
+//! runs it again from the start: a second pass over half-migrated teams would give them a second root.
 //!
 //! No audit entry is written: no data migration writes any, the entry's actor is required, and a team may have no
 //! members to be it. Forward only: an older server run on the migrated data could make top-level heaps again, and
@@ -70,12 +74,18 @@ enum Heaps {
 struct HeapRow {
     id: String,
     slug: String,
+    created_at: i64,
     active: bool,
     top_level: bool,
 }
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    /// One transaction on SQLite and MySQL too, which sea-orm runs without one by default.
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let now = <i64 as std::convert::TryFrom<u128>>::try_from(
@@ -94,6 +104,7 @@ impl MigrationTrait for Migration {
                         Heaps::Id,
                         Heaps::TeamId,
                         Heaps::Slug,
+                        Heaps::CreatedAt,
                         Heaps::ArchivedAt,
                         Heaps::ParentId,
                     ])
@@ -108,6 +119,7 @@ impl MigrationTrait for Migration {
             heaps.entry(team).or_default().push(HeapRow {
                 id: row.try_get("", "id")?,
                 slug: row.try_get("", "slug")?,
+                created_at: row.try_get("", "created_at")?,
                 active: archived_at.is_none(),
                 top_level: parent_id.is_none(),
             });
@@ -128,10 +140,11 @@ impl MigrationTrait for Migration {
             let personal: Option<String> = team.try_get("", "personal_user_id")?;
             let team_heaps = heaps.remove(&id).unwrap_or_default();
 
+            // A personal team's first heap is the one sign-up made.
             let existing_root = team_heaps
                 .iter()
-                .find(|heap| heap.slug == PERSONAL_SLUG && heap.active && heap.top_level)
-                .filter(|_| personal.is_some());
+                .min_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)))
+                .filter(|first| personal.is_some() && first.active && first.top_level);
             let root = match existing_root.map(|heap| heap.id.clone()) {
                 Some(root) => root,
                 None => {

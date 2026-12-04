@@ -97,7 +97,8 @@ async fn get_team(State(state): State<AppState>, path: TeamPath) -> Result<Json<
 /// Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
 /// open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
 /// heap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under
-/// that active heap of the team; in a run only under the heap of the note it is made from.
+/// that active heap of the team, and without it under the team's root heap; in a run only under the heap of the note it
+/// is made from.
 #[utoipa::path(post, path = "/teams/{team}/heaps", tag = "heaps", security(("session" = [])),
     params(TeamParams), request_body = CreateHeapDto,
     responses(

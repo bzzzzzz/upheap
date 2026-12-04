@@ -1065,7 +1065,8 @@ export interface paths {
          * Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
          *     open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
          *     heap must be made from the run's item, with a `context`, and the run goes on. With `parent_id` the heap goes under
-         *     that active heap of the team; in a run only under the heap of the note it is made from.
+         *     that active heap of the team, and without it under the team's root heap; in a run only under the heap of the note it
+         *     is made from.
          */
         post: operations["create_heap"];
         delete?: never;
@@ -3197,8 +3198,8 @@ export interface components {
             origin_id?: string | null;
             /**
              * Format: uuid
-             * @description An active heap of this team to put the new heap under. In a run it must be the heap of the note the heap is
-             *     made from.
+             * @description An active heap of this team to put the new heap under; left out, it goes under the team's root heap. In a run
+             *     it must be the heap of the note the heap is made from.
              */
             parent_id?: string | null;
             /**

@@ -77,8 +77,8 @@ impl LockedTeam {
 }
 
 impl Services {
-    /// Creates a team with the caller as its only admin, and its root heap, named and slugged after the team. Without a `slug`, one is made
-    /// from the name. Fails with [`ServiceError::HandleTaken`] when the slug is taken, by a team or a username.
+    /// Creates a team with the caller as its only admin, and its root heap, named and slugged after the team. Without
+    /// a `slug`, one is made from the name. Fails with [`ServiceError::HandleTaken`] when the slug is taken, by a team or a username.
     pub async fn create_team(
         &self,
         principal: Principal,
@@ -187,7 +187,17 @@ impl Services {
         patch: TeamPatch,
         expected: Version,
     ) -> Result<TeamDetail, ServiceError> {
+        // The root heap is locked before the team row, the order every write takes (architecture.md, Cycle detection
+        // and locking): an item write in the root holds its row and then needs the team row's key. It is found before
+        // the transaction, so no plain read inside it fixes the snapshot on MySQL; the root of a team never changes.
+        let root_id = store::heaps::find_root_heap(&self.db, team_id)
+            .await?
+            .map(|root| root.id);
         let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let root = match root_id {
+            Some(root_id) => store::heaps::lock_heap(&txn, root_id).await?,
+            None => None,
+        };
         let locked = lock_team_for(&txn, principal, team_id, Permission::ManageTeam).await?;
         let current = locked.team;
         if current.version != expected {
@@ -232,7 +242,9 @@ impl Services {
                 current: expected.next(),
             })?;
         let now = self.now();
-        self.follow_team_in_root(&txn, principal, &current, &saved, now).await?;
+        let root = root.ok_or(ServiceError::NotFound)?;
+        self.follow_team_in_root(&txn, principal, root, &current, &saved, now)
+            .await?;
         let entry = self.team_audit_entry(
             principal,
             team_id,
@@ -250,22 +262,17 @@ impl Services {
         Ok(detail)
     }
 
-    /// Carries the team's new name and slug to its root heap, which is locked after the team. A slug another heap of
-    /// the team holds gives the root the first free `-2`, `-3`, ... instead.
+    /// Carries the team's new name and slug to its root heap, which the caller has locked. A slug another heap of the
+    /// team holds gives the root the first free `-2`, `-3`, ... instead.
     async fn follow_team_in_root(
         &self,
         txn: &store::DatabaseTransaction,
         principal: Principal,
+        root: Heap,
         before: &Team,
         after: &Team,
         now: Timestamp,
     ) -> Result<(), ServiceError> {
-        let root = store::heaps::find_root_heap(txn, after.id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let root = store::heaps::lock_heap(txn, root.id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
         let mut renamed = root.clone();
         let mut diff = serde_json::Map::new();
         if after.name != before.name {
