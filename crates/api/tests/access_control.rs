@@ -2467,6 +2467,7 @@ impl World {
                     .replace("{item}", &key)
                     .replace("{document}", "1")
                     .replace("{comment}", "1");
+                target_key = Some(key);
             }
             Target::ItemWithQuestion => {
                 let (key, version) = self.create_item_with_question().await?;

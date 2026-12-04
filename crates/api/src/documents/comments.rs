@@ -68,7 +68,7 @@ async fn list_document_comments(
         (status = 201, body = DocumentCommentAddedDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item or document", body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
+        (status = 409, description = "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "A blank or too long `body`, a `version` the document doesn't have (`unknown_version`) or a `block` the version doesn't have (`unknown_block`)", body = Problem),
     ))]
 async fn add_document_comment(
@@ -103,7 +103,7 @@ async fn add_document_comment(
         (status = 201, body = DocumentCommentAddedDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item, document or comment", body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
+        (status = 409, description = "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "A blank or too long `body` (`field` `body`)", body = Problem),
     ))]
 async fn add_document_reply(
