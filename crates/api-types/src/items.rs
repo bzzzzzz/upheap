@@ -18,7 +18,7 @@ use crate::common::{
     DueInputDto, HeapSummaryDto, ItemDto, ItemRefDto, KindDto, NeedDto, RankedItemDto, SizeDto, StageDto, StateDto,
     double_option, never_null, non_null,
 };
-use crate::list_view::{BlockedLayoutDto, ListViewInputDto, RemindersModeDto, SortDto, StateModeDto};
+use crate::list_view::{BlockedLayoutDto, ChildrenModeDto, ListViewInputDto, RemindersModeDto, SortDto, StateModeDto};
 use crate::problem::Problem;
 use crate::steps::NewStepDto;
 use crate::turns::{AgentStateDto, GoalDto, SendToAgentDto};
@@ -41,6 +41,9 @@ pub struct RankedQuery {
     pub blocked_layout: Option<BlockedLayoutDto>,
     /// Whether the response lists the heap's reminders to come in `reminders`. Defaults to `hidden`.
     pub reminders: Option<RemindersModeDto>,
+    /// Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your
+    /// heap priorities: `off` or `direct`. Defaults to `off`.
+    pub children: Option<ChildrenModeDto>,
     /// What each group is sorted by. Ties keep priority order. Defaults to `priority`.
     pub sort: Option<SortDto>,
     /// The parameter to sort by, a parameter of the same heap. Send it exactly when `sort` is `parameter`.
@@ -122,6 +125,7 @@ impl RankedQuery {
             blocked: self.blocked,
             blocked_layout: self.blocked_layout,
             reminders: self.reminders,
+            children: self.children,
             sort: self.sort,
             sort_parameter: self.sort_parameter,
             tag: self.tag.clone(),
@@ -248,6 +252,7 @@ impl AcrossHeapsQuery {
             blocked: self.blocked,
             blocked_layout: self.blocked_layout,
             reminders: None,
+            children: None,
             sort: None,
             sort_parameter: None,
             tag: self.tag.clone(),
@@ -381,6 +386,11 @@ pub struct RankedListDto {
     #[serde(default)]
     #[schema(required = true)]
     pub reminders: Vec<ItemDto>,
+    /// The heaps directly under this one whose items the list includes, when `children` is `direct`; empty
+    /// otherwise. A row whose `item.heap_id` isn't `heap.id` is from the child with that ID.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub child_heaps: Vec<HeapSummaryDto>,
     /// How many items the filters keep but are left out because their state is hidden.
     pub hidden_count: u32,
     /// How many items the view would list without its filters (`tag`, `need`, `effort`, `impact`, `param`): the "14" in

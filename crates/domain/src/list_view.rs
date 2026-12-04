@@ -50,6 +50,19 @@ coded_enum! {
     }
 }
 
+coded_enum! {
+    /// Whether a heap's list also holds the items of the heaps directly under it, merged by the caller's heap
+    /// priorities.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum ChildrenMode {
+        /// Only the heap's own items.
+        #[default]
+        Off = "off",
+        /// Also the items of its active direct children.
+        Direct = "direct",
+    }
+}
+
 /// What a group of the list is sorted by. Ties keep priority order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
@@ -148,6 +161,22 @@ impl ListFilter {
             && (self.going_to.is_empty() || going_to.is_some_and(|goal| self.going_to.contains(&goal)))
     }
 
+    /// Whether a child heap can have items that match this filter when the filter is checked against its parent.
+    /// `matches_options` ignores options that belong to none of a heap's parameters, so an option of a parameter
+    /// only the parent has would let every child item through. A child that lacks a parameter holding such an
+    /// option has no matching items, so it is left out. Options of archived parameters don't filter, and are
+    /// ignored here too.
+    pub fn can_match_in(&self, parent_parameters: &[Parameter], child_parameters: &[Parameter]) -> bool {
+        self.options.iter().all(|option| {
+            let holds = |parameters: &[Parameter]| {
+                parameters
+                    .iter()
+                    .any(|parameter| !parameter.is_archived() && parameter.find_option(*option).is_some())
+            };
+            !holds(parent_parameters) || holds(child_parameters)
+        })
+    }
+
     fn matches_options(&self, item: &Item, parameters: &[Parameter]) -> bool {
         if self.options.is_empty() {
             return true;
@@ -181,6 +210,7 @@ pub struct ListView {
     pub blocked: StateMode,
     pub blocked_layout: BlockedLayout,
     pub reminders: RemindersMode,
+    pub children: ChildrenMode,
     pub filter: ListFilter,
     pub sort: SortKey,
 }
@@ -194,6 +224,7 @@ impl Default for ListView {
             blocked: StateMode::Hidden,
             blocked_layout: BlockedLayout::Grouped,
             reminders: RemindersMode::Hidden,
+            children: ChildrenMode::Off,
             filter: ListFilter::default(),
             sort: SortKey::Priority,
         }
@@ -621,6 +652,32 @@ mod tests {
         expect_that!(filter.matches(&valued(1, Some(13)), &parameters), eq(true));
         expect_that!(filter.matches(&valued(2, Some(11)), &parameters), eq(false));
         expect_that!(filter.matches(&valued(3, None), &parameters), eq(false));
+    }
+
+    #[gtest]
+    fn a_child_can_match_options_unless_only_the_parent_has_their_parameter() {
+        let at = Timestamp::from_millis(1).expect("in range");
+        let option = |n: u128| OptionId::from_uuid(Uuid::from_u128(n));
+        let with = |n: u128| ListFilter {
+            options: BTreeSet::from([option(n)]),
+            ..ListFilter::default()
+        };
+        let own = area();
+        let other = {
+            let mut other = area();
+            other.id = ParameterId::from_uuid(Uuid::from_u128(20));
+            other.options.clear();
+            other
+        };
+
+        let owns = std::slice::from_ref(&own);
+        expect_that!(ListFilter::default().can_match_in(owns, &[]), eq(true));
+        expect_that!(with(11).can_match_in(owns, owns), eq(true));
+        expect_that!(with(11).can_match_in(owns, &[other]), eq(false));
+        expect_that!(
+            with(11).can_match_in(&[own.archive(at).expect("changed")], &[]),
+            eq(true)
+        );
     }
 
     #[gtest]

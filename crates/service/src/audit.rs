@@ -543,6 +543,7 @@ fn list_view_fields(view: &ListView) -> Value {
         "blocked": view.blocked.code(),
         "blocked_layout": view.blocked_layout.code(),
         "reminders": view.reminders.code(),
+        "children": view.children.code(),
         "sort": view.sort.code(),
         "sort_parameter": view.sort.parameter().map(|id| id.to_string()),
         "tag": tags,

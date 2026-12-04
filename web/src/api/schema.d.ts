@@ -1201,7 +1201,9 @@ export interface paths {
         /**
          * The heap's non-closed items, ranked, with the reasons for each position. Ranking runs over every non-closed
          *     item except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items
-         *     keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date.
+         *     keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date. With
+         *     `children=direct` the list also holds the items of the heap's active direct child heaps, merged by your heap
+         *     priorities, and `child_heaps` names those heaps.
          */
         get: operations["list_ranked"];
         put?: never;
@@ -3043,6 +3045,11 @@ export interface components {
              */
             password: string;
         };
+        /**
+         * @description Whether a heap's list also holds the items of the heaps directly under it, merged by your heap priorities.
+         * @enum {string}
+         */
+        ChildrenMode: "off" | "direct";
         /** @description A claim: the run started on the first item of the queue. */
         Claim: {
             run?: null | components["schemas"]["Run"];
@@ -4351,6 +4358,7 @@ export interface components {
         ListView: {
             blocked: components["schemas"]["StateMode"];
             blocked_layout: components["schemas"]["BlockedLayout"];
+            children: components["schemas"]["ChildrenMode"];
             /** @description Keeps items with any of these efforts. Empty doesn't filter. */
             effort: components["schemas"]["Size"][];
             /** @description Keeps items with any of these impacts. Empty doesn't filter. */
@@ -4376,11 +4384,12 @@ export interface components {
         };
         /**
          * @description A list view to save. Leave a setting out for its default: in-progress items pinned, open items shown, blocked
-         *     items hidden and grouped, reminders to come hidden, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.
+         *     items hidden and grouped, reminders to come hidden, only the heap's own items, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.
          */
         ListViewInput: {
             blocked?: null | components["schemas"]["StateMode"];
             blocked_layout?: null | components["schemas"]["BlockedLayout"];
+            children?: null | components["schemas"]["ChildrenMode"];
             effort?: components["schemas"]["Size"][];
             impact?: components["schemas"]["Size"][];
             in_progress?: null | components["schemas"]["StateMode"];
@@ -5155,6 +5164,11 @@ export interface components {
             as_of: number;
             /** @description Shown blocked items, when they're grouped. Empty by default, because blocked items are hidden. */
             blocked: components["schemas"]["RankedItem"][];
+            /**
+             * @description The heaps directly under this one whose items the list includes, when `children` is `direct`; empty
+             *     otherwise. A row whose `item.heap_id` isn't `heap.id` is from the child with that ID.
+             */
+            child_heaps: components["schemas"]["HeapSummary"][];
             heap: components["schemas"]["HeapSummary"];
             /**
              * Format: int32
@@ -6167,6 +6181,7 @@ export type BlockerGoneHow = components['schemas']['BlockerGoneHow'];
 export type ChangeConfirmationAddressRequest = components['schemas']['ChangeConfirmationAddressRequest'];
 export type ChangeHeapTagLinksRequest = components['schemas']['ChangeHeapTagLinksRequest'];
 export type ChangePasswordRequest = components['schemas']['ChangePasswordRequest'];
+export type ChildrenMode = components['schemas']['ChildrenMode'];
 export type Claim = components['schemas']['Claim'];
 export type ClaimRequest = components['schemas']['ClaimRequest'];
 export type ClientSignIn = components['schemas']['ClientSignIn'];
@@ -9364,6 +9379,11 @@ export interface operations {
                 blocked_layout?: components["schemas"]["BlockedLayout"];
                 /** @description Whether the response lists the heap's reminders to come in `reminders`. Defaults to `hidden`. */
                 reminders?: components["schemas"]["RemindersMode"];
+                /**
+                 * @description Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your
+                 *     heap priorities: `off` or `direct`. Defaults to `off`.
+                 */
+                children?: components["schemas"]["ChildrenMode"];
                 /** @description What each group is sorted by. Ties keep priority order. Defaults to `priority`. */
                 sort?: components["schemas"]["ListSort"];
                 /** @description The parameter to sort by, a parameter of the same heap. Send it exactly when `sort` is `parameter`. */
