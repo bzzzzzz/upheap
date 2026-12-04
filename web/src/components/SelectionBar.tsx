@@ -66,6 +66,7 @@ export function SelectionBars({
   const selectAll = () => onSelect(new Set(items.map((item) => item.id)));
   const toggleAll = () => (all ? onSelect(new Set()) : selectAll());
   const chosen = items.filter((item) => selected.has(item.id));
+  const staysIn = (heapId: string) => chosen.filter((item) => item.heap_id === heapId).length;
 
   const bulk = useBulkActions({ heapOf, chosen, onSelect, onDone });
   const busy = bulk.running !== null;
@@ -78,10 +79,12 @@ export function SelectionBars({
     setRefused(null);
   };
   const moveTo = async (to: HeapRef & { id: string }, name: string) => {
+    // Items already in `to` aren't sent: the server would answer them as moved, and the toast would count them.
+    const moving = chosen.filter((item) => item.heap_id !== to.id);
     try {
-      const answer = await move.mutateAsync({ items: chosen, to, heapOf });
+      const answer = await move.mutateAsync({ items: moving, to, heapOf });
       if (answer.not_moved.length === 0) {
-        const rekeyed = answer.moved.filter((moved) => chosen.find((item) => item.id === moved.id)?.key !== moved.key);
+        const rekeyed = answer.moved.filter((moved) => moving.find((item) => item.id === moved.id)?.key !== moved.key);
         const keys =
           rekeyed.length === 0 ? "" : ` ${rekeyed.length} got ${rekeyed.length === 1 ? "a new key" : "new keys"}.`;
         toast({
@@ -97,8 +100,8 @@ export function SelectionBars({
         setRefused({
           headline:
             answer.moved.length === 0
-              ? `None of the ${plural(chosen.length)} moved.`
-              : `Moved ${answer.moved.length} of ${plural(chosen.length)} to ${name}.`,
+              ? `None of the ${plural(moving.length)} moved.`
+              : `Moved ${answer.moved.length} of ${plural(moving.length)} to ${name}.`,
           heading: "Not moved:",
           entries: answer.not_moved.map(({ id, problem }) => ({
             id,
@@ -235,6 +238,7 @@ export function SelectionBars({
               pending={move.isPending}
               error={move.error}
               count={count}
+              staysIn={staysIn}
               onMove={(to, name) => void moveTo(to, name)}
               onReset={move.reset}
             />

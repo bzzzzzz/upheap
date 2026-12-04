@@ -23,7 +23,9 @@ type MoveHeap = MoveTeam["heaps"][number];
  * `null` is a turn nobody can be traced for, which is always taken back. Move calls `onMove` with the picked heap and
  * the label for the toast. With `teamOnly`, for a note heaps were made from, a line under the list says why only its
  * team is listed. A refusal shows in `error`, above the buttons, and Cancel clears it. With `count`, it moves that
- * many items, as the list's selection does (ux.md, The list §19), and the confirm says so.
+ * many items, as the list's selection does (ux.md, The list §19), and `staysIn` says how many of them a heap holds
+ * already: those stay where they are, the confirm counts the rest, and a heap that holds them all is marked and disabled
+ * as the item's own heap is.
  */
 export function MoveToHeap({
   me,
@@ -32,6 +34,7 @@ export function MoveToHeap({
   pending,
   error,
   count,
+  staysIn,
   teamOnly,
   turnBy,
   onMove,
@@ -43,6 +46,7 @@ export function MoveToHeap({
   pending: boolean;
   error: Error | null;
   count?: number;
+  staysIn?: (heapId: string) => number;
   teamOnly?: boolean;
   turnBy?: string | null;
   onMove: (to: HeapRef & { id: string }, label: string) => void;
@@ -65,6 +69,7 @@ export function MoveToHeap({
   if (picked) {
     const to = teamName(picked.team, me);
     const across = count === undefined && picked.team.slug !== heapRef.team;
+    const moving = count === undefined ? undefined : count - (staysIn?.(picked.heap.id) ?? 0);
     const problem =
       error instanceof ApiProblem && error.code === "note_has_heaps" ? teamOnlyLine : error && itemProblem(error);
     return (
@@ -72,7 +77,7 @@ export function MoveToHeap({
         <h3 className="text-base font-semibold break-words">
           {count === undefined
             ? `Move to ${picked.heap.name}${across ? ` in ${to}` : ""}?`
-            : `Move ${count === 1 ? "1 item" : `${count} items`} to ${picked.heap.name}?`}
+            : `Move ${moving === 1 ? "1 item" : `${moving} items`} to ${picked.heap.name}?`}
         </h3>
         {across ? (
           <>
@@ -129,7 +134,7 @@ export function MoveToHeap({
             className={compactButtonClass.primary}
           >
             <Saving pending={pending} />
-            {count === undefined ? "Move" : `Move ${count}`}
+            {moving === undefined ? "Move" : `Move ${moving}`}
           </button>
         </div>
       </div>
@@ -144,7 +149,9 @@ export function MoveToHeap({
           <MenuSection key={team.slug} aria-label={label} className="flex flex-col">
             <SectionTitle>{label}</SectionTitle>
             {heaps.map((heap) => {
-              const here = team.slug === heapRef.team && heap.slug === heapRef.heap;
+              const here = staysIn
+                ? staysIn(heap.id) === count
+                : team.slug === heapRef.team && heap.slug === heapRef.heap;
               return (
                 <MenuItem
                   key={heap.id}

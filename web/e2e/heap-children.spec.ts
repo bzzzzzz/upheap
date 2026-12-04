@@ -230,6 +230,34 @@ test("a selection of only a child's rows leaves this heap's list once moved", as
   await expect(row(page, "Own task")).toBeVisible();
 });
 
+test("a child's rows move up into this heap, and this heap's own stay", async ({ page, heapPath }) => {
+  const { kernel, scheduler } = await seedHeaps(page, heapPath);
+  await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
+
+  await page.getByRole("button", { name: "Move to…" }).click();
+  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  await expect(picker.getByRole("menuitem", { name: "Scheduler" })).toBeEnabled();
+  await picker.getByRole("menuitem", { name: "Kernel" }).click();
+  await picker.getByRole("button", { name: "Move 1", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Moved 1 item to Kernel." })).toBeVisible();
+
+  await page.goto(scheduler.path);
+  await expect(page.getByText("Nothing here yet.")).toBeVisible();
+  await page.goto(kernel.path);
+  await expect(row(page, "Own task")).toBeVisible();
+  await expect(row(page, "Fair queues")).toBeVisible();
+});
+
+test("a heap that holds every selected item is offered as here", async ({ page, heapPath }) => {
+  const { kernel } = await seedHeaps(page, heapPath);
+  await selectWithChildren(page, kernel.path, ["Fair queues"]);
+
+  await page.getByRole("button", { name: "Move to…" }).click();
+  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  await expect(picker.getByRole("menuitem", { name: "Scheduler (here)" })).toBeDisabled();
+  await expect(picker.getByRole("menuitem", { name: "Kernel" })).toBeEnabled();
+});
+
 test("a child's item the server refuses is listed and stays selected", async ({ page, heapPath }) => {
   const { kernel, scheduler, key } = await seedHeaps(page, heapPath);
   await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);

@@ -440,7 +440,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     offer to start the next one after Done. It opens the item over this list, with the address still under this heap
     (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
     is on. In select mode their rows are selected like this heap's own, and each bulk action changes them in their own
-    heap. Move to… still offers this heap as "here", so it can't take them up to it. The Heaps group on top is the
+    heap. Move to… can take them up into this heap: this heap's own selected items stay where they are, and the confirm
+    and the toast count only the items that move. A heap that holds every selected item is marked "here" and can't be
+    picked. The Heaps group on top is the
     same either way.
 
 17. A tag in a row filters the list. Clicking it adds the tag to the tag filter (items with any of its tags), and
