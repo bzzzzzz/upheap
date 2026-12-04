@@ -252,8 +252,9 @@ pub struct ItemAllowance {
     pub step_actions: Vec<StepAction>,
 }
 
-/// What `role` may do with `item` in `heap` at `now`, given its `open_turn` and its `latest` turn. `latest` is read only where asking for changes is offered: a list passes `None`,
-/// since it would need the latest turn of every row, and so offers no [`ItemAction::RedoTurn`].
+/// What `role` may do with `item` in `heap` at `now`, given its `open_turn` and its `latest` turn. `latest` is read only
+/// where asking for changes is offered: a list passes `None`, since it would need the latest turn of every row, and so
+/// offers no [`ItemAction::RedoTurn`].
 pub fn item_allowance(
     item: &Item,
     heap: &Heap,

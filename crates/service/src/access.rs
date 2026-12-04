@@ -238,11 +238,9 @@ pub(crate) async fn ensure_not_held(
     let Some(turn) = store::turns::find_open_turn_locking(db, item.id).await? else {
         return Ok(());
     };
-    if !turn.is_held_by_another(principal.user_id) {
+    let Some(holder) = turn.opened_by.filter(|holder| *holder != principal.user_id) else {
         return Ok(());
-    }
-    // `opened_by` is set when the turn is held by another, and users are never deleted.
-    let holder = turn.opened_by.ok_or(ServiceError::NotFound)?;
+    };
     let holder = store::users::find_user(db, holder)
         .await?
         .ok_or(ServiceError::NotFound)?;

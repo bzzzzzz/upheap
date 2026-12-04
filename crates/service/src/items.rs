@@ -1114,11 +1114,11 @@ impl Services {
         let access = authorize_heap_write(&txn, principal, current.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
-        ensure_not_held(&txn, principal, &current).await?;
         if principal.run.is_some() {
             check_run_patch(&patch)?;
             self.check_run_write(&txn, principal, item_id, self.now()).await?;
         }
+        ensure_not_held(&txn, principal, &current).await?;
         if current.version != expected {
             return Err(ServiceError::VersionConflict {
                 expected,

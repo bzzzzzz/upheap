@@ -81,7 +81,6 @@ impl Services {
             .find(|locked| locked.id == found.heap_id)
             .ok_or(ServiceError::NotFound)?;
         ensure_active(heap).map_err(|error| in_run(principal, error))?;
-        ensure_not_held(&txn, principal, &found).await?;
         // The made heaps still active and still made from the note, as read under the lock. A heap the person
         // archived is theirs: it isn't checked and its items aren't defined.
         let made_heaps: Vec<Heap> = locked
@@ -91,6 +90,7 @@ impl Services {
             .collect();
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?
             .filter(|note| note.heap_id == heap.id)
@@ -323,9 +323,9 @@ impl Services {
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
-        ensure_not_held(&txn, principal, &found).await?;
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let heap = &access.heap;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?

@@ -131,11 +131,6 @@ impl Services {
             Some(item_id) => Some(find_note_in_team(&txn, team_id, item_id).await?),
             None => None,
         };
-        // Making a heap from a note changes what a run's `became` counts, so it is the holder's to do. No heap lock is
-        // taken: only admins make heaps, and a send landing in the same instant is the one race left.
-        if let Some(note) = &origin_item {
-            ensure_not_held(&txn, principal, note).await?;
-        }
         if principal.run.is_some()
             && let Some(parent_id) = parent_id
             && origin_item.as_ref().map(|note| note.heap_id) != Some(parent_id)
@@ -143,13 +138,29 @@ impl Services {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
         // The parent is locked, so an archive of it (which holds every heap of the team) comes before this heap or
-        // after it, and in the second case finds the new heap under it.
-        if let Some(parent_id) = parent_id {
-            let parent = store::heaps::lock_heap(&txn, parent_id)
+        // after it, and in the second case finds the new heap under it. The note's heap is locked too, so the hold
+        // check on the note below runs under the heap lock, as in every item write; both are locked in heap ID order,
+        // once if they are the same.
+        let mut ids: Vec<HeapId> = parent_id
+            .into_iter()
+            .chain(origin_item.as_ref().map(|note| note.heap_id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        for heap_id in ids {
+            let locked = store::heaps::lock_heap(&txn, heap_id)
                 .await?
-                .filter(|parent| parent.team_id == team_id)
                 .ok_or(ServiceError::NotFound)?;
-            check_parent(None, &parent, &[])?;
+            if Some(heap_id) == parent_id {
+                if locked.team_id != team_id {
+                    return Err(ServiceError::NotFound);
+                }
+                check_parent(None, &locked, &[])?;
+            }
+        }
+        // Making a heap from a note changes what a run's `became` counts, so it is the holder's to do.
+        if let Some(note) = &origin_item {
+            ensure_not_held(&txn, principal, note).await?;
         }
         let slug = match slug {
             Some(slug) => slug,

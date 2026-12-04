@@ -55,9 +55,9 @@ impl Services {
                     error
                 }
             })?;
-        ensure_not_held(&txn, principal, &found).await?;
         // A run may add steps to an item it added, as well as to its own.
         self.check_run_step_add(&txn, principal, &found, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -120,8 +120,8 @@ impl Services {
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
-        ensure_not_held(&txn, principal, &found).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;

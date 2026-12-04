@@ -533,3 +533,35 @@ async fn taking_back_an_item_in_review_lets_the_teammate_write_and_send_it() -> 
     expect_that!(item["holder"]["display_name"], eq(&json!("Ben")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_run_whose_item_was_taken_back_and_sent_again_hears_the_run_refusal_not_the_hold() -> Result<()> {
+    // Arrange: Ada's run is on the item, then Ben takes it back and sends it himself.
+    let w = world().await?;
+    let key = w.note(&w.ada, "Rotate the certs").await?;
+    let run = w.ada_sends_and_claims(&key).await?;
+    let taken = w.take_back(&w.ben, &key).await?;
+    anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+    let sent = w
+        .send(&w.ben, &key, json!({ "reach": "one", "accept_heap": true }))
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let comment = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/comments", w.item_path(&key).await?),
+            Some(&w.ada),
+            Some(json!({ "body": "Use the internal CA." })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+
+    // Assert
+    expect_that!(comment.status, eq(StatusCode::CONFLICT), "{}", comment.body);
+    expect_that!(code(&comment), some(not(eq("item_held"))), "{}", comment.body);
+    Ok(())
+}
