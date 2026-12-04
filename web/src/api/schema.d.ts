@@ -4958,7 +4958,7 @@ export interface components {
             hint?: string | null;
             /**
              * @description The key of the item the error is about, when it is one other than the item asked for: the item a run holds,
-             *     for `run_wrong_item`.
+             *     for `run_wrong_item`; the held item, for `item_held`.
              */
             item_key?: string | null;
             merge_reach?: null | components["schemas"]["MergeReach"];
@@ -8951,7 +8951,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over` */
+            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9526,7 +9526,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again) */
+            /** @description `heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9697,7 +9697,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over` */
+            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9779,7 +9779,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over` */
+            /** @description `became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9856,7 +9856,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` or `too_many_comments` */
+            /** @description `heap_archived` or `too_many_comments`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9979,7 +9979,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10193,7 +10193,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10281,7 +10281,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10364,7 +10364,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10429,7 +10429,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10576,7 +10576,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team) */
+            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10834,7 +10834,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed` or `too_many_questions` */
+            /** @description `heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10919,7 +10919,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `question_answered`, `item_closed` or `heap_archived` */
+            /** @description `version_conflict`, `question_answered`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10994,7 +10994,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reopen_window_expired` or `version_conflict` */
+            /** @description `reopen_window_expired` or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11062,7 +11062,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps` */
+            /** @description `heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11147,7 +11147,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed` or `heap_archived` */
+            /** @description `version_conflict`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11234,7 +11234,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over` */
+            /** @description `became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11311,7 +11311,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
+            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11507,7 +11507,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` or `turn_not_stuck` */
+            /** @description `heap_archived` or `turn_not_stuck`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14823,7 +14823,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived` */
+            /** @description `watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;

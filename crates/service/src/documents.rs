@@ -16,7 +16,7 @@ use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_document_version;
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
@@ -105,6 +105,7 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -228,6 +229,7 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let now = self.now();
         store::documents::insert_image(&txn, self.new_id(now), item_id, &address, image_type, bytes, now).await?;
         txn.commit().await.map_err(StoreError::from)?;

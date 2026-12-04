@@ -17,7 +17,7 @@ use domain::validation::Field;
 use domain::{ItemId, QuestionId, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::{describe_new_question, describe_reply, describe_reply_change};
 use crate::items::{ItemChildren, ItemView, TurnOnClose, build_item_view, in_run};
 use crate::{Principal, ServiceError, Services};
@@ -49,6 +49,7 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -185,6 +186,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;

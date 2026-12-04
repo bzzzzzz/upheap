@@ -42,7 +42,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = DocumentVersionDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
+        (status = 409, description = "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`)", body = Problem),
     ))]
 async fn publish_document(
@@ -69,7 +69,7 @@ async fn publish_document(
         (status = 201, body = DocumentVersionDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item or document", body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
+        (status = 409, description = "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`)", body = Problem),
     ))]
 async fn publish_document_version(

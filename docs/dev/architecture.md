@@ -366,8 +366,9 @@ a fixed time.
    merge holds every heap lock of the team while it works, which is fine for merges of up to a few hundred items:
    that is the size assumption. A parent change, an archive and an unarchive lock every heap of the team in the same
    way, since they read the team's tree and write the heaps in it, and the cycle check runs under those locks. A
-   heap made under a parent locks the parent first, so it meets an archive of the parent there. Name checks take no
-   locking reads, which would take gap locks that deadlock the tag writes of two teams. `service::access` has the details.
+   heap made under a parent locks the parent, and the heap of the note it is made from, in heap ID order, so it meets
+   an archive of the parent there. Name checks take no locking reads, which would take gap locks that deadlock the
+   tag writes of two teams. `service::access` has the details.
 2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
    opposite directions can't wait for each other. The items that waited for the moved item keep it as their blocker,
    so they wait for the person (§3), and a move back makes it hold them again. A blocker in another team than the

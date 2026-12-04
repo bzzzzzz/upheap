@@ -223,3 +223,29 @@ pub(crate) async fn authorize_heap_write_under_team(
         membership: access.membership,
     })
 }
+
+/// Refuses a write to `item` when another person's agent has it: its open turn was opened by someone other than the
+/// caller ([`ServiceError::ItemHeld`], naming them).
+///
+/// The turn is read with a locking read, and this must run after the heap lock: several writes read before taking it,
+/// and on MySQL a plain read fixes the transaction's snapshot, so it could miss a turn opened meanwhile. Under the
+/// lock, a turn opened by the transaction that ended an all-the-way send's previous stage is always seen.
+pub(crate) async fn ensure_not_held(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    item: &Item,
+) -> Result<(), ServiceError> {
+    let Some(turn) = store::turns::find_open_turn_locking(db, item.id).await? else {
+        return Ok(());
+    };
+    let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(principal.user_id)) else {
+        return Ok(());
+    };
+    let holder = store::users::find_user(db, holder)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    Err(ServiceError::ItemHeld {
+        key: item.key,
+        holder: Box::new(holder),
+    })
+}

@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, ItemSummary, Title};
-use domain::permission::{ItemAction, Permission, allowed_item_actions, allowed_question_actions};
+use domain::permission::{ItemAction, OpenTurn, Permission, allowed_item_actions, allowed_question_actions};
 use domain::step::StepNumber;
 use domain::team::{Role, Team};
 use domain::turn::{Goal, Turn, with_agent};
@@ -385,7 +385,14 @@ impl Services {
                             .step
                             .and_then(|step| step_titles.get(&(candidate.item.id, step)).cloned());
                         let view = QuestionView {
-                            allowed_actions: allowed_question_actions(&candidate.item, heap, role, question.state()),
+                            // Waiting for me already leaves out every item held by someone else (`held_elsewhere`).
+                            allowed_actions: allowed_question_actions(
+                                &candidate.item,
+                                heap,
+                                role,
+                                question.state(),
+                                false,
+                            ),
                             asked_by: question.asked_by.and_then(|id| users.get(&id).cloned()),
                             replied_by: None,
                             changed_since_last_run: false,
@@ -396,10 +403,19 @@ impl Services {
                         (WaitingSubject::Question(Box::new(view)), step_title, 1, false)
                     }
                     CandidateSubject::Stuck(stuck_turn) => {
-                        let allowed_actions = allowed_item_actions(&candidate.item, heap, role, true, true, as_of)
-                            .into_iter()
-                            .filter(|action| matches!(action, ItemAction::Retry | ItemAction::TakeBack))
-                            .collect();
+                        let allowed_actions = allowed_item_actions(
+                            &candidate.item,
+                            heap,
+                            role,
+                            Some(OpenTurn {
+                                stuck: true,
+                                held_by_another: false,
+                            }),
+                            as_of,
+                        )
+                        .into_iter()
+                        .filter(|action| matches!(action, ItemAction::Retry | ItemAction::TakeBack))
+                        .collect();
                         let view = StuckView {
                             failed_runs: stuck_turn.failed_runs,
                             reason: turn.as_ref().and_then(|turn| turn.stuck_reason.clone()),
@@ -410,11 +426,19 @@ impl Services {
                     }
                     CandidateSubject::BlockerGone(blocker, gone) => {
                         // Unblock is a change of state; Open needs nothing but the item.
-                        let allowed_actions =
-                            allowed_item_actions(&candidate.item, heap, role, turn.is_some(), turn_is_stuck, as_of)
-                                .into_iter()
-                                .filter(|action| matches!(action, ItemAction::ChangeState))
-                                .collect();
+                        let allowed_actions = allowed_item_actions(
+                            &candidate.item,
+                            heap,
+                            role,
+                            turn.as_ref().map(|_| OpenTurn {
+                                stuck: turn_is_stuck,
+                                held_by_another: false,
+                            }),
+                            as_of,
+                        )
+                        .into_iter()
+                        .filter(|action| matches!(action, ItemAction::ChangeState))
+                        .collect();
                         let view = BlockerGoneView {
                             blocker,
                             gone,

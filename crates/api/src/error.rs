@@ -257,6 +257,10 @@ fn classify_service(err: &ServiceError) -> Classified {
         }
         ServiceError::HeapArchived { .. } => simple(StatusCode::CONFLICT, "heap_archived", Category::Conflict),
         ServiceError::HeapNotAgents { .. } => simple(StatusCode::CONFLICT, "heap_not_agents", Category::Conflict),
+        ServiceError::ItemHeld { key, .. } => Classified {
+            item_key: Some(key.to_string()),
+            ..simple(StatusCode::CONFLICT, "item_held", Category::Conflict)
+        },
         ServiceError::HeapParent(HeapParentError::Archived) => {
             simple(StatusCode::CONFLICT, "parent_archived", Category::Conflict)
         }

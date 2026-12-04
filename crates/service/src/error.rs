@@ -1,6 +1,6 @@
 use domain::comment::CommentError;
 use domain::email_change::EmailChangeLinkError;
-use domain::handle::Handle;
+use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapParentError};
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
@@ -14,6 +14,7 @@ use domain::run::{NotReached, RunError};
 use domain::step::StepError;
 use domain::team::TeamError;
 use domain::turn::TurnError;
+use domain::user::User;
 use domain::validation::Field;
 use domain::{Duration, HeapId, ItemId, OptionId, ParameterId, SavedViewId, TagId, UserId, ValidationError, Version};
 use store::StoreError;
@@ -105,6 +106,9 @@ pub enum ServiceError {
     /// A send, or a request for changes, in a heap the sender's agent doesn't take work from.
     #[error("your agent doesn't take work from heap {heap_id}")]
     HeapNotAgents { heap_id: HeapId },
+    /// A write to an item whose open turn another person opened: it is theirs until the turn ends.
+    #[error("{}'s agent has this item", .holder.display_name.as_str())]
+    ItemHeld { key: ItemKey, holder: Box<User> },
     /// The heap asked to be a parent can't be one.
     #[error(transparent)]
     HeapParent(#[from] HeapParentError),

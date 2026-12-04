@@ -379,7 +379,8 @@ function ListPage({
   const shown = pinned.length + ranked.length + blocked.length + coming.length;
   const narrowed = search.trim() !== "" || filters > 0;
   // The ranked group can be placed by hand (ux.md, The list) only in the priority sort, without the items of heaps
-  // under it, with nothing searched for and no selecting, by someone who can edit its items, which the server says for all of them or none.
+  // under it, with nothing searched for and no selecting, by someone who can edit items. A held item offers its reader
+  // only taking it back, and can still be placed, so some entry offering `edit` or `take_back` says they can.
   const placing =
     isPrioritySort(view.sort) &&
     list.data.child_heaps.length === 0 &&
@@ -387,7 +388,7 @@ function ListPage({
     !select &&
     !list.isPlaceholderData &&
     ranked.length > 1 &&
-    ranked[0]?.item.allowed_actions.includes("edit") === true;
+    ranked.some(({ item }) => item.allowed_actions.some((action) => action === "edit" || action === "take_back"));
   // The keys the hint bar shows for what's on screen (ux.md, Keyboard).
   const canChange = [...pinned, ...ranked, ...blocked].some((entry) =>
     entry.item.allowed_actions.includes("change_state"),

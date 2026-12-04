@@ -28,7 +28,7 @@ use domain::validation::Field;
 use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active, find_item_locking_in};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in};
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
 use crate::items::{OpenRanking, rank_open_items};
@@ -568,6 +568,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let item = find_item_locking_in(&txn, found.id, access.heap.id, found.version).await?;
         let watch = store::turns::find_open_turn_locking(&txn, item.id)
             .await?
