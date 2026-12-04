@@ -562,6 +562,6 @@ async fn a_run_whose_item_was_taken_back_and_sent_again_hears_the_run_refusal_no
 
     // Assert
     expect_that!(comment.status, eq(StatusCode::CONFLICT), "{}", comment.body);
-    expect_that!(code(&comment), some(not(eq("item_held"))), "{}", comment.body);
+    expect_that!(code(&comment), some(eq("run_over")), "{}", comment.body);
     Ok(())
 }
