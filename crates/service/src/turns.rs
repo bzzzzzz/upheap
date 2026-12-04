@@ -8,7 +8,7 @@
 
 use domain::audit::AuditAction;
 use domain::heap::Heap;
-use domain::item::{Item, ItemError, Kind, Stage, StateKind};
+use domain::item::{Item, ItemError, Kind, Stage};
 use domain::permission::Permission;
 use domain::run::{Run, RunEnd};
 use domain::turn::{
@@ -32,9 +32,9 @@ impl Services {
     /// defined, and opens there when sent all the way). Any member may.
     ///
     /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::NeedsNoteOrTask`] on a reminder, to come or
-    /// not (it must become a task first), [`TurnError::Blocked`] on a blocked item (it must be unblocked first),
+    /// not (it must become a task first),
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::AlreadyOpen`] when an agent already has
-    /// the item. A heap the sender's agent doesn't take work from fails with [`ServiceError::HeapNotAgents`], or,
+    /// the item. A blocked item may be sent: the turn opens and waits until the item is unblocked. A heap the sender's agent doesn't take work from fails with [`ServiceError::HeapNotAgents`], or,
     /// with `accept_heap`, is added to the sender's agent heaps in the same transaction. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
     /// item can't be sent to fails with a validation error on the goal, after those refusals.
     pub async fn send_to_agent(
@@ -60,9 +60,6 @@ impl Services {
         }
         if item.kind == Kind::Reminder {
             return Err(TurnError::NeedsNoteOrTask { item_id: item.id }.into());
-        }
-        if item.state.kind() == StateKind::Blocked {
-            return Err(TurnError::Blocked { item_id: item.id }.into());
         }
         if store::turns::find_open_turn_locking(&txn, item.id).await?.is_some() {
             return Err(TurnError::AlreadyOpen { item_id: item.id }.into());
@@ -216,7 +213,7 @@ impl Services {
     /// goal with the person's `line`. The kind isn't changed back, and what the agent wrote (context, steps) stays.
     /// `turn_redone` and `turn_opened` are recorded. Any member who may edit items may.
     ///
-    /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::Blocked`] on a blocked one,
+    /// Fails with [`ItemError::Closed`] on a closed item,
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::NothingToRedo`] when the item is a
     /// reminder, has an open turn, or its latest turn wasn't reached or is redone already. As for
     /// [`Self::send_to_agent`], a heap the asker's agent doesn't take work from fails with

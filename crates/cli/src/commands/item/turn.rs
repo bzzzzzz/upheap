@@ -7,7 +7,7 @@ use api_types::turns::{ReachDto, SendToAgentDto};
 use clap::Args;
 
 use super::common::locate_item;
-use super::show::turn_text;
+use super::show::{held_text, turn_text};
 use super::state::StateArgs;
 use crate::commands::heap_api::{HeapApi, read_text_flag};
 use crate::commands::{HeapArgs, SharedArgs};
@@ -68,7 +68,7 @@ pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(),
         Mode::Human => {
             let mut line = format!("Sent {}: {}.", sent.value.key, sent.value.title);
             if let Some(turn) = &sent.value.turn {
-                line = format!("{line} {}", turn_text(turn));
+                line = format!("{line} {}{}", turn_text(turn), held_text(&sent.value));
             }
             out.line(&line)?;
         }

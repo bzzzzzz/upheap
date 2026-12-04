@@ -70,6 +70,12 @@ In the web app, a send in such a heap (the item's Send to an agent form, or the 
 take work from the heap and offers "Add <heap> and send". An add in a heap that prepares says the item was not sent
 and offers the same.
 
+A blocked item can be sent too. The agent holds it but doesn't start: `item send` says the turn waits until the item
+is unblocked, and the list and the item say "waits until unblocked". When its blocker is closed as done, the item is
+open again and the agent takes it with nothing more to do. If the blocker is closed as won't do, becomes other items
+or moves to another heap, the item stays blocked and waits for you, still with its turn; once you unblock it, the
+agent takes it.
+
 `upheap work leave` takes a heap out of your agent's heaps. If your agent holds items there, and in the heaps made from
 its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish
 that run first. A turn whose run ends without reaching its goal is taken back then, and a turn sent all the way opens

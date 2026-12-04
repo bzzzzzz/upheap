@@ -3,7 +3,7 @@
 use crate::audit::AuditAction;
 use crate::heap::Heap;
 use crate::invite_link::InviteLink;
-use crate::item::{Item, Kind, Stage, StateKind};
+use crate::item::{Item, Kind, Stage};
 use crate::parameter::Parameter;
 use crate::question::QuestionState;
 use crate::saved_view::SavedView;
@@ -206,7 +206,7 @@ pub fn allowed_item_actions(
         }
         if open_turn.is_some() {
             actions.push(ItemAction::TakeBack);
-        } else if item.kind != Kind::Reminder && item.state.kind() != StateKind::Blocked {
+        } else if item.kind != Kind::Reminder {
             actions.push(ItemAction::SendToAgent);
         }
         return actions;
@@ -1148,7 +1148,7 @@ mod tests {
     }
 
     #[gtest]
-    fn a_blocked_item_is_not_offered_to_an_agent_until_it_is_unblocked() {
+    fn a_blocked_item_is_offered_to_an_agent() {
         use crate::item::ItemState;
         let now = Timestamp::EPOCH;
         let mut task = item(Kind::Task, false);
@@ -1162,9 +1162,6 @@ mod tests {
 
         expect_that!(sendable(&task, false), eq((true, false)));
         task.state = ItemState::Blocked { by: None, reason: None };
-        expect_that!(sendable(&task, false), eq((false, false)));
-        expect_that!(sendable(&task, true), eq((false, true)));
-        task.state = ItemState::Open;
         expect_that!(sendable(&task, false), eq((true, false)));
     }
 

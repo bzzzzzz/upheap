@@ -201,9 +201,11 @@ export function ItemRow({
   const agentDoing =
     item.agent_state === "running"
       ? "running now"
-      : item.turn?.watch
-        ? `watching pull request ${item.turn.watch.number}`
-        : item.agent_state;
+      : item.agent_state === "blocked"
+        ? "waits until unblocked"
+        : item.turn?.watch
+          ? `watching pull request ${item.turn.watch.number}`
+          : item.agent_state;
   const heldBy = useHeldBy(item);
   const readAloud = (
     <span className="sr-only">
@@ -218,7 +220,10 @@ export function ItemRow({
       ) : (
         <>
           {item.turn &&
-            (item.agent_state === "running" || item.agent_state === "queued" || item.agent_state === "watching") &&
+            (item.agent_state === "running" ||
+              item.agent_state === "queued" ||
+              item.agent_state === "blocked" ||
+              item.agent_state === "watching") &&
             `, with an agent, ${agentDoing}, going to ${GOAL_LABELS[item.turn.going_to]}`}
           {item.agent_state === "stuck" && ", agent stuck"}
         </>
@@ -312,6 +317,7 @@ export function ItemRow({
               (heldBy ||
                 item.agent_state === "running" ||
                 item.agent_state === "queued" ||
+                item.agent_state === "blocked" ||
                 item.agent_state === "watching") && <PhoneMark item={item} turn={item.turn} heldBy={heldBy} />}
             {/* The link covers the whole row, under the buttons and tags. */}
             {selection ? (
@@ -896,6 +902,8 @@ function heldDoing(item: Item, heldBy: UserRef, pr: "PR #" | "pull request "): s
       return "in a run";
     case "queued":
       return "queued";
+    case "blocked":
+      return "waits until unblocked";
     case "waits":
       return `waits for ${heldBy.display_name}`;
     case "watching":
@@ -945,7 +953,7 @@ function RobotMark({
     ? `With ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "PR #")} · going to: ${target}`
     : item.agent_state === "stuck"
       ? `Agent stuck: ${turn.failed_runs} runs failed`
-      : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
+      : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : item.agent_state === "blocked" ? "Waits until unblocked" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
   return (
     <Link
       {...link}
