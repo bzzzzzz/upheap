@@ -123,7 +123,7 @@ export function MoveToHeap({
           <button
             type="button"
             autoFocus
-            disabled={pending}
+            disabled={pending || moving === 0}
             aria-busy={pending || undefined}
             onClick={() =>
               onMove(

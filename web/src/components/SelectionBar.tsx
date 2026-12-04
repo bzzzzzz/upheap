@@ -80,11 +80,11 @@ export function SelectionBars({
   };
   const moveTo = async (to: HeapRef & { id: string }, name: string) => {
     // Items already in `to` aren't sent: the server would answer them as moved, and the toast would count them.
-    const moving = chosen.filter((item) => item.heap_id !== to.id);
+    const sent = chosen.filter((item) => item.heap_id !== to.id);
     try {
-      const answer = await move.mutateAsync({ items: moving, to, heapOf });
+      const answer = await move.mutateAsync({ items: sent, to, heapOf });
       if (answer.not_moved.length === 0) {
-        const rekeyed = answer.moved.filter((moved) => moving.find((item) => item.id === moved.id)?.key !== moved.key);
+        const rekeyed = answer.moved.filter((moved) => sent.find((item) => item.id === moved.id)?.key !== moved.key);
         const keys =
           rekeyed.length === 0 ? "" : ` ${rekeyed.length} got ${rekeyed.length === 1 ? "a new key" : "new keys"}.`;
         toast({
@@ -100,8 +100,8 @@ export function SelectionBars({
         setRefused({
           headline:
             answer.moved.length === 0
-              ? `None of the ${plural(moving.length)} moved.`
-              : `Moved ${answer.moved.length} of ${plural(moving.length)} to ${name}.`,
+              ? `None of the ${plural(sent.length)} moved.`
+              : `Moved ${answer.moved.length} of ${plural(sent.length)} to ${name}.`,
           heading: "Not moved:",
           entries: answer.not_moved.map(({ id, problem }) => ({
             id,
