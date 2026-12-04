@@ -242,9 +242,15 @@ jobs:
         run: npm run build
 
   # The golden paths in a browser, against the real server binary on in-memory SQLite (web/playwright.config.ts).
+  # The suite is CPU-bound, so it is split across three runners; the `End to end` job below reports their result as
+  # the one check branch protection requires.
   e2e:
-    name: End to end
+    name: End to end (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -276,21 +282,37 @@ jobs:
             sleep $((i * 15))
           done
 
-      # Compiled here rather than inside Playwright's server start-up, so its time shows and doesn't count
-      # against the start-up timeout.
+      # Built here rather than inside Playwright's server start-up, so their time shows and doesn't count against
+      # the start-up timeout. A debug server reads web/dist from disk, so the web app only has to be built before
+      # the tests run.
+      - name: Build web
+        working-directory: web
+        run: npm run build
+
       - name: Build server
         run: cargo build --locked -p server
 
       - name: Playwright
         working-directory: web
-        run: npm run e2e
+        env:
+          E2E_SERVER_BINARY: ${{ github.workspace }}/target/debug/upheap-server
+        run: npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             web/playwright-report
             web/test-results
           retention-days: 7
+
+  e2e-result:
+    name: End to end
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.e2e.result }}" = success
