@@ -28,21 +28,23 @@ const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src '
 /// The height is where the body's content ends, not `scrollHeight`: that is never less than the frame, and a page
 /// whose body fills the window (`min-height: 100vh`) would grow with the frame up to its cap. The end is the lowest
 /// bottom, with its margin, of the body's descendants and of the text directly in it, then the body's and the root's
-/// padding and border and the body's margin. Margins are added, not collapsed: a few pixels too many rather than
-/// content cut off. `position: fixed` boxes are left out, since they sit on the frame and would follow it down, and
-/// a box that clips its overflow counts with its own bottom only. Every box measured is watched for resizes, and the
-/// body for changes, since a body that fills the window doesn't resize when its content does.
-const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const d=document.documentElement,b=document.body,px=(s,p)=>parseFloat(s[p])||0;
-const height=()=>{if(!b)return d.scrollHeight;let end=0;
+/// padding and border and the body's margin. Margins are added, not collapsed, and text and inline boxes directly in
+/// the body get half a line more for the line box below them (an `<svg>` sits on the baseline): a few pixels too many
+/// rather than content cut off. `position: fixed` boxes are left out, since they sit on the frame and would follow it
+/// down, and a box that clips its overflow counts with its own bottom only. Every box, shown or hidden, is watched for
+/// resizes, so a menu that CSS shows (`:hover`, `:checked`) is measured, and the body for changes, since a body that
+/// fills the window doesn't resize when its content does. A change in the body is reported only if the height moved.
+const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const d=document.documentElement,b=document.body,px=(s,p)=>parseFloat(s[p])||0;let last;
+const height=()=>{if(!b)return d.scrollHeight;const bs=getComputedStyle(b),lead=(px(bs,"lineHeight")||1.2*px(bs,"fontSize"))/2;let end=0;
 const walk=p=>{for(const n of p.childNodes){
-if(n.nodeType===3){if(p===b&&n.textContent.trim()){const r=document.createRange();r.selectNode(n);end=Math.max(end,r.getBoundingClientRect().bottom);}continue;}
-if(n.nodeType!==1)continue;const s=getComputedStyle(n);if(s.display==="none"||s.position==="fixed")continue;
-o.observe(n);end=Math.max(end,n.getBoundingClientRect().bottom+px(s,"marginBottom"));if(s.overflowY==="visible")walk(n);}};
-walk(b);const bs=getComputedStyle(b),ds=getComputedStyle(d);
+if(n.nodeType===3){if(p===b&&n.textContent.trim()){const r=document.createRange();r.selectNode(n);end=Math.max(end,r.getBoundingClientRect().bottom+lead);}continue;}
+if(n.nodeType!==1)continue;const s=getComputedStyle(n);if(s.position==="fixed")continue;o.observe(n);if(s.display==="none")continue;
+end=Math.max(end,n.getBoundingClientRect().bottom+px(s,"marginBottom")+(p===b&&s.display.startsWith("inline")?lead:0));if(s.overflowY==="visible")walk(n);}};
+walk(b);const ds=getComputedStyle(d);
 return Math.ceil(end+scrollY+px(bs,"paddingBottom")+px(bs,"borderBottomWidth")+px(bs,"marginBottom")+px(ds,"paddingBottom")+px(ds,"borderBottomWidth"));};
-const post=()=>parent.postMessage({upheapFrameHeight:height()},"*");
-const o=new ResizeObserver(post);o.observe(d);
-if(b)new MutationObserver(post).observe(b,{childList:true,subtree:true,attributes:true,characterData:true});})();</script>"#;
+const post=always=>{const h=height();if(always||h!==last)parent.postMessage({upheapFrameHeight:h},"*");last=h;};
+const o=new ResizeObserver(()=>post(true));o.observe(d);
+if(b)new MutationObserver(()=>post(false)).observe(b,{childList:true,subtree:true,attributes:true,characterData:true});})();</script>"#;
 
 /// An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
 /// page's height to the window that frames it. It runs in a sandbox with no origin and can't reach the network, so
