@@ -82,7 +82,8 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
 
 Longer text that people and agents write shows as rendered Markdown, through one component: the context of a heap,
 an item and a step, a question's details, the comment in a reply, and an item's comments. It is GitHub-flavoured.
-Raw HTML is never rendered and images are never loaded: an image shows as a link. An in-page anchor moves in place,
+Raw HTML is never rendered and images are never loaded: an image shows as a link. The one exception is a
+document's own images, on the document's page (The document page, point 4). An in-page anchor moves in place,
 every other link opens in a new tab, and an unsafe one reads as plain text. A line break in the text stays one, so
 plain text written before reads as it did. Nothing makes the page scroll sideways: long words break, and code blocks
 and tables scroll inside their box.
@@ -763,7 +764,9 @@ A document is an item's published Markdown, read on a page of its own, a version
 4. The text is shown as its blocks, in order, each in its own element carrying the block's key. A block is Markdown
    text as everywhere (see Toolkit), with the headings of a document: the text's `#` reads as a large second-level
    heading, below the page's own title. Unlike elsewhere, a single line break joins, as Markdown has it: a document
-   is usually written in an editor and hard-wrapped. A Mermaid block shows as a code block for now. A block of raw HTML shows as
+   is usually written in an editor and hard-wrapped. A Mermaid block is drawn as a diagram, on a white panel so it reads in the dark scheme too; while it draws, or if it
+   can't be drawn, it shows as its code block. An image the document carries (`image:` followed by its hash) shows at
+   most the column's width; any other image is a link, as everywhere. A block of raw HTML shows as
    preformatted text, not rendered.
 5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.

@@ -2,6 +2,9 @@
 # engineering-principles.md:
 # rustfmt and clippy are law, the OpenAPI file and the web types are generated and must not drift, and the web
 # app lints with no warnings.
+#
+# Every Rust cache is saved only from main, and pull requests restore main's. A copy saved per branch would push main's
+# out of the repository's 10 GB cache.
 
 name: CI
 
@@ -34,6 +37,8 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format
         run: cargo fmt --all --check
@@ -65,14 +70,41 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Golden path
         run: cargo test -p cli --locked --test golden_path
+
+  # Whether a pull request changes the database code, which decides whether the MySQL and Postgres jobs run on it
+  # (decision 12). Pushes to main skip this job and always run them.
+  changes:
+    name: Changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      db: ${{ steps.filter.outputs.db }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            db:
+              - 'crates/store/**'
+              - 'crates/api/**'
 
   # The store and API suites again, on MySQL. Each test creates its own database on this server
   # (crates/store/src/testing.rs), so SQLite-only assumptions in migrations and queries fail here.
   mysql:
     name: MySQL
+    needs: changes
+    # On every push to main, on a pull request that changes the database code, and whenever `changes` didn't succeed,
+    # so a broken filter runs the suites rather than skipping them. A skipped job passes the required check.
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.db == 'true')
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -96,6 +128,8 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test on MySQL
         run: cargo test -p store -p api --locked
@@ -104,6 +138,10 @@ jobs:
   # SQLite nor MySQL does: stricter types, ambiguous names in upserts, and a failed statement ending its transaction.
   postgres:
     name: Postgres
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.db == 'true')
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -127,6 +165,8 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test on Postgres
         run: cargo test -p store -p api --locked
@@ -181,6 +221,8 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v4
         with:

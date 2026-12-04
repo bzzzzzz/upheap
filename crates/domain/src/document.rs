@@ -190,21 +190,31 @@ pub struct NewDocumentVersion {
 }
 
 impl NewDocumentVersion {
-    /// Checks the title, then the source ([`split_blocks`]). The source is kept exactly as sent.
+    /// Checks the title, then the source's length and blocks ([`split_blocks`]). The source is kept exactly as sent.
     pub fn parse(title: &str, source: &str) -> Result<Self, ValidationError> {
+        let title = Title::parse(title)?;
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(ValidationError::TooManyBytes {
+                field: Field::Source,
+                max: MAX_SOURCE_BYTES,
+            });
+        }
         Ok(Self {
-            title: Title::parse(title)?,
+            title,
             blocks: split_blocks(source)?,
             source: source.to_owned(),
         })
     }
 }
 
+/// The most bytes a version's source may have.
+pub const MAX_SOURCE_BYTES: usize = 1_048_576;
+
 const KEY_HEX_CHARS: usize = 12;
 
 /// Splits `source` into its top-level blocks, in source order. Fails with [`ValidationError::Empty`] when there are
-/// none, as for a source that is blank, and with [`ValidationError::ImagesNotSupported`] when it has image syntax
-/// anywhere.
+/// none, as for a source that is blank. An image is inline text of its block, so a paragraph holding one stays a
+/// paragraph.
 pub fn split_blocks(source: &str) -> Result<Vec<Block>, ValidationError> {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut ranges: Vec<(BlockKind, usize, usize)> = Vec::new();
@@ -212,7 +222,6 @@ pub fn split_blocks(source: &str) -> Result<Vec<Block>, ValidationError> {
     let mut depth = 0_usize;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
-            Event::Start(Tag::Image { .. }) => return Err(ValidationError::ImagesNotSupported),
             Event::Start(tag) => {
                 if depth == 0 {
                     open = Some((tag_kind(&tag), line_start(source, range.start)));
@@ -436,12 +445,30 @@ mod tests {
     }
 
     #[gtest]
-    fn image_syntax_is_refused_anywhere() {
-        let inline = split_blocks("A paragraph with ![a](x.png) in it.\n");
-        let in_list = split_blocks("- one\n- ![a](x.png)\n");
+    fn a_paragraph_with_an_image_is_a_paragraph() {
+        let source = "A paragraph with ![a](image:x) in it.\n\n- one\n- ![a](x.png)\n";
 
-        expect_that!(inline, err(eq(&ValidationError::ImagesNotSupported)));
-        expect_that!(in_list, err(eq(&ValidationError::ImagesNotSupported)));
+        let found = blocks(source);
+
+        expect_that!(
+            found.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            elements_are![eq(&BlockKind::Paragraph), eq(&BlockKind::List)]
+        );
+    }
+
+    #[gtest]
+    fn a_source_over_a_megabyte_is_too_long() {
+        let at_limit = "a".repeat(MAX_SOURCE_BYTES);
+        let over = "a".repeat(MAX_SOURCE_BYTES + 1);
+
+        expect_that!(NewDocumentVersion::parse("T", &at_limit), ok(anything()));
+        expect_that!(
+            NewDocumentVersion::parse("T", &over),
+            err(eq(&ValidationError::TooManyBytes {
+                field: Field::Source,
+                max: MAX_SOURCE_BYTES
+            }))
+        );
     }
 
     #[gtest]

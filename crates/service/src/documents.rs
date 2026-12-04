@@ -8,11 +8,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use domain::audit::AuditAction;
 use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
+use domain::document_image::{ImageAddress, ImageType, image_destinations};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::user::User;
-use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId};
+use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
@@ -87,6 +88,15 @@ impl Services {
         existing: Option<DocumentNumber>,
         new: NewDocumentVersion,
     ) -> Result<DocumentVersionView, ServiceError> {
+        let max_images = self.document_limits().max_images as usize;
+        let images: BTreeSet<String> = image_destinations(&new.source)
+            .into_iter()
+            .map(|image| image.destination)
+            .filter(|destination| destination.starts_with("image:"))
+            .collect();
+        if images.len() > max_images {
+            return Err(ValidationError::TooManyImages { max: max_images }.into());
+        }
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -198,6 +208,48 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         build_version_view(&self.db, document, version).await
+    }
+
+    /// Stores `bytes` as an image of the item and gives its address, which is the same when the item has the image
+    /// already. The caller checks the size. [`ValidationError::UnsupportedImage`] unless the bytes are a PNG, JPEG,
+    /// GIF or WebP image. Needs the permission publishing a document needs.
+    pub async fn upload_document_image(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        bytes: Vec<u8>,
+    ) -> Result<(ImageAddress, ImageType), ServiceError> {
+        let image_type = ImageType::sniff(&bytes).ok_or(ValidationError::UnsupportedImage)?;
+        let address = ImageAddress::from_bytes(&bytes);
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let found = store::items::find_item(&txn, item_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
+            .await
+            .map_err(|error| in_run(principal, error))?;
+        self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
+        let now = self.now();
+        store::documents::insert_image(&txn, self.new_id(now), item_id, &address, image_type, bytes, now).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(item_id = %item_id, user_id = %principal.user_id, image = address.sha(), "document image uploaded");
+        Ok((address, image_type))
+    }
+
+    /// The type and bytes of the image of the item with hash `sha`. [`ServiceError::NotFound`] if the item has no
+    /// such image, or `sha` isn't a hash.
+    pub async fn read_document_image(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        sha: &str,
+    ) -> Result<(ImageType, Vec<u8>), ServiceError> {
+        self.authorize_item_read(principal, item_id).await?;
+        let address = ImageAddress::from_sha(sha).ok_or(ServiceError::NotFound)?;
+        store::documents::find_image(&self.db, item_id, address.sha())
+            .await?
+            .ok_or(ServiceError::NotFound)
     }
 
     /// Checks the caller may read the item, as reading the item does.

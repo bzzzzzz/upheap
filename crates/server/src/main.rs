@@ -77,6 +77,10 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
             scim: config.scim.clone(),
             operator_contact: config.operator_contact.clone(),
             base_url: config.base_url.clone(),
+            documents: service::DocumentLimits {
+                image_max_bytes: config.document_image_max_bytes,
+                max_images: config.document_max_images,
+            },
         },
     );
     match &config.mail {

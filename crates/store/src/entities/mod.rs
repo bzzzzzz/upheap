@@ -4,6 +4,7 @@ pub mod agent_heaps;
 pub mod audit_log;
 pub mod document_blocks;
 pub mod document_comments;
+pub mod document_images;
 pub mod document_versions;
 pub mod email_change_links;
 pub mod email_confirmation_links;
