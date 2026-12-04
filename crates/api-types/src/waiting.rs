@@ -8,7 +8,8 @@ use crate::common::{BlockerGoneDto, ItemActionDto, ItemRefDto, KindDto, Question
 use crate::turns::{GoalDto, TurnDto};
 
 /// What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
-/// blocked item whose blocker is gone, in their active heaps, most important first.
+/// blocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone
+/// else holds waits for them, and is left out.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Waiting)]
 pub struct WaitingDto {

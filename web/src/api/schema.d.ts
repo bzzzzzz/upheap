@@ -714,8 +714,9 @@ export interface paths {
          *     ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
          *     then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
          *     number.
-         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. At
-         *     most 500 rows come back; `count` is the true total. Read-only, for any member.
+         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
+         *     item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
+         *     is the true total. Read-only, for any member.
          */
         get: operations["get_waiting"];
         put?: never;
@@ -5636,7 +5637,8 @@ export interface components {
         /**
          * @description How a turn ended.
          *
-         *     - `taken_back`: the person took it back.
+         *     - `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's
+         *       agent heaps, the holder lost access); `ended_by` says who.
          *     - `reached`: the turn's goal was reached.
          *     - `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.
          * @enum {string}
@@ -5705,7 +5707,8 @@ export interface components {
         };
         /**
          * @description What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
-         *     blocked item whose blocker is gone, in their active heaps, most important first.
+         *     blocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone
+         *     else holds waits for them, and is left out.
          */
         Waiting: {
             /**
@@ -5881,8 +5884,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -5897,8 +5900,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };

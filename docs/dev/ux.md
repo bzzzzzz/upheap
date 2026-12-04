@@ -400,9 +400,10 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
 11. Active filters and changed view settings show as the removable chips of point 8, so the user always sees why the
     list is short.
 12. The note on hidden items says how many are hidden and offers to show them.
-13. An open item with an open question says **waits for you** at the end of its row, in the accent, before the kind
-    and stage icons. On a phone, where the end of the row is tight, an accent dot before the title stands for it. A
-    screen reader hears ", waits for you" after the title on every width. The closed list never shows it.
+13. An open item with an open question, not held by someone else's agent, says **waits for you** at the end of its
+    row, in the accent, before the kind and stage icons. On a phone, where the end of the row is tight, an accent dot
+    before the title stands for it. A screen reader hears ", waits for you" after the title on every width. The
+    closed list never shows it.
 14. An open item an agent has shows the robot mark in its slot (point 3), with a dot while it waits for the person: an
     item that waits for the person is not the agent's, and says so in words (point 13). On a phone the mark, with
     where the turn ends, goes before the title; a dot alone stands for an item that waits for the person. A screen
@@ -781,7 +782,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
 ## Waiting for me
 
 Every open question on an open item in the person's active heaps, answered in its row, every item whose agent turn
-is stuck, and every blocked item whose blocker is gone, with the ways out.
+is stuck, and every blocked item whose blocker is gone, with the ways out. An item whose agent turn someone else
+holds waits for them, and isn't here.
 
 1. The heading carries the count (none at zero). The order is the server's: the item's score in its own heap, then
    heap name, position and question number. Rows are one column at the app's content width; no item pane opens

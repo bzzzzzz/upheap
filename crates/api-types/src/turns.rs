@@ -249,7 +249,8 @@ pub struct TurnDto {
 
 /// How a turn ended.
 ///
-/// - `taken_back`: the person took it back.
+/// - `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's
+///   agent heaps, the holder lost access); `ended_by` says who.
 /// - `reached`: the turn's goal was reached.
 /// - `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

@@ -2356,7 +2356,7 @@
         "tags": [
           "me"
         ],
-        "summary": "What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is\nstuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved\nto another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the item's\nranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),\nthen by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's\nnumber.\nQuestions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. At\nmost 500 rows come back; `count` is the true total. Read-only, for any member.",
+        "summary": "What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is\nstuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved\nto another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the item's\nranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),\nthen by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's\nnumber.\nQuestions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An\nitem whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`\nis the true total. Read-only, for any member.",
         "operationId": "get_waiting",
         "parameters": [
           {
@@ -19889,7 +19889,7 @@
       },
       "TurnEnd": {
         "type": "string",
-        "description": "How a turn ended.\n\n- `taken_back`: the person took it back.\n- `reached`: the turn's goal was reached.\n- `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.",
+        "description": "How a turn ended.\n\n- `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's\n  agent heaps, the holder lost access); `ended_by` says who.\n- `reached`: the turn's goal was reached.\n- `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.",
         "enum": [
           "taken_back",
           "reached",
@@ -20030,7 +20030,7 @@
       },
       "Waiting": {
         "type": "object",
-        "description": "What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every\nblocked item whose blocker is gone, in their active heaps, most important first.",
+        "description": "What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every\nblocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone\nelse holds waits for them, and is left out.",
         "required": [
           "count",
           "rows"
@@ -20467,7 +20467,7 @@
           "waiting_count": {
             "type": "integer",
             "format": "int32",
-            "description": "How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item\ncounts once.",
+            "description": "How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,\nand not held by someone else. An item counts once.",
             "minimum": 0
           }
         }
@@ -20497,7 +20497,7 @@
           "waiting_count": {
             "type": "integer",
             "format": "int32",
-            "description": "How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item\ncounts once.",
+            "description": "How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,\nand not held by someone else. An item counts once.",
             "minimum": 0
           }
         }

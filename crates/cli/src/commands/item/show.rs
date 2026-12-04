@@ -201,15 +201,12 @@ fn agent_text(item: &ItemDto) -> Option<String> {
         AgentStateDto::None => return None,
         AgentStateDto::Running => ", in a run".to_owned(),
         AgentStateDto::Queued => {
-            let since = turn
-                .map(|turn| format!(" since {}", turn.opened_label))
-                .unwrap_or_default();
-            let no_run = if turn.is_some_and(|turn| turn.runs == 0) {
-                ", no run"
-            } else {
-                ""
-            };
-            format!(", queued{since}{no_run}")
+            // Queued since the send only while no run has had it; after a run it may have been back in the queue
+            // for less.
+            match turn.filter(|turn| turn.runs == 0) {
+                Some(turn) => format!(", queued since {}, no run", turn.opened_label),
+                None => ", queued".to_owned(),
+            }
         }
         AgentStateDto::Waits => format!(", waits for {}", holder.unwrap_or("its person")),
         AgentStateDto::Watching => match turn.and_then(|turn| turn.watch.as_ref()) {

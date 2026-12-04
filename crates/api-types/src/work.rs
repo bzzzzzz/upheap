@@ -46,8 +46,8 @@ pub struct WorkItemDto {
 pub struct WorkNextDto {
     /// `null` when nothing in the given heaps waits for an agent.
     pub item: Option<WorkItemDto>,
-    /// How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-    /// counts once.
+    /// How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+    /// and not held by someone else. An item counts once.
     pub waiting_count: u32,
     /// How many items wait for the person in each given heap that has any, in the queue's heap order; they add up to
     /// `waiting_count`.
@@ -61,8 +61,8 @@ pub struct WorkNextDto {
 pub struct WorkQueueDto {
     /// Every item in the given heaps that waits for an agent, the one a claim takes first.
     pub items: Vec<QueuedItemDto>,
-    /// How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-    /// counts once.
+    /// How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+    /// and not held by someone else. An item counts once.
     pub waiting_count: u32,
     /// How many items wait for the person in each given heap that has any, in the queue's heap order; they add up to
     /// `waiting_count`.
