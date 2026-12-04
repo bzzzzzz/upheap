@@ -26,6 +26,9 @@ pub struct SendArgs {
     /// Something to tell the agent, or - to read it from stdin. At most 2,000 characters
     #[arg(long, value_name = "TEXT")]
     pub line: Option<String>,
+    /// Add the item's heap to your agent's heaps if it isn't one
+    #[arg(long)]
+    pub accept_heap: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -48,6 +51,7 @@ pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(),
         },
         goal: None,
         line,
+        accept_heap: args.accept_heap,
     };
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;

@@ -223,6 +223,8 @@ impl Services {
             return Ok(Deactivation::AlreadyOff);
         }
         let ended_sign_ins = self.end_sign_ins(&txn, user.id, None, None, now).await?;
+        self.release_lost_access(&txn, user.id, None, Self::actor_of(by, user.id), now)
+            .await?;
         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "operator" });
         self.record_account_change(
             &txn,

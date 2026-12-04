@@ -35,7 +35,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first) or `turn_open` (an agent already has the item)", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first), `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)", body = Problem),
         (status = 422, description = "Invalid fields: a `line` over 2,000 characters, a `reach` or `goal` this server doesn't know, or a `goal` the item can't be sent to", body = Problem),
     ))]
 async fn send_to_agent(
@@ -44,10 +44,10 @@ async fn send_to_agent(
     ClientTimeZone(tz): ClientTimeZone,
     ApiJson(body): ApiJson<SendToAgentDto>,
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
-    let (reach, goal, line) = body.to_turn_fields().map_err(ServiceError::from)?;
+    let (reach, goal, line, accept_heap) = body.to_turn_fields().map_err(ServiceError::from)?;
     let view = state
         .services
-        .send_to_agent(path.principal, path.item_id, reach, goal, line)
+        .send_to_agent(path.principal, path.item_id, reach, goal, line, accept_heap)
         .await?;
     Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
 }
@@ -104,7 +104,7 @@ async fn retry_turn(
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed`, `turn_item_blocked` or `nothing_to_redo`", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed`, `turn_item_blocked`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)", body = Problem),
         (status = 422, description = "A `line` that is blank or over 2,000 characters", body = Problem),
     ))]
 async fn redo_turn(
@@ -114,6 +114,9 @@ async fn redo_turn(
     ApiJson(body): ApiJson<RedoTurnDto>,
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let line = body.to_line().map_err(ServiceError::from)?;
-    let view = state.services.redo_turn(path.principal, path.item_id, line).await?;
+    let view = state
+        .services
+        .redo_turn(path.principal, path.item_id, line, body.accept_heap)
+        .await?;
     Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
 }

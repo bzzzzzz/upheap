@@ -7,7 +7,7 @@ use api_types::due_choices::DueChoicesDto;
 use api_types::items::ItemToStepDto;
 use api_types::parameters::ParameterListDto;
 use api_types::tags::{CreateTagDto, TagDto};
-use api_types::turns::SendToAgentDto;
+use api_types::turns::{AgentStateDto, SendToAgentDto};
 use api_types::waiting::ItemHeapDto;
 use domain::tag::TagName;
 use serde::Serialize;
@@ -97,7 +97,26 @@ impl HeapApi<'_> {
             .client
             .post(&self.path(&["items", key, "turn"]), body, self.token)
             .await;
+        let hint = format!(
+            "run the same command again with --accept-heap to add {} to your agent's heaps and send",
+            self.heap
+        );
         self.named_if_missing(typed, sent)
+            .map_err(|err| self.not_agents(err, hint))
+    }
+
+    /// `err` as [`CliError::HeapNotAgents`] for this heap, with `hint`, when it is the server's `heap_not_agents`.
+    pub(in crate::commands) fn not_agents(&self, err: CliError, hint: String) -> CliError {
+        match err {
+            CliError::Client(refused) if matches!(&refused, ClientError::Problem { problem, .. } if problem.code == "heap_not_agents") => {
+                CliError::HeapNotAgents {
+                    heap: self.heap.to_string(),
+                    hint,
+                    refused,
+                }
+            }
+            other => other,
+        }
     }
 
     /// `DELETE` of the item with `key`'s `turn`: take it back from the agent that has it. It takes no version. A `404`
@@ -423,9 +442,14 @@ pub(super) fn heap_label(heap: &ItemHeapDto) -> String {
     format!("{}/{}", heap.team_slug, heap.slug)
 }
 
-/// ` · with an agent` when an agent has the item, to follow its state as in `Open · with an agent`; empty otherwise.
-pub(super) fn with_agent_text(item: &ItemDto) -> &'static str {
-    if item.with_agent { " · with an agent" } else { "" }
+/// ` · with Ada's agent` when the item is in an agent's hands, to follow its state as in `Open · with Ada's agent`
+/// (` · with an agent` when the holder isn't known); empty when it has no open turn.
+pub(super) fn with_holder_text(item: &ItemDto) -> String {
+    match (item.agent_state, &item.holder) {
+        (AgentStateDto::None, _) => String::new(),
+        (_, Some(holder)) => format!(" · with {}'s agent", holder.display_name),
+        (_, None) => " · with an agent".to_owned(),
+    }
 }
 
 /// Effort and impact as `S/M`, with `-` for one that's unset.

@@ -330,6 +330,8 @@ mod tests {
                 "closed",
                 "heap_archived",
                 "moved",
+                "agent_heap_removed",
+                "access_lost",
                 "goal_met",
                 "handed_back"
             ]

@@ -2,7 +2,7 @@
 // imported from `./schema` under their own names.
 import createClient, { type Middleware } from "openapi-fetch";
 
-import type { MergeReach, ParameterMergeReach, paths, Problem } from "./schema";
+import type { HeapSummary, MergeReach, ParameterMergeReach, paths, Problem } from "./schema";
 
 /** The list view parameters of the ranked list, without `as_of`. */
 export type ListViewQuery = Omit<
@@ -34,6 +34,8 @@ export class ApiProblem extends Error {
   readonly retryAfter: number | undefined;
   /** What making a heap parameter a team parameter would merge, on `parameter_merge_unconfirmed`. */
   readonly parameterMergeReach: ParameterMergeReach | undefined;
+  /** The active heaps under a heap an archive was refused for, on `heap_has_descendants`. */
+  readonly descendants: HeapSummary[] | undefined;
 
   constructor(
     status: number,
@@ -45,6 +47,7 @@ export class ApiProblem extends Error {
     mergeReach?: MergeReach,
     retryAfter?: number,
     parameterMergeReach?: ParameterMergeReach,
+    descendants?: HeapSummary[],
   ) {
     super(message);
     this.status = status;
@@ -55,6 +58,7 @@ export class ApiProblem extends Error {
     this.mergeReach = mergeReach;
     this.retryAfter = retryAfter;
     this.parameterMergeReach = parameterMergeReach;
+    this.descendants = descendants;
   }
 }
 
@@ -156,6 +160,7 @@ function toProblem(error: unknown, response: Response): ApiProblem {
       error.merge_reach ?? undefined,
       retryAfter,
       error.parameter_merge_reach ?? undefined,
+      error.descendants ?? undefined,
     );
   }
   if (isProxyFailure(response)) {

@@ -256,6 +256,7 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::FORBIDDEN, "password_sign_in_off", Category::Permission)
         }
         ServiceError::HeapArchived { .. } => simple(StatusCode::CONFLICT, "heap_archived", Category::Conflict),
+        ServiceError::HeapNotAgents { .. } => simple(StatusCode::CONFLICT, "heap_not_agents", Category::Conflict),
         ServiceError::HeapParent(HeapParentError::Archived) => {
             simple(StatusCode::CONFLICT, "parent_archived", Category::Conflict)
         }

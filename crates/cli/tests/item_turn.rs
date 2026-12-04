@@ -106,3 +106,34 @@ async fn an_unknown_item_is_not_found() -> Result<()> {
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn send_in_a_heap_your_agent_doesnt_take_work_from_is_refused_until_accept_heap() -> Result<()> {
+    // Arrange: Ada's agent takes work from no heap.
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let cli = cli_in_heap(&server, &ada).await?;
+    let item = server
+        .add_item(&ada, HEAP, serde_json::json!({ "title": "Rotate the certs" }))
+        .await?;
+    let key = key(&item)?;
+
+    // Act
+    let refused = cli.run(&["item", "send", key]).await;
+    let sent = cli.run(&["item", "send", key, "--accept-heap"]).await;
+    let heaps = cli.run(&["work", "heaps", "--quiet"]).await;
+
+    // Assert
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(
+        refused.stderr,
+        contains_substring(format!(
+            "error: your agent doesn't take work from {HEAP} (heap_not_agents)\nhint: run the same command again with --accept-heap to add {HEAP} to your agent's heaps and send"
+        ))
+    );
+    expect_that!(sent.exited(0), eq(true));
+    expect_that!(sent.stdout, contains_substring(format!("Sent {key}:")));
+    expect_that!(heaps.stdout, eq(&format!("{HEAP}\n")));
+    Ok(())
+}

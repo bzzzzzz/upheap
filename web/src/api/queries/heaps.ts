@@ -11,8 +11,12 @@ import {
   heapPath,
   meKey,
   waitingKey,
+  invalidateCounts,
   invalidateHeap,
   invalidateTeam,
+  acrossHeapsKey,
+  acrossClosedKey,
+  everyItemKey,
 } from "./keys";
 
 export function useHeap(heap: HeapRef) {
@@ -44,6 +48,27 @@ function invalidateHeapRecord(queryClient: QueryClient, heap: HeapRef) {
 }
 
 /**
+ * What `invalidateHeapRecord` covers, for every heap of the team: an archive that takes heaps under the heap with it, or
+ * an unarchive that brings back those archived with it, changes records, lists, tags and parameters beyond the heap's.
+ */
+function invalidateTeamHeapRecords(queryClient: QueryClient, team: string) {
+  const path = { team };
+  return Promise.all([
+    ...heapRecordKeys({ team }).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    invalidateTeam(queryClient, team),
+    // Your decision leaves out archived heaps.
+    invalidateCounts(queryClient),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/items", { path }) }),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/items/closed", { path }) }),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/tags", { path }) }),
+    queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/parameters", { path }) }),
+    queryClient.invalidateQueries({ queryKey: acrossHeapsKey }),
+    queryClient.invalidateQueries({ queryKey: acrossClosedKey }),
+    queryClient.invalidateQueries({ queryKey: everyItemKey }),
+  ]);
+}
+
+/**
  * Renames a heap of the team `team`, gives it a new slug or writes its context. A new slug is a new path: when the app
  * is on one of the heap's pages, it moves to the same page at the new path, with the same search.
  */
@@ -56,7 +81,13 @@ export function useUpdateHeap(team: string) {
       patch,
     }: {
       heap: Heap;
-      patch: { name?: string; slug?: string; context?: string | null; agents_prepare?: boolean };
+      patch: {
+        name?: string;
+        slug?: string;
+        context?: string | null;
+        agents_prepare?: boolean;
+        parent_id?: string | null;
+      };
     }) =>
       unwrap(
         await api.PATCH("/api/v1/teams/{team}/heaps/{heap}", {
@@ -129,19 +160,36 @@ export function useDefaultHeap(team: string) {
   });
 }
 
-/** Archives or unarchives a heap of the team `team`. */
+/**
+ * Archives or unarchives a heap of the team `team`. `withDescendants` archives the active heaps under it too; without
+ * it, the server refuses a heap that has some (`heap_has_descendants`).
+ */
 export function useSetHeapArchived(team: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ heap, archived }: { heap: Heap; archived: boolean }) => {
-      const params = { params: { path: { team, heap: heap.slug } } };
+    mutationFn: async ({
+      heap,
+      archived,
+      withDescendants,
+    }: {
+      heap: Heap;
+      archived: boolean;
+      withDescendants?: boolean;
+    }) => {
+      const path = { team, heap: heap.slug };
       return unwrap(
         archived
-          ? await api.POST("/api/v1/teams/{team}/heaps/{heap}/archive", params)
-          : await api.POST("/api/v1/teams/{team}/heaps/{heap}/unarchive", params),
+          ? await api.POST("/api/v1/teams/{team}/heaps/{heap}/archive", {
+              params: { path, query: withDescendants ? { with_descendants: true } : undefined },
+            })
+          : await api.POST("/api/v1/teams/{team}/heaps/{heap}/unarchive", { params: { path } }),
       );
     },
-    onSettled: (_data, _error, { heap }) => invalidateHeapRecord(queryClient, { team, heap: heap.slug }),
+    // An archive with its descendants, and any unarchive, may reach other heaps of the team.
+    onSettled: (_data, _error, { heap, archived, withDescendants }) =>
+      archived && !withDescendants
+        ? invalidateHeapRecord(queryClient, { team, heap: heap.slug })
+        : invalidateTeamHeapRecords(queryClient, team),
   });
 }
 

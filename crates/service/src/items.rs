@@ -32,6 +32,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 pub use store::items::ClosedCursor;
 
 use crate::access::{authorize_heap, authorize_heap_write};
+use crate::agent_heaps::takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
 };
@@ -94,8 +95,11 @@ pub struct ItemView {
     pub documents: Option<Vec<DocumentView>>,
     /// The item's runs, newest first, or `None` in a list, which doesn't carry them.
     pub runs: Option<Vec<ItemRunView>>,
+    /// The item's turns, newest first, open and ended: `Some` in a single-item response, `None` in lists, which carry
+    /// only the open turn.
+    pub turns: Option<Vec<ItemTurnView>>,
     /// Whether the item is open, in an active heap, and has an open question, a stuck turn or a gone blocker (see
-    /// [`domain::question::waits_for_you`]).
+    /// [`domain::question::waits_for_you`]), and its open turn, if any, isn't held by someone other than the caller.
     pub waits_for_you: bool,
     /// The item's open turn, when an agent has been sent it and it hasn't been taken back. Closed items have none.
     pub turn: Option<TurnView>,
@@ -109,6 +113,15 @@ pub struct ItemView {
     /// The note each of the steps was made from, by step number, for the steps whose note the caller may see. Empty
     /// where `steps` is `None`.
     pub step_origins: HashMap<StepNumber, ItemOrigin>,
+    /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
+    pub not_sent: Option<NotSent>,
+}
+
+/// Why an item added to a heap that prepares was not sent to an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotSent {
+    /// The adder's agent doesn't take work from the heap.
+    HeapNotAgents,
 }
 
 /// A heap a note became, with its team.
@@ -200,6 +213,16 @@ pub struct CommentView {
     pub comment: Comment,
     /// Who wrote it. `None` only if the user can't be found, which users never being deleted rules out.
     pub created_by: Option<User>,
+}
+
+/// A turn of an item with the users who held and ended it.
+#[derive(Debug)]
+pub struct ItemTurnView {
+    pub turn: Turn,
+    /// Who held it: its opener, when that is known.
+    pub held_by: Option<User>,
+    /// Who ended it, when it ended and that is known.
+    pub ended_by: Option<User>,
 }
 
 /// A run of an item with the goal of its turn: where the run was going.
@@ -343,7 +366,7 @@ impl Services {
         let access = authorize_heap(&self.db, principal, heap_id, Permission::ViewHeap).await?;
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
-        self.rank_heap_list(access.heap, access.membership.role, as_of, now, view)
+        self.rank_heap_list(access.heap, access.membership.role, principal.user_id, as_of, now, view)
             .await
     }
 
@@ -356,11 +379,13 @@ impl Services {
     }
 
     /// [`list_ranked`](Self::list_ranked) after the caller's right to view `heap` is settled: `role` is their role in
-    /// its team, `as_of` the time to rank at and `now` the time their labels and actions are worked out at.
+    /// its team, `caller` their user, `as_of` the time to rank at and `now` the time their labels and actions are
+    /// worked out at.
     pub(crate) async fn rank_heap_list(
         &self,
         heap: Heap,
         role: Role,
+        caller: UserId,
         as_of: Timestamp,
         now: Timestamp,
         view: &ListView,
@@ -462,6 +487,7 @@ impl Services {
                 comments: None,
                 documents: None,
                 runs: None,
+                turns: None,
                 // Set below, from one count for the entries that are listed.
                 waits_for_you: false,
                 turn: None,
@@ -469,6 +495,7 @@ impl Services {
                 agent_state: AgentState::None,
                 origin: None,
                 step_origins: HashMap::new(),
+                not_sent: None,
             }
         };
 
@@ -543,7 +570,8 @@ impl Services {
             view.step_progress = step_progress.remove(&id);
             let stuck = turn.as_ref().is_some_and(TurnView::is_stuck);
             let blocker_gone = view.blocker_gone.is_some();
-            view.waits_for_you = waits_for_you(&view.item, &heap, open_questions, stuck, blocker_gone);
+            view.waits_for_you = waits_for_you(&view.item, &heap, open_questions, stuck, blocker_gone)
+                && !turn.as_ref().is_some_and(|turn| turn.turn.is_held_by_another(caller));
             view.with_agent = with_agent(&view.item, &heap, open_questions, turn.is_some(), stuck, blocker_gone);
             view.agent_state = agent_state(
                 turn.is_some(),
@@ -740,6 +768,7 @@ impl Services {
                     comments: None,
                     documents: None,
                     runs: None,
+                    turns: None,
                     // Closed items never wait, and no agent has them.
                     waits_for_you: false,
                     turn: None,
@@ -747,6 +776,7 @@ impl Services {
                     agent_state: AgentState::None,
                     origin: None,
                     step_origins: HashMap::new(),
+                    not_sent: None,
                 }
             })
             .collect();
@@ -767,9 +797,11 @@ impl Services {
     /// the run's own item, with a need up to its own. It may wait only for an item a run of the same turn made from
     /// that item (Runs). It gets no prepare turn, and is never sent at add ([`RunForbidden::AddSent`]).
     ///
-    /// With `send` (the reach, goal and line of a send, as [`Self::send_to_agent`] takes them) a turn opens on the new
+    /// With `send` (the reach, goal, line and `accept_heap` of a send, as [`Self::send_to_agent`] takes them) a turn opens on the new
     /// item in the same transaction, as a go-ahead from the creator, and the heap's prepare turn doesn't open: an item
-    /// never gets two. A reminder can't be sent ([`TurnError::NeedsNoteOrTask`]), and a goal the new item can't be sent
+    /// never gets two. A send in a heap the creator's agent doesn't take work from fails with
+    /// [`ServiceError::HeapNotAgents`], or adds the heap to their agent heaps with `accept_heap`. A heap that prepares
+    /// opens its turn only when the creator's agent takes work from it; otherwise the answer has [`NotSent`]. A reminder can't be sent ([`TurnError::NeedsNoteOrTask`]), and a goal the new item can't be sent
     /// to is a validation error on the goal ([`pick_goal`]). Any refusal adds nothing.
     ///
     /// `new_steps` are written in the same transaction, in the order given (their `after` is ignored), each with its
@@ -783,7 +815,7 @@ impl Services {
         heap_id: HeapId,
         mut fields: NewItem,
         new_steps: Vec<NewStep>,
-        send: Option<(Reach, Option<Goal>, Option<TurnLine>)>,
+        send: Option<(Reach, Option<Goal>, Option<TurnLine>, bool)>,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let now = self.now();
@@ -839,7 +871,12 @@ impl Services {
             return Err(TurnError::NeedsNoteOrTask { item_id: item.id }.into());
         }
         let send = match send {
-            Some((reach, goal, line)) => Some((reach, pick_goal(&item, reach, goal)?, line, TurnSource::GoAhead)),
+            Some((reach, goal, line, accept_heap)) => {
+                let goal = pick_goal(&item, reach, goal)?;
+                self.require_agent_heap(&txn, principal, heap_id, accept_heap, now)
+                    .await?;
+                Some((reach, goal, line, TurnSource::GoAhead))
+            }
             None => None,
         };
         let item = match &run {
@@ -883,10 +920,13 @@ impl Services {
         // every new item a turn of one state, whoever added it (product.md, Working with agents §4). A new task's turn
         // goes to defined, never to done. It acts only here, on create, so it never opens a second turn on an item.
         // A reminder gets none: no turn opens on one. Nor does an item a run adds: it is already prepared.
-        let wanted = send.or_else(|| {
-            (access.heap.agents_prepare && item.kind != Kind::Reminder && run.is_none())
-                .then(|| (Reach::One, goal_for(&item), None, TurnSource::Prepare))
-        });
+        // Only where the adder's agent takes work from the heap; otherwise the item is added unsent, and the answer
+        // says so.
+        let prepares = access.heap.agents_prepare && item.kind != Kind::Reminder && run.is_none();
+        let takes_work = send.is_some() || !prepares || takes_work_from(&txn, principal.user_id, heap_id).await?;
+        let not_sent = (prepares && !takes_work).then_some(NotSent::HeapNotAgents);
+        let wanted =
+            send.or_else(|| (prepares && takes_work).then(|| (Reach::One, goal_for(&item), None, TurnSource::Prepare)));
         let opened = if let Some((reach, goal, line, source)) = wanted {
             let turn = Turn::open(
                 TurnId::from_uuid(self.new_id(now)),
@@ -965,6 +1005,16 @@ impl Services {
             comments: Some(Vec::new()),
             documents: Some(Vec::new()),
             runs: Some(Vec::new()),
+            // Its one turn, if it was sent as it was added.
+            turns: Some(
+                turn.iter()
+                    .map(|view| ItemTurnView {
+                        turn: view.turn.clone(),
+                        held_by: view.opened_by.clone(),
+                        ended_by: None,
+                    })
+                    .collect(),
+            ),
             waits_for_you: false,
             // A new item has no questions, so an open turn is an agent having it.
             with_agent: turn.is_some(),
@@ -976,6 +1026,7 @@ impl Services {
             turn,
             origin,
             step_origins: HashMap::new(),
+            not_sent,
         })
     }
 
@@ -1484,7 +1535,10 @@ pub(crate) async fn build_item_view(
     }
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();
-    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some());
+    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some())
+        && !turn
+            .as_ref()
+            .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
     let with_agent = with_agent(
         &item,
         heap,
@@ -1503,6 +1557,7 @@ pub(crate) async fn build_item_view(
     let documents = build_document_views(db, item.id).await?;
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, membership.user_id, &item).await?;
+    let turns = build_item_turn_views(db, item.id).await?;
     Ok(ItemView {
         origin,
         parameters: describe_values(&item, &parameters),
@@ -1514,6 +1569,7 @@ pub(crate) async fn build_item_view(
         became_steps: Some(became_steps),
         became_heaps: Some(became_heaps),
         step_origins,
+        not_sent: None,
         created_by,
         closed_by,
         allowance,
@@ -1523,6 +1579,7 @@ pub(crate) async fn build_item_view(
         comments: Some(comments),
         documents: Some(documents),
         runs: Some(runs),
+        turns: Some(turns),
         waits_for_you,
         agent_state: agent_state(
             turn.is_some(),
@@ -1534,6 +1591,32 @@ pub(crate) async fn build_item_view(
         turn,
         with_agent,
     })
+}
+
+/// The turns of `item_id`, newest first, each with the users who held and ended it, in one query for the turns and one
+/// for the users.
+async fn build_item_turn_views(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<ItemTurnView>, ServiceError> {
+    let turns = store::turns::list_turns_for_item(db, item_id).await?;
+    let user_ids: Vec<UserId> = turns
+        .iter()
+        .flat_map(|turn| [turn.opened_by, turn.ended.as_ref().and_then(|ended| ended.by)])
+        .flatten()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let users: HashMap<UserId, User> = store::users::list_users(db, &user_ids)
+        .await?
+        .into_iter()
+        .map(|user| (user.id, user))
+        .collect();
+    Ok(turns
+        .into_iter()
+        .map(|turn| ItemTurnView {
+            held_by: pick_user(&users, turn.opened_by),
+            ended_by: pick_user(&users, turn.ended.as_ref().and_then(|ended| ended.by)),
+            turn,
+        })
+        .collect())
 }
 
 /// The open `turns` with the users who opened them, by item, in one query each for the users, the runs, the runs that

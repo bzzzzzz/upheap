@@ -423,7 +423,7 @@ type HeapAction = "rename" | "slug" | "archive" | "history";
  */
 function HeapRow({ team, heap, phone }: { team: string; heap: Heap; phone: boolean }) {
   const update = useUpdateHeap(team);
-  const { archive, unarchive, mutation: setArchived } = useArchiveHeap(team);
+  const { archive, unarchive, mutation: setArchived, confirm } = useArchiveHeap(team);
   const [editing, setEditing] = useState<TeamEdit | null>(null);
   const [history, setHistory] = useState(false);
   // After Save, Cancel or Escape, focus goes back to the ⋯ the editor came from.
@@ -519,6 +519,7 @@ function HeapRow({ team, heap, phone }: { team: string; heap: Heap; phone: boole
         )}
       </div>
       <ProblemText error={setArchived.error} className="px-2 pb-2 text-overdue-ink max-sm:px-3.5" />
+      {confirm}
       {history && (
         <div className="px-2 pb-2 max-sm:px-3.5">
           <AuditHistory scope={{ team }} entityId={heap.id} />

@@ -449,6 +449,18 @@ impl ApiClient {
         self.read_json(response).await
     }
 
+    /// `DELETE /api/v1/<path>?<query>`, for an endpoint that answers with a body, as the holder of `credential`.
+    pub async fn delete_with_query<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        query: &(impl Serialize + ?Sized),
+        credential: &Credential,
+    ) -> Result<Fetched<T>, ClientError> {
+        let request = credential.apply(self.http.delete(self.api_url(path)).query(query));
+        let response = self.send(request).await?;
+        self.read_json(response).await
+    }
+
     /// `DELETE /api/v1/<path>` of the resource at `version`, for an endpoint that answers with a body, as the holder
     /// of `credential`.
     pub async fn delete_at_version<T: DeserializeOwned>(

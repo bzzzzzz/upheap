@@ -204,7 +204,14 @@ impl Services {
                 in_progress_count: heap_in_progress,
                 ..
             } = self
-                .rank_heap_list(viewable.heap.clone(), viewable.role, as_of, now, view)
+                .rank_heap_list(
+                    viewable.heap.clone(),
+                    viewable.role,
+                    principal.user_id,
+                    as_of,
+                    now,
+                    view,
+                )
                 .await?;
             let priority = priorities
                 .get(&viewable.heap.id)

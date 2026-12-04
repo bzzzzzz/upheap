@@ -5,16 +5,17 @@
 use domain::item::StateKind;
 use domain::run::PullRequestLink;
 use domain::turn::{Ended, Goal, Reach, Redone, Turn, TurnEnd, TurnLine, TurnSource, Watch};
-use domain::{HeapId, ItemId, TurnId, UserId};
+use domain::{HeapId, ItemId, TeamId, TurnId, UserId};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, JoinType, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait,
 };
 use std::collections::HashMap;
 
 use crate::StoreError;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
-use crate::entities::{item_turns, items};
+use crate::entities::{heaps, item_turns, items};
 
 const TABLE: &str = "item_turns";
 
@@ -66,6 +67,19 @@ pub async fn find_latest_turn(
         .order_by_desc(item_turns::Column::Id);
     let row = crate::items::shared_if(query, lock).one(db).await?;
     row.map(to_turn).transpose()
+}
+
+/// Every turn of `item_id`, open or ended, newest first: by when it opened, ties broken by ID.
+pub async fn list_turns_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Turn>, StoreError> {
+    item_turns::Entity::find()
+        .filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .order_by_desc(item_turns::Column::OpenedAt)
+        .order_by_desc(item_turns::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(to_turn)
+        .collect()
 }
 
 /// Writes that `turn` was redone, if it ended as reached and isn't redone in the store. Returns whether it was:
@@ -219,6 +233,43 @@ pub async fn list_open_turns_in_heaps(
             let heap_id = HeapId::from_uuid(read.uuid(&heap_id)?);
             found.push((heap_id, to_turn(turn)?));
         }
+    }
+    Ok(found)
+}
+
+/// Every open turn `user_id` opened, each with the heap of its item, in the heaps of `team_id` or in any heap with
+/// `None`. Plain reads: the caller locks each heap and reads its turn again. The order is the database's.
+pub async fn list_open_turns_opened_by(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    team_id: Option<TeamId>,
+) -> Result<Vec<(HeapId, Turn)>, StoreError> {
+    let mut query = item_turns::Entity::find()
+        .join(
+            JoinType::InnerJoin,
+            item_turns::Entity::belongs_to(items::Entity)
+                .from(item_turns::Column::ItemId)
+                .to(items::Column::Id)
+                .into(),
+        )
+        .filter(item_turns::Column::OpenedBy.eq(id_to_db(user_id.as_uuid())))
+        .filter(item_turns::Column::EndedAt.is_null())
+        .column_as(items::Column::HeapId, "heap_id");
+    if let Some(team_id) = team_id {
+        let in_team = heaps::Entity::find()
+            .select_only()
+            .column(heaps::Column::Id)
+            .filter(heaps::Column::TeamId.eq(id_to_db(team_id.as_uuid())));
+        query = query.filter(items::Column::HeapId.in_subquery(in_team.into_query()));
+    }
+    let mut found = Vec::new();
+    for TurnInHeap { turn, heap_id } in query.into_model::<TurnInHeap>().all(db).await? {
+        let read = RowReader {
+            table: TABLE,
+            id: &turn.id,
+        };
+        let heap_id = HeapId::from_uuid(read.uuid(&heap_id)?);
+        found.push((heap_id, to_turn(turn)?));
     }
     Ok(found)
 }

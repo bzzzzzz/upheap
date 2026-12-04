@@ -225,8 +225,9 @@ async fn get_agent_heaps(
 /// ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
 /// then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
 /// number.
-/// Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. At
-/// most 500 rows come back; `count` is the true total. Read-only, for any member.
+/// Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
+/// item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
+/// is the true total. Read-only, for any member.
 #[utoipa::path(get, path = "/me/waiting", tag = "me", security(("session" = [])),
     params(TimeZoneHeader),
     responses((status = 200, body = WaitingDto), (status = 401, description = "`unauthenticated`", body = Problem)))]

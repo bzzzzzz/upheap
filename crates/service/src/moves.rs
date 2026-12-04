@@ -7,11 +7,12 @@ use domain::item::{ItemError, Kind};
 use domain::item_move::carry_over;
 use domain::permission::Permission;
 use domain::run::{RunError, RunForbidden};
-use domain::turn::TakeBackWhy;
+use domain::turn::{TakeBackWhy, Turn};
 use domain::{HeapId, ItemId, Timestamp, Version};
 use store::{StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, ensure_active, find_item_locking_in};
+use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
 use crate::{Principal, ServiceError, Services};
@@ -29,7 +30,8 @@ impl Services {
     /// A move within the team records one `item_moved` entry, in the target heap. A move to another team records two,
     /// each in the team's own log and none copied: in the source heap that the item left, with its title so that log
     /// keeps naming it, and in the target heap that it came from another team, with nothing of the source team's.
-    /// The item's open turn stays when its person may edit items in the target heap, and is taken back, in the source
+    /// The item's open turn stays when its person may edit items in the target heap and their agent takes work from it
+    /// (a turn with a live run stays regardless, and is taken back when the run ends), and is taken back, in the source
     /// heap's log, otherwise.
     ///
     /// Moving an item to the heap it is in changes nothing: it succeeds, after the version check, without an entry.
@@ -120,10 +122,8 @@ impl Services {
         ensure_tags_in_use(&txn, &carried.tags).await?;
 
         let now = self.now();
-        if across_teams {
-            self.take_back_unfit_turn(&txn, &source, &target, principal, item_id, now)
-                .await?;
-        }
+        self.take_back_unfit_turn(&txn, &source, &target, principal, item_id, now)
+            .await?;
         let key = if store::items::is_key_taken(&txn, to_heap, item.key).await? {
             new_item_key(&txn, &*self.random, to_heap).await?
         } else {
@@ -177,8 +177,10 @@ impl Services {
         Ok(view)
     }
 
-    /// Takes back the item's open turn, with its entry in `source`, the heap the turn belonged to, unless its person
-    /// may edit items in `target`'s team. A turn whose opener can't be traced goes too.
+    /// Takes back the item's open turn, with its entry in `source`, the heap the turn belonged to, when it can't stay
+    /// in `target`: its person may not edit items in `target`'s team, or their agent doesn't take work from `target`
+    /// (a turn with a live run stays then, and is taken back when the run ends). A turn whose opener can't be traced
+    /// goes too.
     async fn take_back_unfit_turn(
         &self,
         txn: &store::DatabaseTransaction,
@@ -191,14 +193,37 @@ impl Services {
         let Some(turn) = store::turns::find_open_turn_locking(txn, item_id).await? else {
             return Ok(());
         };
-        if let Some(person) = turn.opened_by {
-            let membership = store::teams::find_membership(txn, target.team_id, person).await?;
-            if membership.is_some_and(|membership| Permission::EditItems.is_granted_to(membership.role)) {
-                return Ok(());
-            }
+        if source.team_id != target.team_id && !self.may_edit_in(txn, &turn, target).await? {
+            self.take_back_turn(txn, source, principal, &turn, TakeBackWhy::Moved, now)
+                .await?;
+            return Ok(());
+        }
+        if holder_takes_work_from(txn, turn.opened_by, target.id).await? {
+            return Ok(());
+        }
+        if store::runs::list_unended_runs_for_turn_locking(txn, turn.id)
+            .await?
+            .iter()
+            .any(|run| run.is_live(now))
+        {
+            return Ok(());
         }
         self.take_back_turn(txn, source, principal, &turn, TakeBackWhy::Moved, now)
             .await?;
         Ok(())
+    }
+
+    /// Whether the person who opened `turn` may edit items in `target`'s team.
+    async fn may_edit_in(
+        &self,
+        txn: &store::DatabaseTransaction,
+        turn: &Turn,
+        target: &Heap,
+    ) -> Result<bool, ServiceError> {
+        let Some(person) = turn.opened_by else {
+            return Ok(false);
+        };
+        let membership = store::teams::find_membership(txn, target.team_id, person).await?;
+        Ok(membership.is_some_and(|membership| Permission::EditItems.is_granted_to(membership.role)))
     }
 }

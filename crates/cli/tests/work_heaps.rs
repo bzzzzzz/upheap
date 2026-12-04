@@ -96,3 +96,56 @@ async fn leaving_says_no_longer_then_didnt() -> Result<()> {
     expect_that!(heaps.stdout, eq(""));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn leaving_a_heap_where_the_agent_holds_items_lists_them_and_exits_3_until_take_back() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let cli = cli_in_heap(&server, &ada).await?;
+    cli.run(&["work", "accept", "personal"]).await;
+    let first = server
+        .add_item(&ada, "ada/personal", json!({ "title": "Rotate the certs" }))
+        .await?;
+    let second = server
+        .add_item(&ada, "ada/personal", json!({ "title": "Update the footer links" }))
+        .await?;
+    let (first, second) = (
+        first["key"].as_str().unwrap_or_default(),
+        second["key"].as_str().unwrap_or_default(),
+    );
+    cli.run(&["item", "send", first, "--quiet"]).await;
+    cli.run(&["item", "send", second, "--quiet"]).await;
+
+    // Act
+    let preview = cli.run(&["work", "leave", "personal"]).await;
+    let quiet = cli.run(&["work", "leave", "personal", "--quiet"]).await;
+    let json_preview = cli.run(&["work", "leave", "personal", "--json"]).await;
+    let done = cli.run(&["work", "leave", "personal", "--take-back"]).await;
+
+    // Assert
+    expect_that!(preview.exited(3), eq(true));
+    expect_that!(
+        preview.stdout,
+        all![
+            contains_substring("Your agent holds 2 items in Personal (ada/personal):\n  taken back now:         "),
+            contains_substring(format!("{first}  Rotate the certs\n")),
+            contains_substring(format!("{second}  Update the footer links\n")),
+            ends_with("Nothing changed. Run again with --take-back to go on.\n")
+        ]
+    );
+    expect_that!(quiet.exited(3), eq(true));
+    expect_that!(quiet.stdout, eq(""));
+    expect_that!(json_preview.exited(3), eq(true));
+    expect_that!(
+        serde_json::from_str::<Value>(&json_preview.stdout)?["changed"],
+        eq(&json!(false))
+    );
+    expect_that!(done.exited(0), eq(true));
+    expect_that!(
+        done.stdout,
+        eq("Your agent no longer takes work from Personal (ada/personal). Took back 2 items; 0 runs finish first.\n")
+    );
+    Ok(())
+}
