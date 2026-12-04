@@ -30,7 +30,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed` or `too_many_questions`", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (a `step` of 0) or `step_not_in_item` (`field` `step`)", body = Problem),
     ))]
 async fn ask_question(
@@ -57,7 +57,7 @@ async fn ask_question(
         (status = 200, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item or question", body = Problem),
-        (status = 409, description = "`version_conflict`, `question_answered`, `item_closed` or `heap_archived`", body = Problem),
+        (status = 409, description = "`version_conflict`, `question_answered`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields: no `reply`, `pick_invalid` (`field` `picked`: out of range, repeated, none picked, or more than one where only one may be)", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]

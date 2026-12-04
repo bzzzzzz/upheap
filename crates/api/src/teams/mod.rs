@@ -104,7 +104,7 @@ async fn get_team(State(state): State<AppState>, path: TeamPath) -> Result<Json<
         (status = 201, body = HeapDto),
         (status = 403, description = "A member, or from inside a run: `run_forbidden` (no `origin_id`, or a `parent_id` that is not the heap of the note), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, or `invalid_handle` with a `hint`", body = Problem),
     ))]
 async fn create_heap(

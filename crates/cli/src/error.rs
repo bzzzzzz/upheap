@@ -375,6 +375,12 @@ impl CliError {
         {
             return Some("open the server in a browser once to pick a username, then try again".to_owned());
         }
+        if let Some(problem) = self.problem()
+            && problem.code == "item_held"
+            && let Some(key) = &problem.item_key
+        {
+            return Some(format!("upheap item take-back {key}"));
+        }
         if let Some(hint) = self.problem().and_then(run_hint) {
             return Some(hint);
         }
