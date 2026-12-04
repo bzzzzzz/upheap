@@ -5,6 +5,10 @@
 #
 # Every Rust cache is saved only from main, and pull requests restore main's. A copy saved per branch would push main's
 # out of the repository's 10 GB cache.
+#
+# The Rust suites run with cargo-nextest, which runs the test binaries in parallel where `cargo test` runs them one
+# after another. nextest doesn't run doc tests, so the Rust job runs them with `cargo test --doc`. They
+# don't touch a database, so the MySQL and Postgres jobs don't run them again.
 
 name: CI
 
@@ -23,6 +27,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.95"
+  # Line tables are enough for backtraces, and full debug info makes linking the hundred or so test binaries slow.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   rust:
@@ -40,6 +46,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
       - name: Format
         run: cargo fmt --all --check
 
@@ -47,7 +57,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo nextest run --workspace --locked --no-fail-fast
+
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
 
       - name: OpenAPI spec is up to date
         run: |
@@ -127,6 +140,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
       # Over TCP: the image's init phase runs a temporary server that listens on the socket only.
       - name: Wait for MySQL
         run: |
@@ -138,7 +155,7 @@ jobs:
           exit 1
 
       - name: Test on MySQL
-        run: cargo test -p store -p api --locked
+        run: cargo nextest run -p store -p api --locked --no-fail-fast
 
   # The same suites on Postgres, which production runs on (operations.md). It catches what neither
   # SQLite nor MySQL does: stricter types, ambiguous names in upserts, and a failed statement ending its transaction.
@@ -170,6 +187,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
       - name: Wait for Postgres
         run: |
           for _ in $(seq 60); do
@@ -180,7 +201,7 @@ jobs:
           exit 1
 
       - name: Test on Postgres
-        run: cargo test -p store -p api --locked
+        run: cargo nextest run -p store -p api --locked --no-fail-fast
 
   web:
     name: Web
