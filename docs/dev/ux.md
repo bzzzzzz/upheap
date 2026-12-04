@@ -852,10 +852,10 @@ A document is an item's published Markdown, read on a page of its own, a version
    other parameter in use is behind **+ Add parameter**, after the parameter rows: a menu (a sheet on a phone) of
    those not in the form yet, where a pick adds its picker. A parameter added this way, or given a value, stays until
    the dialog clears, whatever the tags; a linked one with no value goes with its tag. The button hides once every
-   parameter in use is in the form. Each is optional apart from the title and the need: Add stays off until a need is picked. Nothing is picked for you, so
-   every need is someone's choice. A line says what the picked need means. On a phone the need, effort, impact, tags
-   and due are chips in rows that scroll sideways, effort and impact opening a sheet of sizes; the context and the
-   parameters, with + Add parameter, are folded away under More fields.
+   parameter in use is in the form. Each is optional apart from the title and the need: Add stays off until a need is
+   picked. Nothing is picked for you, so every need is someone's choice. A line says what the picked need means. On a
+   phone the need, effort, impact, tags and due are chips in rows that scroll sideways, effort and impact opening a
+   sheet of sizes; the context and the parameters, with + Add parameter, are folded away under More fields.
 3. It starts from where it was opened, silently: the heap on screen, and the list's filtered tags, and effort,
    impact or a parameter where the filters pick one value. No label explains the prefill; the tag picker's own
    suggestions are enough. The dialog's title chooses another heap; tags and parameters belong to a heap, so

@@ -52,6 +52,7 @@ import { TagPicker } from "./TagPicker";
 import { tagChipColor } from "./tagColor";
 import { heapNameOf, teamName } from "./teamName";
 import { useToast, useToastCount } from "./UndoToast";
+import { useFocusAfterRender } from "./useFocusAfterRender";
 
 /** What is on screen over the page, so a key that opens another dialog waits: a dialog, or a confirmation. */
 export const OVERLAY = "[role=dialog], [role=alertdialog]";
@@ -239,9 +240,9 @@ function changedSince(edits: Partial<Draft>, sent: Partial<Draft>): Partial<Draf
 
 /**
  * Every field Add item takes, the title focused (product.md, Add item). The title and the need are required. Picking
- * a tag brings up the parameters linked to it; Add parameter brings up any other. Enter in the title or ⌘↵ adds; with Add another ticked the dialog
- * clears for the next item instead of closing. Closing with a title typed asks first, so a stray tap outside doesn't
- * lose it.
+ * a tag brings up the parameters linked to it; Add parameter brings up any other. Enter in the title or ⌘↵ adds; with
+ * Add another ticked the dialog clears for the next item instead of closing. Closing with a title typed asks first, so
+ * a stray tap outside doesn't lose it.
  *
  * It starts from the list's view (ux.md, Adding an item §3): the heap on screen, and the tags, effort, impact and
  * parameter options the filters pick out one of, without a label to say so. The heap can be changed from the title.
@@ -315,6 +316,7 @@ export function AddItemDialog({
   const moreId = useId();
   const agentLabelId = useId();
   const titleRef = useRef<HTMLInputElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   useEffect(() => {
     currentEdits.current = edits;
   });
@@ -633,7 +635,15 @@ export function AddItemDialog({
             <MenuEntry
               key={parameter.id}
               id={parameter.id}
-              onAction={() => set("picked", [...draft.picked, parameter.id])}
+              onAction={() => {
+                set("picked", [...draft.picked, parameter.id]);
+                // Into the picker just added: the button that opened the menu may be gone with it.
+                focusAfterRender(() =>
+                  titleRef.current?.form?.querySelector<HTMLElement>(
+                    `[data-parameter="${parameter.id}"] :is(button, select):not(:disabled)`,
+                  ),
+                );
+              }}
             >
               {parameter.name}
             </MenuEntry>
@@ -647,14 +657,15 @@ export function AddItemDialog({
     shown.length > 0 && (
       <div role="group" aria-label="Parameters" className={layout === "grid" ? "contents" : "flex flex-col gap-3"}>
         {shown.map((parameter) => (
-          <ParameterPicker
-            key={parameter.id}
-            parameter={parameter}
-            layout={layout}
-            hint={askedBecause(parameter)}
-            value={draft.values[parameter.id] ?? null}
-            onChange={(option) => set("values", { ...draft.values, [parameter.id]: option })}
-          />
+          <div key={parameter.id} data-parameter={parameter.id} className="contents">
+            <ParameterPicker
+              parameter={parameter}
+              layout={layout}
+              hint={askedBecause(parameter)}
+              value={draft.values[parameter.id] ?? null}
+              onChange={(option) => set("values", { ...draft.values, [parameter.id]: option })}
+            />
+          </div>
         ))}
       </div>
     );

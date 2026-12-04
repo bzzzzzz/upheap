@@ -394,7 +394,8 @@ test("a parameter no tag suggests is added through Add parameter; a linked one c
   const menu = page.getByRole("menu", { name: "Add parameter" });
   await expect(menu.getByRole("menuitem")).toHaveText(["Client"]);
   await menu.getByRole("menuitem", { name: "Client" }).click();
-  await expect(client).toBeVisible();
+  // Focus goes into the picker just added.
+  await expect(client.getByRole("radio", { name: "Acme", exact: true })).toBeFocused();
   // Nothing is left to add, so the button goes.
   await expect(dialog.getByRole("button", { name: "Add parameter" })).toHaveCount(0);
 
@@ -402,8 +403,12 @@ test("a parameter no tag suggests is added through Add parameter; a linked one c
   await dialog.getByRole("button", { name: "Remove tag errand" }).click();
   await expect(energy).toHaveCount(0);
   await client.getByRole("radio", { name: "Globex", exact: true }).click();
+  // With Add another, the form goes back to how it started: the picked parameter goes, and Add parameter is back.
+  await dialog.getByLabel("Add another").check();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(row(page, "Order the parts")).toContainText("Client: Globex");
+  await expect(client).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Add parameter" })).toBeVisible();
 });
 
 test("the message names the group the item went into when something is pinned", async ({ page }) => {
