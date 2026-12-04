@@ -1,5 +1,5 @@
-import { memo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { memo, useMemo } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
@@ -9,7 +9,9 @@ export const linkClass = "text-accent-ink underline";
 /**
  * Text written by other people is shown here, never run: raw HTML is skipped (`skipHtml`, and no `rehype-raw`),
  * react-markdown's default URL transform stays on so a `javascript:` link is dropped, and an image is never loaded from
- * a remote address, which would tell its host who read the item. It reads as a link to the image instead.
+ * a remote address, which would tell its host who read the item. It reads as a link to the image instead. The one
+ * image that loads is a document's own, `image:<sha256>`, from the item's images endpoint, and only where the caller
+ * gives `images` (the document page).
  */
 const baseComponents: Components = {
   a: ({ href, children }) => {
@@ -24,7 +26,7 @@ const baseComponents: Components = {
     );
   },
   img: ({ src, alt }) =>
-    typeof src === "string" && src !== "" ? (
+    typeof src === "string" && src !== "" && !src.startsWith("image:") ? (
       <a href={src} target="_blank" rel="noopener noreferrer" className={linkClass}>
         {alt || src}
       </a>
@@ -77,6 +79,24 @@ const documentHeadings: Components = {
   h6: ({ children }) => <h5 className="mt-1 text-sm font-semibold first:mt-0">{children}</h5>,
 };
 
+const IMAGE_ADDRESS = /^image:([0-9a-f]{64})$/;
+
+/** Keeps an `image:<sha256>` address on an `img`'s `src`, which the default transform drops, and leaves the rest to it. */
+function urlTransform(url: string, key: string, node: { tagName?: string }): string {
+  return key === "src" && node.tagName === "img" && IMAGE_ADDRESS.test(url) ? url : defaultUrlTransform(url);
+}
+
+/** The `img` of a document's page: an address of the item's own images loads, at most the column's width. */
+function documentImage(images: (sha: string) => string): Components["img"] {
+  return ({ src, alt }) => {
+    const sha = typeof src === "string" ? IMAGE_ADDRESS.exec(src)?.[1] : undefined;
+    if (sha !== undefined) {
+      return <img src={images(sha)} alt={alt ?? ""} loading="lazy" className="h-auto max-w-full" />;
+    }
+    return baseComponents.img?.({ src, alt }) ?? null;
+  };
+}
+
 const components: Record<"pane" | "document", Components> = {
   pane: { ...baseComponents, ...paneHeadings },
   document: { ...baseComponents, ...documentHeadings },
@@ -92,20 +112,27 @@ const remarkPlugins = { pane: [remarkGfm, remarkBreaks], document: [remarkGfm] }
  * Markdown text written by people and agents (ux.md, Markdown text), read-only. GitHub-flavoured. `className` sets
  * the text colour. Memoised on the text, so a render that leaves the text alone doesn't parse it again. `variant` sets
  * the headings and line breaks: `"pane"` for text in the item's pane, with small headings, and `"document"` for a
- * document's.
+ * document's. `images` gives the URL of a document image from its hash; without it, an `image:` address reads as its
+ * alt text.
  */
 export const Markdown = memo(function Markdown({
   text,
   className = "text-ink",
   variant = "pane",
+  images,
 }: {
   text: string;
   className?: string;
   variant?: "pane" | "document";
+  images?: (sha: string) => string;
 }) {
+  const used = useMemo(
+    () => (images ? { ...components[variant], img: documentImage(images) } : components[variant]),
+    [variant, images],
+  );
   return (
     <div className={`flex flex-col gap-2 text-sm leading-normal break-words ${className}`}>
-      <ReactMarkdown remarkPlugins={remarkPlugins[variant]} skipHtml components={components[variant]}>
+      <ReactMarkdown remarkPlugins={remarkPlugins[variant]} skipHtml urlTransform={urlTransform} components={used}>
         {text}
       </ReactMarkdown>
     </div>
