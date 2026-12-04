@@ -446,8 +446,7 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     offer to start the next one after Done. It opens the item over this list, with the address still under this heap
     (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
     is on. In select mode their rows are selected like this heap's own, and each bulk action changes them in their own
-    heap. Move to… still offers this heap as "here", so it can't take them up to it. The Heaps group on top is the
-    same either way.
+    heap, and Move to… can take them up into this heap (§19). The Heaps group on top is the same either way.
 
 17. A tag in a row filters the list. Clicking it adds the tag to the tag filter (items with any of its tags), and
     clicking it again takes it off; the usual chip under the toolbar follows. While a tag is in the filter, its chips
@@ -491,10 +490,13 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     meanwhile, closed, or not allowed), a panel under the button, in the send form's place for Send, says how many of
     how many changed, then a line for each refused one with its title and the reason; closing it keeps select mode
     with only the refused rows selected. A failed request, on the network or not, counts as that item's refusal.
-    Move to… opens the item's Move picker (The item §6) for the selection, with its own team's heaps only. Picking a
-    heap asks first, with the count and that tags they don't have there are dropped. When every item moves, the
-    picker closes, select mode ends and the list stays where it is, with the moved rows gone; the toast says so (and
-    when some keys changed) and offers to open the heap. There is no Undo. Each item moves on its own, so when some are
+    Move to… opens the item's Move picker (The item §6) for the selection, with its own team's heaps only. A heap that
+    holds every selected item is the one marked and disabled; any other can be picked, and the selected items already
+    in it stay where they are, so a merged list's child rows can move up into this heap. Picking a heap asks first,
+    with the count of the items that move and that tags they don't have there are dropped. When every item moves, the
+    picker closes, select mode ends and the list stays where it is, with the moved rows gone from it unless they moved
+    into this heap; the toast says so (and when some keys changed) and offers to open the heap. There is no Undo. Each
+    item moves on its own, so when some are
     refused (changed by someone else meanwhile, closed, the heap archived) the picker says how many moved, then a line
     for each refused one with the reason; closing it keeps select mode with only the refused rows selected, so Move
     can be tried again. A request that fails as a whole shows its error in the picker, and nothing moved.
@@ -552,7 +554,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
    the item can move to. With none of them, as for a reader's item, an archived heap's or a closed item, there is no
    ⋯.
    **Move to another heap…** lists the heaps that aren't archived of every team the person is in, grouped by
-   team, the item's own team first and the others in the order of Teams, the item's own heap marked and disabled, with a
+   team, the item's own team first and the others in the order of Teams, the item's own heap marked and disabled (for a
+   list's selection, the heap that holds every selected item, The list §19), with a
    search once the list is long, and no New heap. A note heaps were made from moves only within its own team, and
    says so. A pick asks first, since tags the other heap lacks are dropped; in another team the confirm also says
    that values that team lacks are dropped, its history stays behind, people there see it from now on but not its
