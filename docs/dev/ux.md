@@ -663,12 +663,12 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     saying the agent stops and what it changed stays; afterwards the chip is gone and the focus goes to ⋯, with no
     toast. With no agent there is no chip and nothing says "With you".
     When someone else's agent has the item, the chip names them ("Ben Kowalski's agent · to done", "· all the way",
-    "· stuck"), and a **held banner** follows the status line, at every width: "Ben Kowalski's agent has this item
-    since 14:02. Only Ben Kowalski can change it until the turn ends." with **Take back** beside it, or under it where
-    there is no room, for whoever the server allows, in every agent state. Take back asks first, inline in the banner
-    at every width, and Cancel returns focus to its button. Confirming takes the item back, with no toast and no Undo:
-    the banner and the chip go, the fields are editable and the focus goes to ⋯. A failure stays in the question.
-    Everything else on the item reads without controls.
+    "· stuck") and its popover offers no Take back. A **held banner** follows the status line, at every width: "Ben
+    Kowalski's agent has this item since 14:02. Only Ben Kowalski can change it until the turn ends." with **Take
+    back** beside it, or under it where there is no room, for whoever the server allows, in every agent state. Take
+    back asks first, inline in the banner at every width, and Cancel returns focus to its button. Confirming takes the
+    item back, with no toast and no Undo: the banner and the chip go, the fields are editable and the focus goes to ⋯.
+    A failure stays in the question. Everything else on the item reads without controls.
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
     when the server allows it: not on a reminder, a closed item, in an archived heap, or on a blocked item, which
     can't be sent until it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable

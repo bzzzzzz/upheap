@@ -897,9 +897,11 @@ function heldDoing(item: Item, heldBy: UserRef, pr: "PR #" | "pull request "): s
     case "waits":
       return `waits for ${heldBy.display_name}`;
     case "watching":
-      return `watching ${pr}${item.turn?.watch?.number}`;
-    default:
+      return item.turn?.watch ? `watching ${pr}${item.turn.watch.number}` : "watching";
+    case "stuck":
       return "stuck";
+    case "none":
+      return "";
   }
 }
 

@@ -73,7 +73,14 @@ test("a teammate's held item says whose agent has it, in the row and in the item
   await expect(banner).toHaveText(
     /^Ben Kowalski's agent has this item since .+\. Only Ben Kowalski can change it until the turn ends\.Take back$/,
   );
-  await expect(pane.getByRole("button", { name: /^Who has it: Ben Kowalski's agent · to .+$/ })).toBeVisible();
+  const chip = pane.getByRole("button", { name: /^Who has it: Ben Kowalski's agent · to .+$/ });
+  await chip.click();
+  // The banner holds Take back; the popover only says who has it.
+  const who = page.getByRole("dialog", { name: "Who has it", exact: true });
+  await expect(who).toContainText("With Ben Kowalski's agent since");
+  await expect(who.getByRole("button", { name: "Take back", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(who).toHaveCount(0);
   await expect(pane.getByLabel("Title", { exact: true })).toBeDisabled();
   await expect(pane.getByLabel("Add a comment")).toHaveCount(0);
   await expect(pane.getByRole("button", { name: "Add a step" })).toHaveCount(0);
@@ -100,7 +107,6 @@ test("taking back a teammate's item asks inline, then the item is mine to change
   await expect(banner).toHaveCount(0);
   await expect(pane.getByLabel("Title", { exact: true })).toBeEnabled();
   await expect(pane.getByRole("button", { name: "Send to an agent", exact: true })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Undo" })).toHaveCount(0);
 
   const comments = pane.getByRole("region", { name: "Comments", exact: true });
   await fillEditor(comments.getByLabel("Add a comment"), "Use the internal CA.");

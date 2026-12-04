@@ -74,7 +74,8 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
   const turn = item.turn;
   if (!turn) return null;
 
-  const canTakeBack = item.allowed_actions.includes("take_back") && !turn.stuck;
+  // On someone else's agent's item the held banner holds Take back, so the popover doesn't offer it twice.
+  const canTakeBack = item.allowed_actions.includes("take_back") && !turn.stuck && !heldBy;
   const confirmingTakeBack = canTakeBack && confirming;
   const close = () => {
     dismiss();
@@ -117,7 +118,7 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         placement="bottom start"
         size="narrow"
       >
-        <TurnText item={item} turn={turn} />
+        <TurnText item={item} turn={turn} agent={heldBy ? `${heldBy.display_name}'s agent` : "an agent"} />
         {canTakeBack &&
           (confirmingTakeBack && !phone ? (
             <InlineConfirm
@@ -398,16 +399,17 @@ function SendToAgent({
  * What an agent having the item means: since when, where it is going, the pull request it watches, what the person
  * said and how it began.
  */
-function TurnText({ item, turn }: { item: Item; turn: Turn }) {
+function TurnText({ item, turn, agent }: { item: Item; turn: Turn; agent: string }) {
   const goal = GOAL_LABELS[turn.goal];
+  const Agent = agent.charAt(0).toUpperCase() + agent.slice(1);
   return (
     <>
       <p className="text-sm">
         {turn.stuck
-          ? `An agent is stuck, going to: ${goal}.`
+          ? `${Agent} is stuck, going to: ${goal}.`
           : item.waits_for_you
             ? `An agent is waiting for your answer, going to: ${goal}.`
-            : `With an agent since ${turn.opened_label}, going to: ${goal}${turn.reach === "all_the_way" ? ", all the way" : ""}`}
+            : `With ${agent} since ${turn.opened_label}, going to: ${goal}${turn.reach === "all_the_way" ? ", all the way" : ""}`}
       </p>
       {item.agent_state === "watching" && turn.watch && (
         <p className="text-sm">
