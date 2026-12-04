@@ -12,6 +12,7 @@ api-types.workspace = true
 axum.workspace = true
 domain.workspace = true
 form_urlencoded.workspace = true
+http-body-util.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,7 +32,6 @@ axum = { workspace = true, features = ["http1", "tokio"] }
 chrono.workspace = true
 domain.workspace = true
 googletest.workspace = true
-http-body-util.workspace = true
 mail.workspace = true
 openidconnect.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

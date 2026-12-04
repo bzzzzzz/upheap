@@ -1402,6 +1402,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Uploads an image to the item, for its documents to name as `image:<sha256>`. The body is the image's bytes; the
+         *     request's `Content-Type` is ignored and the type is found from the first bytes: PNG, JPEG, GIF or WebP. Uploading
+         *     the same bytes again changes nothing and answers the same.
+         */
+        post: operations["upload_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/images/{sha}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An image of the item: the stored bytes, served so that nothing in them can run in the page. The bytes for an
+         *     address never change, so the answer is cached for a year.
+         */
+        get: operations["read_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/move": {
         parameters: {
             query?: never;
@@ -3390,6 +3431,13 @@ export interface components {
             /** @description Every comment in number order. Flat: a reply has the `reply_to` of its thread's root. */
             comments: components["schemas"]["DocumentComment"][];
         };
+        /** @description An image uploaded to an item. */
+        DocumentImage: {
+            /** @description What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters. */
+            address: string;
+            /** @description `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */
+            content_type: string;
+        };
         /** @description The documents of an item. */
         DocumentList: {
             /** @description In number order, oldest first. */
@@ -4928,7 +4976,7 @@ export interface components {
         /** @description A title and Markdown source to publish, as a document's first version or as its next one. */
         PublishDocumentRequest: {
             /**
-             * @description The Markdown, kept exactly as sent, line endings included. It can't be blank or have image syntax. Raw HTML is
+             * @description The Markdown, kept exactly as sent, line endings included. It can't be blank, and is at most 1 MB. An image is `![alt](image:<sha256>)`, an address from uploading it to the item; each version may name only so many distinct ones as the server allows. Raw HTML is
              *     allowed and becomes a block of kind `html`, which clients render as text.
              */
             source: string;
@@ -6126,6 +6174,7 @@ export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
 export type DocumentComment = components['schemas']['DocumentComment'];
 export type DocumentCommentAdded = components['schemas']['DocumentCommentAdded'];
 export type DocumentCommentList = components['schemas']['DocumentCommentList'];
+export type DocumentImage = components['schemas']['DocumentImage'];
 export type DocumentList = components['schemas']['DocumentList'];
 export type DocumentVersion = components['schemas']['DocumentVersion'];
 export type DocumentVersionSummary = components['schemas']['DocumentVersionSummary'];
@@ -9895,7 +9944,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10280,8 +10329,132 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, or a `source` that is blank or has images (`field` `source`, `images_not_supported`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`) (`field` `source`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    upload_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentImage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `image_too_large`: over the server's limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unsupported_image` (`field` `image`): empty, or not a PNG, JPEG, GIF or WebP image. An SVG is refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /** @description The image's SHA-256, as 64 lowercase hex characters: what follows `image:` in its address. */
+                sha: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=31536000, immutable` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/gif": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description No such item, or the item has no image with that hash */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
