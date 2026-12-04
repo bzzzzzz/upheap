@@ -678,9 +678,25 @@ which §36 rejected for the same reason.
 
 **Consequences.** A roll-up mixes heaps with different weights, tags and parameters into one order that no policy
 describes. With a tree that only groups, nothing about ranking changes, and a heap moves under another without
-touching its items. (54 adds a merge of the direct children's items that each person can choose to see.)
+touching its items. (55 adds a merge of the direct children's items that each person can choose to see.)
 
-## 54. A heap's list can include its direct children's items, by each person's choice
+## 54. A document comment is anchored to a block by a key made from a hash of its text
+
+**Context.** A document is published in versions and reviewed passage by passage, so a comment must say where it is, and
+the agent that wrote the document reads it back by that place.
+
+**Decision.** A block of a version has a key, a hash of its text, stored when the version is published. A comment
+names a version and a block key. A block whose text didn't change has the same key in the next version, so its comments
+show there; an edited block has a new key, and its comments stay on the version they were made on, listed apart.
+
+**Instead of.** Anchors to words or a selection, keys the agent writes into the Markdown, or matching an edited block to
+its predecessor by similarity so that comments follow it.
+
+**Consequences.** Nothing guesses where a comment went, and a comment's anchor never moves, even if the Markdown parser
+changes (the blocks' places are stored too). An edit to a block leaves its comments behind on the earlier version, to be
+read there. Stored anchors depend on the hash and the key's form, so changing either means keeping both.
+
+## 55. A heap's list can include its direct children's items, by each person's choice
 
 **Context.** Since 53, related heaps sit in a tree. Seeing what's next across a project and the heaps under it means
 opening each one, or using the list across all heaps, which mixes in every other heap too.

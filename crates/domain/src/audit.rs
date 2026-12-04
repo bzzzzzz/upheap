@@ -39,6 +39,7 @@ coded_enum! {
         QuestionWithdrawn = "question_withdrawn",
         CommentAdded = "comment_added",
         DocumentPublished = "document_published",
+        DocumentCommentAdded = "document_comment_added",
         TurnOpened = "turn_opened",
         TurnTakenBack = "turn_taken_back",
         TurnReached = "turn_reached",

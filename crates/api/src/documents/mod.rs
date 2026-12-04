@@ -1,5 +1,7 @@
 //! Publishing and reading an item's documents.
 
+mod comments;
+
 use api_types::common::UserRefDto;
 use api_types::documents::{
     DocumentBlockDto, DocumentDto, DocumentListDto, DocumentVersionDto, DocumentVersionQueryDto,
@@ -27,6 +29,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(publish_document, list_documents))
         .routes(routes!(publish_document_version))
         .routes(routes!(read_document))
+        .merge(comments::routes())
 }
 
 /// Publishes the item's next document as its version 1, on an open or a closed item. Documents and versions are never
@@ -132,6 +135,8 @@ async fn read_document(
 pub(crate) fn to_document_dto(view: DocumentView, as_of: Timestamp, tz: &TimeZone) -> DocumentDto {
     DocumentDto {
         number: view.document.number.get(),
+        comments: view.comments,
+        new_comments: view.new_comments,
         versions: view
             .versions
             .into_iter()

@@ -108,7 +108,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   an agent publishes for the team. Versions are append-only and never changed, and nothing is updated after insert,
   so there is no `version` and no `If-Match`. A version's top-level blocks are stored with a key from a hash of
   their text, so an unchanged block keeps its key across versions, and a later parser change never moves an anchor
-  because the source is not split again on read.
+  because the source is not split again on read. Comments on a document are rows of their own in
+  `document_comments`, append-only like an item's comments: no `If-Match`, and adding one changes neither the item's
+  `version` nor the document.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,

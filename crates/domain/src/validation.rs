@@ -82,6 +82,12 @@ pub enum ValidationError {
     /// A document's Markdown has image syntax, which documents don't take yet.
     #[error("documents can't have images yet")]
     ImagesNotSupported,
+    /// A comment on a document names a version the document doesn't have.
+    #[error("the document has no such version")]
+    UnknownVersion,
+    /// A comment on a document names a block the version doesn't have.
+    #[error("the version has no block with that key")]
+    UnknownBlock,
 }
 
 /// The input field a [`ValidationError`] is about.
@@ -168,6 +174,10 @@ pub enum Field {
     What,
     /// A document's Markdown.
     Source,
+    /// The version of a document a comment is made on.
+    Version,
+    /// The key of the block of a document a comment is made on.
+    Block,
 }
 
 impl Field {
@@ -218,6 +228,8 @@ impl Field {
             Self::Url => "url",
             Self::What => "what",
             Self::Source => "source",
+            Self::Version => "version",
+            Self::Block => "block",
         }
     }
 }

@@ -220,3 +220,181 @@ async fn a_source_with_an_image_is_refused_with_the_servers_message() -> Result<
     expect_that!(outcome.stderr, contains_substring("images_not_supported"));
     Ok(())
 }
+
+const BLOCKS_V1: &str = "# Plan\n\nBlock A.\n\nBlock B.\n";
+const BLOCKS_V2: &str = "# Plan\n\nBlock A.\n\nBlock B, edited.\n";
+
+/// The key of the block of version `version` of `doc` whose text starts with `text`, from `doc show --blocks`.
+async fn block_key(cli: &TestCli, doc: &str, version: &str, text: &str) -> Result<String> {
+    let shown = cli.run(&["doc", "show", doc, "--version", version, "--blocks"]).await;
+    let lines: Vec<&str> = shown.stdout.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.trim() == text)
+        .ok_or_else(|| anyhow::anyhow!("no block {text:?} in {}", shown.stdout))?;
+    let head = lines[..at]
+        .iter()
+        .rev()
+        .find(|line| line.starts_with('['))
+        .ok_or_else(|| anyhow::anyhow!("no head line"))?;
+    Ok(head[1..head.find(']').unwrap_or(1)].to_owned())
+}
+
+#[gtest]
+#[tokio::test]
+async fn doc_comments_shows_threads_with_the_quote_and_the_replies_indented() -> Result<()> {
+    // Arrange
+    let (_server, mut cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    let doc = format!("{item}.d1");
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
+        .await;
+    let key_a = block_key(&cli, &doc, "1", "Block A.").await?;
+    let on_block = file(&dir, "a.md", "Is this right?\n\nSecond line.\n")?;
+    let on_document = file(&dir, "d.md", "Overall: good.\n")?;
+    let reply = file(&dir, "r.md", "Yes.\n")?;
+
+    // Act
+    let block = cli
+        .run(&["doc", "comment", &doc, "--block", &key_a, "--file", &on_block])
+        .await;
+    cli.stdin = b"Via stdin.\n".to_vec();
+    let whole = cli.run(&["doc", "comment", &doc, "--file", "-", "--quiet"]).await;
+    let whole_file = cli
+        .run(&["doc", "comment", &doc, "--file", &on_document, "--json"])
+        .await;
+    let both = cli.run(&["doc", "comment", &doc, "Text", "--file", &on_document]).await;
+    let neither = cli.run(&["doc", "comment", &doc]).await;
+    let replied = cli.run(&["doc", "reply", &doc, "c1", "--file", &reply]).await;
+    let to_reply = cli.run(&["doc", "reply", &doc, "4", "--file", &reply, "-q"]).await;
+    let positional = cli.run(&["doc", "comment", &doc, "Said inline.", "--quiet"]).await;
+    let shown = cli.run(&["doc", "comments", &doc]).await;
+    let quiet = cli.run(&["doc", "comments", &doc, "-q"]).await;
+
+    // Assert
+    expect_that!(block.stdout, eq(&format!("Commented on {doc} (c1).\n")));
+    expect_that!(whole.stdout, eq("c2\n"));
+    expect_that!(positional.stdout, eq("c6\n"));
+    expect_that!(both.exited(0), eq(false));
+    expect_that!(neither.exited(0), eq(false));
+    let body: Value = serde_json::from_str(&whole_file.stdout)?;
+    expect_that!(body["comments"].as_array().map(Vec::len), some(eq(3)));
+    expect_that!(replied.stdout, eq(&format!("Replied on {doc} (c4, in c1's thread).\n")));
+    expect_that!(to_reply.stdout, eq("c5\n"));
+    expect_that!(
+        shown.stdout,
+        starts_with(format!("c1  on [{key_a}] · v1\n    > Block A.\nc1  Ada, "))
+    );
+    expect_that!(
+        shown.stdout,
+        contains_substring("\n    Is this right?\n\n    Second line.\n")
+    );
+    expect_that!(shown.stdout, contains_substring("\n  c4  Ada, "));
+    expect_that!(shown.stdout, contains_substring("\n      Yes.\n  c5  Ada, "));
+    expect_that!(
+        shown.stdout,
+        contains_substring("\n\nc2  on the document · v1\nc2  Ada, ")
+    );
+    expect_that!(quiet.stdout, eq("c1\nc2\nc3\nc6\n"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn doc_comments_since_a_version_shows_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
+    // Arrange
+    let (server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    let doc = format!("{item}.d1");
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
+        .await;
+    let text = file(&dir, "c.md", "A comment.\n")?;
+    cli.run(&["doc", "comment", &doc, "--file", &text]).await;
+    server.advance(domain::Duration::from_millis(1));
+    cli.run(&["doc", "revise", &doc, "--file", &file(&dir, "two.md", BLOCKS_V2)?])
+        .await;
+    server.advance(domain::Duration::from_millis(1));
+    cli.run(&["doc", "comment", &doc, "--file", &text, "--version", "2"])
+        .await;
+    cli.run(&["doc", "comment", &doc, "--file", &text, "--version", "1"])
+        .await;
+    server.advance(domain::Duration::from_millis(1));
+    cli.run(&["doc", "revise", &doc, "--file", &file(&dir, "three.md", BLOCKS_V1)?])
+        .await;
+    server.advance(domain::Duration::from_millis(1));
+    let none = cli.run(&["doc", "comments", &doc, "--since-version", "3"]).await;
+    let no_version = cli.run(&["doc", "comments", &doc, "--since-version", "4"]).await;
+
+    // Act
+    let since = cli.run(&["doc", "comments", &doc, "--since-version", "2"]).await;
+    let quiet = cli.run(&["doc", "comments", &doc, "--since-version", "2", "-q"]).await;
+    let unknown_version = cli
+        .run(&["doc", "comment", &doc, "--file", &text, "--version", "9"])
+        .await;
+    let unknown_block = cli
+        .run(&["doc", "comment", &doc, "--file", &text, "--block", "nope"])
+        .await;
+
+    // Assert
+    expect_that!(since.stdout, starts_with("c2  on the document · v2\n"));
+    expect_that!(since.stdout, not(contains_substring("c1 ")));
+    expect_that!(since.stdout, contains_substring("\n\nc3  on the document · v1\n"));
+    expect_that!(quiet.stdout, eq("c2\nc3\n"));
+    expect_that!(none.stdout, eq(&format!("No comments on {doc} since v3.\n")));
+    expect_that!(no_version.exited(0), eq(false));
+    expect_that!(no_version.stderr, contains_substring("v4"));
+    expect_that!(unknown_version.stderr, contains_substring("no such version"));
+    expect_that!(unknown_block.stderr, contains_substring("no block"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn item_show_and_doc_list_count_the_comments_and_the_new_ones() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    let doc = format!("{item}.d1");
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
+        .await;
+    let before = cli.run(&["doc", "list", &item]).await;
+    let text = file(&dir, "c.md", "A comment.\n")?;
+    cli.run(&["doc", "comment", &doc, "--file", &text]).await;
+
+    // Act
+    let one = cli.run(&["doc", "list", &item]).await;
+    cli.run(&["doc", "comment", &doc, "--file", &text]).await;
+    let shown = cli.run(&["item", "show", &item]).await;
+
+    // Assert
+    expect_that!(before.stdout, not(contains_substring("comment")));
+    expect_that!(one.stdout.trim_end(), ends_with("1 comment, 1 new"));
+    expect_that!(shown.stdout, contains_substring("2 comments, 2 new\n"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_bad_comment_argument_is_a_usage_error_and_an_unknown_comment_is_not_found() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    let doc = format!("{item}.d1");
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
+        .await;
+    let text = file(&dir, "c.md", "A reply.\n")?;
+
+    // Act
+    let bad = cli.run(&["doc", "reply", &doc, "three", "--file", &text]).await;
+    let missing = cli.run(&["doc", "reply", &doc, "c9", "--file", &text]).await;
+
+    // Assert
+    expect_that!(bad.exited(2), eq(true));
+    expect_that!(
+        bad.stderr,
+        contains_substring("not a comment number: three; give c3 or 3")
+    );
+    expect_that!(missing.exited(4), eq(true));
+    expect_that!(missing.stderr, contains_substring(format!("{doc} c9")));
+    Ok(())
+}
