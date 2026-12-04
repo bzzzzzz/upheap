@@ -13,7 +13,7 @@
 //!
 //! Safe to run again after a run that stopped part-way, which MySQL and SQLite don't roll back (they run it without a
 //! transaction; Postgres in one). A new root's ID is made from its team: a UUIDv7 with the team's creation time and the
-//! end of the team's ID. A second run finds that heap and moves what is left under it, instead of adding a second
+//! end of the team's ID, flipped. A second run finds that heap and moves what is left under it, instead of adding a second
 //! root. The time keeps the root below every later heap of the team in ID order, as a heap made since would be.
 //!
 //! No audit entry is written: no data migration writes any, the entry's actor is required, and a team may have no
@@ -199,8 +199,11 @@ fn root_id(team_id: &str, team_created_at: i64) -> Result<String, DbErr> {
         .map_err(|error| DbErr::Migration(format!("the team ID {team_id} is not a UUID: {error}")))?;
     let millis = <u64 as std::convert::TryFrom<i64>>::try_from(team_created_at)
         .map_err(|error| DbErr::Migration(format!("team {team_id} was made before 1970: {error}")))?;
+    // The team's own ID is a UUIDv7 of the same millisecond, so its end is flipped: the root never shares the team's ID.
     let mut tail = [0_u8; 10];
-    tail.copy_from_slice(&team.as_bytes()[6..]);
+    for (byte, team_byte) in tail.iter_mut().zip(&team.as_bytes()[6..]) {
+        *byte = !team_byte;
+    }
     Ok(uuid::Builder::from_unix_timestamp_millis(millis, &tail)
         .into_uuid()
         .hyphenated()
