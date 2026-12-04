@@ -17,7 +17,7 @@ use crate::common::UserRefDto;
 pub struct PublishDocumentDto {
     /// The version's title: trimmed, 1 to 300 characters.
     pub title: String,
-    /// The Markdown, kept exactly as sent, line endings included. It can't be blank or have image syntax. Raw HTML is
+    /// The Markdown, kept exactly as sent, line endings included. It can't be blank, and is at most 1 MB. An image is `![alt](image:<sha256>)`, an address from uploading it to the item; each version may name only so many distinct ones as the server allows. Raw HTML is
     /// allowed and becomes a block of kind `html`, which clients render as text.
     pub source: String,
 }
@@ -76,6 +76,16 @@ pub struct DocumentVersionSummaryDto {
     pub created_label: String,
     /// The run an agent published it in; `null` for a version a person published themselves.
     pub run_id: Option<Uuid>,
+}
+
+/// An image uploaded to an item.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentImage)]
+pub struct DocumentImageDto {
+    /// What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters.
+    pub address: String,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub content_type: String,
 }
 
 /// One version of a document, in full.

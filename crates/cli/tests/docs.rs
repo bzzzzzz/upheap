@@ -204,20 +204,111 @@ async fn doc_list_and_item_show_list_the_documents_with_their_latest_title() -> 
     Ok(())
 }
 
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+
+fn address_of(bytes: &[u8]) -> String {
+    format!(
+        "image:{}",
+        domain::document_image::ImageAddress::from_bytes(bytes).sha()
+    )
+}
+
 #[gtest]
 #[tokio::test]
-async fn a_source_with_an_image_is_refused_with_the_servers_message() -> Result<()> {
+async fn doc_add_uploads_the_local_images_and_names_them_by_address() -> Result<()> {
     // Arrange
     let (_server, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
-    let path = file(&dir, "image.md", "# Pictures\n\n![a chart](chart.png)\n")?;
+    std::fs::write(dir.path().join("mockup.png"), PNG)?;
+    let source = "# Mockups\n\nSee ![the mockup](./mockup.png \"t\") and ![again](mockup.png), or ![remote](https://x.test/a.png).\n";
+    let path = file(&dir, "plan.md", source)?;
+    let address = address_of(PNG);
 
     // Act
-    let outcome = cli.run(&["doc", "add", &item, "--file", &path]).await;
+    let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
+    let shown = cli.run(&["doc", "show", &format!("{item}.d1"), "--quiet"]).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(false));
-    expect_that!(outcome.stderr, contains_substring("images_not_supported"));
+    expect_that!(added.exited(0), eq(true));
+    expect_that!(
+        shown.stdout,
+        eq(&format!(
+            "# Mockups\n\nSee ![the mockup]({address} \"t\") and ![again]({address}), or ![remote](https://x.test/a.png).\n"
+        ))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    let path = file(&dir, "plan.md", "# Plan\n\n![a](./gone.png)\n")?;
+
+    // Act
+    let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
+    let listed = cli.run(&["doc", "list", &item, "--quiet"]).await;
+
+    // Assert
+    expect_that!(added.exited(2), eq(true));
+    expect_that!(added.stderr, contains_substring("./gone.png"));
+    expect_that!(
+        added.stderr,
+        contains_substring(dir.path().join("./gone.png").display().to_string())
+    );
+    expect_that!(listed.stdout, eq(""));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_file_that_is_not_an_image_is_refused_by_the_server_naming_the_path() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")?;
+    let path = file(&dir, "plan.md", "# Plan\n\n![a](a.svg)\n")?;
+
+    // Act
+    let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
+
+    // Assert
+    expect_that!(added.exited(2), eq(true));
+    expect_that!(added.stderr, contains_substring("`a.svg`"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn doc_revise_leaves_image_addresses_alone() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("mockup.png"), PNG)?;
+    cli.run(&[
+        "doc",
+        "add",
+        &item,
+        "--file",
+        &file(&dir, "one.md", "# P\n\n![a](mockup.png)\n")?,
+    ])
+    .await;
+    let name = format!("{item}.d1");
+    let shown = cli.run(&["doc", "show", &name, "--quiet"]).await;
+    // The directory has no image any more: nothing is read, and nothing is uploaded.
+    std::fs::remove_file(dir.path().join("mockup.png"))?;
+
+    // Act
+    let revised = cli
+        .run(&["doc", "revise", &name, "--file", &file(&dir, "two.md", &shown.stdout)?])
+        .await;
+    let again = cli.run(&["doc", "show", &name, "--quiet"]).await;
+
+    // Assert
+    expect_that!(revised.exited(0), eq(true));
+    expect_that!(again.stdout, eq(&shown.stdout));
     Ok(())
 }
 

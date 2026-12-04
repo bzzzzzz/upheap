@@ -6,6 +6,7 @@ use domain::document::{
     Block, BlockKey, BlockKind, Document, DocumentComment, DocumentCommentNumber, DocumentNumber, DocumentVersion,
     VersionNumber,
 };
+use domain::document_image::{ImageAddress, ImageType};
 use domain::item::Title;
 use domain::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId};
 use sea_orm::{
@@ -15,12 +16,13 @@ use sea_orm::{
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
-use crate::entities::{document_blocks, document_comments, document_versions, item_documents};
+use crate::entities::{document_blocks, document_comments, document_images, document_versions, item_documents};
 
 const DOCUMENTS: &str = "item_documents";
 const VERSIONS: &str = "document_versions";
 const BLOCKS: &str = "document_blocks";
 const COMMENTS: &str = "document_comments";
+const IMAGES: &str = "document_images";
 
 /// Rows per statement when inserting blocks: well under the bind-parameter limit of SQLite at 6 columns a row.
 const BLOCK_CHUNK: usize = 500;
@@ -424,4 +426,50 @@ fn to_document_comment(row: document_comments::Model) -> Result<DocumentComment,
             .map(|raw| read.uuid(raw).map(RunId::from_uuid))
             .transpose()?,
     })
+}
+
+/// Stores an image of an item under its address, unless the item has it already: the same bytes are the same address,
+/// so the row that is there stays and nothing is written. Needs no lock, so concurrent uploads of the same bytes are
+/// both fine.
+pub async fn insert_image(
+    db: &impl ConnectionTrait,
+    id: uuid::Uuid,
+    item_id: ItemId,
+    address: &ImageAddress,
+    image_type: ImageType,
+    bytes: Vec<u8>,
+    created_at: Timestamp,
+) -> Result<(), StoreError> {
+    document_images::Entity::insert(document_images::ActiveModel {
+        id: Set(id_to_db(&id)),
+        item_id: Set(id_to_db(item_id.as_uuid())),
+        sha256: Set(address.sha().to_owned()),
+        content_type: Set(image_type.content_type().to_owned()),
+        bytes: Set(bytes),
+        created_at: Set(created_at.as_millis()),
+    })
+    .on_conflict_do_nothing_on([document_images::Column::ItemId, document_images::Column::Sha256])
+    .exec_without_returning(db)
+    .await?;
+    Ok(())
+}
+
+/// The type and bytes of the image of `item_id` with hash `sha`, if it has one.
+pub async fn find_image(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    sha: &str,
+) -> Result<Option<(ImageType, Vec<u8>)>, StoreError> {
+    let row = document_images::Entity::find()
+        .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(document_images::Column::Sha256.eq(sha))
+        .one(db)
+        .await?;
+    row.map(|row| {
+        let image_type = ImageType::from_code(&row.content_type).ok_or_else(|| {
+            StoreError::corrupt(IMAGES, &row.id, format!("unknown content type {:?}", row.content_type))
+        })?;
+        Ok((image_type, row.bytes))
+    })
+    .transpose()
 }

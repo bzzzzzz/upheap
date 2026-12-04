@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useCallback } from "react";
 
 import { isNotFound, type HeapRef } from "../api/client";
 import type { DocumentBlock, DocumentVersion } from "../api/schema";
@@ -8,6 +9,7 @@ import { BlockMargin, BlockThreads, CommentsPanel, useCommentsUi } from "../comp
 import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
 import { Markdown } from "../components/Markdown";
+import { MermaidDiagram } from "../components/MermaidDiagram";
 import { NotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 
@@ -68,6 +70,11 @@ function LoadedDocument({
   onVersion: (n: number | undefined) => void;
 }) {
   const comments = useDocumentComments(heap, item, number);
+  // A document's images come from its own item's endpoint, and nowhere else.
+  const images = useCallback(
+    (sha: string) => `/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/images/${sha}`,
+    [heap.team, heap.heap, item],
+  );
   // The item is usually cached already. Until it is here, nothing offers a form.
   const itemRead = useItem(heap, item);
   const wide = useMedia(WIDE);
@@ -138,7 +145,7 @@ function LoadedDocument({
                 <div key={block.key} className="group/block min-w-0">
                   <div className="flex items-start gap-1">
                     <div data-block-key={block.key} className="min-w-0 flex-1">
-                      <Block block={block} />
+                      <Block block={block} images={images} />
                     </div>
                     <BlockMargin ui={ui} blockKey={block.key} threads={threads} />
                   </div>
@@ -162,8 +169,9 @@ function LoadedDocument({
   );
 }
 
-/** A block: raw HTML as the text it is, anything else as Markdown. */
-function Block({ block }: { block: DocumentBlock }) {
+/** A block: raw HTML as the text it is, a Mermaid diagram drawn, anything else as Markdown. */
+function Block({ block, images }: { block: DocumentBlock; images: (sha: string) => string }) {
+  if (block.kind === "mermaid") return <MermaidDiagram text={block.text} />;
   if (block.kind === "html") {
     return (
       <pre className="overflow-x-auto rounded-lg bg-sunken p-2 font-mono text-[13px] whitespace-pre-wrap">
@@ -171,5 +179,5 @@ function Block({ block }: { block: DocumentBlock }) {
       </pre>
     );
   }
-  return <Markdown text={block.text} variant="document" />;
+  return <Markdown text={block.text} variant="document" images={images} />;
 }

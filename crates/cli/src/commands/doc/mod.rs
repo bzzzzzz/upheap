@@ -3,6 +3,7 @@
 pub mod add;
 pub mod comment;
 pub mod comments;
+mod images;
 pub mod list;
 pub mod reply;
 pub mod revise;
@@ -10,8 +11,11 @@ pub mod show;
 
 use api_types::common::UserRefDto;
 use api_types::documents::{
-    DocumentCommentAddedDto, DocumentCommentListDto, DocumentDto, DocumentVersionDto, PublishDocumentDto,
+    DocumentCommentAddedDto, DocumentCommentListDto, DocumentDto, DocumentImageDto, DocumentVersionDto,
+    PublishDocumentDto,
 };
+use std::path::{Path, PathBuf};
+
 use reqwest::Url;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -48,6 +52,29 @@ impl HeapApi<'_> {
                     heap: self.heap.to_string(),
                     source,
                 },
+            }),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// `POST` of an image's `bytes` to the images of the item with `key`, which the user typed as `typed`. A `404` is
+    /// the item not being there.
+    pub async fn post_document_image(
+        &self,
+        typed: &str,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> Result<DocumentImageDto, CliError> {
+        match self
+            .client
+            .post_bytes(&self.path(&["items", key, "images"]), bytes, self.token)
+            .await
+        {
+            Ok(Fetched { value, .. }) => Ok(value),
+            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(CliError::NoSuchItem {
+                name: typed.to_owned(),
+                heap: self.heap.to_string(),
+                source,
             }),
             Err(err) => Err(err.into()),
         }
@@ -155,18 +182,23 @@ struct SinceQuery {
 }
 
 /// The title and Markdown to publish from `--file` and `--title`: the title is `--title`, else the rest of the first
-/// line of the source that starts with `# `. The server trims it and limits it.
+/// line of the source that starts with `# `. The server trims it and limits it. With them, the directory the
+/// source's relative image paths start from: the file's, or the current one for stdin.
 pub(super) async fn read_publication(
     file: &str,
     title: Option<String>,
     app: &App,
-) -> Result<PublishDocumentDto, CliError> {
+) -> Result<(PublishDocumentDto, PathBuf), CliError> {
     let source = read_text_file(file, "--file", app).await?;
     let title = match title.or_else(|| heading_title(&source)) {
         Some(title) => title,
         None => return Err(UsageError::NoDocumentTitle.into()),
     };
-    Ok(PublishDocumentDto { title, source })
+    let base_dir = match Path::new(file).parent() {
+        Some(dir) if file != "-" && !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    Ok((PublishDocumentDto { title, source }, base_dir))
 }
 
 /// The rest of the first line of `source` that starts with `# `.

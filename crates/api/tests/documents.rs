@@ -7,6 +7,7 @@ use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::{Value, json};
+use service::{DocumentLimits, Settings};
 
 const FIRST: &str = "# Plan\n\nFirst paragraph.\n\n- one\n- two\n\n```mermaid\ngraph TD; A-->B\n```\n";
 
@@ -230,7 +231,6 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     publish(&app, &session, &path, "Plan", "One.\n").await?;
 
     // Act
-    let image = publish(&app, &session, &path, "Plan", "Look: ![a](x.png)\n").await?;
     let blank = publish(&app, &session, &path, "Plan", " \n").await?;
     let untitled = publish(&app, &session, &path, " ", "One.\n").await?;
     let unknown_field = app
@@ -249,9 +249,6 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     let publish_on_none = publish(&app, &session, &format!("{path}/9/versions"), "T", "One.\n").await?;
 
     // Assert
-    expect_that!(image.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(image.body["field"], eq(&json!("source")));
-    expect_that!(image.body["code"], eq(&json!("images_not_supported")));
     expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(blank.body["field"], eq(&json!("source")));
     expect_that!(blank.body["code"], eq(&json!("field_empty")));
@@ -765,5 +762,234 @@ async fn a_run_comments_on_its_own_item_only() -> Result<()> {
     expect_that!(own.body["comments"][0]["run_id"], eq(&json!(run)));
     expect_that!(comment.body["code"], eq(&json!("run_wrong_item")));
     expect_that!(reply.body["code"], eq(&json!("run_wrong_item")));
+    Ok(())
+}
+
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+
+async fn upload(app: &TestApp, session: &str, heap: &str, key: &str, bytes: &[u8]) -> Result<TestResponse> {
+    app.send_bytes(
+        Method::POST,
+        &format!("{}/items/{key}/images", app.heap_url(heap).await?),
+        Some(session),
+        bytes.to_vec(),
+        &[CSRF],
+    )
+    .await
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_image_is_uploaded_once_and_the_same_bytes_answer_the_same() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+
+    // Act
+    let first = upload(&app, &session, &heap, &key, PNG).await?;
+    let again = upload(&app, &session, &heap, &key, PNG).await?;
+
+    // Assert
+    expect_that!(first.status, eq(StatusCode::CREATED));
+    expect_that!(first.body["content_type"], eq(&json!("image/png")));
+    let address = first.body["address"].as_str().context("no address")?;
+    expect_that!(address.len(), eq("image:".len() + 64));
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    expect_that!(again.body, eq(&first.body));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_svg_or_an_empty_body_is_not_an_image() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+
+    // Act
+    let svg = upload(
+        &app,
+        &session,
+        &heap,
+        &key,
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+    )
+    .await?;
+    let empty = upload(&app, &session, &heap, &key, b"").await?;
+
+    // Assert
+    for refused in [svg, empty] {
+        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+        expect_that!(refused.body["field"], eq(&json!("image")));
+        expect_that!(refused.body["code"], eq(&json!("unsupported_image")));
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_image_over_the_limit_is_too_large() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let app = app.with_settings(Settings {
+        documents: DocumentLimits {
+            image_max_bytes: PNG.len() as u64,
+            max_images: 20,
+        },
+        ..Settings::default()
+    });
+    let mut over = PNG.to_vec();
+    over.push(0);
+
+    // Act
+    let at_limit = upload(&app, &session, &heap, &key, PNG).await?;
+    let too_large = upload(&app, &session, &heap, &key, &over).await?;
+
+    // Assert
+    expect_that!(at_limit.status, eq(StatusCode::CREATED));
+    expect_that!(too_large.status, eq(StatusCode::PAYLOAD_TOO_LARGE));
+    expect_that!(too_large.body["code"], eq(&json!("image_too_large")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_image_is_served_with_its_headers_to_a_session_without_a_csrf_header() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let address = upload(&app, &session, &heap, &key, PNG).await?.body["address"]
+        .as_str()
+        .context("no address")?
+        .to_owned();
+    let sha = address.strip_prefix("image:").context("scheme")?;
+    let path = format!("{}/items/{key}/images/{sha}", app.heap_url(&heap).await?);
+
+    // Act
+    let read = app.send_with(Method::GET, &path, Some(&session), None, &[]).await?;
+    let unknown = get(
+        &app,
+        &session,
+        &format!("{}/items/{key}/images/{}", app.heap_url(&heap).await?, "0".repeat(64)),
+    )
+    .await?;
+    let malformed = get(
+        &app,
+        &session,
+        &format!("{}/items/{key}/images/nope", app.heap_url(&heap).await?),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(read.status, eq(StatusCode::OK));
+    expect_that!(read.raw, eq(&PNG.to_vec()));
+    let header = |name: &str| read.headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    expect_that!(header("content-type"), some(eq("image/png")));
+    expect_that!(header("x-content-type-options"), some(eq("nosniff")));
+    expect_that!(
+        header("content-security-policy"),
+        some(eq("default-src 'none'; sandbox"))
+    );
+    expect_that!(
+        header("cache-control"),
+        some(eq("private, max-age=31536000, immutable"))
+    );
+    expect_that!(unknown.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(malformed.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_image_of_one_item_is_not_found_on_another() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let other = app.new_item(&session, &heap, json!({ "title": "Another" })).await?;
+    let other_key = other["key"].as_str().context("no key")?;
+    let address = upload(&app, &session, &heap, &key, PNG).await?.body["address"]
+        .as_str()
+        .context("no address")?
+        .to_owned();
+
+    // Act
+    let read = get(
+        &app,
+        &session,
+        &format!(
+            "{}/items/{other_key}/images/{}",
+            app.heap_url(&heap).await?,
+            address.strip_prefix("image:").context("scheme")?
+        ),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(read.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let app = app.with_settings(Settings {
+        documents: DocumentLimits {
+            image_max_bytes: 1024,
+            max_images: 2,
+        },
+        ..Settings::default()
+    });
+    let path = documents_path(&app, &heap, &key).await?;
+    let image = |c: char| format!("![a](image:{})", c.to_string().repeat(64));
+    let two = format!("{}\n\n{}\n\n{}\n", image('a'), image('b'), image('a'));
+    let three = format!("{two}\n{}\n", image('c'));
+    let huge = "a".repeat(1_048_577);
+
+    // Act
+    let within = publish(&app, &session, &path, "Plan", &two).await?;
+    let over = publish(&app, &session, &path, "Plan", &three).await?;
+    let too_long = publish(&app, &session, &path, "Plan", &huge).await?;
+
+    // Assert
+    expect_that!(within.status, eq(StatusCode::CREATED));
+    expect_that!(over.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(over.body["field"], eq(&json!("source")));
+    expect_that!(over.body["code"], eq(&json!("too_many_images")));
+    expect_that!(too_long.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(too_long.body["field"], eq(&json!("source")));
+    expect_that!(too_long.body["code"], eq(&json!("field_too_long")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_uploads_an_image_on_its_own_item_only() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let other = app.new_item(&session, &heap, json!({ "title": "Another" })).await?;
+    let other_key = other["key"].as_str().context("no key")?.to_owned();
+    let run = claim_run(&app, &session, &heap, &key).await?;
+    let to = |key: String| {
+        let app = &app;
+        let heap = &heap;
+        let session = &session;
+        let run = &run;
+        async move {
+            app.send_bytes(
+                Method::POST,
+                &format!("{}/items/{key}/images", app.heap_url(heap).await?),
+                Some(session),
+                PNG.to_vec(),
+                &[CSRF, ("upheap-run", run)],
+            )
+            .await
+        }
+    };
+
+    // Act
+    let own = to(key).await?;
+    let elsewhere = to(other_key).await?;
+
+    // Assert
+    expect_that!(own.status, eq(StatusCode::CREATED));
+    expect_that!(elsewhere.body["code"], eq(&json!("run_wrong_item")));
     Ok(())
 }
