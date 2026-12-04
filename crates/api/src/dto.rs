@@ -7,8 +7,9 @@ use crate::documents::to_document_dto;
 use api_types::comments::CommentDto;
 use api_types::common::{
     BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, ItemActionDto, ItemDto, ItemOptionDto,
-    ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto, QuestionDto,
-    QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto, StepProgressDto, UserRefDto,
+    ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto,
+    QuestionDocumentDto, QuestionDto, QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto,
+    StepProgressDto, UserRefDto,
 };
 use api_types::turns::{GoalDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
@@ -211,6 +212,10 @@ pub(crate) fn to_question_dto(view: QuestionView, as_of: Timestamp, tz: &TimeZon
             link: review.link.as_str().to_owned(),
             piece: review.piece.as_str().to_owned(),
             round: review.round,
+        }),
+        document: question.document.map(|document| QuestionDocumentDto {
+            number: document.number.get(),
+            version: document.version.map(|version| version.get()),
         }),
         state: question.state().into(),
         asked_by: view.asked_by.as_ref().map(UserRefDto::from),

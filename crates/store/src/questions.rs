@@ -1,10 +1,11 @@
 //! An item's questions. Each is its own row with its own version, so replying to one never touches the item's
 //! version. Questions are never deleted: an answered one keeps its row, with its reply.
 
+use domain::document::{DocumentNumber, VersionNumber};
 use domain::item::StateKind;
 use domain::question::{
-    Choices, Question, QuestionKind, QuestionNumber, QuestionState, QuestionText, Reply, ReviewOf, ReviewPiece,
-    Withdrawal,
+    Choices, Question, QuestionDocument, QuestionKind, QuestionNumber, QuestionState, QuestionText, Reply, ReviewOf,
+    ReviewPiece, Withdrawal,
 };
 use domain::run::RunLink;
 use domain::step::StepNumber;
@@ -218,6 +219,18 @@ fn to_row(question: &Question) -> Result<item_questions::ActiveModel, StoreError
         .as_ref()
         .map(|review| i32::try_from(review.round).map_err(|_| StoreError::corrupt(TABLE, &id, "round overflow")))
         .transpose()?;
+    let document_number = question
+        .document
+        .map(|document| {
+            i32::try_from(document.number.get())
+                .map_err(|_| StoreError::corrupt(TABLE, &id, "document number overflow"))
+        })
+        .transpose()?;
+    let document_version = question
+        .document
+        .and_then(|document| document.version)
+        .map(|version| i32::try_from(version.get()).map_err(|_| StoreError::corrupt(TABLE, &id, "version overflow")))
+        .transpose()?;
     let reply = question.reply.as_ref();
     let withdrawal = question.withdrawal.as_ref();
     Ok(item_questions::ActiveModel {
@@ -249,7 +262,17 @@ fn to_row(question: &Question) -> Result<item_questions::ActiveModel, StoreError
         review_link: Set(question.review.as_ref().map(|review| review.link.as_str().to_owned())),
         review_piece: Set(question.review.as_ref().map(|review| review.piece.as_str().to_owned())),
         review_round: Set(review_round),
+        document_number: Set(document_number),
+        document_version: Set(document_version),
     })
+}
+
+/// A stored positive number as the number type `make` builds.
+fn positive<T>(read: &RowReader<'_>, value: i32, what: &str, make: fn(u32) -> Option<T>) -> Result<T, StoreError> {
+    u32::try_from(value)
+        .ok()
+        .and_then(make)
+        .ok_or_else(|| read.corrupt(format!("{what} {value} is not positive")))
 }
 
 fn to_question(row: item_questions::Model) -> Result<Question, StoreError> {
@@ -321,7 +344,7 @@ fn to_question(row: item_questions::Model) -> Result<Question, StoreError> {
         row.review_piece.as_deref(),
         row.review_round,
     ) {
-        (QuestionKind::Review, Some(link), Some(piece), Some(round)) => Some(ReviewOf {
+        (QuestionKind::Review | QuestionKind::DocumentReview, Some(link), Some(piece), Some(round)) => Some(ReviewOf {
             link: RunLink::parse_as(link, Field::Link).map_err(|e| read.corrupt(e.to_string()))?,
             piece: ReviewPiece::parse(piece)
                 .map_err(|e| read.corrupt(e.to_string()))?
@@ -331,10 +354,25 @@ fn to_question(row: item_questions::Model) -> Result<Question, StoreError> {
                 .filter(|round| *round > 0)
                 .ok_or_else(|| read.corrupt(format!("round {round} is not positive")))?,
         }),
-        (QuestionKind::Review, ..) => return Err(read.corrupt("a review lacks its link, piece or round".to_owned())),
+        (QuestionKind::Review | QuestionKind::DocumentReview, ..) => {
+            return Err(read.corrupt("a review lacks its link, piece or round".to_owned()));
+        }
         (_, None, None, None) => None,
         _ => return Err(read.corrupt("only a review has a link, piece and round".to_owned())),
     };
+    let document = match (row.document_number, row.document_version) {
+        (None, None) => None,
+        (Some(number), version) => Some(QuestionDocument {
+            number: positive(&read, number, "document number", DocumentNumber::new)?,
+            version: version
+                .map(|version| positive(&read, version, "document version", VersionNumber::new))
+                .transpose()?,
+        }),
+        (None, Some(_)) => return Err(read.corrupt("a document version without a document".to_owned())),
+    };
+    if document.is_some_and(|document| document.version.is_some()) != (kind == QuestionKind::DocumentReview) {
+        return Err(read.corrupt("exactly a document review has a document version".to_owned()));
+    }
     Ok(Question {
         id: QuestionId::from_uuid(read.uuid(&row.id)?),
         item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
@@ -346,6 +384,7 @@ fn to_question(row: item_questions::Model) -> Result<Question, StoreError> {
         many: row.many,
         step,
         review,
+        document,
         asked_by: row
             .asked_by
             .as_deref()

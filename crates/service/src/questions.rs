@@ -30,7 +30,9 @@ impl Services {
     /// A review or a done proposal is asked only in a run whose turn goes to done, on a task: otherwise
     /// [`QuestionError::NotOnTask`] or [`QuestionError::NeedsDoTurn`]. A review also fails with
     /// [`QuestionError::ReviewOpen`], and a done proposal with [`QuestionError::NotReadyToClose`] listing what is left.
-    /// A review's round is one more than the answered reviews of its piece.
+    /// A review's round is one more than the answered reviews of its piece. A document review is a review of the
+    /// document's latest version, its piece the document's name. A `document` the item doesn't have is
+    /// [`ServiceError::NotFound`].
     pub async fn ask_question(
         &self,
         principal: Principal,
@@ -63,6 +65,27 @@ impl Services {
                 .map(|turn| turn.goal),
             None => None,
         };
+        // A document review asks about the document's latest version and takes the document's name as its piece,
+        // which the rounds and the close check count by.
+        let (fields, version) = match fields.document {
+            Some(number) => {
+                let document = store::documents::list_documents_locking(&txn, item.id)
+                    .await?
+                    .into_iter()
+                    .find(|document| document.number == number)
+                    .ok_or(ServiceError::NotFound)?;
+                if fields.kind == QuestionKind::DocumentReview {
+                    let latest = store::documents::list_version_numbers_locking(&txn, document.id)
+                        .await?
+                        .into_iter()
+                        .max();
+                    (fields.of_document(&format!("{}.d{number}", item.key)), latest)
+                } else {
+                    (fields, None)
+                }
+            }
+            None => (fields, None),
+        };
         check_task_ask(&item, goal, &steps, &questions, &fields)?;
         let number = number_question(&item, &questions, &step_numbers, &fields)?;
         let round = fields
@@ -82,6 +105,10 @@ impl Services {
         .asked_in(principal.run);
         let question = match round {
             Some(round) => question.in_round(round),
+            None => question,
+        };
+        let question = match version {
+            Some(version) => question.on_version(version),
             None => question,
         };
         store::questions::insert_question(&txn, &question).await?;

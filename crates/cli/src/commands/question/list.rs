@@ -8,14 +8,14 @@
 //! is not applied: the point is the view across heaps. `--json` prints the server's body, so `--heap`, which filters
 //! it here, doesn't go with it.
 
-use api_types::common::QuestionDto;
+use api_types::common::{QuestionDto, QuestionKindDto};
 use api_types::me::MeDto;
 use api_types::waiting::{ItemHeapDto, WaitingDto, WaitingRowDto, WaitingRowKindDto};
 use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::commands::item::show::question_kind_text;
+use crate::commands::item::show::{document_line, question_kind_text};
 use crate::lookup::{HeapName, resolve_heap};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
@@ -87,8 +87,15 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
             name(&row.heap, &row.item.key, question),
             question_kind_text(question)
         ))?;
-        if let Some(review) = &question.review {
+        if let Some(review) = question
+            .review
+            .as_ref()
+            .filter(|_| question.kind != QuestionKindDto::DocumentReview)
+        {
             out.line(&format!("  {}", review.link))?;
+        }
+        if let Some(line) = document_line(&row.item.key, question) {
+            out.line(&format!("  {line}"))?;
         }
         out.line(&format!("  {}", question.text.replace('\t', "    ")))?;
         out.line(&format!("  {}", how_to_reply(question)))?;

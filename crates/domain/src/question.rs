@@ -4,6 +4,7 @@
 //! (architecture.md, Data model). Questions are never deleted: an answered one stays, with its reply, and one
 //! withdrawn when its item was closed stays, withdrawn.
 
+use crate::document::{DocumentNumber, VersionNumber};
 use crate::heap::Heap;
 use crate::ids::coded_enum;
 use crate::item::{Item, ItemError, Kind};
@@ -24,10 +25,13 @@ pub const REQUEST_CHOICES: [&str; 2] = ["Done", "Can't be done"];
 /// The labels a review is replied to with: Approved is 0, Changes asked is 1.
 pub const REVIEW_CHOICES: [&str; 2] = ["Approved", "Changes asked"];
 
+/// The labels a document review is replied to with: Approve is 0, Request changes is 1.
+pub const DOCUMENT_REVIEW_CHOICES: [&str; 2] = ["Approve", "Request changes"];
+
 /// The labels a done proposal is replied to with: Close as done is 0, Not yet is 1.
 pub const DONE_PROPOSAL_CHOICES: [&str; 2] = ["Close as done", "Not yet"];
 
-/// The index of the reply that agrees: Done on a request, Approved on a review, Close as done on a done proposal.
+/// The index of the reply that agrees: Done on a request, Approved on a review or a document review, Close as done on a done proposal.
 pub const AGREE_PICK: u32 = 0;
 
 /// A question's number within its item: given when it is asked, never changed and never reused. A question is named
@@ -76,6 +80,9 @@ coded_enum! {
         /// A link to work for the person to look at, replied to with Approved or Changes asked. Only an agent doing the
         /// task asks it.
         Review = "review",
+        /// A version of one of the item's documents, replied to with Approve or Request changes on the document's page.
+        /// Only an agent doing the task asks it.
+        DocumentReview = "document_review",
         /// The agent says nothing is left, replied to with Close as done or Not yet. Only an agent doing the task asks
         /// it.
         DoneProposal = "done_proposal",
@@ -89,6 +96,7 @@ impl QuestionKind {
             Self::Question => "question",
             Self::Request => "request",
             Self::Review => "review",
+            Self::DocumentReview => "document review",
             Self::DoneProposal => "proposal",
         }
     }
@@ -99,6 +107,7 @@ impl QuestionKind {
             Self::Question => "Question",
             Self::Request => "Request",
             Self::Review => "Review",
+            Self::DocumentReview => "Document review",
             Self::DoneProposal => "Done proposal",
         }
     }
@@ -140,7 +149,7 @@ fn has_line_break(text: &str) -> bool {
 }
 
 /// The labels a question can be replied to by picking: none, or 2 to 10 given by whoever asked, or for a request, a
-/// review or a done proposal the fixed two of its kind.
+/// review, a document review or a done proposal the fixed two of its kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choices(Vec<String>);
 
@@ -154,13 +163,14 @@ impl Choices {
         Self(Vec::new())
     }
 
-    /// The choices of a request, a review or a done proposal, which are fixed; `None` for a question, whose asker
+    /// The choices of a request, a review, a document review or a done proposal, which are fixed; `None` for a question, whose asker
     /// gives them.
     pub fn fixed(kind: QuestionKind) -> Option<Self> {
         let labels = match kind {
             QuestionKind::Question => return None,
             QuestionKind::Request => REQUEST_CHOICES,
             QuestionKind::Review => REVIEW_CHOICES,
+            QuestionKind::DocumentReview => DOCUMENT_REVIEW_CHOICES,
             QuestionKind::DoneProposal => DONE_PROPOSAL_CHOICES,
         };
         Some(Self(labels.iter().map(|label| (*label).to_owned()).collect()))
@@ -234,7 +244,8 @@ pub struct ReviewTarget {
     pub piece: ReviewPiece,
 }
 
-/// What a review asks about, with its round. Set exactly on a question of kind [`QuestionKind::Review`].
+/// What a review asks about, with its round. Set exactly on a question of kind [`QuestionKind::Review`] or
+/// [`QuestionKind::DocumentReview`], whose piece is the document's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewOf {
     pub link: RunLink,
@@ -244,11 +255,20 @@ pub struct ReviewOf {
     pub round: u32,
 }
 
-/// The link and piece an asker sent, before they are checked against the kind.
+/// The link, piece and document an asker sent, before they are checked against the kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReviewInput<'a> {
     pub link: Option<&'a str>,
     pub piece: Option<&'a str>,
+    pub document: Option<DocumentNumber>,
+}
+
+/// The document a question points at. A document review also names the version it asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuestionDocument {
+    pub number: DocumentNumber,
+    /// Set exactly on a document review: the document's latest version when it was asked.
+    pub version: Option<VersionNumber>,
 }
 
 /// What a person answered: the choices picked, by index, and a comment.
@@ -286,8 +306,10 @@ pub struct Question {
     pub many: bool,
     /// The step of the item it is about, which may have been dropped since.
     pub step: Option<StepNumber>,
-    /// Set exactly for a review.
+    /// Set exactly for a review and a document review.
     pub review: Option<ReviewOf>,
+    /// The document it points at: always on a document review, optionally on any other kind.
+    pub document: Option<QuestionDocument>,
     pub asked_by: Option<UserId>,
     pub asked_at: Timestamp,
     /// Set exactly when the question is answered.
@@ -309,15 +331,18 @@ pub struct NewQuestion {
     pub choices: Choices,
     pub many: bool,
     pub step: Option<StepNumber>,
-    /// Set exactly for a review.
+    /// Set exactly for a review and a document review.
     pub review: Option<ReviewTarget>,
+    /// Needed by a document review; optional for any other kind.
+    pub document: Option<DocumentNumber>,
 }
 
 impl NewQuestion {
     /// The fields of a question. `choices` is empty for none. A request, a review and a done proposal have fixed
     /// choices and take neither `choices` nor `many`; `many` needs choices. A review and a done proposal are about
-    /// the whole task, so they take no `step`. A review needs a link and may name a piece; no other kind takes
-    /// either.
+    /// the whole task, so they take no `step`, and so does a document review. A review needs a link and may name a
+    /// piece; no other kind takes a piece. A document review needs a link and a document, and no piece: the service
+    /// sets it with [`NewQuestion::of_document`]. No other kind takes a link; any kind may name a document.
     pub fn new(
         kind: QuestionKind,
         text: QuestionText,
@@ -325,7 +350,7 @@ impl NewQuestion {
         choices: &[String],
         many: bool,
         step: Option<StepNumber>,
-        review: ReviewInput<'_>,
+        review_input: ReviewInput<'_>,
     ) -> Result<Self, ValidationError> {
         let choices = match Choices::fixed(kind) {
             Some(fixed) => {
@@ -345,24 +370,43 @@ impl NewQuestion {
             }
             None => Choices::parse(choices)?,
         };
-        let about_the_task = matches!(kind, QuestionKind::Review | QuestionKind::DoneProposal);
+        let about_the_task = matches!(
+            kind,
+            QuestionKind::Review | QuestionKind::DocumentReview | QuestionKind::DoneProposal
+        );
         if about_the_task && step.is_some() {
             return Err(ValidationError::NotAllowed { field: Field::Step });
         }
-        let review = match (kind, review.link) {
+        let review = match (kind, review_input.link) {
             (QuestionKind::Review, Some(link)) => {
                 let link = RunLink::parse_as(link, Field::Link)?;
-                let piece = match review.piece.map(ReviewPiece::parse).transpose()?.flatten() {
+                let piece = match review_input.piece.map(ReviewPiece::parse).transpose()?.flatten() {
                     Some(piece) => piece,
                     None => ReviewPiece(link.as_str().to_owned()),
                 };
                 Some(ReviewTarget { link, piece })
             }
-            (QuestionKind::Review, None) => return Err(ValidationError::Empty { field: Field::Link }),
+            (QuestionKind::DocumentReview, Some(link)) => {
+                if review_input.piece.is_some() {
+                    return Err(ValidationError::NotAllowed { field: Field::Piece });
+                }
+                let link = RunLink::parse_as(link, Field::Link)?;
+                // The service replaces it with the document's name, which needs the item's key.
+                let piece = ReviewPiece(link.as_str().to_owned());
+                Some(ReviewTarget { link, piece })
+            }
+            (QuestionKind::Review | QuestionKind::DocumentReview, None) => {
+                return Err(ValidationError::Empty { field: Field::Link });
+            }
             (_, Some(_)) => return Err(ValidationError::NotAllowed { field: Field::Link }),
-            (_, None) if review.piece.is_some() => return Err(ValidationError::NotAllowed { field: Field::Piece }),
+            (_, None) if review_input.piece.is_some() => {
+                return Err(ValidationError::NotAllowed { field: Field::Piece });
+            }
             (_, None) => None,
         };
+        if kind == QuestionKind::DocumentReview && review_input.document.is_none() {
+            return Err(ValidationError::Empty { field: Field::Document });
+        }
         Ok(Self {
             kind,
             text,
@@ -371,7 +415,24 @@ impl NewQuestion {
             many,
             step,
             review,
+            document: review_input.document,
         })
+    }
+
+    /// This document review with its piece set to `name`, the document's name as `k3x9a.d1`. Any other question is
+    /// unchanged.
+    #[must_use]
+    pub fn of_document(self, name: &str) -> Self {
+        if self.kind != QuestionKind::DocumentReview {
+            return self;
+        }
+        Self {
+            review: self.review.map(|target| ReviewTarget {
+                piece: ReviewPiece(name.to_owned()),
+                ..target
+            }),
+            ..self
+        }
     }
 }
 
@@ -459,6 +520,7 @@ impl Question {
                 piece: target.piece,
                 round: 1,
             }),
+            document: fields.document.map(|number| QuestionDocument { number, version: None }),
             asked_by: Some(asked_by),
             asked_at: now,
             reply: None,
@@ -479,6 +541,21 @@ impl Question {
     pub fn in_round(self, round: u32) -> Self {
         Self {
             review: self.review.map(|review| ReviewOf { round, ..review }),
+            ..self
+        }
+    }
+
+    /// This document review as asking about `version`. Any other question is unchanged.
+    #[must_use]
+    pub fn on_version(self, version: VersionNumber) -> Self {
+        if self.kind != QuestionKind::DocumentReview {
+            return self;
+        }
+        Self {
+            document: self.document.map(|document| QuestionDocument {
+                version: Some(version),
+                ..document
+            }),
             ..self
         }
     }
@@ -703,7 +780,7 @@ fn round_of(question: &Question) -> u32 {
     question.review.as_ref().map_or(0, |review| review.round)
 }
 
-/// Checks that a review or a done proposal, `fields`, may be asked on `item`, whose questions are `questions` and
+/// Checks that a review, a document review or a done proposal, `fields`, may be asked on `item`, whose questions are `questions` and
 /// steps `steps`. `goal` is the goal of the open turn of the run it is asked in, or `None` outside a run. Other kinds
 /// pass.
 ///
@@ -717,7 +794,10 @@ pub fn check_task_ask(
     questions: &[Question],
     fields: &NewQuestion,
 ) -> Result<(), QuestionError> {
-    if !matches!(fields.kind, QuestionKind::Review | QuestionKind::DoneProposal) {
+    if !matches!(
+        fields.kind,
+        QuestionKind::Review | QuestionKind::DocumentReview | QuestionKind::DoneProposal
+    ) {
         return Ok(());
     }
     if item.kind != Kind::Task {
@@ -1158,7 +1238,19 @@ mod tests {
         link: Option<&str>,
         piece: Option<&str>,
     ) -> std::result::Result<NewQuestion, ValidationError> {
-        NewQuestion::new(kind, text("Look?"), None, &[], false, None, ReviewInput { link, piece })
+        NewQuestion::new(
+            kind,
+            text("Look?"),
+            None,
+            &[],
+            false,
+            None,
+            ReviewInput {
+                link,
+                piece,
+                document: None,
+            },
+        )
     }
 
     fn review_of(number: u32, piece: &str, round: u32) -> Question {
@@ -1213,6 +1305,7 @@ mod tests {
                     ReviewInput {
                         link: (kind == QuestionKind::Review).then_some(PR1),
                         piece: None,
+                        document: None,
                     },
                 )
             };
@@ -1377,6 +1470,7 @@ mod tests {
             ReviewInput {
                 link: Some(PR1),
                 piece: Some("a"),
+                document: None,
             },
         )
         .expect("valid");
@@ -1394,5 +1488,144 @@ mod tests {
             check_task_ask(&task, Some(Goal::Done), &[], &[answered(&open, 1)], &same),
             ok(())
         );
+    }
+
+    fn doc_review(
+        document: Option<u32>,
+        link: Option<&str>,
+        piece: Option<&str>,
+    ) -> std::result::Result<NewQuestion, ValidationError> {
+        NewQuestion::new(
+            QuestionKind::DocumentReview,
+            text("Spec?"),
+            None,
+            &[],
+            false,
+            None,
+            ReviewInput {
+                link,
+                piece,
+                document: document.and_then(DocumentNumber::new),
+            },
+        )
+    }
+
+    fn doc_review_asked(number: u32, round: u32) -> Question {
+        let fields = doc_review(Some(1), Some(PR1), None)
+            .expect("valid")
+            .of_document("k3x9a.d1");
+        Question::new(
+            QuestionId::from_uuid(Uuid::from_u128(200 + u128::from(number))),
+            ItemId::from_uuid(Uuid::from_u128(3)),
+            QuestionNumber::new(number).expect("positive"),
+            fields,
+            UserId::from_uuid(Uuid::from_u128(10)),
+            Timestamp::EPOCH,
+        )
+        .in_round(round)
+        .on_version(VersionNumber::new(2).expect("positive"))
+    }
+
+    #[gtest]
+    fn a_document_review_has_fixed_choices_and_needs_a_document_and_a_link() {
+        let fields = doc_review(Some(1), Some(PR1), None).expect("valid");
+        expect_that!(fields.choices.labels(), eq(&labels(&["Approve", "Request changes"])));
+        expect_that!(
+            doc_review(None, Some(PR1), None),
+            err(eq(&ValidationError::Empty { field: Field::Document }))
+        );
+        expect_that!(
+            doc_review(Some(1), None, None),
+            err(eq(&ValidationError::Empty { field: Field::Link }))
+        );
+        expect_that!(
+            doc_review(Some(1), Some(PR1), Some("a")),
+            err(eq(&ValidationError::NotAllowed { field: Field::Piece }))
+        );
+        let with_step = NewQuestion::new(
+            QuestionKind::DocumentReview,
+            text("x"),
+            None,
+            &[],
+            false,
+            StepNumber::new(1),
+            ReviewInput {
+                link: Some(PR1),
+                piece: None,
+                document: DocumentNumber::new(1),
+            },
+        );
+        expect_that!(with_step, err(eq(&ValidationError::NotAllowed { field: Field::Step })));
+    }
+
+    #[gtest]
+    fn any_kind_may_point_at_a_document_without_a_version() {
+        let fields = NewQuestion::new(
+            QuestionKind::Question,
+            text("x"),
+            None,
+            &[],
+            false,
+            None,
+            ReviewInput {
+                link: None,
+                piece: None,
+                document: DocumentNumber::new(2),
+            },
+        )
+        .expect("valid");
+        let question = Question::new(
+            QuestionId::from_uuid(Uuid::from_u128(300)),
+            ItemId::from_uuid(Uuid::from_u128(3)),
+            QuestionNumber::FIRST,
+            fields,
+            UserId::from_uuid(Uuid::from_u128(10)),
+            Timestamp::EPOCH,
+        )
+        .on_version(VersionNumber::FIRST);
+        expect_that!(
+            question.document,
+            some(eq(QuestionDocument {
+                number: DocumentNumber::new(2).expect("positive"),
+                version: None
+            }))
+        );
+    }
+
+    #[gtest]
+    fn a_document_review_is_asked_like_a_review_and_has_the_documents_name_as_its_piece() {
+        let task = sample_item(false);
+        let fields = doc_review(Some(1), Some(PR1), None)
+            .expect("valid")
+            .of_document("k3x9a.d1");
+        expect_that!(check_task_ask(&task, Some(Goal::Done), &[], &[], &fields), ok(()));
+        expect_that!(
+            check_task_ask(&task, Some(Goal::Defined), &[], &[], &fields),
+            err(eq(&QuestionError::NeedsDoTurn { item_id: task.id }))
+        );
+        let open = doc_review_asked(1, 1);
+        expect_that!(
+            open.review.as_ref().map(|review| review.piece.as_str()),
+            some(eq("k3x9a.d1"))
+        );
+        expect_that!(
+            check_task_ask(&task, Some(Goal::Done), &[], std::slice::from_ref(&open), &fields),
+            err(eq(&QuestionError::ReviewOpen {
+                piece: "k3x9a.d1".to_owned()
+            }))
+        );
+        let done = answered(&open, 1);
+        expect_that!(
+            next_round(std::slice::from_ref(&done), &ReviewPiece("k3x9a.d1".to_owned())),
+            eq(2)
+        );
+        expect_that!(
+            check_close_ready(&[], &[done]),
+            err(eq(&vec![CloseBlocker::NotApproved {
+                piece: "k3x9a.d1".to_owned(),
+                round: 1
+            }]))
+        );
+        expect_that!(check_close_ready(&[], &[answered(&open, AGREE_PICK)]), ok(()));
     }
 }

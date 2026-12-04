@@ -262,6 +262,9 @@ enum QuestionCommand {
     /// Ask the person to review work at a link, as an agent doing a task; it is replied to with Approved or Changes
     /// asked
     Review(commands::question::ask::ReviewArgs),
+    /// Ask the person to review a document's latest version, as an agent doing a task; they answer on the
+    /// document's page with Approve or Request changes and comments
+    DocReview(commands::question::ask::DocReviewArgs),
     /// Propose closing a task as done, as an agent doing it; the person replies Close as done or Not yet
     ProposeDone(commands::question::ask::ProposeDoneArgs),
     /// Reply to a question, a request, a review or a done proposal on an item, or change the reply of an answered one
@@ -431,6 +434,7 @@ impl Command {
             Self::Question(QuestionCommand::Ask(args)) => &args.shared,
             Self::Question(QuestionCommand::Request(args)) => &args.shared,
             Self::Question(QuestionCommand::Review(args)) => &args.shared,
+            Self::Question(QuestionCommand::DocReview(args)) => &args.shared,
             Self::Question(QuestionCommand::ProposeDone(args)) => &args.shared,
             Self::Comment(CommentCommand::Add(args)) => &args.shared,
             Self::Comment(CommentCommand::List(args)) => &args.shared,
@@ -650,6 +654,9 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Question(QuestionCommand::Ask(args)) => commands::question::ask::run_ask(args, app, out).await,
         Command::Question(QuestionCommand::Request(args)) => commands::question::ask::run_request(args, app, out).await,
         Command::Question(QuestionCommand::Review(args)) => commands::question::ask::run_review(args, app, out).await,
+        Command::Question(QuestionCommand::DocReview(args)) => {
+            commands::question::ask::run_doc_review(args, app, out).await
+        }
         Command::Question(QuestionCommand::ProposeDone(args)) => {
             commands::question::ask::run_propose_done(args, app, out).await
         }
