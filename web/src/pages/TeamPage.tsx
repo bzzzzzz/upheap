@@ -43,6 +43,7 @@ import { cardClass, dangerTextButtonClass, moreButtonClass, roleButtonClass, sec
 import { TeamNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
+import { avatarClass, initials } from "../components/userName";
 
 /** Name and link name forms in the design tokens, as on Account. */
 const nameFormClasses: NameFormClasses = {
@@ -723,29 +724,15 @@ function MembersSection({ team, phone }: { team: Team; phone: boolean }) {
 
 /** Initials in a coloured circle, the colour picked by the user so it stays the same. Decorative. */
 export function Avatar({ name, id }: { name: string; id: string }) {
-  const words = name.trim().split(/\s+/);
-  const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
-    .map((word) => Array.from(word ?? "")[0] ?? "")
-    .join("")
-    .toUpperCase();
-  const hue = [...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % AVATAR_CLASSES.length;
   return (
     <span
       aria-hidden="true"
-      className={`flex size-[30px] shrink-0 items-center justify-center rounded-full text-xs font-semibold ${AVATAR_CLASSES[hue]}`}
+      className={`flex size-[30px] shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarClass(id)}`}
     >
-      {initials}
+      {initials(name)}
     </span>
   );
 }
-
-const AVATAR_CLASSES = [
-  "bg-avatar-1 text-avatar-1-ink",
-  "bg-avatar-2 text-avatar-2-ink",
-  "bg-avatar-3 text-avatar-3-ink",
-  "bg-avatar-4 text-avatar-4-ink",
-  "bg-avatar-5 text-avatar-5-ink",
-];
 
 function RoleBadge({ role }: { role: TeamMember["role"] }) {
   return role === "admin" ? (

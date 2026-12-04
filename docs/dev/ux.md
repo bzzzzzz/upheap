@@ -420,6 +420,12 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     reader hears ", with an agent, running now, going to defined", ", queued, going to with context" or ", watching
     pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
     has an item never changes its place. The closed list never shows it.
+    When someone else's agent has it, the mark's corner badge is their initials in their avatar colour, and the top
+    right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches.
+    The tooltip names them ("With Ben Kowalski's agent, in a run · going to: done") and a screen reader hears ", with
+    Ben Kowalski's agent, queued, going to done" in every agent state, in place of the words above. On a phone the mark
+    shows in every agent state, with their initials where the goal would be. The row has no state button, no Done and
+    no swipe.
 15. Moving an item an agent has to a state that takes it back, from the list, asks first, naming the item and saying
     that the change takes it back from the agent. The state button, Done, a swipe and the keys go through the one ask,
     a dialog on a wide screen and a sheet on a phone. Cancel puts a swiped row back and gives focus to the row.
@@ -656,6 +662,13 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     stuck it has no buttons: Retry and Take back are in Waits for you. **Take back** is in the popover, and asks first,
     saying the agent stops and what it changed stays; afterwards the chip is gone and the focus goes to ⋯, with no
     toast. With no agent there is no chip and nothing says "With you".
+    When someone else's agent has the item, the chip names them ("Ben Kowalski's agent · to done", "· all the way",
+    "· stuck"), and a **held banner** follows the status line, at every width: "Ben Kowalski's agent has this item
+    since 14:02. Only Ben Kowalski can change it until the turn ends." with **Take back** beside it, or under it where
+    there is no room, for whoever the server allows, in every agent state. Take back asks first, inline in the banner
+    at every width, and Cancel returns focus to its button. Confirming takes the item back, with no toast and no Undo:
+    the banner and the chip go, the fields are editable and the focus goes to ⋯. A failure stays in the question.
+    Everything else on the item reads without controls.
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
     when the server allows it: not on a reminder, a closed item, in an archived heap, or on a blocked item, which
     can't be sent until it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable

@@ -23,6 +23,7 @@ import { ItemComments } from "./ItemComments";
 import { ItemDocuments } from "./ItemDocuments";
 import { ItemBecame } from "./ItemBecame";
 import { ItemQuestions, useItemWaits, WaitsForYou } from "./ItemQuestions";
+import { HeldBanner } from "./ItemTurn";
 import { ItemRuns } from "./ItemRuns";
 import { ItemSteps } from "./ItemSteps";
 import { StatusLine } from "./ItemStatus";
@@ -579,6 +580,8 @@ function ItemFields({
           onTakenBack={focusMore}
         />
       </div>
+
+      <HeldBanner heapRef={heapRef} item={item} onTakenBack={focusMore} />
 
       <WaitsForYou heapRef={heapRef} item={item} waits={waits} />
 

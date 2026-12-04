@@ -77,6 +77,10 @@ Everyone in the heap can see whose agent has an item: `item show` has an `Agent`
 items you hold, and items nobody holds; a teammate's agent's questions wait for them.
 `item show` also lists the item's turns, with who held each and who ended it.
 
+The web app shows it the same way. The robot on the row carries their initials (its tooltip and a screen reader say
+"with Ben Kowalski's agent" in words), and the row has no state or Done button and no swipe. The item has a banner that names
+them and says since when, with Take back, which asks first; everything else on it reads without controls.
+
 While a teammate's agent has an item, only they (and their agent) change it. Anything else you try, such as an edit, a
 comment, a reply, a step, a document, a send or a move, is refused with `item_held`, naming them and exiting 3, and the
 CLI's hint is the take-back command. Taking it back, placing it by hand, marking another item as blocked by it,
