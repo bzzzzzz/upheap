@@ -773,7 +773,7 @@ A document is an item's published Markdown, read on a page of its own, a version
     verdict on that version. A sent verdict removes the panel and the polite status says "Approved" or "Changes
     requested". On a wide screen the panel is the first thing in the comments rail; on a narrower one it is a bar stuck
     to the foot of the screen, the last thing on the page, with the buttons and a **Note** toggle that opens the
-    field; it takes its own room, so it covers nothing of the comments above it.
+    field; it takes its own room and sits above the phone's tabs, so it covers neither the comments nor the tabs.
 
 ## Adding an item
 

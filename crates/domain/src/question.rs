@@ -778,8 +778,8 @@ fn round_of(question: &Question) -> u32 {
 }
 
 /// Checks that a review, a document review or a done proposal, `fields`, may be asked on `item`, whose questions are
-/// `questions` and steps `steps`. `goal` is the goal of the open turn of the run it is asked in, or `None` outside a run. Other kinds
-/// pass.
+/// `questions` and steps `steps`. `goal` is the goal of the open turn of the run it is asked in, or `None` outside a
+/// run. Other kinds pass.
 ///
 /// Fails with [`QuestionError::NotOnTask`] unless the item is a task, with [`QuestionError::NeedsDoTurn`] unless
 /// `goal` is [`Goal::Done`], with [`QuestionError::ReviewOpen`] for a review of a piece that has one open, and

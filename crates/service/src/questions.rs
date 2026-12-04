@@ -33,8 +33,8 @@ impl Services {
     /// [`QuestionError::NotOnTask`] or [`QuestionError::NeedsDoTurn`]. A review also fails with
     /// [`QuestionError::ReviewOpen`], and a done proposal with [`QuestionError::NotReadyToClose`] listing what is left.
     /// A review's round is one more than the answered reviews of its piece. A document review is a review of the
-    /// document's latest version, its piece the document's name and its link the document's page. A `document` the item doesn't have is
-    /// [`ServiceError::NotFound`].
+    /// document's latest version, its piece the document's name and its link the document's page. A `document` the
+    /// item doesn't have is [`ServiceError::NotFound`].
     pub async fn ask_question(
         &self,
         principal: Principal,

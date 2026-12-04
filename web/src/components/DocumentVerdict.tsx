@@ -191,7 +191,7 @@ export function DocumentVerdict({
   return (
     <section
       aria-label="Review"
-      className="sticky bottom-0 z-20 flex flex-col gap-2 border-t border-line bg-surface p-3 shadow-lg"
+      className="sticky bottom-0 z-20 max-sm:bottom-(--phone-tabs-height) flex flex-col gap-2 border-t border-line bg-surface p-3 shadow-lg"
     >
       {status}
       {line}

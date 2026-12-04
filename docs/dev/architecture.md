@@ -97,8 +97,8 @@ The tables and columns are in the migrations. These are the conventions they fol
   person is derived, never stored: a single-item response reads it from the questions it carries, and a list from
   one grouped count of open questions per listed item, as step progress is. A request, a review, a document review and
   a done proposal are questions whose choices the server fixes, so every kind shares one reply shape. An agent never
-  closes a task: it proposes closing, and the person's Close as done closes the task in the reply's transaction, by the same path
-  as their own Done.
+  closes a task: it proposes closing, and the person's Close as done closes the task in the reply's transaction, by the
+  same path as their own Done.
 - **An item's comments are rows of their own** in `item_comments`: an append-only thread under the item's context,
   so an agent or a person adds to an item without rewriting its context, which could change the author's words and
   clash with their edits. A comment has no `version` and is never changed or deleted, and adding one never bumps the
