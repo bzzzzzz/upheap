@@ -9,8 +9,6 @@ use common::{CSRF, TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-const DOC_PAGE: &str = "https://example.test/h/ada/home/k3x9a/d1";
-
 /// A user with a personal heap.
 struct World {
     app: TestApp,
@@ -209,7 +207,7 @@ impl World {
         self.ask_in_run(
             run,
             key,
-            json!({ "kind": "document_review", "text": "The plan", "link": DOC_PAGE, "document": document }),
+            json!({ "kind": "document_review", "text": "The plan", "document": document }),
         )
         .await
     }
@@ -240,7 +238,9 @@ async fn a_document_review_is_of_the_latest_version_with_the_documents_name_as_i
     expect_that!(review["choices"], eq(&json!(["Approve", "Request changes"])));
     expect_that!(
         review["review"],
-        eq(&json!({ "link": DOC_PAGE, "piece": format!("{key}.d1"), "round": 1 }))
+        eq(
+            &json!({ "link": format!("https://upheap.example/h/ada/personal/{key}/d1"), "piece": format!("{key}.d1"), "round": 1 })
+        )
     );
     expect_that!(review["document"], eq(&json!({ "number": 1, "version": 2 })));
     Ok(())
@@ -248,7 +248,7 @@ async fn a_document_review_is_of_the_latest_version_with_the_documents_name_as_i
 
 #[gtest]
 #[tokio::test]
-async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a_piece() -> Result<()> {
+async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a_piece_or_link() -> Result<()> {
     // Arrange
     let w = world().await?;
     let (key, run) = w.task_in_a_done_run(1).await?;
@@ -259,31 +259,34 @@ async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a
             Method::POST,
             &format!("{}/questions", w.item_path(&key).await?),
             Some(&w.session),
-            Some(json!({ "kind": "document_review", "text": "x", "link": DOC_PAGE, "document": 1 })),
+            Some(json!({ "kind": "document_review", "text": "x", "document": 1 })),
         )
         .await?;
 
     // Act
     let unknown = w.doc_review(&run, &key, 7).await?;
     let no_document = w
-        .ask_in_run(
-            &run,
-            &key,
-            json!({ "kind": "document_review", "text": "x", "link": DOC_PAGE }),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "document_review", "text": "x" }))
         .await?;
     let with_piece = w
         .ask_in_run(
             &run,
             &key,
-            json!({ "kind": "document_review", "text": "x", "link": DOC_PAGE, "document": 1, "piece": "p" }),
+            json!({ "kind": "document_review", "text": "x", "document": 1, "piece": "p" }),
+        )
+        .await?;
+    let with_link = w
+        .ask_in_run(
+            &run,
+            &key,
+            json!({ "kind": "document_review", "text": "x", "document": 1, "link": "https://example.com/d1" }),
         )
         .await?;
     let with_choices = w
         .ask_in_run(
             &run,
             &key,
-            json!({ "kind": "document_review", "text": "x", "link": DOC_PAGE, "document": 1, "choices": ["a", "b"] }),
+            json!({ "kind": "document_review", "text": "x", "document": 1, "choices": ["a", "b"] }),
         )
         .await?;
 
@@ -293,6 +296,7 @@ async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a
     expect_that!(unknown.status, eq(StatusCode::NOT_FOUND));
     expect_that!(no_document.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(with_piece.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(with_link.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(with_choices.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     Ok(())
 }

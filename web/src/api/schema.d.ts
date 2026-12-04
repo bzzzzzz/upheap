@@ -2862,7 +2862,8 @@ export interface components {
         };
         /**
          * @description A question, request, review, document review or done proposal to put on an item. A review, a document review and a
-         *     done proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by hand is `question_needs_do_turn`.
+         *     done proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by
+         *     hand is `question_needs_do_turn`.
          */
         AskQuestionRequest: {
             /**
@@ -2875,14 +2876,14 @@ export interface components {
             /**
              * Format: int32
              * @description The number of one of the item's documents, as in `k3x9a.d1`. Required for a `document_review`, which is a
-             *     review of the document's latest version and needs its page's `link`; refused with a `piece`, `step`,
-             *     `choices` or `many`. Optional for any other kind, which then points at the document.
+             *     review of the document's latest version; refused with a `link`, `piece`, `step`, `choices` or `many`. Optional
+             *     for any other kind, which then points at the document.
              */
             document?: number | null;
             kind: components["schemas"]["QuestionKind"];
             /**
              * @description For a `review`, required: the address of the work to look at, an absolute `http` or `https` link of up to 2,000
-             *     characters. Not for any other kind.
+             *     characters. Not for any other kind: a `document_review`'s link is its document's page, which the server sets.
              */
             link?: string | null;
             /** @description Whether any number of choices may be picked. Only with `choices`. Defaults to `false`. */
@@ -4949,7 +4950,8 @@ export interface components {
             changed_since_last_run: boolean;
             /**
              * @description The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and
-             *     `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`, a done proposal `Close as done` and `Not yet`.
+             *     `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,
+             *     a done proposal `Close as done` and `Not yet`.
              */
             choices: string[];
             /** @description The long version, Markdown; `null` when there is none. */

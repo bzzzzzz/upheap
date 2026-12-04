@@ -620,7 +620,8 @@ pub struct QuestionDto {
     /// The long version, Markdown; `null` when there is none.
     pub details: Option<String>,
     /// The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and
-    /// `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`, a done proposal `Close as done` and `Not yet`.
+    /// `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,
+    /// a done proposal `Close as done` and `Not yet`.
     pub choices: Vec<String>,
     /// Whether any number of choices may be picked, not just one.
     pub many: bool,

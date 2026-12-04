@@ -1100,6 +1100,7 @@ async fn a_document_review_is_asked_commented_on_and_answered_with_changes_reque
     // Act
     let asked = cli.run(&["question", "doc-review", &name, "The plan"]).await;
     let again = cli.run(&["question", "doc-review", &name, "The plan again"]).await;
+    let waiting = cli.run(&["question", "list"]).await;
     let shown = cli.run(&["doc", "show", &name, "--json"]).await;
     let version: Value = serde_json::from_str(&shown.stdout)?;
     let block = version["blocks"][1]["key"].as_str().unwrap_or_default().to_owned();
@@ -1137,6 +1138,13 @@ async fn a_document_review_is_asked_commented_on_and_answered_with_changes_reque
     );
     expect_that!(again.exited(3), eq(true));
     expect_that!(again.stderr, contains_substring("(review_open)"));
+    expect_that!(
+        waiting.stdout,
+        contains_substring(format!(
+            "Answer on the document's page: http://localhost/h/ada/personal/{task}/d1"
+        ))
+    );
+    expect_that!(waiting.stdout, not(contains_substring("Pick one")));
     expect_that!(item.stdout, contains_substring("Document review"));
     expect_that!(
         item.stdout,

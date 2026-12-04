@@ -11,7 +11,6 @@ use api_types::common::{ItemDto, QuestionKindDto};
 use api_types::questions::AskQuestionDto;
 use clap::Args;
 
-use crate::commands::doc::document_link;
 use crate::commands::heap_api::{HeapApi, read_context};
 use crate::commands::item::common::ItemLocation;
 use crate::commands::item::common::locate_item;
@@ -272,11 +271,6 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
         token: &token,
         heap: &heap,
     };
-    // A document review's link is its document's page.
-    let link = match (asking.kind, document) {
-        (QuestionKindDto::DocumentReview, Some(number)) => Some(document_link(&server, &heap, &at.key, number)),
-        _ => asking.link,
-    };
     let body = AskQuestionDto {
         kind: asking.kind,
         text: asking.text,
@@ -284,7 +278,7 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
         choices: (!asking.choices.is_empty()).then_some(asking.choices),
         many: asking.many.then_some(true),
         step,
-        link,
+        link: asking.link,
         piece: asking.piece,
         document,
     };

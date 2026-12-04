@@ -11,7 +11,9 @@ use domain::question::{
     AGREE_PICK, NewQuestion, Question, QuestionError, QuestionKind, QuestionNumber, ReplyError,
     check_questions_editable, check_task_ask, next_round, number_question,
 };
+use domain::run::RunLink;
 use domain::text::Context;
+use domain::validation::Field;
 use domain::{ItemId, QuestionId, Version};
 use store::{StoreError, TransactionTrait};
 
@@ -31,7 +33,7 @@ impl Services {
     /// [`QuestionError::NotOnTask`] or [`QuestionError::NeedsDoTurn`]. A review also fails with
     /// [`QuestionError::ReviewOpen`], and a done proposal with [`QuestionError::NotReadyToClose`] listing what is left.
     /// A review's round is one more than the answered reviews of its piece. A document review is a review of the
-    /// document's latest version, its piece the document's name. A `document` the item doesn't have is
+    /// document's latest version, its piece the document's name and its link the document's page. A `document` the item doesn't have is
     /// [`ServiceError::NotFound`].
     pub async fn ask_question(
         &self,
@@ -78,8 +80,30 @@ impl Services {
                     let latest = store::documents::list_version_numbers_locking(&txn, document.id)
                         .await?
                         .into_iter()
-                        .max();
-                    (fields.of_document(&format!("{}.d{number}", item.key)), latest)
+                        .max()
+                        .ok_or_else(|| {
+                            StoreError::corrupt("documents", &document.id.to_string(), "the document has no version")
+                        })?;
+                    let team = store::teams::find_team(&txn, access.heap.team_id)
+                        .await?
+                        .ok_or_else(|| {
+                            StoreError::corrupt("heaps", &access.heap.id.to_string(), "the heap's team is missing")
+                        })?;
+                    // The document's page, as the CLI's short link to it.
+                    let link = RunLink::parse_as(
+                        &format!(
+                            "{}/h/{}/{}/{}/d{number}",
+                            self.settings.base_url.trim_end_matches('/'),
+                            team.slug,
+                            access.heap.slug,
+                            item.key
+                        ),
+                        Field::Link,
+                    )?;
+                    (
+                        fields.of_document(&format!("{}.d{number}", item.key), link),
+                        Some(latest),
+                    )
                 } else {
                     (fields, None)
                 }

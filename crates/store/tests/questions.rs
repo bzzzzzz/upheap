@@ -10,6 +10,7 @@ use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Item, Kind, Need, NewItem, Title};
 use domain::question::{NewQuestion, Question, QuestionKind, QuestionNumber, QuestionState, QuestionText, ReviewInput};
+use domain::run::RunLink;
 use domain::step::StepNumber;
 use domain::team::Team;
 use domain::text::{Context, Name};
@@ -428,11 +429,8 @@ async fn a_document_review_round_trips_with_its_document_and_version() -> Result
         QuestionId::from_uuid(Uuid::now_v7()),
         item_id,
         QuestionNumber::FIRST,
-        ask(
-            QuestionKind::DocumentReview,
-            Some("https://example.com/items/k3x9a/documents/3"),
-        )?
-        .of_document("k3x9a.d3"),
+        ask(QuestionKind::DocumentReview, None)?
+            .of_document("k3x9a.d3", RunLink::parse("https://example.com/h/ada/work/k3x9a/d3")?),
         asker,
         now()?,
     )

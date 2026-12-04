@@ -710,18 +710,3 @@ per version.
 the database's size sane. An unchanged image keeps its block's key across versions, and a source read back with
 `doc show` publishes again with no upload. Moving the bytes to a disk or an object store later is a migration of every
 stored image. Uploads no version names stay; nothing cleans them up.
-
-## 56. A document review is answered only on the document's page
-
-**Context.** A document review asks whether a spec, a design or a plan is right. The verdict is only worth having with
-comments on the work itself, which a row in a list can't hold.
-
-**Decision.** A document review is a question of its own kind, with a document and a version. Waiting for me and the
-item's questions show it with a link, **Open document**, and no reply buttons. The verdict, Approve or Request changes,
-is given on the document's page, beside its comments, and Request changes needs a note or a comment made since the
-review was asked.
-
-**Instead of.** Answering from the list, as a link review is, with the comments left to the document or a pull request.
-
-**Consequences.** A person can't approve a document unseen from the list. The rule about Request changes is the page's
-alone: the API's reply endpoint and `question reply` accept any reply, since only the owner replies.

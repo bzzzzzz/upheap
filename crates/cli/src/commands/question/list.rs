@@ -145,6 +145,9 @@ fn name(heap: &ItemHeapDto, key: &str, question: &QuestionDto) -> String {
 }
 
 fn how_to_reply(question: &QuestionDto) -> String {
+    if let (QuestionKindDto::DocumentReview, Some(review)) = (question.kind, &question.review) {
+        return format!("Answer on the document's page: {}", review.link);
+    }
     if question.choices.is_empty() {
         return "Free text: reply with --comment".to_owned();
     }

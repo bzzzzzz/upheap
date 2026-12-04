@@ -13514,7 +13514,7 @@
       },
       "AskQuestionRequest": {
         "type": "object",
-        "description": "A question, request, review, document review or done proposal to put on an item. A review, a document review and a\ndone proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by hand is `question_needs_do_turn`.",
+        "description": "A question, request, review, document review or done proposal to put on an item. A review, a document review and a\ndone proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by\nhand is `question_needs_do_turn`.",
         "required": [
           "kind",
           "text"
@@ -13543,7 +13543,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "The number of one of the item's documents, as in `k3x9a.d1`. Required for a `document_review`, which is a\nreview of the document's latest version and needs its page's `link`; refused with a `piece`, `step`,\n`choices` or `many`. Optional for any other kind, which then points at the document.",
+            "description": "The number of one of the item's documents, as in `k3x9a.d1`. Required for a `document_review`, which is a\nreview of the document's latest version; refused with a `link`, `piece`, `step`, `choices` or `many`. Optional\nfor any other kind, which then points at the document.",
             "minimum": 1
           },
           "kind": {
@@ -13554,7 +13554,7 @@
               "string",
               "null"
             ],
-            "description": "For a `review`, required: the address of the work to look at, an absolute `http` or `https` link of up to 2,000\ncharacters. Not for any other kind."
+            "description": "For a `review`, required: the address of the work to look at, an absolute `http` or `https` link of up to 2,000\ncharacters. Not for any other kind: a `document_review`'s link is its document's page, which the server sets."
           },
           "many": {
             "type": [
@@ -18619,7 +18619,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and\n`Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`, a done proposal `Close as done` and `Not yet`."
+            "description": "The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and\n`Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,\na done proposal `Close as done` and `Not yet`."
           },
           "details": {
             "type": [

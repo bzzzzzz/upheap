@@ -31,7 +31,8 @@ pub const DOCUMENT_REVIEW_CHOICES: [&str; 2] = ["Approve", "Request changes"];
 /// The labels a done proposal is replied to with: Close as done is 0, Not yet is 1.
 pub const DONE_PROPOSAL_CHOICES: [&str; 2] = ["Close as done", "Not yet"];
 
-/// The index of the reply that agrees: Done on a request, Approved on a review or a document review, Close as done on a done proposal.
+/// The index of the reply that agrees: Done on a request, Approved on a review or a document review, Close as done on
+/// a done proposal.
 pub const AGREE_PICK: u32 = 0;
 
 /// A question's number within its item: given when it is asked, never changed and never reused. A question is named
@@ -163,8 +164,8 @@ impl Choices {
         Self(Vec::new())
     }
 
-    /// The choices of a request, a review, a document review or a done proposal, which are fixed; `None` for a question, whose asker
-    /// gives them.
+    /// The choices of a request, a review, a document review or a done proposal, which are fixed; `None` for a
+    /// question, whose asker gives them.
     pub fn fixed(kind: QuestionKind) -> Option<Self> {
         let labels = match kind {
             QuestionKind::Question => return None,
@@ -386,17 +387,13 @@ impl NewQuestion {
                 };
                 Some(ReviewTarget { link, piece })
             }
-            (QuestionKind::DocumentReview, Some(link)) => {
+            (QuestionKind::Review, None) => return Err(ValidationError::Empty { field: Field::Link }),
+            // The service sets a document review's link and piece, with [`NewQuestion::of_document`].
+            (QuestionKind::DocumentReview, None) => {
                 if review_input.piece.is_some() {
                     return Err(ValidationError::NotAllowed { field: Field::Piece });
                 }
-                let link = RunLink::parse_as(link, Field::Link)?;
-                // The service replaces it with the document's name, which needs the item's key.
-                let piece = ReviewPiece(link.as_str().to_owned());
-                Some(ReviewTarget { link, piece })
-            }
-            (QuestionKind::Review | QuestionKind::DocumentReview, None) => {
-                return Err(ValidationError::Empty { field: Field::Link });
+                None
             }
             (_, Some(_)) => return Err(ValidationError::NotAllowed { field: Field::Link }),
             (_, None) if review_input.piece.is_some() => {
@@ -419,17 +416,17 @@ impl NewQuestion {
         })
     }
 
-    /// This document review with its piece set to `name`, the document's name as `k3x9a.d1`. Any other question is
-    /// unchanged.
+    /// This document review with its link set to the document's page and its piece to `name`, the document's name as
+    /// `k3x9a.d1`. Any other question is unchanged.
     #[must_use]
-    pub fn of_document(self, name: &str) -> Self {
+    pub fn of_document(self, name: &str, link: RunLink) -> Self {
         if self.kind != QuestionKind::DocumentReview {
             return self;
         }
         Self {
-            review: self.review.map(|target| ReviewTarget {
+            review: Some(ReviewTarget {
+                link,
                 piece: ReviewPiece(name.to_owned()),
-                ..target
             }),
             ..self
         }
@@ -780,8 +777,8 @@ fn round_of(question: &Question) -> u32 {
     question.review.as_ref().map_or(0, |review| review.round)
 }
 
-/// Checks that a review, a document review or a done proposal, `fields`, may be asked on `item`, whose questions are `questions` and
-/// steps `steps`. `goal` is the goal of the open turn of the run it is asked in, or `None` outside a run. Other kinds
+/// Checks that a review, a document review or a done proposal, `fields`, may be asked on `item`, whose questions are
+/// `questions` and steps `steps`. `goal` is the goal of the open turn of the run it is asked in, or `None` outside a run. Other kinds
 /// pass.
 ///
 /// Fails with [`QuestionError::NotOnTask`] unless the item is a task, with [`QuestionError::NeedsDoTurn`] unless
@@ -1490,6 +1487,10 @@ mod tests {
         );
     }
 
+    fn doc_page() -> RunLink {
+        RunLink::parse("https://example.com/h/ada/work/k3x9a/d1").expect("valid")
+    }
+
     fn doc_review(
         document: Option<u32>,
         link: Option<&str>,
@@ -1511,9 +1512,9 @@ mod tests {
     }
 
     fn doc_review_asked(number: u32, round: u32) -> Question {
-        let fields = doc_review(Some(1), Some(PR1), None)
+        let fields = doc_review(Some(1), None, None)
             .expect("valid")
-            .of_document("k3x9a.d1");
+            .of_document("k3x9a.d1", doc_page());
         Question::new(
             QuestionId::from_uuid(Uuid::from_u128(200 + u128::from(number))),
             ItemId::from_uuid(Uuid::from_u128(3)),
@@ -1527,19 +1528,19 @@ mod tests {
     }
 
     #[gtest]
-    fn a_document_review_has_fixed_choices_and_needs_a_document_and_a_link() {
-        let fields = doc_review(Some(1), Some(PR1), None).expect("valid");
+    fn a_document_review_has_fixed_choices_needs_a_document_and_takes_no_link() {
+        let fields = doc_review(Some(1), None, None).expect("valid");
         expect_that!(fields.choices.labels(), eq(&labels(&["Approve", "Request changes"])));
         expect_that!(
-            doc_review(None, Some(PR1), None),
+            doc_review(None, None, None),
             err(eq(&ValidationError::Empty { field: Field::Document }))
         );
         expect_that!(
-            doc_review(Some(1), None, None),
-            err(eq(&ValidationError::Empty { field: Field::Link }))
+            doc_review(Some(1), Some(PR1), None),
+            err(eq(&ValidationError::NotAllowed { field: Field::Link }))
         );
         expect_that!(
-            doc_review(Some(1), Some(PR1), Some("a")),
+            doc_review(Some(1), None, Some("a")),
             err(eq(&ValidationError::NotAllowed { field: Field::Piece }))
         );
         let with_step = NewQuestion::new(
@@ -1550,7 +1551,7 @@ mod tests {
             false,
             StepNumber::new(1),
             ReviewInput {
-                link: Some(PR1),
+                link: None,
                 piece: None,
                 document: DocumentNumber::new(1),
             },
@@ -1595,9 +1596,9 @@ mod tests {
     #[gtest]
     fn a_document_review_is_asked_like_a_review_and_has_the_documents_name_as_its_piece() {
         let task = sample_item(false);
-        let fields = doc_review(Some(1), Some(PR1), None)
+        let fields = doc_review(Some(1), None, None)
             .expect("valid")
-            .of_document("k3x9a.d1");
+            .of_document("k3x9a.d1", doc_page());
         expect_that!(check_task_ask(&task, Some(Goal::Done), &[], &[], &fields), ok(()));
         expect_that!(
             check_task_ask(&task, Some(Goal::Defined), &[], &[], &fields),
