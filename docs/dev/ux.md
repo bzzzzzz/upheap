@@ -855,14 +855,17 @@ A document is an item's published Markdown, read on a page of its own, a version
 1. The Add item button beside the heap name, or a key, opens the Add dialog: a modal over the list on a wide screen
    and a tablet. On a phone the + in the middle of the tabs opens it as a sheet above the keyboard.
 2. The dialog has every field Add item takes: title (focused), context, need, effort, impact, due, tags, and the
-   parameters linked to the chosen tags, which appear as soon as a tag is added, each saying which tag asked. Each
-   is optional apart from the title and the need: Add stays off until a need is picked. Nothing is picked for you, so
-   every need is someone's choice. A line says what the picked need means. On a phone the need, effort, impact, tags
-   and due are chips in rows that scroll sideways, effort and impact opening a sheet of sizes; the context and the
-   parameters are folded away under More fields.
+   parameters linked to the chosen tags, which appear as soon as a tag is added, each saying which tag asked. Every
+   other parameter in use is behind **+ Add parameter**, after the parameter rows: a menu (a sheet on a phone) of
+   those not in the form yet, where a pick adds its picker. A parameter added this way, or given a value, stays until
+   the dialog clears, whatever the tags; a linked one with no value goes with its tag. The button hides once every
+   parameter in use is in the form. Each is optional apart from the title and the need: Add stays off until a need is
+   picked. Nothing is picked for you, so every need is someone's choice. A line says what the picked need means. On a
+   phone the need, effort, impact, tags and due are chips in rows that scroll sideways, effort and impact opening a
+   sheet of sizes; the context and the parameters, with + Add parameter, are folded away under More fields.
 3. It starts from where it was opened, silently: the heap on screen, and the list's filtered tags, and effort,
    impact or a parameter where the filters pick one value. No label explains the prefill; the tag picker's own
-   suggestions are enough. The dialog's title chooses another heap; tags and parameter values belong to a heap, so
+   suggestions are enough. The dialog's title chooses another heap; tags and parameters belong to a heap, so
    they clear, and the rest stays.
 4. Add saves and closes, and a toast says where the item landed, read from the list as the server ranks it, with a
    way to open it. With Add another ticked, the dialog stays open, says the same in a line of its own, and goes back
