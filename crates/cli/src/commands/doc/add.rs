@@ -1,10 +1,11 @@
 //! `upheap doc add <item> --file <FILE|->`: publish a document on an item, as its version 1.
 //!
-//! One `POST`, with no read before it: the server owns every rule (the title, a source that isn't blank or has
-//! images, an unarchived heap).
+//! The local images the document names are uploaded first (see `images`). Then one `POST`, with no read before it:
+//! the server owns every rule (the title, a source that isn't blank, an unarchived heap).
 
 use clap::Args;
 
+use super::images::upload_local_images;
 use super::{document_link, read_publication};
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
@@ -35,7 +36,7 @@ pub struct AddArgs {
 pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = ItemName::parse(&args.item)?;
     let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
-    let publication = read_publication(&args.file, args.title, app).await?;
+    let (mut publication, base_dir) = read_publication(&args.file, args.title, app).await?;
     let server = app.server(&args.shared)?;
     let client = app.client(server.clone())?;
     let token = app.access_token(&client).await?;
@@ -45,6 +46,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         token: &token,
         heap: &heap,
     };
+    publication.source = upload_local_images(&api, &args.item, &at.key, &base_dir, &publication.source).await?;
     let published = api.post_document(&args.item, &at.key, None, &publication).await?;
     let number = published.value.document.number;
     let name = format!("{}.d{number}", at.key);

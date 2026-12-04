@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 
 const PASSWORD: &str = "a long test password";
 
+/// The first bytes of a PNG, which is all an upload checks.
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+
 /// Who an endpoint is open to.
 #[derive(Clone, Copy)]
 enum Access {
@@ -78,6 +81,8 @@ enum Target {
     ItemWithDocument,
     /// An item with one published document with one comment, in `{item}`, `{document}` and `{comment}`.
     ItemWithDocumentComment,
+    /// An item with one uploaded image, in `{item}` and `{sha}`.
+    ItemWithImage,
     /// An open note in `{item}`, and an open task of the heap, whose ID the body names.
     NoteAndTask,
     /// An open note of the heap, whose ID the body names as the origin of a new heap.
@@ -189,6 +194,8 @@ enum RequestBody {
     NewComment,
     /// A document, or a version of one, to publish.
     NewDocument,
+    /// A PNG, as the raw body of an upload.
+    NewImage,
     /// Sending an item to an agent, one state.
     SendToAgent,
     /// Asking for changes to a reached turn.
@@ -1000,6 +1007,22 @@ fn endpoints() -> Vec<Endpoint> {
             Target::ItemWithDocument,
             RequestBody::NewDocument,
             StatusCode::CREATED,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/items/{item}/images",
+            edit,
+            Target::OpenItem,
+            RequestBody::NewImage,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::GET,
+            "/teams/{team}/heaps/{heap}/items/{item}/images/{sha}",
+            view,
+            Target::ItemWithImage,
+            RequestBody::Empty,
+            StatusCode::OK,
         ),
         row(
             Method::GET,
@@ -2174,6 +2197,7 @@ impl World {
             RequestBody::NewQuestion => Some(json!({ "kind": "question", "text": "Which CA?" })),
             RequestBody::ReplyToQuestion => Some(json!({ "reply": { "comment": "Internal" } })),
             RequestBody::NewComment => Some(json!({ "body": "Use the internal CA." })),
+            RequestBody::NewImage => None,
             RequestBody::NewDocument => Some(json!({ "title": "Plan", "source": "# Plan\n\nDo it.\n" })),
             RequestBody::SendToAgent => Some(json!({ "reach": "one" })),
             RequestBody::RedoTurn => Some(json!({ "line": "Use the new CA." })),
@@ -2399,6 +2423,29 @@ impl World {
                 let key = self.create_item_with_document().await?;
                 path = path.replace("{item}", &key).replace("{document}", "1");
             }
+            Target::ItemWithImage => {
+                let (key, _) = self.create_item(false).await?;
+                let uploaded = self
+                    .app
+                    .send_bytes(
+                        Method::POST,
+                        &format!("{}/items/{key}/images", self.heap_path()),
+                        Some(&self.admin.session),
+                        PNG.to_vec(),
+                        &[common::CSRF],
+                    )
+                    .await?;
+                anyhow::ensure!(
+                    uploaded.status == StatusCode::CREATED,
+                    "upload failed: {}",
+                    uploaded.body
+                );
+                let sha = uploaded.body["address"]
+                    .as_str()
+                    .and_then(|address| address.strip_prefix("image:"))
+                    .context("no address")?;
+                path = path.replace("{item}", &key).replace("{sha}", sha);
+            }
             Target::ItemWithDocumentComment => {
                 let key = self.create_item_with_document().await?;
                 let commented = self
@@ -2539,16 +2586,27 @@ impl World {
         if archived {
             self.app.set_heap_archived(&self.heap, true).await?;
         }
-        let response = self
-            .app
-            .send_with(
-                endpoint.method.clone(),
-                &format!("/api/v1{path}"),
-                session.as_deref(),
-                self.body(endpoint.body, new_user.as_deref(), &parameter),
-                &headers,
-            )
-            .await;
+        let response = if matches!(endpoint.body, RequestBody::NewImage) {
+            self.app
+                .send_bytes(
+                    endpoint.method.clone(),
+                    &format!("/api/v1{path}"),
+                    session.as_deref(),
+                    PNG.to_vec(),
+                    &headers,
+                )
+                .await
+        } else {
+            self.app
+                .send_with(
+                    endpoint.method.clone(),
+                    &format!("/api/v1{path}"),
+                    session.as_deref(),
+                    self.body(endpoint.body, new_user.as_deref(), &parameter),
+                    &headers,
+                )
+                .await
+        };
         if archived {
             self.app.set_heap_archived(&self.heap, false).await?;
         }

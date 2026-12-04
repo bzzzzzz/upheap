@@ -9,6 +9,7 @@ use domain::document::{
 use domain::document_image::{ImageAddress, ImageType};
 use domain::item::Title;
 use domain::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId};
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
     QuerySelect,
@@ -448,7 +449,11 @@ pub async fn insert_image(
         bytes: Set(bytes),
         created_at: Set(created_at.as_millis()),
     })
-    .on_conflict_do_nothing()
+    .on_conflict(
+        OnConflict::columns([document_images::Column::ItemId, document_images::Column::Sha256])
+            .do_nothing()
+            .to_owned(),
+    )
     .exec_without_returning(db)
     .await?;
     Ok(())

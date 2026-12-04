@@ -7,8 +7,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use domain::audit::AuditAction;
-use domain::document_image::{ImageAddress, ImageType, image_destinations};
 use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
+use domain::document_image::{ImageAddress, ImageType, image_destinations};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;

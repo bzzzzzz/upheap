@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use sha2::{Digest, Sha256};
 
 use crate::ids::coded_enum;
@@ -85,6 +85,8 @@ impl ImageType {
 pub struct ImageDestination {
     /// The destination as the parser read it, with escapes and entities resolved.
     pub destination: String,
+    /// Whether the image is written `![a](destination)`, rather than as a reference to a definition elsewhere.
+    pub inline: bool,
     /// Where the destination is written in the source, when it is written exactly as read: `![a](./x.png)`,
     /// `![a](<./x y.png>)` or `![a](./x.png "t")`. `None` for a reference image and for a destination written with an
     /// escape or an entity, which replacing could not do without risking other text.
@@ -97,7 +99,10 @@ pub fn image_destinations(source: &str) -> Vec<ImageDestination> {
     Parser::new_ext(source, options)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {
-            Event::Start(Tag::Image { dest_url, .. }) => Some(ImageDestination {
+            Event::Start(Tag::Image {
+                dest_url, link_type, ..
+            }) => Some(ImageDestination {
+                inline: link_type == LinkType::Inline,
                 range: literal_range(source, range, &dest_url),
                 destination: dest_url.into_string(),
             }),

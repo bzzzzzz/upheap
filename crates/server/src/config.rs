@@ -250,8 +250,6 @@ fn tls_files(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<
     }
 }
 
-/// The OpenID Connect provider: none when none of its four required variables is set, and an error naming each one
-/// that is missing when only some are. `UPHEAP_OIDC_SCOPES` alone is ignored.
 /// The positive whole number in `name`, or `default` when it is unset.
 fn positive_number<T: std::str::FromStr + PartialOrd + From<u8>>(
     lookup: &impl Fn(&str) -> Option<String>,
@@ -268,6 +266,8 @@ fn positive_number<T: std::str::FromStr + PartialOrd + From<u8>>(
     }
 }
 
+/// The OpenID Connect provider: none when none of its four required variables is set, and an error naming each one
+/// that is missing when only some are. `UPHEAP_OIDC_SCOPES` alone is ignored.
 fn oidc_settings(lookup: &impl Fn(&str) -> Option<String>, base_url: &str) -> anyhow::Result<Option<OidcSettings>> {
     const REQUIRED: [&str; 4] = [
         "UPHEAP_OIDC_ISSUER",
@@ -546,6 +546,33 @@ mod tests {
         assert_eq!(config(&base)?.database_connect_deadline, Duration::from_secs(45));
         let config = config(&[base[0], base[1], ("DATABASE_CONNECT_DEADLINE_SECS", "0")])?;
         assert_eq!(config.database_connect_deadline, Duration::ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn sets_the_document_image_limits() -> anyhow::Result<()> {
+        let base = [("DATABASE_URL", "sqlite://x.db"), ("BASE_URL", "https://x")];
+        let defaults = config(&base)?;
+        assert_eq!(defaults.document_image_max_bytes, 5_242_880);
+        assert_eq!(defaults.document_max_images, 20);
+        let set = config(&[
+            base[0],
+            base[1],
+            ("UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", "1000"),
+            ("UPHEAP_DOCUMENT_MAX_IMAGES", "3"),
+        ])?;
+        assert_eq!(set.document_image_max_bytes, 1000);
+        assert_eq!(set.document_max_images, 3);
+        for (name, value) in [
+            ("UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", "0"),
+            ("UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", "5MB"),
+            ("UPHEAP_DOCUMENT_MAX_IMAGES", "0"),
+            ("UPHEAP_DOCUMENT_MAX_IMAGES", "-1"),
+            ("UPHEAP_DOCUMENT_MAX_IMAGES", "many"),
+        ] {
+            let error = config(&[base[0], base[1], (name, value)]).expect_err("refused");
+            assert!(error.to_string().contains(name), "{error}");
+        }
         Ok(())
     }
 
