@@ -160,6 +160,12 @@ impl BlockKey {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The hash of the block's text, without the `-2`, `-3` of a repeat. A repeated block's suffix moves when a copy
+    /// is added or removed before it, so the hash is what stays the same for unchanged text.
+    pub fn text_hash(&self) -> &str {
+        self.0.split_once('-').map_or(&self.0, |(hash, _)| hash)
+    }
 }
 
 impl std::fmt::Display for BlockKey {

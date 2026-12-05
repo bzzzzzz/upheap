@@ -1,0 +1,307 @@
+//! A block-by-block diff between two versions of a document, with a word diff inside a changed text block.
+//!
+//! Blocks are matched by the hash in their key: it is a hash of the block's text, so an equal hash is an unchanged
+//! block. The `-2`, `-3` of a repeat is left out, since it moves when a copy is added or removed earlier. Between two
+//! matched blocks, the removed and the added ones are paired in order as changed blocks.
+
+use similar::{Algorithm, DiffTag, capture_diff_slices};
+
+use crate::document::{BlockKey, BlockKind};
+use crate::text::Context;
+use crate::text_diff::{WordDiff, diff_words};
+
+/// The longest text, in characters, a word diff is made of: `diff_words` is sized for one context, and a version may be
+/// 1 MB, so the diff is made per block and only for blocks within this.
+const MAX_WORD_DIFF_CHARS: usize = Context::MAX_CHARS;
+
+/// What happened to a block between the two versions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockChange {
+    Same,
+    Added,
+    Removed,
+    Changed,
+}
+
+/// A block of one version: its key, kind and text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockSide {
+    pub key: BlockKey,
+    pub kind: BlockKind,
+    pub text: String,
+}
+
+/// A block of the diff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffBlock {
+    pub change: BlockChange,
+    /// The new version's block, or the old version's for a removed one.
+    pub block: BlockSide,
+    /// The old version's block. Only for a changed one.
+    pub old: Option<BlockSide>,
+    /// The word diff of a changed block whose two sides are text and short enough, when enough of it stayed the same.
+    pub words: Option<WordDiff>,
+}
+
+/// The blocks of the new version in reading order, each with what happened to it, and the removed ones where they
+/// were. In a gap between matched blocks the changed pairs come first, then the removed ones left over, then the added.
+///
+/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is the same engine
+/// `diff_words` documents.
+pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
+    let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
+    let new_keys: Vec<&str> = new.iter().map(|block| block.key.text_hash()).collect();
+    let mut blocks = Vec::with_capacity(new.len());
+    // The gap being collected: unmatched old and new blocks since the last matched one.
+    let mut removed: Vec<&BlockSide> = Vec::new();
+    let mut added: Vec<&BlockSide> = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, &old_keys, &new_keys) {
+        let (tag, old_range, new_range) = op.as_tag_tuple();
+        if tag == DiffTag::Equal {
+            flush_gap(&mut blocks, &mut removed, &mut added);
+            blocks.extend(new[new_range].iter().map(|block| DiffBlock {
+                change: BlockChange::Same,
+                block: block.clone(),
+                old: None,
+                words: None,
+            }));
+        } else {
+            removed.extend(&old[old_range]);
+            added.extend(&new[new_range]);
+        }
+    }
+    flush_gap(&mut blocks, &mut removed, &mut added);
+    blocks
+}
+
+fn flush_gap(blocks: &mut Vec<DiffBlock>, removed: &mut Vec<&BlockSide>, added: &mut Vec<&BlockSide>) {
+    let paired = removed.len().min(added.len());
+    for (old, new) in removed.iter().zip(added.iter()) {
+        blocks.push(DiffBlock {
+            change: BlockChange::Changed,
+            block: (*new).clone(),
+            old: Some((*old).clone()),
+            words: words_of(old, new),
+        });
+    }
+    for old in removed.iter().skip(paired) {
+        blocks.push(DiffBlock {
+            change: BlockChange::Removed,
+            block: (*old).clone(),
+            old: None,
+            words: None,
+        });
+    }
+    for new in added.iter().skip(paired) {
+        blocks.push(DiffBlock {
+            change: BlockChange::Added,
+            block: (*new).clone(),
+            old: None,
+            words: None,
+        });
+    }
+    removed.clear();
+    added.clear();
+}
+
+fn words_of(old: &BlockSide, new: &BlockSide) -> Option<WordDiff> {
+    let is_text = |side: &BlockSide| {
+        !matches!(side.kind, BlockKind::Mermaid | BlockKind::Chart | BlockKind::Frame)
+            && side.text.chars().count() <= MAX_WORD_DIFF_CHARS
+    };
+    if is_text(old) && is_text(new) {
+        diff_words(&old.text, &new.text)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::BlockChange::{Added, Changed, Removed, Same};
+    use super::*;
+
+    fn side(key: &str, kind: BlockKind, text: &str) -> BlockSide {
+        BlockSide {
+            key: BlockKey::new(key.to_owned()),
+            kind,
+            text: text.to_owned(),
+        }
+    }
+
+    fn para(key: &str, text: &str) -> BlockSide {
+        side(key, BlockKind::Paragraph, text)
+    }
+
+    fn changes(blocks: &[DiffBlock]) -> Vec<BlockChange> {
+        blocks.iter().map(|block| block.change).collect()
+    }
+
+    #[gtest]
+    fn equal_versions_are_all_same() {
+        let blocks = [para("a", "One."), para("b", "Two.")];
+
+        let diff = diff_blocks(&blocks, &blocks);
+
+        expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Same)]);
+        expect_that!(diff[1].block.text, eq("Two."));
+    }
+
+    #[gtest]
+    fn repeated_blocks_stay_the_same_when_a_copy_is_added_before_them() {
+        let rule = |key: &str| side(key, BlockKind::Rule, "---");
+        let old = [
+            para("h", "Plan"),
+            para("p1", "One."),
+            rule("r"),
+            para("p2", "Two."),
+            rule("r-2"),
+        ];
+        let new = [
+            para("h", "Plan"),
+            para("p0", "Zero."),
+            rule("r"),
+            para("p1", "One."),
+            rule("r-2"),
+            para("p2", "Two."),
+            rule("r-3"),
+        ];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(
+            changes(&diff),
+            elements_are![
+                eq(&Same),
+                eq(&Added),
+                eq(&Added),
+                eq(&Same),
+                eq(&Same),
+                eq(&Same),
+                eq(&Same)
+            ]
+        );
+        expect_that!(diff[6].block.key.as_str(), eq("r-3"));
+    }
+
+    #[gtest]
+    fn a_block_added_in_the_middle_is_one_added_in_place() {
+        let old = [para("a", "One."), para("c", "Three.")];
+        let new = [para("a", "One."), para("b", "Two."), para("c", "Three.")];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Added), eq(&Same)]);
+        expect_that!(diff[1].block.key.as_str(), eq("b"));
+        expect_that!(diff[1].old, none());
+    }
+
+    #[gtest]
+    fn a_block_removed_is_one_removed_in_place() {
+        let old = [para("a", "One."), para("b", "Two."), para("c", "Three.")];
+        let new = [para("a", "One."), para("c", "Three.")];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Removed), eq(&Same)]);
+        expect_that!(diff[1].block.text, eq("Two."));
+    }
+
+    #[gtest]
+    fn an_edited_paragraph_is_changed_with_both_sides_and_a_word_diff() {
+        let old = [para("a", "One."), para("b", "Ship the web app on Friday")];
+        let new = [para("a", "One."), para("b2", "Ship the web app on Monday")];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Changed)]);
+        expect_that!(diff[1].block.key.as_str(), eq("b2"));
+        expect_that!(
+            diff[1].old.as_ref().map(|old| old.text.as_str()),
+            some(eq("Ship the web app on Friday"))
+        );
+        expect_that!(diff[1].words, some(anything()));
+    }
+
+    #[gtest]
+    fn a_gap_of_one_removed_and_three_added_is_one_changed_then_two_added() {
+        let old = [para("a", "One."), para("x", "Old text here now")];
+        let new = [
+            para("a", "One."),
+            para("y1", "Old text here today"),
+            para("y2", "New."),
+            para("y3", "Newer."),
+        ];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(
+            changes(&diff),
+            elements_are![eq(&Same), eq(&Changed), eq(&Added), eq(&Added)]
+        );
+        expect_that!(diff[2].block.key.as_str(), eq("y2"));
+        expect_that!(diff[3].block.key.as_str(), eq("y3"));
+    }
+
+    #[gtest]
+    fn leftover_removed_blocks_come_after_the_changed_pairs() {
+        let old = [para("x1", "Alpha beta gamma delta"), para("x2", "Gone.")];
+        let new = [para("y1", "Alpha beta gamma epsilon")];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Changed), eq(&Removed)]);
+        expect_that!(diff[1].block.key.as_str(), eq("x2"));
+    }
+
+    #[gtest]
+    fn a_pair_with_a_mermaid_chart_or_frame_side_has_no_word_diff() {
+        for kind in [BlockKind::Mermaid, BlockKind::Chart, BlockKind::Frame] {
+            let old = [side("a", kind, "graph TD; A-->B and more words")];
+            let new = [side("b", kind, "graph TD; A-->C and more words")];
+
+            let diff = diff_blocks(&old, &new);
+
+            expect_that!(changes(&diff), elements_are![eq(&Changed)]);
+            expect_that!(diff[0].words, none());
+            expect_that!(diff[0].old, some(anything()));
+        }
+    }
+
+    #[gtest]
+    fn a_paragraph_that_became_a_mermaid_block_has_no_word_diff() {
+        let old = [para("a", "graph TD; A-->B and more words")];
+        let new = [side("b", BlockKind::Mermaid, "graph TD; A-->C and more words")];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
+        expect_that!(diff[0].words, none());
+    }
+
+    #[gtest]
+    fn a_text_side_over_the_limit_has_no_word_diff() {
+        let long = format!("{} end", "word ".repeat(MAX_WORD_DIFF_CHARS / 5));
+        let old = [para("a", &long)];
+        let new = [para("b", &format!("{long} more"))];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
+        expect_that!(diff[0].words, none());
+        expect_that!(diff[0].block.text.len(), gt(MAX_WORD_DIFF_CHARS));
+    }
+
+    #[gtest]
+    fn a_rewrite_that_keeps_too_little_is_changed_without_a_word_diff() {
+        let old = [para("a", "The quick brown fox jumps")];
+        let new = [para("b", "Entirely different sentence appears")];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
+        expect_that!(diff[0].words, none());
+    }
+}

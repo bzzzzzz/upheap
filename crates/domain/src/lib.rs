@@ -8,6 +8,7 @@ mod chart;
 pub mod comment;
 pub mod data;
 pub mod document;
+pub mod document_diff;
 pub mod document_image;
 pub mod due;
 pub mod email_change;

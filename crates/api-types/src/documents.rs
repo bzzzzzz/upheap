@@ -4,10 +4,12 @@
 use domain::ValidationError;
 use domain::comment::CommentBody;
 use domain::document::{BlockKind, NewDocumentVersion};
+use domain::document_diff::{BlockChange, BlockSide, DiffBlock};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::audit::AuditTextDiffDto;
 use crate::common::UserRefDto;
 
 /// A title and Markdown source to publish, as a document's first version or as its next one.
@@ -36,6 +38,107 @@ pub struct DocumentVersionQueryDto {
     /// The version's number, from 1. The latest when left out.
     #[param(value_type = Option<u32>, minimum = 1)]
     pub version: Option<std::num::NonZeroU32>,
+}
+
+/// Which two versions of a document to compare.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentDiffQueryDto {
+    /// The older version's number, from 1. The version before `to` when left out.
+    #[param(value_type = Option<u32>, minimum = 1)]
+    pub from: Option<std::num::NonZeroU32>,
+    /// The newer version's number, from 1. The latest when left out.
+    #[param(value_type = Option<u32>, minimum = 1)]
+    pub to: Option<std::num::NonZeroU32>,
+}
+
+/// What changed between two versions of a document, block by block.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentDiff)]
+pub struct DocumentDiffDto {
+    /// The older version.
+    pub from: DocumentVersionSummaryDto,
+    /// The newer version.
+    pub to: DocumentVersionSummaryDto,
+    /// The blocks in reading order: the newer version's, with the removed ones where they were.
+    pub blocks: Vec<DocumentDiffBlockDto>,
+}
+
+/// One block of a diff.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentDiffBlock)]
+pub struct DocumentDiffBlockDto {
+    pub change: DocumentBlockChangeDto,
+    /// The block's key: the newer version's, or the older version's for a removed block.
+    pub key: String,
+    pub kind: DocumentBlockKindDto,
+    /// The block's text: the newer version's, or the older version's for a removed block.
+    pub text: String,
+    /// The older version's block. Only for a changed block; `null` otherwise.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub old: Option<DocumentDiffSideDto>,
+    /// The edit as a word diff. Only for a changed block whose two sides are text (not `mermaid`, `chart` or `frame`),
+    /// each of at most 20,000 characters, when enough words stayed the same; `null` otherwise, so both texts are shown
+    /// in full.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub words: Option<AuditTextDiffDto>,
+}
+
+/// The older version's side of a changed block.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DocumentDiffSide)]
+pub struct DocumentDiffSideDto {
+    pub key: String,
+    pub kind: DocumentBlockKindDto,
+    pub text: String,
+}
+
+/// What happened to a block between the two versions. A removed block and an added one in the same stretch between
+/// unchanged blocks are paired in order as `changed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = DocumentBlockChange)]
+pub enum DocumentBlockChangeDto {
+    Same,
+    Added,
+    Removed,
+    Changed,
+}
+
+impl From<BlockChange> for DocumentBlockChangeDto {
+    fn from(change: BlockChange) -> Self {
+        match change {
+            BlockChange::Same => Self::Same,
+            BlockChange::Added => Self::Added,
+            BlockChange::Removed => Self::Removed,
+            BlockChange::Changed => Self::Changed,
+        }
+    }
+}
+
+impl From<BlockSide> for DocumentDiffSideDto {
+    fn from(side: BlockSide) -> Self {
+        Self {
+            key: side.key.to_string(),
+            kind: side.kind.into(),
+            text: side.text,
+        }
+    }
+}
+
+impl From<DiffBlock> for DocumentDiffBlockDto {
+    fn from(block: DiffBlock) -> Self {
+        Self {
+            change: block.change.into(),
+            key: block.block.key.to_string(),
+            kind: block.block.kind.into(),
+            text: block.block.text,
+            old: block.old.map(Into::into),
+            words: block.words.map(Into::into),
+        }
+    }
 }
 
 /// The documents of an item.
