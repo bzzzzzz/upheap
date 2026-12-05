@@ -1,7 +1,7 @@
 //! Moving an item to another heap, of its team or another (architecture.md, Handles, Cycle detection and locking,
 //! Audit log).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use domain::audit::AuditAction;
 use domain::heap::Heap;
@@ -10,11 +10,11 @@ use domain::item_move::carry_over;
 use domain::permission::Permission;
 use domain::run::{RunError, RunForbidden};
 use domain::turn::{TakeBackWhy, Turn};
-use domain::{HeapId, ItemId, Timestamp, TurnId, Version};
+use domain::{HeapId, ItemId, Timestamp, Version};
 use store::{StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, ensure_active, ensure_not_held, find_item_locking_in};
-use crate::agent_heaps::{holder_takes_work_from, with_made_heaps};
+use crate::agent_heaps::{heaps_below, holder_takes_work_from};
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
 use crate::{Principal, ServiceError, Services};
@@ -99,7 +99,7 @@ impl Services {
         // Both heap locks first, with the heaps made from the item and below them (whose turns the move can take
         // back), all in heap ID order as `claim_run` takes them, so a move can't wait for a claim or another move that
         // waits for it. Every read after them sees what committed while this waited.
-        let below = heaps_below(&txn, item_id).await?;
+        let below = heaps_below_item(&txn, item_id).await?;
         let mut order: Vec<HeapId> = below.iter().copied().chain([from_heap, to_heap]).collect();
         order.sort();
         order.dedup();
@@ -164,7 +164,7 @@ impl Services {
                     current: expected.next(),
                 })?;
         store::items::insert_former_handle(&txn, item_id, from_heap, item.key, now).await?;
-        self.take_back_turns_in_made_heaps(&txn, principal, item_id, &mut locked, now)
+        self.take_back_turns_in_made_heaps(&txn, principal, item_id, now)
             .await?;
         // Recorded in the heap the item is in after the write, so its history reads by entity across the team's heaps.
         // A move to another team also leaves an entry in the heap it left, for that team's log.
@@ -241,57 +241,21 @@ impl Services {
     }
 
     /// After the item's heap changed: takes back the open turns in the heaps made from it, and below them, whose
-    /// person's agent no longer takes work from their heap, as taking a heap out of the agent heaps does. A turn with a
-    /// live run stays, and is taken back when the run ends ([`Services::release_if_outside_agent_heaps`]); one whose
-    /// opener can't be traced is left as it was, since the move changes nothing for it.
+    /// person's agent no longer takes work from their heap
+    /// ([`Services::take_back_turns_outside_agent_heaps`]).
     ///
-    /// `locked` holds the heaps the move locked. The heaps below are read again under those locks: one made since the
-    /// first read is locked here, out of order, which is rare enough that a deadlock aborting one transaction is
-    /// accepted.
+    /// The heaps below are read again under the move's locks: one made since the first read is locked here, out of
+    /// order, which is rare enough that a deadlock aborting one transaction is accepted.
     async fn take_back_turns_in_made_heaps(
         &self,
         txn: &store::DatabaseTransaction,
         principal: Principal,
         item_id: ItemId,
-        locked: &mut HashMap<HeapId, Heap>,
         now: Timestamp,
     ) -> Result<(), ServiceError> {
-        let below = heaps_below(txn, item_id).await?;
-        if below.is_empty() {
-            return Ok(());
-        }
-        for &id in &below {
-            if !locked.contains_key(&id)
-                && let Some(heap) = store::heaps::lock_heap(txn, id).await?
-            {
-                locked.insert(id, heap);
-            }
-        }
-        let live: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(txn, &below, true)
-            .await?
-            .into_iter()
-            .filter(|run| run.is_live(now))
-            .map(|run| run.turn_id)
-            .collect();
-        let mut open = store::turns::list_open_turns_in_heaps(txn, &below, true).await?;
-        open.sort_by_key(|(heap_id, turn)| (*heap_id, turn.id));
-        for (heap_id, turn) in open {
-            if turn.opened_by.is_none() || live.contains(&turn.id) {
-                continue;
-            }
-            if holder_takes_work_from(txn, turn.opened_by, heap_id).await? {
-                continue;
-            }
-            self.take_back_turn(
-                txn,
-                &locked[&heap_id],
-                principal,
-                &turn,
-                TakeBackWhy::AgentHeapRemoved,
-                now,
-            )
+        let below = heaps_below_item(txn, item_id).await?;
+        self.take_back_turns_outside_agent_heaps(txn, principal, &below, now)
             .await?;
-        }
         Ok(())
     }
 
@@ -310,22 +274,7 @@ impl Services {
     }
 }
 
-/// The heaps made from the item and, down from them, from items in those, archived ones skipped as
-/// [`with_made_heaps`] skips them, in heap ID order.
-async fn heaps_below(db: &impl store::ConnectionTrait, item_id: ItemId) -> Result<Vec<HeapId>, ServiceError> {
-    let made: Vec<Heap> = store::heaps::list_heaps_made_from(db, &[item_id])
-        .await?
-        .into_iter()
-        .filter(|heap| !heap.is_archived())
-        .collect();
-    if made.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut below: Vec<HeapId> = with_made_heaps(db, made)
-        .await?
-        .into_iter()
-        .map(|heap| heap.id)
-        .collect();
-    below.sort();
-    Ok(below)
+/// The heaps made from the item and, down from them, from items in those ([`heaps_below`]).
+async fn heaps_below_item(db: &impl store::ConnectionTrait, item_id: ItemId) -> Result<Vec<HeapId>, ServiceError> {
+    heaps_below(db, store::heaps::list_heaps_made_from(db, &[item_id]).await?).await
 }

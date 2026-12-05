@@ -26,6 +26,7 @@ use crate::access::{
     authorize_heap, authorize_heap_write, authorize_team, begin_team_write, ensure_active, ensure_not_held,
     find_item_locking_in,
 };
+use crate::agent_heaps::heaps_below;
 use crate::audit::{diff_parameters, diff_policies};
 use crate::error::handle_taken_on_duplicate;
 use crate::handles::{free_heap_slug, retry_derived_slug};
@@ -660,6 +661,13 @@ impl Services {
     /// No `If-Match` here: both requests say what the heap should end up as, so repeating or racing them are safe.
     ///
     /// Locks every heap of the team, since the heaps below this one are read and written with it.
+    ///
+    /// Archiving also takes the heaps made from items in the archived heaps, and below them, out of every agent heaps
+    /// they were reached through. Their open turns whose person's agent no longer takes work from them are taken back
+    /// ([`Services::take_back_turns_outside_agent_heaps`]), checked after the archive is written so that a turn still
+    /// reached by another path stays. Those heaps may be in other teams: they are locked after the team's, out of the
+    /// heap ID order a claim takes, which is rare enough that a deadlock aborting one transaction is accepted, as for
+    /// a move.
     async fn set_archived(
         &self,
         principal: Principal,
@@ -705,6 +713,22 @@ impl Services {
             return Err(ServiceError::HeapHasDescendants { heaps: others });
         }
 
+        // The heaps made from items in those being archived, and below them, read before the archive is written,
+        // since the walk skips archived heaps. Those archived here are left out: their turns go with the archive.
+        let below: Vec<HeapId> = if archived {
+            let archiving: Vec<HeapId> = std::iter::once(heap_id)
+                .chain(others.iter().map(|heap| heap.id))
+                .collect();
+            let made = store::heaps::list_heaps_made_from_items_in(&txn, &archiving).await?;
+            heaps_below(&txn, made)
+                .await?
+                .into_iter()
+                .filter(|id| !archiving.contains(id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         // Counted before the commit, as in `update_heap`. Archiving doesn't change it.
         let open_count = count_heap_open_items(&txn, heap_id, self.now()).await?;
         let now = self.now();
@@ -717,6 +741,9 @@ impl Services {
                 .await?;
             turns_taken_back += taken_back;
         }
+        turns_taken_back += self
+            .take_back_turns_outside_agent_heaps(&txn, principal, &below, now)
+            .await?;
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(

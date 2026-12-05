@@ -1244,3 +1244,97 @@ async fn a_running_turn_in_a_made_heap_finishes_and_is_taken_back_when_its_run_e
     );
     Ok(())
 }
+
+/// Archives `heap` as Ada.
+async fn archive(w: &World, heap: &str) -> Result<()> {
+    let archived = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/archive", w.app.heap_url(heap).await?),
+            Some(&w.ada),
+            None,
+        )
+        .await?;
+    anyhow::ensure!(archived.status == StatusCode::OK, "archive failed: {}", archived.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn archiving_a_heap_takes_back_the_turns_in_the_heaps_made_from_its_items_and_below() -> Result<()> {
+    // Arrange: Ada's set reaches the made heap, and one made from a note of it, only through the world's heap.
+    let w = world().await?;
+    let (_, made_id, key) = holding_below_a_note(&w).await?;
+    let inner_note = w
+        .app
+        .new_item(&w.ada, &made_id, json!({ "title": "Images", "description": "Why" }))
+        .await?;
+    let nested_id = make_heap(&w, "Image move", Some(&inner_note["id"])).await?;
+    let nested_key = add_sent_in(&w, &nested_id, "Resize them").await?;
+
+    // Act
+    archive(&w, &w.heap).await?;
+
+    // Assert
+    expect_that!(turn_in(&w, &made_id, &key).await?, eq(&Value::Null));
+    expect_that!(turn_in(&w, &nested_id, &nested_key).await?, eq(&Value::Null));
+    expect_that!(
+        taken_back_whys_in(&w, &made_id, &key).await?,
+        elements_are![eq("agent_heap_removed")]
+    );
+    expect_that!(
+        taken_back_whys_in(&w, &nested_id, &nested_key).await?,
+        elements_are![eq("agent_heap_removed")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_heap_above_is_archived() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let (_, made_id, key) = holding_below_a_note(&w).await?;
+    let accepted = w.app.accept_heap(&w.ada, &made_id).await?;
+    anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+
+    // Act
+    archive(&w, &w.heap).await?;
+
+    // Assert
+    expect_that!(turn_in(&w, &made_id, &key).await?, not(eq(&Value::Null)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_running_turn_in_a_made_heap_finishes_when_the_heap_above_is_archived() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let (_, made_id, key) = holding_below_a_note(&w).await?;
+    // The claim reaches the made heap through the note's heap, and the made heap's item is the only one queued.
+    let run = w.claim(&w.ada).await?;
+
+    // Act
+    archive(&w, &w.heap).await?;
+    let during = turn_in(&w, &made_id, &key).await?;
+    let watched = w
+        .run_call(
+            &w.ada,
+            &run,
+            "watch",
+            json!({ "url": "https://github.com/acme/site/pull/12" }),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(during, not(eq(&Value::Null)));
+    expect_that!(watched.status, eq(StatusCode::OK));
+    expect_that!(turn_in(&w, &made_id, &key).await?, eq(&Value::Null));
+    expect_that!(
+        taken_back_whys_in(&w, &made_id, &key).await?,
+        elements_are![eq("agent_heap_removed")]
+    );
+    Ok(())
+}
