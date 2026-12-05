@@ -218,7 +218,7 @@ pub struct DocumentVersionDto {
     // required.
     #[serde(default)]
     #[schema(required = true)]
-    pub reviewed: Option<u32>,
+    pub last_reviewed: Option<u32>,
 }
 
 /// A top-level block of a version's source.

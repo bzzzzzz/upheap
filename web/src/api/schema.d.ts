@@ -3559,15 +3559,15 @@ export interface components {
             document: components["schemas"]["Document"];
             /**
              * Format: int32
-             * @description The version's number within its document, from 1.
-             */
-            number: number;
-            /**
-             * Format: int32
              * @description The newest version of this document the signed-in person gave a verdict on, from the item's answered document
              *     reviews; `null` when they gave none. The verdict panel links to the changes since it.
              */
-            reviewed: number | null;
+            last_reviewed: number | null;
+            /**
+             * Format: int32
+             * @description The version's number within its document, from 1.
+             */
+            number: number;
             /**
              * Format: uuid
              * @description The run an agent published it in; `null` for a version a person published themselves.
