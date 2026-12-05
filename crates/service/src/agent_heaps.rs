@@ -90,6 +90,65 @@ pub(crate) async fn effective_agent_heaps(
     Ok(seen)
 }
 
+/// The heaps in `made` and, down from them, every heap made from an item in one of them, archived ones skipped as
+/// [`effective_agent_heaps`] skips them, in heap ID order: the heaps that can leave a person's agent heaps when what
+/// `made` hangs from (an item that moves, a heap that is archived) does.
+pub(crate) async fn heaps_below(db: &impl ConnectionTrait, made: Vec<Heap>) -> Result<Vec<HeapId>, ServiceError> {
+    let made: Vec<HeapId> = made
+        .into_iter()
+        .filter(|heap| !heap.is_archived())
+        .map(|heap| heap.id)
+        .collect();
+    if made.is_empty() {
+        return Ok(made);
+    }
+    let mut below: Vec<HeapId> = effective_agent_heaps(db, made).await?.into_iter().collect();
+    below.sort();
+    Ok(below)
+}
+
+/// The open turns of some heaps, read under their locks, with the heaps.
+#[derive(Default)]
+struct OpenTurns {
+    heaps: HashMap<HeapId, Heap>,
+    /// Turns with a live run, which stay open until it ends, with their heap.
+    finishing: Vec<(HeapId, Turn)>,
+    /// The other open turns, with their heap.
+    rest: Vec<(HeapId, Turn)>,
+}
+
+/// Locks `heaps` in the order given (heap ID order) and reads their open turns, as locking reads, in heap then turn
+/// order, split into those with a live run at `now` and the rest. A heap already locked by the transaction is locked
+/// again, which changes nothing.
+async fn read_open_turns(
+    txn: &impl ConnectionTrait,
+    heaps: &[HeapId],
+    now: Timestamp,
+) -> Result<OpenTurns, ServiceError> {
+    let mut open = OpenTurns::default();
+    for &id in heaps {
+        if let Some(heap) = store::heaps::lock_heap(txn, id).await? {
+            open.heaps.insert(id, heap);
+        }
+    }
+    let live: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(txn, heaps, true)
+        .await?
+        .into_iter()
+        .filter(|run| run.is_live(now))
+        .map(|run| run.turn_id)
+        .collect();
+    let mut turns = store::turns::list_open_turns_in_heaps(txn, heaps, true).await?;
+    turns.sort_by_key(|(heap_id, turn)| (*heap_id, turn.id));
+    for (heap_id, turn) in turns {
+        if live.contains(&turn.id) {
+            open.finishing.push((heap_id, turn));
+        } else {
+            open.rest.push((heap_id, turn));
+        }
+    }
+    Ok(open)
+}
+
 /// Whether the agent of `user_id` takes work from `heap_id`: it is in their agent heaps, or made from an item in one.
 /// Reads the set with a locking read, so every caller holds a heap's lock in a transaction.
 pub(crate) async fn takes_work_from(
@@ -248,29 +307,19 @@ impl Services {
         user_id: UserId,
         heaps: &[HeapId],
     ) -> Result<Held, ServiceError> {
-        let mut held = Held::default();
-        for &id in heaps {
-            if let Some(heap) = store::heaps::lock_heap(txn, id).await? {
-                held.heaps.insert(id, heap);
-            }
-        }
-        let now = self.now();
-        let live: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(txn, heaps, true)
-            .await?
-            .into_iter()
-            .filter(|run| run.is_live(now))
-            .map(|run| run.turn_id)
-            .collect();
-        for (heap_id, turn) in store::turns::list_open_turns_in_heaps(txn, heaps, true).await? {
-            if turn.opened_by != Some(user_id) {
-                continue;
-            }
+        let open = read_open_turns(txn, heaps, self.now()).await?;
+        let mut held = Held {
+            heaps: open.heaps,
+            ..Held::default()
+        };
+        let theirs = |(_, turn): &(HeapId, Turn)| turn.opened_by == Some(user_id);
+        for (heap_id, turn) in open.finishing.into_iter().filter(theirs) {
             held.heap_of.insert(turn.id, heap_id);
-            if live.contains(&turn.id) {
-                held.finishing.push(turn);
-            } else {
-                held.taken_back.push(turn);
-            }
+            held.finishing.push(turn);
+        }
+        for (heap_id, turn) in open.rest.into_iter().filter(theirs) {
+            held.heap_of.insert(turn.id, heap_id);
+            held.taken_back.push(turn);
         }
         let ids: Vec<ItemId> = held
             .taken_back
@@ -288,6 +337,47 @@ impl Services {
             }
         }
         Ok(held)
+    }
+
+    /// Locks `heaps` in the order given (heap ID order) and takes back their open turns whose person's agent no longer
+    /// takes work from the turn's heap, one `AgentHeapRemoved` entry each in that heap, as taking the heap out of the
+    /// agent heaps does. Returns how many it took back. A turn with a live run stays, and is taken back when the run
+    /// ends ([`Services::release_if_outside_agent_heaps`]); one whose opener can't be traced is left as it was, since
+    /// the caller's change changes nothing for it.
+    ///
+    /// For a write that can take heaps out of agent heaps for everyone (a move, an archive), after that write, with
+    /// `heaps` read before it where the write hides them from the walk.
+    pub(crate) async fn take_back_turns_outside_agent_heaps(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        heaps: &[HeapId],
+        now: Timestamp,
+    ) -> Result<usize, ServiceError> {
+        if heaps.is_empty() {
+            return Ok(0);
+        }
+        let open = read_open_turns(txn, heaps, now).await?;
+        let mut taken_back = 0;
+        for (heap_id, turn) in &open.rest {
+            if turn.opened_by.is_none() || holder_takes_work_from(txn, turn.opened_by, *heap_id).await? {
+                continue;
+            }
+            if self
+                .take_back_turn(
+                    txn,
+                    &open.heaps[heap_id],
+                    principal,
+                    turn,
+                    TakeBackWhy::AgentHeapRemoved,
+                    now,
+                )
+                .await?
+            {
+                taken_back += 1;
+            }
+        }
+        Ok(taken_back)
     }
 
     /// Adds the heap to `principal`'s set when it isn't one the agent takes work from (see
