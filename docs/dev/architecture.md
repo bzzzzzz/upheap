@@ -154,18 +154,23 @@ The tables and columns are in the migrations. These are the conventions they fol
   the sender knows whose machine, access and cost the work gets; changes asked by someone else are theirs, so the
   work doesn't go to someone who didn't ask for it. It is set when the turn opens and never changes, and the next
   turn of an all-the-way send keeps it, so the item is never unheld between stages. Only the holder's runs
-  claim the turn, so a person's agent is every run under their sign-in, with no record of its own. Holding is read
+  claim the turn, so the person holds it, whichever of their agents (see below) runs it. Holding is read
   off the open turn, never stored: an item is held exactly while its turn is open, and taking back ends both, with
   no second state to keep in step. A turn with no recorded opener is held by nobody; the upgrade that brought
   holders took back the open ones.
-- **A person's agent heaps** are the heaps their agent takes work from, rows of their own in `agent_heaps`: the ones
-  the person chose, added by `work run` for the heaps it is started with, by a send that says to add its heap, and
-  when a run of theirs makes a heap from its item. They are kept with the person rather than given to each loop, so
-  a send knows whether any agent of theirs will take the item. What counts is derived, never stored, by one rule the
-  queue, a send, taking a heap out and the end of a run all share (`effective_agent_heaps`): a stored heap counts
-  while it is active and the person may edit items in it, and so do the heaps made from items in one that counts,
-  and below them, archived ones skipped. Losing access or archiving a heap therefore needs no write to the set.
-  **An open turn is always in one of its holder's effective agent heaps, or in a run that began while it was.** A
+- **A person's agents** are named: one per person and name, the host name the CLI sends, made by the first claim
+  that names it and recorded on the run it starts. A claim with no name has no agent. **The default set** is the
+  heaps the person chose, rows of their own in `agent_heaps`: added by `work run` for the heaps it is started with,
+  by a send that says to add its heap, and when a run of theirs makes a heap from its item. An agent may also have
+  **own heaps**; its **working set** is those if it has any, else the default set, and the queue (and the watches)
+  of a loop that names the agent come from it. A person's **reach** is the default set together with every agent's
+  own heaps. They are kept with the person rather than given to each loop, so a send knows whether any agent of
+  theirs will take the item. What counts is derived, never stored, by one rule the queue, a send, taking a heap out
+  and the end of a run all share (`effective_agent_heaps`), applied to a working set or to the reach: a stored heap
+  counts while it is active and the person may edit items in it, and so do the heaps made from items in one that
+  counts, and below them, archived ones skipped. Losing access or archiving a heap therefore needs no write to the
+  set.
+  **An open turn is always in its holder's reach, or in a run that began while it was.** A
   send outside them is refused (`heap_not_agents`) unless it says to add the heap, and then both happen in one
   transaction; an add to a heap that prepares, by someone whose agent doesn't take work from it, is added unsent and
   the answer says so. A write that takes heaps out of someone's set (taking one out, losing membership, moving a note
@@ -181,7 +186,7 @@ The tables and columns are in the migrations. These are the conventions they fol
   **There is no lock to give up: a claim lapses.** A run is live while it hasn't ended and was heard from, by a
   heartbeat or a write made in it, less than `CLAIM_LAPSE` ago. Past that it counts as ended, failed, wherever it is
   read, and is written as failed only when something next touches it (a claim over its heap, its own `finish`, a
-  take back, a retry, or its holder's claim when the heap has left their agent heaps, which then takes the turn
+  take back, a retry, or its holder's claim when the heap has left their reach, which then takes the turn
   back); no job sweeps for them, so an agent that dies costs nothing but the wait. A turn is stuck after
   `STUCK_AFTER` failed runs in a row, and every read of a turn counts a lapsed run not yet written
   (`Turn::counting_lapse`), so a turn whose last run went quiet is stuck at once, everywhere. A stuck turn leaves the

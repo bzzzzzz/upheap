@@ -30,7 +30,7 @@ pub async fn run(args: ClaimArgs, app: &App, out: &mut Output) -> Result<(), Cli
     let token = app.access_token(&client).await?;
     let heaps = resolve_heaps(&args.heaps, app, &client, &token).await?;
     let claimed = client
-        .post::<ClaimDto>(&["work", "runs"], &ClaimRequestDto { heaps }, &token)
+        .post::<ClaimDto>(&["work", "runs"], &ClaimRequestDto { heaps, agent: None }, &token)
         .await
         .map_err(|err| missing_agents(err, None))?;
     match (out.mode(), &claimed.value.run) {

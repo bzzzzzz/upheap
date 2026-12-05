@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use domain::agent::Agent;
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::heap::Heap;
 use domain::item::Item;
@@ -70,8 +71,8 @@ impl Held {
     }
 }
 
-/// The heaps the agent of `user_id` takes work from, when `stored` is the set they keep: the one rule the queue,
-/// sends, taking a heap out and the end of a run all share.
+/// The heaps `user_id`'s agent takes work from, when `stored` is the set it keeps: the one rule the queue,
+/// sends, taking a heap out and the end of a run all share, applied to a working set or to the reach.
 ///
 /// A stored heap counts when it is active and `user_id` may edit items in it; the others are skipped, and nothing is
 /// walked below them. Down from those that count, every heap made from an item in one of them counts, unless it is
@@ -169,15 +170,56 @@ async fn read_open_turns(
     Ok(open)
 }
 
-/// Whether the agent of `user_id` takes work from `heap_id`: it is in their [`effective_agent_heaps`]. Reads the set
-/// with a locking read, so every caller holds a heap's lock in a transaction.
+/// The heaps `user_id`'s agents take work from, all of them together: the default set and every agent's own heaps,
+/// through [`effective_agent_heaps`]. What the invariant and sends check, not one agent's queue (see
+/// [`working_set`]). With `lock`, both stored sets are read with locking reads.
+pub(crate) async fn person_reach(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    lock: bool,
+) -> Result<Vec<Heap>, ServiceError> {
+    let default = if lock {
+        store::agent_heaps::list_agent_heaps_locking(db, user_id).await?
+    } else {
+        store::agent_heaps::list_agent_heaps(db, user_id).await?
+    };
+    let own = store::agents::list_all_own_heaps(db, user_id, lock).await?;
+    let stored: Vec<HeapId> = default
+        .into_iter()
+        .chain(own)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    effective_agent_heaps(db, user_id, &stored).await
+}
+
+/// The heaps one agent of `user_id` takes work from: the agent's own heaps if it has any, else the default set, through
+/// [`effective_agent_heaps`]. No agent, or a name that is none of theirs, has the default set.
+pub(crate) async fn working_set(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    agent: Option<&str>,
+) -> Result<Vec<Heap>, ServiceError> {
+    let mut stored = Vec::new();
+    if let Some(name) = agent
+        && let Some(agent_id) = store::agents::find_agent_by_name(db, user_id, name).await?
+    {
+        stored = store::agents::list_own_heaps(db, agent_id).await?;
+    }
+    if stored.is_empty() {
+        stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;
+    }
+    effective_agent_heaps(db, user_id, &stored).await
+}
+
+/// Whether the agents of `user_id` take work from `heap_id`: it is in their [`person_reach`]. Reads the sets with
+/// locking reads, so every caller holds a heap's lock in a transaction.
 pub(crate) async fn takes_work_from(
     db: &impl ConnectionTrait,
     user_id: UserId,
     heap_id: HeapId,
 ) -> Result<bool, ServiceError> {
-    let stored = store::agent_heaps::list_agent_heaps_locking(db, user_id).await?;
-    let heaps = effective_agent_heaps(db, user_id, &stored).await?;
+    let heaps = person_reach(db, user_id, true).await?;
     Ok(heaps.iter().any(|heap| heap.id == heap_id))
 }
 
@@ -194,6 +236,11 @@ pub(crate) async fn holder_takes_work_from(
 }
 
 impl Services {
+    /// The caller's agents, ordered by name then ID.
+    pub async fn list_agents(&self, principal: Principal) -> Result<Vec<Agent>, ServiceError> {
+        Ok(store::agents::list_agents(&self.db, principal.user_id).await?)
+    }
+
     /// The heaps in the caller's set that are of teams they are a member of now, archived ones included, ordered by
     /// team slug then heap slug.
     pub async fn list_agent_heaps(&self, principal: Principal) -> Result<Vec<AgentHeap>, ServiceError> {
@@ -267,7 +314,8 @@ impl Services {
             // The heap and the heaps made below it, less what the rest of the set still reaches. Walked from the heap
             // itself, not from the set before: a heap that no longer counts (archived, or one the caller may no
             // longer edit) still gives back the turns the caller holds in it.
-            let rest: Vec<HeapId> = stored.into_iter().filter(|&id| id != heap_id).collect();
+            let mut rest: Vec<HeapId> = stored.into_iter().filter(|&id| id != heap_id).collect();
+            rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id, false).await?);
             let after: HashSet<HeapId> = effective_agent_heaps(&txn, principal.user_id, &rest)
                 .await?
                 .into_iter()
@@ -510,7 +558,7 @@ impl Services {
             .await
     }
 
-    /// The heaps outside `user_id`'s effective agent heaps where they hold an open turn whose run has lapsed: what
+    /// The heaps outside `user_id`'s [`person_reach`] where they hold an open turn whose run has lapsed: what
     /// their claim sweeps (see [`Services::claim_run`]). Plain reads, ordered by heap ID: the caller locks them and
     /// reads again. Runs on every claim; reading the person's open turns assumes they hold few, and that the turns
     /// table stays small enough to scan by opener.
@@ -520,8 +568,7 @@ impl Services {
         user_id: UserId,
         now: Timestamp,
     ) -> Result<Vec<HeapId>, ServiceError> {
-        let stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;
-        let effective: HashSet<HeapId> = effective_agent_heaps(db, user_id, &stored)
+        let effective: HashSet<HeapId> = person_reach(db, user_id, false)
             .await?
             .into_iter()
             .map(|heap| heap.id)

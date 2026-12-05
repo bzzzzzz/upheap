@@ -15,6 +15,7 @@ use domain::handle::Handle;
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, Kind, NewItem, Stage, StateKind};
 use domain::list_view::ListView;
+use domain::oauth::DeviceName;
 use domain::permission::Permission;
 use domain::question::QuestionState;
 use domain::run::{
@@ -25,11 +26,11 @@ use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
+use domain::{AgentId, HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in};
-use crate::agent_heaps::{effective_agent_heaps, holder_takes_work_from, with_made_heaps};
+use crate::agent_heaps::{holder_takes_work_from, with_made_heaps, working_set};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
 use crate::items::{OpenRanking, rank_open_items};
 use crate::waiting::list_gone_blockers;
@@ -167,8 +168,13 @@ impl Services {
     /// Fails with a validation error unless `heaps` names at most 20 well-formed heaps, [`ServiceError::NotFound`] for
     /// a heap outside the caller's teams, [`ServiceError::HeapArchived`] for an archived one, and
     /// [`ServiceError::Forbidden`] where the caller can't edit items.
-    pub async fn queue_for_agent(&self, principal: Principal, heaps: &[String]) -> Result<QueueView, ServiceError> {
-        let heaps = self.resolve_queue_heaps(principal, heaps).await?;
+    pub async fn queue_for_agent(
+        &self,
+        principal: Principal,
+        heaps: &[String],
+        agent: Option<&str>,
+    ) -> Result<QueueView, ServiceError> {
+        let heaps = self.resolve_queue_heaps(principal, heaps, agent).await?;
         let now = self.now();
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let mut live = HashSet::new();
@@ -199,11 +205,39 @@ impl Services {
     /// It also takes back the caller's turns in heaps outside their agent heaps whose runs have all lapsed: a run
     /// that was live when the heap was taken out, then never finished. Their heaps are locked with the others, in
     /// the same order, and those lapses written.
-    pub async fn claim_run(&self, principal: Principal, heaps: &[String]) -> Result<ClaimView, ServiceError> {
-        let mut heaps = self.resolve_queue_heaps(principal, heaps).await?;
+    pub async fn claim_run(
+        &self,
+        principal: Principal,
+        heaps: &[String],
+        agent: Option<DeviceName>,
+    ) -> Result<ClaimView, ServiceError> {
+        let mut heaps = self
+            .resolve_queue_heaps(principal, heaps, agent.as_ref().map(DeviceName::as_str))
+            .await?;
         let outside = self
             .heaps_with_lapsed_turns_outside(&self.db, principal.user_id, self.now())
             .await?;
+        // The loop claimed, so the agent is heard whether or not a run starts. In a transaction of its own: the claim's
+        // reads the person's agents with locking reads (to check its reach), and a write to an agent row held across it
+        // would deadlock two hosts' claims.
+        let agent_id = match &agent {
+            Some(name) => {
+                let now = self.now();
+                let stamp = self.db.begin().await.map_err(StoreError::from)?;
+                let id = store::agents::find_or_insert_agent(
+                    &stamp,
+                    principal.user_id,
+                    name,
+                    AgentId::from_uuid(self.new_id(now)),
+                    now,
+                )
+                .await?;
+                store::agents::set_last_claim_at(&stamp, id, now).await?;
+                stamp.commit().await.map_err(StoreError::from)?;
+                Some(id)
+            }
+            None => None,
+        };
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         // Locks first, so every read after them sees what committed while this waited, on MySQL too. The outside
         // heaps are normally not among the queue's, which are agent heaps; one that is (a leave in between) is
@@ -295,13 +329,16 @@ impl Services {
                 waiting: queue.waiting,
             });
         };
-        let run = Run::start(
-            RunId::from_uuid(self.new_id(now)),
-            &work.item,
-            work.turn.id,
-            principal.user_id,
-            now,
-        );
+        let run = Run {
+            agent_id,
+            ..Run::start(
+                RunId::from_uuid(self.new_id(now)),
+                &work.item,
+                work.turn.id,
+                principal.user_id,
+                now,
+            )
+        };
         store::runs::insert_run(&txn, &run).await?;
         txn.commit().await.map_err(StoreError::from)?;
         work.runs += 1;
@@ -312,6 +349,7 @@ impl Services {
             item_id = %work.item.id,
             run_id = %run.id,
             user_id = %principal.user_id,
+            agent_id = agent_id.map(|id| id.to_string()),
             "run started"
         );
         Ok(ClaimView {
@@ -559,8 +597,13 @@ impl Services {
     /// Every open watch on an open item of `heaps` (each `team/heap` by slug, as for the queue, with the heaps made
     /// from their items), on a turn the caller opened. Writes nothing. Fails as
     /// [`queue_for_agent`](Self::queue_for_agent) does.
-    pub async fn list_watches(&self, principal: Principal, heaps: &[String]) -> Result<Vec<WatchView>, ServiceError> {
-        let heaps = self.resolve_queue_heaps(principal, heaps).await?;
+    pub async fn list_watches(
+        &self,
+        principal: Principal,
+        heaps: &[String],
+        agent: Option<&str>,
+    ) -> Result<Vec<WatchView>, ServiceError> {
+        let heaps = self.resolve_queue_heaps(principal, heaps, agent).await?;
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let watching: Vec<(HeapId, Turn, Watch)> = store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false)
             .await?
@@ -952,14 +995,18 @@ impl Services {
         Ok(())
     }
 
-    /// The heaps of a queue request: the caller's [`effective_agent_heaps`]. A request that names heaps narrows them:
-    /// each named heap must be one the caller may take work from (active, and they may edit items in it), but only
-    /// those in the effective set are kept, with the heaps made below them; one outside gives no work. Checked outside
+    /// The heaps of a queue request: the [`working_set`] of the agent it names, or of none. A request that names heaps
+    /// narrows them: each named heap must be one the caller may take work from (active, and they may edit items in
+    /// it), but only those in the working set are kept, with the heaps made below them; one outside gives no work. Checked outside
     /// any transaction: the caller locks them afterwards if it writes.
-    async fn resolve_queue_heaps(&self, principal: Principal, refs: &[String]) -> Result<Vec<QueueHeap>, ServiceError> {
+    async fn resolve_queue_heaps(
+        &self,
+        principal: Principal,
+        refs: &[String],
+        agent: Option<&str>,
+    ) -> Result<Vec<QueueHeap>, ServiceError> {
         let named = parse_heap_refs(refs)?;
-        let stored = store::agent_heaps::list_agent_heaps(&self.db, principal.user_id).await?;
-        let agent_heaps = effective_agent_heaps(&self.db, principal.user_id, &stored).await?;
+        let agent_heaps = working_set(&self.db, principal.user_id, agent).await?;
         let given = if named.is_empty() {
             agent_heaps
         } else {

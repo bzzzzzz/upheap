@@ -11,10 +11,11 @@ use std::collections::{HashMap, HashSet};
 use domain::item::Stage;
 use domain::run::{Run, RunEnd, RunEnded, RunLink, RunReached, RunResult};
 use domain::turn::Goal;
-use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
+use domain::{AgentId, HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveValue::{NotSet, Set},
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 
 use crate::StoreError;
@@ -519,6 +520,8 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
         tool_ended_at: Set(run.tool_ended_at.map(Timestamp::as_millis)),
         agent_tool: Set(run.tool.clone()),
         agent_model: Set(run.model.clone()),
+        // Left out of the insert when there is none, so a run still goes into a database from before agents.
+        agent_id: run.agent_id.map_or(NotSet, |id| Set(Some(id_to_db(id.as_uuid())))),
     }
 }
 
@@ -576,5 +579,10 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
         tool_ended_at: row.tool_ended_at.map(|at| read.timestamp(at)).transpose()?,
         tool: row.agent_tool,
         model: row.agent_model,
+        agent_id: row
+            .agent_id
+            .as_deref()
+            .map(|id| read.uuid(id).map(AgentId::from_uuid))
+            .transpose()?,
     })
 }

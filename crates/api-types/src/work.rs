@@ -227,6 +227,11 @@ pub struct ClaimRequestDto {
     /// named heap outside them gives no work.
     #[serde(default)]
     pub heaps: Vec<String>,
+    /// The agent's name: the host the loop runs on, trimmed, at most 64 characters, without control characters. The
+    /// claim makes the agent when it is new and records it on the run. Absent or blank means no agent: the claim takes
+    /// from your default set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Says a run reached the turn's goal.
@@ -348,6 +353,27 @@ pub struct AgentHeapDto {
 pub struct AgentHeapsDto {
     /// Heaps of the teams the person is in now, archived ones included, by team slug then heap slug.
     pub heaps: Vec<AgentHeapDto>,
+}
+
+/// One of a person's agents.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Agent)]
+pub struct AgentDto {
+    pub id: Uuid,
+    /// The host name the loop sends when it claims.
+    pub name: String,
+    /// When the agent was made, in UTC milliseconds.
+    pub created_at: i64,
+    /// When a claim last named the agent, in UTC milliseconds; `null` if none has.
+    pub last_claim_at: Option<i64>,
+}
+
+/// A person's agents.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Agents)]
+pub struct AgentsDto {
+    /// Ordered by name, then ID.
+    pub agents: Vec<AgentDto>,
 }
 
 /// An item the agent holds, with where it is.
