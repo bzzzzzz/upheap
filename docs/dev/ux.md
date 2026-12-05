@@ -798,12 +798,14 @@ A document is an item's published Markdown, read on a page of its own, a version
    full page on the app's layout, not a pane over the list. An address that names no document, or a version that
    doesn't exist, or a heap the person can't see, shows the not-found page.
 2. The head is the version's title as the page's heading, and under it one line: the document's name (`k3x9a.d1`),
-   the version picker, who published this version and when (`Ada`, or `Ada's agent` for one an agent published in a
-   run, with the server's label for the time), and at the end **Open the item**, which opens the item over its heap's
-   list. There is no breadcrumb. On a phone and a tablet the line wraps.
+   the version picker, the Show changes switch and, while it is on, the Compare with select (point 13), who published
+   this version and when (`Ada`, or `Ada's agent` for one an agent published in a run, with the server's label for
+   the time), and at the end **Open the item**, which opens the item over its heap's list. There is no breadcrumb. On
+   a phone and a tablet the line wraps.
 3. The version picker is a select labelled Version, with a choice for each version, newest first, each reading `v2 of
    3`. Picking the latest goes to the address without `?v`; picking another adds it. Each pick is a step of the
-   history, so Back returns to the version before. Nothing else says an earlier version is shown.
+   history, so Back returns to the version before; with Show changes on it stays on (point 13). Nothing else says an
+   earlier version is shown.
 4. The text is shown as its blocks, in order, each in its own element carrying the block's key. A block is Markdown
    text as everywhere (see Toolkit), with the headings of a document: the text's `#` reads as a large second-level
    heading, below the page's own title. Unlike elsewhere, a single line break joins, as Markdown has it: a document is
@@ -878,11 +880,12 @@ A document is an item's published Markdown, read on a page of its own, a version
     `~`, none for unchanged) and, for a screen reader, "added", "removed" or "changed" before it. An added block is
     drawn as usual in teal words; a removed one in red words, struck through. A changed block of text shows its word
     diff as History does; when there is none, the old text struck through and the new one after it. A changed Mermaid
-    block, chart or HTML block (on either side) shows the new one, with `Show v1's diagram` under it, which draws the
-    old one below and reads `Hide v1's diagram`. A run of more than two unchanged blocks keeps one block at each end
-    that touches a change and the rest is the button `… 3 unchanged blocks`, which shows them and focuses the first;
-    nothing folds when nothing changed. Comments stay on every block of the version shown, and a removed block has
-    none: its threads are under On other versions.
+    block, chart or HTML block (on either side) shows the new one, with a button under it that reads `Show v1's
+    diagram`, `Show v1's chart`, `Show v1's HTML` or, for text, `Show v1's text`, by the old block's kind; it draws
+    the old one below and reads `Hide` in its place. A run of more than two unchanged blocks keeps one block at each
+    end that touches a change and the rest is the button `… 3 unchanged blocks`, which shows them and focuses the
+    first; nothing folds when nothing changed. Comments stay on every block of the version shown, and a removed
+    block has none: its threads are under On other versions.
 
 ## Adding an item
 

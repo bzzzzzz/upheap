@@ -5,16 +5,17 @@ import { apiUrl } from "../api/address";
 import { isNotFound, isUnprocessable, type HeapRef } from "../api/client";
 import type { DocumentDiff as Diff, DocumentVersion } from "../api/schema";
 import { useDocumentComments, useDocumentDiff, useDocumentVersion } from "../api/queries/documents";
-import type { UseQueryResult } from "@tanstack/react-query";
 import { useItem } from "../api/queries/items";
 import { DocumentVerdict } from "../components/DocumentVerdict";
 import { BlockMargin, BlockThreads, CommentsPanel, useCommentsUi } from "../components/DocumentComments";
 import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
-import { Block, DocumentDiff } from "../components/DocumentDiff";
+import { Block } from "../components/DocumentBlock";
+import { DocumentDiff } from "../components/DocumentDiff";
 import { htmlBlockAddress, htmlBlockPage } from "../components/HtmlFrame";
 import { NotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
+import { Switch } from "../components/Switch";
 
 /**
  * One version of a document of an item (ux.md, Documents): its title, who published it and when, a picker of the
@@ -40,8 +41,6 @@ export function DocumentPage({
   onSearch: (search: { v?: number; from?: number }) => void;
 }) {
   const read = useDocumentVersion(heap, item, number, version);
-  // Read in parallel with the version: its `to` is the version asked for, not the one that comes back.
-  const diff = useDocumentDiff(heap, item, number, from, version);
 
   if (read.isPending) return <p className="py-16 text-center text-muted">Loading…</p>;
   // A failed refetch keeps the text on screen; only a first read that failed shows the error.
@@ -61,22 +60,7 @@ export function DocumentPage({
     );
   }
 
-  // A `from` that isn't older than the version, or isn't a version, is an address that names nothing.
-  if (diff.data === undefined && (isNotFound(diff.error) || isUnprocessable(diff.error))) {
-    return <NotFound heading="This document isn't here" line="It doesn't exist, or you can't see the heap it is in." />;
-  }
-
-  return (
-    <LoadedDocument
-      heap={heap}
-      item={item}
-      number={number}
-      shown={read.data}
-      from={from}
-      diff={diff}
-      onSearch={onSearch}
-    />
-  );
+  return <LoadedDocument heap={heap} item={item} number={number} shown={read.data} from={from} onSearch={onSearch} />;
 }
 
 /** The document once its version has been read, with its comments beside it or after it. */
@@ -86,7 +70,6 @@ function LoadedDocument({
   number,
   shown,
   from,
-  diff,
   onSearch,
 }: {
   heap: HeapRef;
@@ -94,10 +77,11 @@ function LoadedDocument({
   number: number;
   shown: DocumentVersion;
   from: number | undefined;
-  diff: UseQueryResult<Diff, Error>;
   onSearch: (search: { v?: number; from?: number }) => void;
 }) {
   const comments = useDocumentComments(heap, item, number);
+  // The diff is of the version shown, so the comments beside its blocks are on keys that are on screen.
+  const diff = useDocumentDiff(heap, item, number, from, shown.number);
   // A document's images come from its own item's endpoint, and nowhere else.
   const images = useCallback(
     (sha: string) => apiUrl(`/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/images/${sha}`),
@@ -149,6 +133,10 @@ function LoadedDocument({
   // `v` stays out of the address for the latest version, as the picker has it.
   const go = (n: number, compareWith?: number) =>
     onSearch({ ...(n === latest ? {} : { v: n }), ...(compareWith === undefined ? {} : { from: compareWith }) });
+  // A `from` that isn't older than the version, or isn't a version, is an address that names nothing.
+  if (diff.data === undefined && (isNotFound(diff.error) || isUnprocessable(diff.error))) {
+    return <NotFound heading="This document isn't here" line="It doesn't exist, or you can't see the heap it is in." />;
+  }
   const author = shown.created_by?.display_name ?? "Someone";
   return (
     <div className="flex items-start gap-8 pt-4">
@@ -178,16 +166,13 @@ function LoadedDocument({
               </select>
               {shown.number > 1 && (
                 <span className="inline-flex items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-ink pointer-coarse:min-h-11">
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      checked={from !== undefined}
-                      onChange={(e) => go(shown.number, e.target.checked ? shown.number - 1 : undefined)}
-                      className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong outline-none transition-colors checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent before:m-0.5 before:block before:h-4 before:w-4 before:rounded-full before:bg-surface before:transition-transform checked:before:translate-x-4"
-                    />
+                  <Switch
+                    isSelected={from !== undefined}
+                    onChange={(on) => go(shown.number, on ? shown.number - 1 : undefined)}
+                    className="text-ink pointer-coarse:min-h-11"
+                  >
                     Show changes
-                  </label>
+                  </Switch>
                   {from !== undefined && (
                     <select
                       aria-label="Compare with"

@@ -50,7 +50,9 @@ test("the document page shows the changes since an older version, block by block
 
   // Turning it on adds `from`, and the page marks each kind of change.
   await page.goto(address);
-  await page.getByRole("switch", { name: "Show changes" }).check();
+  // The switch's own input is a hidden one, so the label takes the click, as a person's does.
+  const label = page.locator("label").filter({ hasText: "Show changes" });
+  await label.click();
   await expect(page).toHaveURL(/\?from=2$/);
   await expect(page.getByText("since v2 · Title changed")).toHaveText(
     "+1  −1  ~2 since v2 · Title changed from “The rollout plan”",
@@ -89,7 +91,7 @@ test("the document page shows the changes since an older version, block by block
   // Comparing with another version, and Back.
   await page.getByLabel("Compare with").selectOption({ label: "since v1" });
   await expect(page).toHaveURL(/\?from=1$/);
-  await expect(page.locator("p.font-mono")).toContainText("since v1");
+  await expect(page.getByText("since v1 · Title changed")).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\?from=2$/);
 
@@ -106,11 +108,46 @@ test("the document page shows the changes since an older version, block by block
   await page.goto(`${address}?from=2`);
   const toggle = page.getByRole("switch", { name: "Show changes" });
   await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  await label.click();
   await expect(page).toHaveURL(new RegExp(`${address}$`));
   await expect(page.getByLabel("Compare with")).toHaveCount(0);
 
   // A `from` that isn't older than the version shown is not found.
   await page.goto(`${address}?v=2&from=2`);
   await expect(page.getByRole("heading", { name: "This document isn't here" })).toBeVisible();
+});
+
+test("a paragraph that moves shows as removed where it was and added where it is, beside a fold", async ({
+  page,
+  heapPath,
+}) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Move a paragraph", need: "expected" },
+  });
+  const { key } = (await created.json()) as { key: string };
+  const documents = `/api/v1${heapPath}/items/${key}/documents`;
+  const moved = "The paragraph that moves to the end.";
+  const first = await page.request.post(documents, {
+    headers,
+    data: { title: "Moves", source: [moved, ...STEADY, "Steady five.", ""].join("\n\n") },
+  });
+  expect(first.status()).toBe(201);
+  const second = await page.request.post(`${documents}/1/versions`, {
+    headers,
+    data: { title: "Moves", source: [...STEADY, "Steady five.", moved, ""].join("\n\n") },
+  });
+  expect(second.status()).toBe(201);
+
+  await page.goto(`${heapPath}/items/${key}/d1?from=1`);
+  const rows = page.locator("[data-diff-row]").filter({ hasText: moved });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().getByText("removed", { exact: true })).toHaveCount(1);
+  await expect(rows.last().getByText("added", { exact: true })).toHaveCount(1);
+
+  // Unfolding the run between them keeps both rows.
+  await expect(page.locator("[data-diff-row]").filter({ hasText: "Steady three." })).toHaveCount(0);
+  await page.getByRole("button", { name: /^… \d+ unchanged blocks$/ }).click();
+  await expect(page.locator("[data-diff-row]").filter({ hasText: "Steady three." })).toBeVisible();
+  await expect(rows).toHaveCount(2);
 });

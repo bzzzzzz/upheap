@@ -1,7 +1,7 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Switch, ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
+import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
 import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
 import type { Heap } from "../api/schema";
@@ -22,6 +22,7 @@ import { cardClass, cardTitleClass, nameFormClasses } from "./settingsForm";
 import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 import { SheetChoice } from "../components/Sheet";
+import { Switch } from "../components/Switch";
 import { useToast } from "../components/UndoToast";
 
 // A tab is a link, so each one has its own address and Back steps between them. The active one is underlined in the
@@ -384,14 +385,8 @@ function AgentsCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
           // Read-only while it saves, so a second turn can't send the old version; unlike disabled, it keeps focus.
           isReadOnly={update.isPending}
           onChange={(agentsPrepare) => update.mutate({ heap, patch: { agents_prepare: agentsPrepare } })}
-          className="group mt-3 flex min-h-9 items-center gap-3 text-sm font-medium outline-none pointer-coarse:min-h-11"
+          className="mt-3 min-h-9 pointer-coarse:min-h-11"
         >
-          <span
-            aria-hidden="true"
-            className="flex h-6 w-10 shrink-0 items-center rounded-full bg-line-strong px-0.5 transition-colors group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-offset-2 group-data-[focus-visible]:outline-accent group-data-[selected]:bg-accent motion-reduce:transition-none"
-          >
-            <span className="size-5 rounded-full bg-surface shadow-sm transition-transform group-data-[selected]:translate-x-4 motion-reduce:transition-none" />
-          </span>
           Agents prepare new notes
           <Saving pending={update.isPending} />
         </Switch>

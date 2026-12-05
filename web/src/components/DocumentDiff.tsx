@@ -1,40 +1,14 @@
 import { useRef, useState } from "react";
 
-import type { DocumentBlock, DocumentBlockKind, DocumentDiff as Diff, DocumentDiffBlock } from "../api/schema";
+import type { DocumentBlockKind, DocumentDiff as Diff, DocumentDiffBlock } from "../api/schema";
+import { Block } from "./DocumentBlock";
 import { BlockMargin, BlockThreads, type CommentsUi } from "./DocumentComments";
 import type { PlacedThreads, Thread } from "./documentThreads";
-import { HtmlFrame } from "./HtmlFrame";
-import { ChartBlock } from "./ChartBlock";
-import { Markdown } from "./Markdown";
-import { MermaidDiagram } from "./MermaidDiagram";
 import { TextDiff } from "./TextDiff";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
 /** The address and the page of an HTML block of version `version` of the document. */
 export type Frames = (key: string, version: number) => { address: string; page: string };
-
-/** A block: raw HTML as the text it is, a Mermaid diagram, a chart or an HTML block drawn, anything else as Markdown. */
-export function Block({
-  block,
-  images,
-  frames,
-}: {
-  block: DocumentBlock;
-  images: (sha: string) => string;
-  frames: (key: string) => { address: string; page: string };
-}) {
-  if (block.kind === "mermaid") return <MermaidDiagram text={block.text} />;
-  if (block.kind === "chart") return <ChartBlock text={block.text} />;
-  if (block.kind === "frame") return <HtmlFrame text={block.text} {...frames(block.key)} />;
-  if (block.kind === "html") {
-    return (
-      <pre className="overflow-x-auto rounded-lg bg-sunken p-2 font-mono text-[13px] whitespace-pre-wrap">
-        {block.text}
-      </pre>
-    );
-  }
-  return <Markdown text={block.text} variant="document" images={images} />;
-}
 
 /** An unchanged run longer than this many blocks folds. */
 const FOLD_OVER = 2;
@@ -137,7 +111,9 @@ export function DocumentDiff({
               type="button"
               onClick={() => {
                 setUnfolded((current) => new Set(current).add(row.start));
-                focusAfterRender(() => column.current?.querySelector<HTMLElement>(`[data-diff-row="${first?.key}"]`));
+                focusAfterRender(() =>
+                  column.current?.querySelector<HTMLElement>(`[data-diff-row="${first?.change}:${first?.key}"]`),
+                );
               }}
               className="self-start rounded-sm pl-5 text-sm text-muted underline outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11"
             >
@@ -153,8 +129,8 @@ export function DocumentDiff({
         const showOld = oldShown.has(block.key);
         return (
           <div
-            key={block.key}
-            data-diff-row={block.key}
+            key={`${block.change}:${block.key}`}
+            data-diff-row={`${block.change}:${block.key}`}
             tabIndex={focusable ? -1 : undefined}
             className="group/block min-w-0 outline-none"
           >
@@ -223,8 +199,14 @@ function ChangedText({ block }: { block: DocumentDiffBlock }) {
   }
   return (
     <div className="flex flex-col gap-2 break-words">
-      <del className="whitespace-pre-wrap text-removed-ink line-through">{block.old?.text}</del>
-      <ins className="whitespace-pre-wrap text-added-ink no-underline">{block.text}</ins>
+      <del className="whitespace-pre-wrap text-removed-ink line-through">
+        <span className="sr-only">removed </span>
+        {block.old?.text}
+      </del>
+      <ins className="whitespace-pre-wrap text-added-ink no-underline">
+        <span className="sr-only">added </span>
+        {block.text}
+      </ins>
     </div>
   );
 }
