@@ -3,9 +3,9 @@
 import { Terminal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
+import { API_ROOT } from "../api/address";
 import { useEndSignIn, useSignIns } from "../api/queries/signIns";
 import type { ClientSignIn } from "../api/schema";
-import { BASE } from "../basePath";
 import { compactButtonClass } from "./buttons";
 import { ProblemText } from "./ProblemText";
 import { PersonalTokensSection } from "./PersonalTokens";
@@ -50,7 +50,7 @@ export function SignInsSection() {
       {signIns.data?.length === 0 && (
         <p className="mt-3 text-sm text-ink-soft">
           The CLI isn't signed in anywhere. To use it, install {code("upheap")} and run{" "}
-          {code(`upheap auth login --server ${window.location.origin}${BASE}`)}.
+          {code(`upheap auth login --server ${API_ROOT}`)}.
         </p>
       )}
       {signIns.data && signIns.data.length > 0 && (
