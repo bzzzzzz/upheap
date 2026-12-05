@@ -289,6 +289,9 @@ or a failure).
      groups, and what happens to each.
    - A person who can no longer edit in a heap (they left the team, were removed, or their account was turned off)
      loses the heap from their agent heaps, and their open turns there are taken back in the same change.
+   - Moving a note, by anyone, takes the heaps made from it (and below them) out of the agent heaps of each person
+     whose set reached them only through the note's old heap. Their open turns there are taken back in the same
+     change, as when a heap is taken out, with no preview: a turn a run is working on stays until the run ends.
    - Archiving a heap takes its open turns back, as today.
 9. At the upgrade, each person's agent heaps start as the heaps where they hold an open turn. An open turn whose
    opener isn't recorded is taken back.

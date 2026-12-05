@@ -1,6 +1,8 @@
 //! Moving an item to another heap, of its team or another (architecture.md, Handles, Cycle detection and locking,
 //! Audit log).
 
+use std::collections::{HashMap, HashSet};
+
 use domain::audit::AuditAction;
 use domain::heap::Heap;
 use domain::item::{ItemError, Kind};
@@ -8,11 +10,11 @@ use domain::item_move::carry_over;
 use domain::permission::Permission;
 use domain::run::{RunError, RunForbidden};
 use domain::turn::{TakeBackWhy, Turn};
-use domain::{HeapId, ItemId, Timestamp, Version};
+use domain::{HeapId, ItemId, Timestamp, TurnId, Version};
 use store::{StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, ensure_active, ensure_not_held, find_item_locking_in};
-use crate::agent_heaps::holder_takes_work_from;
+use crate::agent_heaps::{effective_agent_heaps, holder_takes_work_from};
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
 use crate::{Principal, ServiceError, Services};
@@ -50,7 +52,9 @@ impl Services {
     /// keeps naming it, and in the target heap that it came from another team, with nothing of the source team's.
     /// The item's open turn stays when its person may edit items in the target heap and their agent takes work from it
     /// (a turn with a live run stays regardless, and is taken back when the run ends), and is taken back, in the source
-    /// heap's log, otherwise.
+    /// heap's log, otherwise. The heaps made from the item, and down from them, can leave a person's agent heaps with
+    /// it: the open turns there whose person's agent no longer takes work from their heap are taken back too, in their
+    /// heap's log, except those with a live run, which are taken back when the run ends.
     ///
     /// Moving an item to the heap it is in changes nothing: it succeeds, after the version check, without an entry, and
     /// answers [`MoveOutcome::AlreadyThere`].
@@ -159,6 +163,8 @@ impl Services {
                     current: expected.next(),
                 })?;
         store::items::insert_former_handle(&txn, item_id, from_heap, item.key, now).await?;
+        self.take_back_turns_in_made_heaps(&txn, principal, item_id, now)
+            .await?;
         // Recorded in the heap the item is in after the write, so its history reads by entity across the team's heaps.
         // A move to another team also leaves an entry in the heap it left, for that team's log.
         if across_teams {
@@ -230,6 +236,63 @@ impl Services {
         }
         self.take_back_turn(txn, source, principal, &turn, TakeBackWhy::Moved, now)
             .await?;
+        Ok(())
+    }
+
+    /// After the item's heap changed: takes back the open turns in the heaps made from it, and down from them (archived
+    /// ones skipped, as [`effective_agent_heaps`] does), whose person's agent no longer takes work from their heap. A
+    /// turn with a live run stays, and is taken back when the run ends
+    /// ([`Services::release_if_outside_agent_heaps`]); one whose opener can't be traced is left as it was, since the
+    /// move changes nothing for it.
+    ///
+    /// The made heaps are locked after the source and target, in heap ID order among themselves. That can invert the
+    /// order another path takes them in; on this rare path a deadlock aborts one transaction and leaves nothing
+    /// half-done.
+    async fn take_back_turns_in_made_heaps(
+        &self,
+        txn: &store::DatabaseTransaction,
+        principal: Principal,
+        item_id: ItemId,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
+        let made: Vec<HeapId> = store::heaps::list_heaps_made_from(txn, &[item_id])
+            .await?
+            .into_iter()
+            .filter(|heap| !heap.is_archived())
+            .map(|heap| heap.id)
+            .collect();
+        if made.is_empty() {
+            return Ok(());
+        }
+        let mut below: Vec<HeapId> = effective_agent_heaps(txn, made).await?.into_iter().collect();
+        below.sort();
+        let mut heaps: HashMap<HeapId, Heap> = HashMap::new();
+        for &id in &below {
+            if let Some(heap) = store::heaps::lock_heap(txn, id).await? {
+                heaps.insert(id, heap);
+            }
+        }
+        let live: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(txn, &below, true)
+            .await?
+            .into_iter()
+            .filter(|run| run.is_live(now))
+            .map(|run| run.turn_id)
+            .collect();
+        let mut open = store::turns::list_open_turns_in_heaps(txn, &below, true).await?;
+        open.sort_by_key(|(heap_id, turn)| (*heap_id, turn.id));
+        for (heap_id, turn) in open {
+            if turn.opened_by.is_none() || live.contains(&turn.id) {
+                continue;
+            }
+            if holder_takes_work_from(txn, turn.opened_by, heap_id).await? {
+                continue;
+            }
+            let Some(heap) = heaps.get(&heap_id) else {
+                continue;
+            };
+            self.take_back_turn(txn, heap, principal, &turn, TakeBackWhy::Moved, now)
+                .await?;
+        }
         Ok(())
     }
 
