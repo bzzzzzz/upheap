@@ -254,6 +254,23 @@ test("taking back asks first: Cancel keeps it, Take back removes the chip and fo
   await expect(page.getByRole("status").filter({ hasText: "agent" })).toHaveCount(0);
 });
 
+test("my item that no run has taken yet says so and since when, with Take back", async ({ page, heapPath }) => {
+  const { key } = await seed(page, heapPath, "Rotate the certs", true);
+  await open(page, heapPath, key, "Rotate the certs");
+  const banner = itemPane(page).getByRole("region", { name: "Who holds it" });
+  await expect(banner).toHaveText(
+    /^With your agent, queued since .+\. No run has taken it yet: start one in a terminal with upheap work run\.Take back$/,
+  );
+
+  await banner.getByRole("button", { name: "Take back", exact: true }).click();
+  const ask = banner.getByRole("alertdialog");
+  await expect(ask).toContainText("Take this back from the agent? It stops, and what it changed stays.");
+  await ask.getByRole("button", { name: "Take back", exact: true }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(chip(page)).toHaveCount(0);
+  await expect(sendButton(page)).toBeVisible();
+});
+
 test("an item an agent has asks before Start and Done in the item, and Blocked doesn't ask", async ({
   page,
   heapPath,
@@ -321,7 +338,7 @@ test("an admin turns on Agents prepare new notes, and a note added from Add show
   await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
   await expect(
     page.getByText(
-      "Each note added here is sent to an agent to fill in its context, or to make it a defined task when it's small and clear, then comes back to you.",
+      "Each note added here goes to the agent of whoever adds it, when their agent takes work from this heap. It fills in the note's context, or makes it a defined task when it's small and clear, then gives it back to them.",
     ),
   ).toBeVisible();
   await expect(prepare).not.toBeChecked();

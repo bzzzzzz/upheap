@@ -193,16 +193,23 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
 }
 
 /**
- * Says the item is held by someone else's agent (ux.md, The item §15): who, since when, and Take back for whoever may.
- * Take back asks first, inline, at every width. `onTakenBack` runs once the turn is taken back, which removes the
- * banner, so the caller that stays moves focus on.
+ * Says who holds the item (ux.md, The item §15), with Take back for whoever may: always when it is someone else's
+ * agent, who and since when; and when it is the viewer's own agent but no run has taken it yet, that it is queued and
+ * since when, so an item waiting for a loop that isn't running doesn't look like work in progress. Take back asks
+ * first, inline, at every width. `onTakenBack` runs once the turn is taken back, which removes the banner, so the
+ * caller that stays moves focus on.
  */
 export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; item: Item; onTakenBack: () => void }) {
   const takeBack = useTakeBack(heapRef);
   const { confirming, ask, cancel, buttonRef } = useConfirmation();
+  const { data: me } = useMe();
   const heldBy = useHeldBy(item);
-  if (!heldBy || !item.turn) return null;
-  const name = heldBy.display_name;
+  const turn = item.turn;
+  if (!turn) return null;
+  const noRunYet = item.agent_state === "queued" && turn.runs === 0;
+  const mine = !heldBy && noRunYet && item.holder != null && item.holder.id === me?.user.id;
+  if (!heldBy && !mine) return null;
+  const name = heldBy?.display_name;
   const canTakeBack = item.allowed_actions.includes("take_back");
   return (
     <section
@@ -213,10 +220,21 @@ export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; i
         <div className="flex min-w-0 flex-1 basis-60 items-start gap-2">
           <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-agent" />
           <p className="text-sm break-words">
-            <b className="font-semibold">
-              {name}'s agent has this item since {item.turn.opened_label}.
-            </b>{" "}
-            Only {name} can change it until the turn ends.
+            {name === undefined ? (
+              <>
+                <b className="font-semibold">With your agent, queued since {turn.opened_label}.</b> No run has taken it
+                yet: start one in a terminal with <code className="font-mono text-[13px]">upheap work run</code>.
+              </>
+            ) : (
+              <>
+                <b className="font-semibold">
+                  {noRunYet
+                    ? `Waits for ${name}'s agent since ${turn.opened_label}. No run has taken it yet.`
+                    : `${name}'s agent has this item since ${turn.opened_label}.`}
+                </b>{" "}
+                Only {name} can change it until the turn ends.
+              </>
+            )}
           </p>
         </div>
         {canTakeBack && !confirming && (
@@ -235,7 +253,11 @@ export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; i
       {canTakeBack && confirming && (
         <div className="border-t border-agent/30 pt-2.5">
           <InlineConfirm
-            question={`Take it back from ${name}'s agent? Its run stops and the questions it asked are withdrawn.`}
+            question={
+              name === undefined
+                ? TAKE_BACK_QUESTION
+                : `Take it back from ${name}'s agent? Its run stops and the questions it asked are withdrawn.`
+            }
             confirmLabel="Take back"
             pending={takeBack.isPending}
             error={takeBack.error}
