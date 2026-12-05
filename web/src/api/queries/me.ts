@@ -9,7 +9,7 @@ import {
 import { useRef } from "react";
 import { api, unwrap, type AcrossHeapsQuery } from "../client";
 import type { User } from "../schema";
-import { apiKey, waitingKey, decisionsKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
+import { apiKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
 
 export const meQuery = queryOptions({
   queryKey: meKey,
@@ -55,19 +55,6 @@ export function useWaiting() {
   return useQuery({
     queryKey: waitingKey,
     queryFn: async () => unwrap(await api.GET("/api/v1/me/waiting")),
-    staleTime: POLL_INTERVAL,
-    refetchInterval: POLL_INTERVAL,
-  });
-}
-
-/**
- * What agents finished that waits for the person across their heaps (ux.md, Agents), for the Agents page: fetched
- * again every 30 s like Waiting for me, so what an agent finishes reaches the page left open.
- */
-export function useDecisions() {
-  return useQuery({
-    queryKey: decisionsKey,
-    queryFn: async () => unwrap(await api.GET("/api/v1/me/decisions")),
     staleTime: POLL_INTERVAL,
     refetchInterval: POLL_INTERVAL,
   });

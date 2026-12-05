@@ -78,7 +78,6 @@ export const teamParametersKey = (team: string) => apiKey("/api/v1/teams/{team}/
 export const inviteLinksKey = (team: string) => apiKey("/api/v1/teams/{team}/invite-links", { path: { team } });
 export const heapKey = (heap: HeapRef) => apiKey("/api/v1/teams/{team}/heaps/{heap}", { path: heapPath(heap) });
 export const waitingKey = apiKey("/api/v1/me/waiting");
-export const decisionsKey = apiKey("/api/v1/me/decisions");
 /** Every view of the list across heaps, by prefix. */
 export const acrossHeapsKey = apiKey("/api/v1/me/items");
 /** The closed items across heaps, of every team and of each one, by prefix. */
@@ -147,19 +146,15 @@ export function invalidateHeap(queryClient: QueryClient, heap: HeapRef) {
 }
 
 /**
- * The counts the navigation shows on every page, what waits for the person and the heaps' open counts in `/me`, and
- * the Agents page's Your decision. Every write to an item, a question, a step or a turn fetches all three again, rather
- * than each write naming the ones it can move: a reply can close its item, a new kind or date can make an item a
- * reminder to come, sending an item on takes it off Your decision, and a count missed is a number that stays wrong
- * until the next poll. Waiting for me and Your decision are waited for, as their pages show the rows; `/me` isn't, so
- * no write waits for the whole of it.
+ * The counts the navigation shows on every page: what waits for the person, and the heaps' open counts in `/me`. Every
+ * write to an item, a question, a step or a turn fetches both again, rather than each write naming the ones it can
+ * move: a reply can close its item, a new kind or date can make an item a reminder to come, and a count missed is a
+ * number that stays wrong until the next poll. Waiting for me is waited for, as its page shows the rows; `/me` isn't,
+ * so no write waits for the whole of it.
  */
 export function invalidateCounts(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: meKey });
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: waitingKey }),
-    queryClient.invalidateQueries({ queryKey: decisionsKey }),
-  ]);
+  return queryClient.invalidateQueries({ queryKey: waitingKey });
 }
 
 /**

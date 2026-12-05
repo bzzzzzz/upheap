@@ -355,29 +355,6 @@ pub async fn list_reached_runs_in_heaps(
     Ok(found)
 }
 
-/// The runs that ended as reached among the turns `turn_ids`, in one query per [`IN_LIST_CHUNK`] turns, oldest end
-/// first.
-pub async fn list_reached_runs_for_turns(
-    db: &impl ConnectionTrait,
-    turn_ids: &[TurnId],
-) -> Result<Vec<Run>, StoreError> {
-    let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut runs = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_runs::Entity::find()
-            .filter(item_runs::Column::TurnId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_runs::Column::EndKind.eq(RunEnd::Reached.code()))
-            .order_by_asc(item_runs::Column::EndedAt)
-            .order_by_asc(item_runs::Column::Id)
-            .all(db)
-            .await?;
-        for row in rows {
-            runs.push(to_run(row)?);
-        }
-    }
-    Ok(runs)
-}
-
 /// Records that the run `id` was heard from at `heard_at`, if it has not ended and not been heard from later.
 pub async fn touch_run(db: &impl ConnectionTrait, id: RunId, heard_at: domain::Timestamp) -> Result<(), StoreError> {
     item_runs::Entity::update_many()

@@ -1,5 +1,4 @@
-//! The Agents page: what agents finished that waits for the signed-in user (`GET /me/decisions`), and the history of
-//! the runs that ended as reached (`GET /me/results`).
+//! The Agents page's history of the runs that ended as reached (`GET /me/results`).
 
 use domain::run::RunReached;
 use serde::{Deserialize, Serialize};
@@ -8,33 +7,6 @@ use uuid::Uuid;
 
 use crate::turns::GoalDto;
 use crate::waiting::{ItemHeapDto, WaitingItemDto};
-
-/// What waits for the caller's decision: items an agent brought to a stable state, in their active heaps, most
-/// important first.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[schema(as = Decisions)]
-pub struct DecisionsDto {
-    /// How many rows wait. At most 500 are in `rows`; this is the true total.
-    pub count: u32,
-    /// Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap
-    /// name, then the item's position in its heap. A note that became other items takes the best score of what was
-    /// made from it that is ranked, or 0.
-    pub rows: Vec<DecisionRowDto>,
-}
-
-/// An item an agent brought to a stable state, which waits for the caller.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[schema(as = DecisionRow)]
-pub struct DecisionRowDto {
-    /// The item, at its stage now. For a note that became other items, the note. It has no open turn.
-    pub item: WaitingItemDto,
-    pub heap: ItemHeapDto,
-    /// How long ago the agent's turn ended, in calendar days in the client's time zone: "today", "yesterday",
-    /// "4 days ago".
-    pub arrived: String,
-    /// What a note that became other items became, in words: "made 3 tasks". `null` on any other row.
-    pub became_label: Option<String>,
-}
 
 /// What a run reached when it ended as reached. More can join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
