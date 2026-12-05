@@ -290,6 +290,10 @@ or a failure).
      groups, and what happens to each.
    - A person who can no longer edit in a heap (they left the team, were removed, or their account was turned off)
      loses the heap from their agent heaps, and their open turns there are taken back in the same change.
+   - Moving a note, by anyone, takes the heaps made from it (and below them) out of the agent heaps of each person
+     whose set reached them only through the note's old heap. Their open turns there are taken back in the same
+     change, as when a heap is taken out (`agent_heap_removed`), with no preview: a turn a run is working on stays
+     until the run ends.
    - Archiving a heap takes its open turns back, as today.
 9. At the upgrade, each person's agent heaps start as the heaps where they hold an open turn. An open turn whose
    opener isn't recorded is taken back.
@@ -489,12 +493,11 @@ work from Website. [Add Website and send]", in the add's toast.
 AGENTS · My agent's heaps                         sometimes · core
 ┌──────────────────────────────────────────────┐
 │ Agents                                       │
-│ ▸ My agent works in 3 heaps                  │  folded by default, above Your decision
+│ ▸ My agent works in 3 heaps                  │  folded by default, above History
 │   Website · Acme            2 held   [Remove]│
 │   Launch · Acme             0 held   [Remove]│
 │   Personal                  5 held   [Remove]│
 │   [Add a heap ▾]                             │  the heaps I may edit in and haven't added
-│ Your decision …                              │
 │ History …                                    │
 └──────────────────────────────────────────────┘
 States: none yet ("Your agent takes no work yet", with how to start a loop); loading; a failed change.

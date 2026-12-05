@@ -60,9 +60,11 @@ heap would sit there with nobody to work on it. `upheap item send` in such a hea
 Run the same command again with `--accept-heap` to put the heap among your agent's heaps and send in one step, or
 run `upheap work accept` first. `upheap item add --send` is refused the same way, and adds nothing. A heap made from an
 item of one of your agent's heaps counts as one of them, so it stays in your agent's reach through the heap it was made
-from, even after you take it out with `work leave`. A heap your agent's run makes from the item it works on joins
-your agent's heaps outright: `work heaps` lists it, and it stays there, wherever the item goes, until you take it out
-with `work leave`.
+from, even after you take it out with `work leave`. Moving that item to a heap your agent doesn't take work from takes
+the made heap out of your agent's reach too: the turns your agent holds there are taken back, and one a run is working
+on is taken back when the run ends. This holds for everyone's agent, whoever moves the item. A heap your agent's run
+makes from the item it works on joins your agent's heaps outright: `work heaps` lists it, and it stays there, wherever
+the item goes, until you take it out with `work leave`.
 
 A heap set so agents prepare new notes prepares only what you add when your agent takes work from it. Otherwise the
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you

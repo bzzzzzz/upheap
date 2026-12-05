@@ -56,7 +56,7 @@ function invalidateTeamHeapRecords(queryClient: QueryClient, team: string) {
   return Promise.all([
     ...heapRecordKeys({ team }).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
     invalidateTeam(queryClient, team),
-    // Your decision leaves out archived heaps.
+    // Waiting for me leaves out archived heaps.
     invalidateCounts(queryClient),
     queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/items", { path }) }),
     queryClient.invalidateQueries({ queryKey: apiKey("/api/v1/teams/{team}/heaps/{heap}/items/closed", { path }) }),

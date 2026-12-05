@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useCallback } from "react";
 
+import { apiUrl } from "../api/address";
 import { isNotFound, type HeapRef } from "../api/client";
 import type { DocumentBlock, DocumentVersion } from "../api/schema";
 import { useDocumentComments, useDocumentVersion } from "../api/queries/documents";
@@ -75,7 +76,7 @@ function LoadedDocument({
   const comments = useDocumentComments(heap, item, number);
   // A document's images come from its own item's endpoint, and nowhere else.
   const images = useCallback(
-    (sha: string) => `/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/images/${sha}`,
+    (sha: string) => apiUrl(`/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/images/${sha}`),
     [heap.team, heap.heap, item],
   );
   // A block's addresses, of the shown version, so they never change under it.
