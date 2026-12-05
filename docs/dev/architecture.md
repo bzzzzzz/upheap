@@ -379,7 +379,8 @@ a fixed time.
    an archive of the parent there. Name checks take no locking reads, which would take gap locks that deadlock the
    tag writes of two teams. `service::access` has the details.
 2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
-   opposite directions can't wait for each other. The items that waited for the moved item keep it as their blocker,
+   opposite directions can't wait for each other. The heaps made from the moved item, and below them, are locked in
+   the same order, since the move takes back the turns there that leave their holder's agent heaps with it. The items that waited for the moved item keep it as their blocker,
    so they wait for the person (§3), and a move back makes it hold them again. A blocker in another team than the
    item it blocks is never named, to anyone. Since an item's heap can change, a write that finds the heap through a
    read before the lock reads the item again under the lock and refuses when it has left that heap.

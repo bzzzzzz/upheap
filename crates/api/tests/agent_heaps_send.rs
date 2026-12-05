@@ -893,11 +893,11 @@ async fn moving_a_note_out_of_the_set_takes_back_the_turns_in_the_heaps_made_fro
     expect_that!(turn_in(&w, &nested_id, &nested_key).await?, eq(&Value::Null));
     expect_that!(
         taken_back_whys_in(&w, &made_id, &key).await?,
-        elements_are![eq("moved")]
+        elements_are![eq("agent_heap_removed")]
     );
     expect_that!(
         taken_back_whys_in(&w, &nested_id, &nested_key).await?,
-        elements_are![eq("moved")]
+        elements_are![eq("agent_heap_removed")]
     );
     Ok(())
 }
