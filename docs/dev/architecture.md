@@ -74,6 +74,9 @@ The tables and columns are in the migrations. These are the conventions they fol
 - **A heap's place in the tree** is `heaps.parent_id`, a foreign key to another heap of the same team. A heap archived
   with the ones above it also records which one in `archived_with_id`, so unarchiving that heap brings back those
   and not the ones archived on their own earlier. An active heap's parent is always active; the service keeps it so.
+  A team's **root heap** is its heap with `parent_id` NULL: no column or flag marks it. The service keeps exactly one
+  per team: `create_team` makes it, no write clears a parent, and the root can't take one (every other heap is below
+  it). A team rename carries its name and slug to the root.
 - **Archiving** is a nullable `archived_at`. There are no hard deletes, and foreign keys use `ON DELETE RESTRICT`,
   so even an accidental `DELETE` fails instead of removing related rows. Relationship rows follow the same rule:
   taking a tag off an item sets `item_tags.removed_at`, and clearing a parameter value sets its `option_id` to
@@ -377,7 +380,8 @@ a fixed time.
    that is the size assumption. A parent change, an archive and an unarchive lock every heap of the team in the same
    way, since they read the team's tree and write the heaps in it, and the cycle check runs under those locks. A
    heap made under a parent locks the parent, and the heap of the note it is made from, in heap ID order, so it meets
-   an archive of the parent there. Name checks take no locking reads, which would take gap locks that deadlock the
+   an archive of the parent there. A team rename locks the team's root heap before the team row, since it renames
+   the root too. Name checks take no locking reads, which would take gap locks that deadlock the
    tag writes of two teams. `service::access` has the details.
 2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
    opposite directions can't wait for each other. The items that waited for the moved item keep it as their blocker,

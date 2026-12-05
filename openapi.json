@@ -3701,7 +3701,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays\nopen until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the\nheap must be made from the run's item, with a `context`, and the run goes on; the heap joins the run person's agent\nheaps. With `parent_id` the heap goes under that active heap of the team; in a run only under the heap of the note\nit is made from.",
+        "summary": "Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays\nopen until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the\nheap must be made from the run's item, with a `context`, and the run goes on; the heap joins the run person's agent\nheaps. With `parent_id` the heap goes under that active heap of the team, and without it under the team's root heap;\nin a run only under the heap of the note it is made from.",
         "operationId": "create_heap",
         "parameters": [
           {
@@ -3850,7 +3850,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`\nneed an admin, the context any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version.",
+        "summary": "Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`\nneed an admin, the context any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no\nparent) follows the team's name and slug, so a new name or slug on it is refused.",
         "operationId": "update_heap",
         "parameters": [
           {
@@ -3925,7 +3925,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle`",
+            "description": "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle` or `heap_needs_parent`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4100,7 +4100,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with\nactive heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with\n`with_descendants=true` to archive them with it, each as one that came with this heap.",
+        "summary": "Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with\nactive heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with\n`with_descendants=true` to archive them with it, each as one that came with this heap. The team's root heap\ncan't be archived (`root_heap_fixed`).",
         "operationId": "archive_heap",
         "parameters": [
           {
@@ -4165,7 +4165,7 @@
             }
           },
           "409": {
-            "description": "`heap_has_descendants`, with `descendants`",
+            "description": "`heap_has_descendants`, with `descendants`, or `root_heap_fixed`",
             "content": {
               "application/json": {
                 "schema": {
@@ -14459,7 +14459,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "An active heap of this team to put the new heap under. In a run it must be the heap of the note the heap is\nmade from."
+            "description": "An active heap of this team to put the new heap under; left out, it goes under the team's root heap. In a run\nit must be the heap of the note the heap is made from."
           },
           "slug": {
             "type": [
@@ -15529,7 +15529,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The heap of the same team this one sits under; `null` at the top level. Set with `PATCH` and `parent_id`."
+            "description": "The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.\nSet with `PATCH` and `parent_id`."
           },
           "priority": {
             "type": "integer",
@@ -15603,7 +15603,7 @@
                   "null"
                 ],
                 "format": "uuid",
-                "description": "The heap of the same team this one sits under; `null` at the top level."
+                "description": "The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent."
               }
             }
           }
@@ -15641,7 +15641,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The heap of the same team to put this one under, or `null` to make it a top-level heap. Needs an admin. The\nparent must be active, and not this heap or one under it."
+            "description": "The heap of the same team to put this one under. `null` is refused (`heap_needs_parent`) unless the heap is\nthe team's root, which has no parent and so is unchanged. Needs an admin. The parent must be active, and not\nthis heap or one under it."
           },
           "slug": {
             "type": [

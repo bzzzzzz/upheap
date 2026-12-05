@@ -3,7 +3,7 @@
 // them from the web app. Server build only.
 import type { Page } from "@playwright/test";
 
-import { changeState, closeItem, expect, isPhone, itemPane, test } from "./fixtures";
+import { changeState, closeItem, expect, isPhone, itemPane, openChildHeap, test } from "./fixtures";
 
 const headers = { "x-csrf-protection": "1" };
 
@@ -670,7 +670,8 @@ test("closing the item before a reply lands keeps a note with the comment", asyn
   expect((await questionsOf(page, item))[0].state).toBe("withdrawn");
 });
 
-test("in an archived heap a question shows its text and details, with no controls", async ({ page, heapPath }) => {
+test("in an archived heap a question shows its text and details, with no controls", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   await itemWithQuestions(page, heapPath, "Rotate the certs", [
     { kind: "question", text: "Which CA do we use?", details: "Internal or public." },
     { kind: "request", text: "Put a token in the vault." },

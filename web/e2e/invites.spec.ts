@@ -38,7 +38,7 @@ closed(
     const newcomerContext = await person();
     const samContext = await person();
     try {
-      // Ana signs in, makes the team Acme with its one heap, and copies a link from the Team page.
+      // Ana signs in, makes the team Acme with its root heap, which is its only heap, and copies a link from the Team page.
       const page = await ana.newPage();
       await page.goto(`${baseURL}/login`);
       // Registration is closed here, so the sign-in page offers no Create account and says why.
@@ -52,8 +52,6 @@ closed(
       await createTeam(page, "Acme");
       const teamPath = new URL(page.url()).pathname;
       const team = teamPath.split("/").pop();
-      const heap = await page.request.post(`/api/v1/teams/${team}/heaps`, { headers: CSRF, data: { name: "Launch" } });
-      expect(heap.status()).toBe(201);
       await page.goto(teamPath);
       await page.getByRole("button", { name: "Invite link", exact: true }).click();
       await inviteLinks(page).getByRole("listitem").first().getByRole("button", { name: "Copy", exact: true }).click();
@@ -98,7 +96,7 @@ closed(
       await expect(sam.getByRole("heading", { name: "Join Acme?" })).toBeVisible();
       await expect(sam.getByText(`You're signed in as Sam Ortiz (@${member.username}).`)).toBeVisible();
       await sam.getByRole("button", { name: "Join Acme", exact: true }).click();
-      await expect(sam).toHaveURL(`${baseURL}/teams/${team}/heaps/launch`);
+      await expect(sam).toHaveURL(`${baseURL}/teams/${team}/heaps/${team}`);
       await expect(sam.getByText("You joined Acme.")).toBeVisible();
 
       // Ana revokes the link, and it says so to whoever opens it after.
@@ -106,7 +104,7 @@ closed(
       await revokeFirstLink(page);
       // A member who opens it lands on the team whatever the link's state.
       await sam.goto(link);
-      await expect(sam).toHaveURL(`${baseURL}/teams/${team}/heaps/launch`);
+      await expect(sam).toHaveURL(`${baseURL}/teams/${team}/heaps/${team}`);
       await expect(sam.getByText("You're already in Acme.")).toBeVisible();
       // Anyone else is told it was revoked; a fresh context is signed out.
       const visitorContext = await person();
@@ -136,7 +134,7 @@ type Person = {
   id: string;
 };
 
-/** Makes the page's user the admin of a team called Acme, with `heaps` heaps, and a link to it. */
+/** Makes the page's user the admin of a team called Acme, with its root heap and `heaps` more under it, and a link to it. */
 async function acmeWithLink(page: Page, heaps: number) {
   const created = await page.request.post("/api/v1/teams", {
     headers: CSRF,
@@ -214,8 +212,8 @@ test("a member who opens the link lands on the team with a line saying they're i
     expect(joined.status()).toBe(201);
 
     await sam.page.goto(acme.path);
-    // No heaps, so the Team page; and Back doesn't return to the invite page.
-    await expect(sam.page).toHaveURL(`/teams/${acme.slug}`);
+    // Only the root heap, so that opens; and Back doesn't return to the invite page.
+    await expect(sam.page).toHaveURL(`/teams/${acme.slug}/heaps/${acme.slug}`);
     await expect(sam.page.getByText("You're already in Acme.")).toBeVisible();
     await sam.page.goBack();
     await expect(sam.page).not.toHaveURL(/\/invite\//);
@@ -228,7 +226,7 @@ test("a newcomer who creates an account through the link lands on the team's hea
   page,
   browser,
 }, testInfo) => {
-  const acme = await acmeWithLink(page, 1);
+  const acme = await acmeWithLink(page, 0);
   const nia = await newPerson(browser, testInfo, "Nia Park", false);
   try {
     await nia.page.goto(acme.path);
@@ -237,13 +235,13 @@ test("a newcomer who creates an account through the link lands on the team's hea
     await nia.page.getByLabel("Email").fill(nia.email);
     await nia.page.getByLabel("Password").fill(PASSWORD);
     await nia.page.getByRole("button", { name: "Create account and join" }).click();
-    await expect(nia.page).toHaveURL(`/teams/${acme.slug}/heaps/heap-1`);
-    await expect(nia.page.getByRole("heading", { name: "Heap 1" })).toBeVisible();
+    await expect(nia.page).toHaveURL(`/teams/${acme.slug}/heaps/${acme.slug}`);
+    await expect(nia.page.getByRole("heading", { name: "Acme" })).toBeVisible();
     await expect(nia.page.getByText("You joined Acme.")).toBeVisible();
 
     // Reloading doesn't bring the line back.
     await nia.page.reload();
-    await expect(nia.page.getByRole("heading", { name: "Heap 1" })).toBeVisible();
+    await expect(nia.page.getByRole("heading", { name: "Acme" })).toBeVisible();
     await expect(nia.page.getByText("You joined Acme.")).toHaveCount(0);
   } finally {
     await nia.context.close();
@@ -251,7 +249,7 @@ test("a newcomer who creates an account through the link lands on the team's hea
 });
 
 test("a team with two heaps lands a new member on its Team page", async ({ page, browser }, testInfo) => {
-  const acme = await acmeWithLink(page, 2);
+  const acme = await acmeWithLink(page, 1);
   const sam = await newPerson(browser, testInfo, "Sam Ortiz");
   try {
     await sam.page.goto(acme.path);

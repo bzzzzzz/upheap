@@ -58,17 +58,18 @@ async fn heap_list_shows_each_team_with_its_heaps() -> Result<()> {
     expect_that!(
         human.stdout,
         eq("Ada (ada, personal)\n  \
-              ada/personal  Personal  0 open\n  \
-              ada/backlog   backlog   0 open\n  \
-              ada/old       old       0 open  archived\n\
+              ada/personal   Personal  0 open\n    \
+              ada/backlog  backlog   0 open\n    \
+              ada/old      old       0 open  archived\n\
             \n\
             Infrastructure (infra)\n  \
-              infra/backlog  backlog  0 open\n  \
-              infra/ops      ops      1 open\n")
+              infra/infra      Infrastructure  0 open\n    \
+              infra/backlog  backlog         0 open\n    \
+              infra/ops      ops             1 open\n")
     );
     expect_that!(
         quiet.stdout,
-        eq("ada/personal\nada/backlog\nada/old\ninfra/backlog\ninfra/ops\n")
+        eq("ada/personal\nada/backlog\nada/old\ninfra/infra\ninfra/backlog\ninfra/ops\n")
     );
     let me: serde_json::Value = serde_json::from_str(&json.stdout)?;
     expect_that!(me["user"]["username"].as_str(), some(eq("ada")));
@@ -127,10 +128,11 @@ async fn heap_list_shows_heaps_under_their_parents_at_any_depth() -> Result<()> 
         human.stdout,
         ends_with(concat!(
             "Infrastructure (infra)\n",
-            "  infra/backlog     backlog  0 open\n",
-            "    infra/ops       ops      0 open\n",
-            "      infra/kernel  kernel   0 open\n",
-            "    infra/zeta      zeta     0 open  archived\n"
+            "  infra/infra         Infrastructure  0 open\n",
+            "    infra/backlog     backlog         0 open\n",
+            "      infra/ops       ops             0 open\n",
+            "        infra/kernel  kernel          0 open\n",
+            "      infra/zeta      zeta            0 open  archived\n"
         ))
     );
     Ok(())
@@ -163,8 +165,14 @@ async fn heap_use_sets_the_default_which_heap_list_marks() -> Result<()> {
         contains_substring(format!("server = \"{}\"", server.url))
     );
     expect_that!(cli.config_text(), contains_substring("heap = \"infra/ops\""));
-    expect_that!(listed.stdout, contains_substring("* infra/ops      ops      0 open"));
-    expect_that!(listed.stdout, contains_substring("  infra/backlog  backlog  0 open"));
+    expect_that!(
+        listed.stdout,
+        contains_substring("*   infra/ops      ops             0 open")
+    );
+    expect_that!(
+        listed.stdout,
+        contains_substring("    infra/backlog  backlog         0 open")
+    );
     Ok(())
 }
 
@@ -265,19 +273,19 @@ async fn heap_show_prints_the_context_indented_or_how_to_write_one() -> Result<(
     expect_that!(
         written.stdout,
         eq(
-            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
+            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
         )
     );
     expect_that!(
         empty.stdout,
         eq(
-            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  None. Write one with: upheap heap edit infra/backlog --context-file <file>\n"
+            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  None. Write one with: upheap heap edit infra/backlog --context-file <file>\n"
         )
     );
     expect_that!(
         default.stdout,
         starts_with(
-            "Personal · Ada · agents prepare new notes: off · your priority: 1\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n"
+            "Personal · Ada · agents prepare new notes: off · your priority: 1\nHeaps under it: ada/backlog, ada/old (archived)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n"
         )
     );
     expect_that!(
@@ -359,7 +367,7 @@ async fn heap_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
     expect_that!(
         shown.stdout,
         eq(
-            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
+            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
         )
     );
     expect_that!(again.stdout, eq("No change to infra/ops.\n"));
@@ -473,7 +481,7 @@ async fn heap_add_reports_what_the_server_refuses() -> Result<()> {
     let heaps = cli.run(&["heap", "list", "-q"]).await;
     expect_that!(
         heaps.stdout,
-        eq("ada/personal\nada/backlog\nada/old\ninfra/backlog\ninfra/ops\n")
+        eq("ada/personal\nada/backlog\nada/old\ninfra/infra\ninfra/backlog\ninfra/ops\n")
     );
     Ok(())
 }
@@ -870,8 +878,10 @@ async fn heap_edit_puts_a_heap_under_another_and_back_to_the_top_level() -> Resu
     expect_that!(stored_under["parent_id"], eq(&parent_id));
     expect_that!(listed.stdout, contains_substring("    infra/website"));
     expect_that!(again.stdout, eq("No change to infra/website.\n"));
-    expect_that!(top.stdout, eq("Moved infra/website to the top level.\n"));
-    expect_that!(stored_top["parent_id"].is_null(), eq(true));
+    // Every heap but the team's root sits under a parent, so the server refuses this and nothing changes.
+    expect_that!(top.stdout, eq(""));
+    expect_that!(top.stderr, contains_substring("heap_needs_parent"));
+    expect_that!(stored_top["parent_id"], eq(&parent_id));
     expect_that!(quiet.stdout, eq(""));
     Ok(())
 }
@@ -911,7 +921,8 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
         eq("Updated the context of infra/website.\nPut infra/website under infra/ops.\n")
     );
     expect_that!(stored["context"].as_str(), some(eq("The public site")));
-    expect_that!(parent_only.stdout, eq("Moved infra/website to the top level.\n"));
+    expect_that!(parent_only.stdout, eq(""));
+    expect_that!(parent_only.stderr, contains_substring("heap_needs_parent"));
     expect_that!(kept["context"].as_str(), some(eq("The public site")));
     expect_that!(conflict.exited(2), eq(true));
     Ok(())
@@ -930,6 +941,7 @@ async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Res
         .run(&["heap", "edit", "infra/ops", "--parent", "ada/backlog", "--no-context"])
         .await;
     let stored = stored_heap(&server, &ada, "infra/ops").await?;
+    let root = stored_heap(&server, &ada, "infra/infra").await?;
 
     // Assert
     expect_that!(refused.exited(3), eq(true));
@@ -938,7 +950,8 @@ async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Res
         contains_substring("a heap's parent must be in its team, infra")
     );
     expect_that!(stored["version"].as_u64(), some(eq(1)));
-    expect_that!(stored["parent_id"].is_null(), eq(true));
+    // Still under the team's root heap.
+    expect_that!(stored["parent_id"], eq(&root["id"]));
     Ok(())
 }
 
@@ -1007,13 +1020,17 @@ async fn heap_show_names_the_parent_and_the_heaps_under_it() -> Result<()> {
     // Act
     let parent = cli.run(&["heap", "show", "infra/backlog"]).await;
     let child = cli.run(&["heap", "show", "infra/kernel"]).await;
-    let lone = cli.run(&["heap", "show", "infra/ops"]).await;
+    // A team's root heap with nothing under it has neither line.
+    server
+        .send(&ada, "POST", "/teams", Some(json!({ "name": "Solo", "slug": "solo" })))
+        .await?;
+    let lone = cli.run(&["heap", "show", "solo/solo"]).await;
 
     // Assert
     expect_that!(
         parent.stdout,
         starts_with(
-            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\nHeaps under it: infra/kernel, infra/old-kernel (archived)\n\nWeights\n"
+            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\nHeaps under it: infra/kernel, infra/old-kernel (archived)\n\nWeights\n"
         )
     );
     expect_that!(

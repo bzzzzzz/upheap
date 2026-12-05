@@ -13,6 +13,7 @@ import {
   markDoneFromList,
   moreEntry,
   openHistory,
+  openChildHeap,
   openMore,
   PASSWORD,
   row,
@@ -422,7 +423,8 @@ test("on a phone the row carries the agent mark and the forms open as sheets tha
   await expect(who(page)).toBeVisible();
 });
 
-test("the item in an archived heap shows no agent chip", async ({ page, heapPath }) => {
+test("the item in an archived heap shows no agent chip", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   const { key } = await seed(page, heapPath, "Rotate the certs", true);
   await open(page, heapPath, key, "Rotate the certs");
   await expect(chip(page)).toBeVisible();

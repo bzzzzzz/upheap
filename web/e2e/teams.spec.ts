@@ -79,7 +79,7 @@ test("a team is created with or without a link name, and a taken one is said und
 
   // The rows say the role, members and heaps.
   const acme = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Open Acme" }) });
-  await expect(acme).toContainText("Admin · 1 member · 0 heaps");
+  await expect(acme).toContainText("Admin · 1 member · 1 heap");
   const personal = page.getByRole("listitem").filter({ hasText: "Only you" });
   await expect(personal).toContainText("Only you · 1 heap");
 });
@@ -143,7 +143,7 @@ test("the counts come from the server: open items per heap, members per team", a
   await expect(page.getByRole("heading", { name: "Members · 2" })).toBeVisible();
   await page.goto("/teams");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Open Counting" }) });
-  await expect(row).toContainText("Admin · 2 members · 1 heap");
+  await expect(row).toContainText("Admin · 2 members · 2 heaps");
 });
 
 test("a member is added from the search with the keyboard, and removing one says what happens", async ({
@@ -187,7 +187,7 @@ test("a member is added from the search with the keyboard, and removing one says
   await expect(page.getByText("No one matches.")).toBeVisible();
   await search.fill("");
 
-  const question = "Remove Sam Ortiz from Acme? They lose access to Launch. Their items stay.";
+  const question = "Remove Sam Ortiz from Acme? They lose access to Acme and Launch. Their items stay.";
   if (isPhone(page)) {
     // On a phone the row's actions are in a sheet, which asks there.
     await members(page).getByRole("button", { name: "Actions for Sam Ortiz" }).click();

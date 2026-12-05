@@ -76,7 +76,7 @@ fn member<'a>(team: &'a Value, user: &str) -> &'a Value {
 
 #[gtest]
 #[tokio::test]
-async fn a_new_team_has_its_creator_as_admin_and_no_heaps() -> Result<()> {
+async fn a_new_team_has_its_creator_as_admin_and_a_root_heap() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, _) = app.register_as("ada@example.test", "Ada").await?;
@@ -88,7 +88,21 @@ async fn a_new_team_has_its_creator_as_admin_and_no_heaps() -> Result<()> {
     // Assert
     expect_that!(team["name"], eq(&json!("Platform")));
     expect_that!(team["role"], eq(&json!("admin")));
-    expect_that!(team["heaps"], eq(&json!([])));
+    // The team's root heap: named and slugged after it, with no parent, and not renamed or archived on its own.
+    expect_that!(team["heaps"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(team["heaps"][0]["name"], eq(&json!("Platform")));
+    expect_that!(team["heaps"][0]["slug"], eq(&json!("platform")));
+    expect_that!(team["heaps"][0]["parent_id"], eq(&Value::Null));
+    expect_that!(
+        team["heaps"][0]["allowed_actions"],
+        eq(&json!([
+            "edit_context",
+            "edit_weights",
+            "set_agents_prepare",
+            "set_priority",
+            "view_history"
+        ]))
+    );
     expect_that!(team["members"][0]["display_name"], eq(&json!("Ada")));
     expect_that!(team["members"][0]["allowed_actions"], eq(&json!([])));
     expect_that!(
@@ -315,6 +329,72 @@ async fn setting_the_same_role_changes_nothing() -> Result<()> {
     // Assert
     expect_that!(same.status, eq(StatusCode::OK));
     expect_that!(app.audit_entries(&grace_id).await?.len(), eq(before));
+    Ok(())
+}
+
+/// The team's heaps, as `GET` on the team lists them.
+async fn heaps_of(app: &TestApp, session: &str, team: &str) -> Result<Vec<Value>> {
+    let team = get_team(app, session, team).await?;
+    Ok(team.body["heaps"].as_array().context("no heaps")?.clone())
+}
+
+#[gtest]
+#[tokio::test]
+async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register("ada@example.test").await?;
+    let team = create_team(&app, &ada, "Platform").await?;
+    let id = team["id"].as_str().context("no id")?.to_owned();
+    let path = app.team_url(&id).await?;
+    let root = heaps_of(&app, &ada, &id).await?[0]["id"]
+        .as_str()
+        .context("no root")?
+        .to_owned();
+    let child = app
+        .send(
+            Method::POST,
+            &format!("{path}/heaps"),
+            Some(&ada),
+            Some(json!({ "name": "Infra" })),
+        )
+        .await?;
+    anyhow::ensure!(child.status == StatusCode::CREATED, "child: {}", child.body);
+
+    // Act
+    let renamed = app
+        .patch(&ada, &path, &team["version"], json!({ "name": "Ops" }))
+        .await?;
+    let reslugged = app
+        .patch(&ada, &path, &renamed.body["version"], json!({ "slug": "infra" }))
+        .await?;
+    let heaps = heaps_of(&app, &ada, &id).await?;
+    let entries = app.audit_entries(&root).await?;
+
+    // Assert
+    expect_that!(renamed.status, eq(StatusCode::OK));
+    expect_that!(reslugged.status, eq(StatusCode::OK));
+    let root_now = heaps.iter().find(|heap| heap["id"] == json!(root)).context("root")?;
+    expect_that!(root_now["name"], eq(&json!("Ops")));
+    // Another heap of the team has `infra`.
+    expect_that!(root_now["slug"], eq(&json!("infra-2")));
+    expect_that!(
+        entries,
+        elements_are![
+            eq(&(
+                "heap_created".to_owned(),
+                json!({ "slug": "platform", "name": "Platform" })
+            )),
+            eq(&(
+                "heap_updated".to_owned(),
+                json!({ "name": { "before": "Platform", "after": "Ops" } })
+            )),
+            eq(&(
+                "heap_updated".to_owned(),
+                json!({ "slug": { "before": "platform", "after": "infra-2" } })
+            )),
+        ]
+    );
     Ok(())
 }
 
@@ -688,7 +768,8 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
     expect_that!(renamed.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(role.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(after.body["name"], eq(&json!("Platform")));
-    expect_that!(after.body["heaps"].as_array().map(Vec::len), some(eq(0)));
+    // Only the team's root heap: the refused heap request made none.
+    expect_that!(after.body["heaps"].as_array().map(Vec::len), some(eq(1)));
     expect_that!(member(&after.body, &grace_id)["role"], eq(&json!("member")));
     // Her personal team and Platform: the refused request made no team.
     expect_that!(me.body["teams"].as_array().map(Vec::len), some(eq(2)));

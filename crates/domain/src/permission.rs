@@ -625,7 +625,7 @@ pub enum HeapAction {
 }
 
 /// What `role` can do with `heap`. An archived heap allows only unarchiving and reading its history, and a member
-/// may only write its context.
+/// may only write its context. The team's root heap can't be renamed or archived.
 pub fn allowed_heap_actions(heap: &Heap, role: Role) -> Vec<HeapAction> {
     let can_edit_context = !heap.is_archived() && Permission::EditItems.is_granted_to(role);
     if !Permission::ManageHeaps.is_granted_to(role) {
@@ -639,7 +639,12 @@ pub fn allowed_heap_actions(heap: &Heap, role: Role) -> Vec<HeapAction> {
     if heap.is_archived() {
         return vec![HeapAction::Unarchive, HeapAction::SetPriority, HeapAction::ViewHistory];
     }
-    let mut actions = vec![HeapAction::Rename, HeapAction::Archive];
+    // The root follows the team: renaming the team renames it, and it is never archived.
+    let mut actions = if heap.is_root() {
+        Vec::new()
+    } else {
+        vec![HeapAction::Rename, HeapAction::Archive]
+    };
     if can_edit_context {
         actions.push(HeapAction::EditContext);
     }
@@ -696,9 +701,16 @@ mod tests {
             agents_prepare: false,
             origin_id: None,
             archived_at: archived.then_some(Timestamp::EPOCH),
-            parent_id: None,
+            parent_id: Some(crate::HeapId::from_uuid(Uuid::from_u128(9))),
             archived_with_id: None,
             version: Version::INITIAL,
+        }
+    }
+
+    fn root_heap() -> Heap {
+        Heap {
+            parent_id: None,
+            ..heap(false)
         }
     }
 
@@ -877,6 +889,20 @@ mod tests {
             allowed_heap_actions(&heap(true), Role::Admin),
             elements_are![
                 eq(&HeapAction::Unarchive),
+                eq(&HeapAction::SetPriority),
+                eq(&HeapAction::ViewHistory)
+            ]
+        );
+    }
+
+    #[gtest]
+    fn the_root_heap_is_neither_renamed_nor_archived() {
+        expect_that!(
+            allowed_heap_actions(&root_heap(), Role::Admin),
+            elements_are![
+                eq(&HeapAction::EditContext),
+                eq(&HeapAction::EditWeights),
+                eq(&HeapAction::SetAgentsPrepare),
                 eq(&HeapAction::SetPriority),
                 eq(&HeapAction::ViewHistory)
             ]

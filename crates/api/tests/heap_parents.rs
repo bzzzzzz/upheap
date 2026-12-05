@@ -122,10 +122,12 @@ async fn an_admin_sets_and_clears_a_heap_parent() -> Result<()> {
     let listed = parent_in_me(&ada, &child).await?;
     let again = ada.set_parent(&child, Some(&parent)).await?;
     let cleared = ada.set_parent(&child, None).await?;
+    let after_clearing = ada.get(&child).await?;
     let entries = ada.app.audit_entries(&child).await?;
 
     // Assert
-    expect_that!(before["parent_id"], eq(&Value::Null));
+    // A heap made with no parent sits under the team's root heap.
+    expect_that!(before["parent_id"], eq(&json!(ada.home)));
     expect_that!(set.status, eq(StatusCode::OK));
     expect_that!(set.body["parent_id"], eq(&json!(parent)));
     expect_that!(
@@ -135,7 +137,10 @@ async fn an_admin_sets_and_clears_a_heap_parent() -> Result<()> {
     expect_that!(read["parent_id"], eq(&json!(parent)));
     expect_that!(listed, eq(&json!(parent)));
     expect_that!(again.body["version"], eq(&set.body["version"]));
-    expect_that!(cleared.body["parent_id"], eq(&Value::Null));
+    // Every heap but the root keeps a parent: clearing it is refused and nothing changes.
+    expect_that!(cleared.status, eq(StatusCode::CONFLICT));
+    expect_that!(code(&cleared), some(eq("heap_needs_parent")));
+    expect_that!(after_clearing, eq(&read));
     let changes: Vec<&Value> = entries
         .iter()
         .filter(|(action, _)| action == "heap_parent_changed")
@@ -143,10 +148,10 @@ async fn an_admin_sets_and_clears_a_heap_parent() -> Result<()> {
         .collect();
     expect_that!(
         changes,
-        elements_are![
-            eq(&&json!({ "parent": { "before": null, "after": { "id": parent, "name": "Parent" } } })),
-            eq(&&json!({ "parent": { "before": { "id": parent, "name": "Parent" }, "after": null } })),
-        ]
+        elements_are![eq(&&json!({ "parent": {
+                "before": { "id": ada.home, "name": "Personal" },
+                "after": { "id": parent, "name": "Parent" },
+            } })),]
     );
     Ok(())
 }
@@ -195,14 +200,18 @@ async fn a_cycle_is_refused_and_nothing_changes() -> Result<()> {
     let own = ada.set_parent(&top, Some(&top)).await?;
     let under_child = ada.set_parent(&top, Some(&child)).await?;
     let under_grandchild = ada.set_parent(&top, Some(&grandchild)).await?;
+    // The root has every other heap below it, so it can't take a parent either.
+    let root_under_top = ada.set_parent(&ada.home, Some(&top)).await?;
 
     // Assert
-    for refused in [&own, &under_child, &under_grandchild] {
+    for refused in [&own, &under_child, &under_grandchild, &root_under_top] {
         expect_that!(refused.status, eq(StatusCode::CONFLICT));
         expect_that!(code(refused), some(eq("parent_cycle")));
     }
-    expect_that!(ada.get(&top).await?["parent_id"], eq(&Value::Null));
+    expect_that!(ada.get(&top).await?["parent_id"], eq(&json!(ada.home)));
     expect_that!(ada.get(&top).await?["version"], eq(&json!(1)));
+    expect_that!(ada.get(&ada.home).await?["parent_id"], eq(&Value::Null));
+    expect_that!(ada.get(&ada.home).await?["version"], eq(&json!(1)));
     Ok(())
 }
 
@@ -310,7 +319,7 @@ async fn a_new_heap_can_be_made_under_a_parent() -> Result<()> {
     // Assert
     expect_that!(created.status, eq(StatusCode::CREATED));
     expect_that!(created.body["parent_id"], eq(&json!(parent)));
-    expect_that!(ada.get(&parent).await?["parent_id"], eq(&Value::Null));
+    expect_that!(ada.get(&parent).await?["parent_id"], eq(&json!(ada.home)));
     expect_that!(entries.len(), eq(1));
     expect_that!(entries[0].0, eq("heap_created"));
     Ok(())
@@ -540,5 +549,35 @@ async fn archiving_with_the_flag_a_heap_that_has_nothing_under_it_is_a_plain_arc
     // Assert
     expect_that!(archived.status, eq(StatusCode::OK));
     expect_that!(ada.archived(&heap).await?, eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_root_heap_keeps_its_name_and_slug_and_is_not_archived_but_takes_a_context() -> Result<()> {
+    // Arrange
+    let ada = ada().await?;
+    ada.heap("Child", None).await?;
+
+    // Act
+    let renamed = ada.patch(&ada.home, json!({ "name": "Home" })).await?;
+    let reslugged = ada.patch(&ada.home, json!({ "slug": "home" })).await?;
+    let archived = ada.archive(&ada.home, true).await?;
+    let described = ada.patch(&ada.home, json!({ "context": "Where it starts" })).await?;
+    let no_parent = ada.set_parent(&ada.home, None).await?;
+    let read = ada.get(&ada.home).await?;
+
+    // Assert
+    for refused in [&renamed, &reslugged, &archived] {
+        expect_that!(refused.status, eq(StatusCode::CONFLICT));
+        expect_that!(code(refused), some(eq("root_heap_fixed")));
+    }
+    expect_that!(described.status, eq(StatusCode::OK));
+    expect_that!(no_parent.status, eq(StatusCode::OK));
+    expect_that!(read["name"], eq(&json!("Personal")));
+    expect_that!(read["slug"], eq(&json!("personal")));
+    expect_that!(read["archived_at"], eq(&Value::Null));
+    expect_that!(read["context"], eq(&json!("Where it starts")));
+    expect_that!(read["version"], eq(&json!(2)));
     Ok(())
 }

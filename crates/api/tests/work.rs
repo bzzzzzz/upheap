@@ -2596,8 +2596,15 @@ async fn closing_an_item_by_hand_mid_run_takes_it_back_and_ends_the_run() -> Res
 #[gtest]
 #[tokio::test]
 async fn archiving_the_heap_ends_live_runs_as_taken_back() -> Result<()> {
-    // Arrange
+    // Arrange: in a heap under the root, which can't be archived.
     let w = world().await?;
+    let child = w.app.child_heap(&w.session, &w.heap, "Work").await?;
+    w.app.accept_heap(&w.session, &child).await?;
+    let w = World {
+        heap_ref: heap_ref(&w.app, &child).await?,
+        heap: child,
+        ..w
+    };
     let _key = w.add_sent("Rotate the certs").await?;
     let run = w.claimed().await?;
     let path = w.app.heap_url(&w.heap).await?;

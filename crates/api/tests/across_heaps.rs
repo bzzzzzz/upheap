@@ -165,7 +165,8 @@ async fn items_are_ordered_by_score_across_heaps_each_with_its_heap() -> Result<
     let rows = list["ranked"].as_array().context("rows")?;
     expect_that!(rows[0]["heap"]["id"], eq(&json!(personal)));
     expect_that!(rows[1]["heap"]["id"], eq(&json!(shared)));
-    expect_that!(rows[1]["heap"]["slug"], eq(&json!("shared")));
+    // The team's root heap has the team's slug.
+    expect_that!(rows[1]["heap"]["slug"], eq(&json!("shared-2")));
     expect_that!(rows[1]["heap"]["team_slug"], eq(&json!("shared")));
     expect_that!(rows[1]["heap"]["team_name"], eq(&json!("Shared")));
     expect_that!(

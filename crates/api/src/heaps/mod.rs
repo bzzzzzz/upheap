@@ -131,14 +131,15 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
 /// Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under
 /// another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
 /// need an admin, the context any member. A body that sets a field the caller may not change is refused whole
-/// with 403, and saves nothing. A save that changes nothing succeeds and keeps the version.
+/// with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
+/// parent) follows the team's name and slug, so a new name or slug on it is refused.
 #[utoipa::path(patch, path = "/teams/{team}/heaps/{heap}", tag = "heaps", security(("session" = [])),
     params(HeapParams, IfMatchHeader), request_body = HeapPatchDto,
     responses(
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), or for `parent_id` `parent_archived` or `parent_cycle`", body = Problem),
+        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle` or `heap_needs_parent`", body = Problem),
         (status = 422, description = "Invalid fields, or `invalid_handle` with a `hint`", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]
@@ -285,14 +286,15 @@ fn to_agent_heap_change_dto(change: &AgentHeapChange) -> AgentHeapChangeDto {
 
 /// Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with
 /// active heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with
-/// `with_descendants=true` to archive them with it, each as one that came with this heap.
+/// `with_descendants=true` to archive them with it, each as one that came with this heap. The team's root heap
+/// can't be archived (`root_heap_fixed`).
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/archive", tag = "heaps", security(("session" = [])),
     params(HeapParams, ArchiveQuery),
     responses(
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_has_descendants`, with `descendants`", body = Problem),
+        (status = 409, description = "`heap_has_descendants`, with `descendants`, or `root_heap_fixed`", body = Problem),
     ))]
 async fn archive_heap(
     State(state): State<AppState>,

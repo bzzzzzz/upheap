@@ -131,8 +131,8 @@ pub struct CreateHeapDto {
     /// in a run, where it must be the run's item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_id: Option<Uuid>,
-    /// An active heap of this team to put the new heap under. In a run it must be the heap of the note the heap is
-    /// made from.
+    /// An active heap of this team to put the new heap under; left out, it goes under the team's root heap. In a run
+    /// it must be the heap of the note the heap is made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<Uuid>,
 }

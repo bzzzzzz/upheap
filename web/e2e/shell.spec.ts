@@ -281,7 +281,8 @@ test("the arrow keys move through the heaps from the search field", async ({ pag
   const start = page.url();
   const heaps = await openSwitcher(page);
   await expect(heaps.getByLabel("Find a heap")).toBeFocused();
-  // The first row is the first heap by name, the one to start on is somewhere after it.
+  // The first row is the team's root heap, the one to start on; the heaps under it follow.
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
@@ -334,7 +335,7 @@ test("archived heaps are folded away, and found by search", async ({ page }) => 
   await expect(heaps.getByRole("status")).toHaveText("1 heap");
   // Unarchived results keep their count.
   await heaps.getByLabel("Find a heap").fill("alpha");
-  await expect(heaps.getByRole("menuitem", { name: /^Alpha\s*, 0 open$/ })).toBeVisible();
+  await expect(heaps.getByRole("menuitem", { name: /^Alpha · in Personal\s*, 0 open$/ })).toBeVisible();
 });
 
 test("Recent lists the heaps opened last, without the one on screen", async ({ page }) => {

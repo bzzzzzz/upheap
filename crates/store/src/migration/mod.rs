@@ -67,6 +67,7 @@ mod m20270101_000061_documents;
 mod m20270102_000062_document_comments;
 mod m20270103_000063_document_images;
 mod m20270104_000064_question_documents;
+mod m20270105_000065_team_root_heaps;
 
 pub struct Migrator;
 
@@ -138,6 +139,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270102_000062_document_comments::Migration),
             Box::new(m20270103_000063_document_images::Migration),
             Box::new(m20270104_000064_question_documents::Migration),
+            Box::new(m20270105_000065_team_root_heaps::Migration),
         ]
     }
 }

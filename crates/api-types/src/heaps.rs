@@ -117,8 +117,9 @@ pub struct HeapDto {
     pub priority: u8,
     /// Send back in `If-Match` when renaming or changing the context or weights.
     pub version: u32,
-    /// The heap of the same team this one sits under; `null` at the top level. Set with `PATCH` and `parent_id`.
-    // Decoding tolerates an older server that doesn't send it (as top level); every response of this server does, so
+    /// The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
+    /// Set with `PATCH` and `parent_id`.
+    // Decoding tolerates an older server that doesn't send it (as the root); every response of this server does, so
     // the schema says required.
     #[serde(default)]
     #[schema(required = true)]
@@ -152,8 +153,9 @@ pub struct HeapPatchDto {
     /// Whether agents prepare new notes. Needs an admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_prepare: Option<bool>,
-    /// The heap of the same team to put this one under, or `null` to make it a top-level heap. Needs an admin. The
-    /// parent must be active, and not this heap or one under it.
+    /// The heap of the same team to put this one under. `null` is refused (`heap_needs_parent`) unless the heap is
+    /// the team's root, which has no parent and so is unchanged. Needs an admin. The parent must be active, and not
+    /// this heap or one under it.
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Uuid>, nullable)]
     pub parent_id: Option<Option<Uuid>>,

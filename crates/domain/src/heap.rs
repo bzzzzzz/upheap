@@ -95,6 +95,8 @@ pub enum HeapParentError {
     Archived,
     #[error("a heap can't sit under itself or under a heap below it")]
     Cycle,
+    #[error("Every heap sits under the team's root heap")]
+    Missing,
 }
 
 /// Whether `parent` may be the parent of the heap `heap_id` (`None` for a heap not made yet): not the heap itself or
@@ -300,6 +302,12 @@ mod tests {
     }
 
     #[gtest]
+    fn only_a_heap_with_no_parent_is_the_root() {
+        expect_that!(heap(1, "A", None).is_root(), eq(true));
+        expect_that!(heap(2, "B", Some(1)).is_root(), eq(false));
+    }
+
+    #[gtest]
     fn archived_with_follows_only_the_heaps_that_went_with_it() {
         let mut heaps = tree();
         // 3 and 4 went with 1; 2 was archived on its own earlier.
@@ -334,7 +342,8 @@ pub struct Heap {
     pub origin_id: Option<ItemId>,
     /// `None` while the heap is active.
     pub archived_at: Option<Timestamp>,
-    /// The heap this one sits under, in the same team. An active heap's parent is active.
+    /// The heap this one sits under, in the same team. An active heap's parent is active. Only the team's root heap
+    /// has none.
     pub parent_id: Option<HeapId>,
     /// The heap whose archiving archived this one with it, so unarchiving that heap brings this one back. `None` for
     /// an active heap and for one archived on its own.
@@ -343,6 +352,11 @@ pub struct Heap {
 }
 
 impl Heap {
+    /// Whether this is its team's root heap: the only one with no parent.
+    pub const fn is_root(&self) -> bool {
+        self.parent_id.is_none()
+    }
+
     pub const fn is_archived(&self) -> bool {
         self.archived_at.is_some()
     }
