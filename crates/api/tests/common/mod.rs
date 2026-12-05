@@ -318,17 +318,6 @@ impl TestApp {
         Ok((found.rows.len(), found.truncated))
     }
 
-    /// How many decisions wait for the user with `user_id`, and how many rows the list holds when it is capped at
-    /// `max_rows`, which the cap's real size makes too many items to make in a test.
-    pub async fn decisions_capped(&self, user_id: &str, max_rows: usize) -> Result<(u32, usize)> {
-        let principal = service::Principal {
-            user_id: UserId::from_uuid(user_id.parse()?),
-            run: None,
-        };
-        let decisions = self.services.list_decisions_capped(principal, max_rows).await?;
-        Ok((decisions.count, decisions.rows.len()))
-    }
-
     /// The runs of the user's history, newest first, read `page_size` at a time: the run IDs of each page.
     pub async fn results_in_pages(&self, user_id: &str, page_size: u64) -> Result<Vec<Vec<String>>> {
         let principal = service::Principal {

@@ -1269,59 +1269,6 @@
         ]
       }
     },
-    "/api/v1/me/decisions": {
-      "get": {
-        "tags": [
-          "me"
-        ],
-        "summary": "What agents finished that waits for the signed-in user to decide: items an agent brought to a stable state (a\nnote with context, a defined task) that are still at it, not started and not closed, and notes that became other\nitems and have not been sent on, in the active heaps of their teams, one row each, most important first. Rows are\nordered by the item's ranking score in its own heap times your priority for that heap, highest first, then by heap\nname and the item's position; a note that became other items takes the best score of what was made from it that is\nranked, or 0. At most 500 rows come back; `count` is the true total. Read-only, for any member.",
-        "operationId": "get_decisions",
-        "parameters": [
-          {
-            "name": "Time-Zone",
-            "in": "header",
-            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Decisions"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`unauthenticated`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          },
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/v1/me/email-changes": {
       "post": {
         "tags": [
@@ -14851,58 +14798,6 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
-          }
-        }
-      },
-      "DecisionRow": {
-        "type": "object",
-        "description": "An item an agent brought to a stable state, which waits for the caller.",
-        "required": [
-          "item",
-          "heap",
-          "arrived"
-        ],
-        "properties": {
-          "arrived": {
-            "type": "string",
-            "description": "How long ago the agent's turn ended, in calendar days in the client's time zone: \"today\", \"yesterday\",\n\"4 days ago\"."
-          },
-          "became_label": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What a note that became other items became, in words: \"made 3 tasks\". `null` on any other row."
-          },
-          "heap": {
-            "$ref": "#/components/schemas/ItemHeap"
-          },
-          "item": {
-            "$ref": "#/components/schemas/WaitingItem",
-            "description": "The item, at its stage now. For a note that became other items, the note. It has no open turn."
-          }
-        }
-      },
-      "Decisions": {
-        "type": "object",
-        "description": "What waits for the caller's decision: items an agent brought to a stable state, in their active heaps, most\nimportant first.",
-        "required": [
-          "count",
-          "rows"
-        ],
-        "properties": {
-          "count": {
-            "type": "integer",
-            "format": "int32",
-            "description": "How many rows wait. At most 500 are in `rows`; this is the true total.",
-            "minimum": 0
-          },
-          "rows": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DecisionRow"
-            },
-            "description": "Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap\nname, then the item's position in its heap. A note that became other items takes the best score of what was\nmade from it that is ranked, or 0."
           }
         }
       },

@@ -1,5 +1,4 @@
-// The Agents page (ux.md, Agents): Your decision, the items an agent brought to a stable state that wait for the person,
-// and the history of the runs that ended as reached. Nothing in the web app runs an agent, so the runs are made through
+// The Agents page (ux.md, Agents): the history of the runs that ended as reached. Nothing in the web app runs an agent, so the runs are made through
 // the API, as a loop would: add, send, claim, reach. Server build only.
 import type { Page } from "@playwright/test";
 
@@ -65,19 +64,16 @@ async function openAgents(page: Page) {
   await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
 }
 
-test("with nothing finished, the page says how to start an agent and has no Your decision", async ({ page }) => {
+test("with nothing finished, the page says how to start an agent", async ({ page }) => {
   await openAgents(page);
 
   await expect(page.getByText("No agent has finished anything yet.")).toBeVisible();
   await expect(page.getByText("Start one in a terminal:")).toBeVisible();
   await expect(page.getByText("upheap work run", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Your decision/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "History" })).toHaveCount(0);
 });
 
-test("an item an agent reached is under Your decision and in the history, with its result and pull request", async ({
-  page,
-  heapPath,
-}) => {
+test("an item an agent reached is in the history, with its result and pull request", async ({ page, heapPath }) => {
   await seedReached(page, heapPath, "Rotate the certs", "Opened the change", [
     "https://github.com/acme/app/pull/7",
     "https://example.com/notes/rotation",
@@ -85,14 +81,8 @@ test("an item an agent reached is under Your decision and in the history, with i
 
   await openAgents(page);
 
-  // Your decision: the count on the heading and not on the entry, the item, where it is and when it arrived.
-  await expect(page.getByRole("button", { name: "Your decision · 1" })).toBeVisible();
+  // The navigation entry counts nothing.
   await expect(entry(page)).toHaveText("Agents");
-  const decision = page.getByRole("region", { name: "Your decision" }).getByRole("listitem");
-  await expect(decision).toHaveCount(1);
-  await expect(decision).toContainText("Rotate the certs");
-  await expect(decision).toContainText("note, with context");
-  await expect(decision).toContainText("today");
 
   // The history: the day, the run, what it reached, the result and the links.
   const history = page.getByRole("region", { name: "History" });
@@ -108,7 +98,7 @@ test("an item an agent reached is under Your decision and in the history, with i
   await expect(page.getByText("That's the last 30 days. Older runs are on their items.")).toBeVisible();
 
   // A title opens the item over the page.
-  await decision.getByRole("link", { name: "Rotate the certs" }).click();
+  await run.getByRole("link", { name: "Rotate the certs" }).click();
   await expect(page).toHaveURL(/\/items\//);
 });
 
@@ -129,40 +119,6 @@ test("a run that went past its goal says it skipped the goal", async ({ page, he
   await expect(page.getByRole("region", { name: "History" }).getByRole("listitem")).toContainText(
     "reached: defined (skipped with context)",
   );
-  await expect(page.getByRole("region", { name: "Your decision" }).getByRole("listitem")).toContainText(
-    "task, defined",
-  );
-});
-
-test("more than five decisions show five, then Show N more and Show less", async ({ page, heapPath }) => {
-  for (let count = 1; count <= 7; count++) await seedReached(page, heapPath, `Note ${count}`);
-  await openAgents(page);
-  const decisions = page.getByRole("region", { name: "Your decision" }).getByRole("listitem");
-
-  await expect(page.getByRole("button", { name: "Your decision · 7" })).toBeVisible();
-  await expect(decisions).toHaveCount(5);
-  await page.getByRole("button", { name: "Show 2 more" }).click();
-  await expect(decisions).toHaveCount(7);
-  await page.getByRole("button", { name: "Show less" }).click();
-  await expect(decisions).toHaveCount(5);
-});
-
-test("folding Your decision hides its rows, keeps the count and survives a reload", async ({ page, heapPath }) => {
-  await seedReached(page, heapPath, "Rotate the certs");
-  await openAgents(page);
-  const heading = page.getByRole("button", { name: "Your decision · 1" });
-  const decisions = page.getByRole("region", { name: "Your decision" }).getByRole("listitem");
-  await expect(decisions).toHaveCount(1);
-
-  await heading.click();
-
-  await expect(decisions).toHaveCount(0);
-  await expect(heading).toHaveAttribute("aria-expanded", "false");
-  await page.reload();
-  await expect(heading).toHaveAttribute("aria-expanded", "false");
-  await expect(decisions).toHaveCount(0);
-  await heading.click();
-  await expect(decisions).toHaveCount(1);
 });
 
 test("on a phone the Agents tab is there, and Closed is in More", async ({ page }) => {
@@ -179,13 +135,12 @@ test("on a phone the Agents tab is there, and Closed is in More", async ({ page 
 
 test("a phone's rows and buttons are at least 44 px tall", async ({ page, heapPath }) => {
   test.skip(!isPhone(page), "Touch sizes are the phone's.");
-  for (let count = 1; count <= 6; count++) await seedReached(page, heapPath, `Note ${count}`);
+  await seedReached(page, heapPath, "Rotate the certs");
   await openAgents(page);
 
   for (const control of [
-    page.getByRole("button", { name: "Your decision · 6" }),
-    page.getByRole("button", { name: "Show 1 more" }),
-    page.getByRole("region", { name: "Your decision" }).getByRole("link").first(),
+    page.getByRole("button", { name: /^My agent/ }),
+    page.getByRole("region", { name: "History" }).getByRole("link", { name: "Rotate the certs" }),
   ]) {
     const box = await control.boundingBox();
     expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
