@@ -20,7 +20,7 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 /// What changed between two versions of a document, block by block. `{document}` is the document's number. `to` is the
 /// latest version when left out, and `from` the version before `to`.
 ///
-/// Blocks are matched by key. A block removed and one added in the same stretch between unchanged blocks are paired in
+/// Blocks are matched by the hash of their text, the part of the key before a repeat's `-2`, `-3`. A block removed and one added in the same stretch between unchanged blocks are paired in
 /// order as `changed`; only a changed block with text on both sides has a word diff in `words`.
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/diff", tag = "items", security(("session" = [])),
     params(DocumentParams, DocumentDiffQueryDto, TimeZoneHeader),
