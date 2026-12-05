@@ -794,8 +794,9 @@ A document is an item's published Markdown, read on a page of its own, a version
 
 1. Its address is `/teams/{team}/heaps/{heap}/items/{key}/d{n}`, with `?v={N}` for an earlier version (`&from={N}`, or
    `?from={N}` for the latest, for Show changes, point 13); without it the page shows the latest. The short link is
-   `/h/{team}/{heap}/{key}/d{n}`, which the router replaces with the full address, as it does for an item. It is a full page on the app's
-   layout, not a pane over the list. An address that names no document, or a version that doesn't exist, or a heap the person can't see, shows the not-found page.
+   `/h/{team}/{heap}/{key}/d{n}`, which the router replaces with the full address, as it does for an item. It is a
+   full page on the app's layout, not a pane over the list. An address that names no document, or a version that
+   doesn't exist, or a heap the person can't see, shows the not-found page.
 2. The head is the version's title as the page's heading, and under it one line: the document's name (`k3x9a.d1`),
    the version picker, who published this version and when (`Ada`, or `Ada's agent` for one an agent published in a
    run, with the server's label for the time), and at the end **Open the item**, which opens the item over its heap's
