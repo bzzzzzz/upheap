@@ -139,9 +139,29 @@ test("a save refused because a teammate's agent took the item meanwhile says so,
   await title.press("Enter");
 
   await expect(pane.getByRole("alert").filter({ hasText: "agent has this item" })).toHaveText(
-    "Ben Kowalski's agent has this item now.",
+    "Ben Kowalski's agent has this item.",
   );
   await expect(pane.getByRole("region", { name: "Who holds it" })).toBeVisible();
   await expect(title).toBeDisabled();
   await expect(title).toHaveValue(TITLE);
+});
+
+test("a send refused because a teammate's agent took the item meanwhile says so, and the item reloads as held", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const { heapPath, key, send } = await heldByBen(page, browser, testInfo, true);
+  await page.goto(`${heapPath}/items/${key}`);
+  const pane = itemPane(page);
+  await expect(pane.getByLabel("Title", { exact: true })).toBeEnabled();
+
+  await send();
+  await pane.getByRole("button", { name: "Send to an agent", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Send to an agent", exact: true });
+  await form.getByRole("button", { name: "Send", exact: true }).click();
+
+  // The banner shows once the refused send has fetched the item again, which also closes the form.
+  await expect(pane.getByRole("region", { name: "Who holds it" })).toBeVisible();
+  await expect(pane.getByLabel("Title", { exact: true })).toBeDisabled();
+  await expect(form).toHaveCount(0);
 });

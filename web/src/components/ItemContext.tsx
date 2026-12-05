@@ -73,7 +73,7 @@ export function ItemContext({
           message:
             e === null
               ? `Your context for “${item.title}” wasn't saved: someone else changed it meanwhile.`
-              : `Your context for “${item.title}” wasn't saved${e instanceof ApiProblem && e.status === 409 ? ": someone else changed the item meanwhile." : `. ${itemProblem(e)}`}`,
+              : `Your context for “${item.title}” wasn't saved${e instanceof ApiProblem && e.code === "version_conflict" ? ": someone else changed the item meanwhile." : `. ${itemProblem(e)}`}`,
           error: true,
           requestId: e ? requestIdOf(e) : undefined,
         })

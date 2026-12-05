@@ -680,8 +680,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     taken it yet." The viewer's own item in that state has the banner too: "With your agent, queued since 14:02. No run
     has taken it yet: start one in a terminal with `upheap work run`." with Take back, which asks the chip's question;
     the chip's popover keeps its own Take back. Once a run has the item the banner goes and the chip says it.
-    A change refused because someone else's agent took the item after the page loaded says "Ben Kowalski's agent has
-    this item now." where the item's other refusals show, and the item reloads as held.
+    A change or a send refused because someone else's agent took the item after the page loaded says "Ben Kowalski's
+    agent has this item." where the item's other refusals show, and the item reloads as held.
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
     when the server allows it: not on a reminder, a closed item or in an archived heap. A blocked item can be
     sent: the agent holds it and takes it once it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable

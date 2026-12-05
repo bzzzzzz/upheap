@@ -109,8 +109,10 @@ start one with `upheap work run`, or take it back there.
 While a teammate's agent has an item, only they (and their agent) change it. Anything else you try, such as an edit, a
 comment, a reply, a step, a document, a send or a move, is refused with `item_held`, naming them and exiting 3, and the
 CLI's hint is the take-back command. In the web app, a change made on a page opened before their agent took the
-item says "Ben's agent has this item now." under the field, and the item then shows as held. Taking it back, placing it by hand, marking another item as blocked by it,
-renaming its tags and changing the heap's context stay open to you, and everything stays readable.
+item is refused with "Ben Kowalski's agent has this item.", and the item then shows as held.
+
+Taking it back, placing it by hand, marking another item as blocked by it, renaming its tags and changing the heap's
+context stay open to you, and everything stays readable.
 
 ## What goes back and forth
 

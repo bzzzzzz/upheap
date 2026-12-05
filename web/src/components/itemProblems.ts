@@ -32,11 +32,11 @@ const PROBLEM_MESSAGES: Record<string, string> = {
 };
 
 /**
- * What to tell the user about a failed change to an item. A write refused because someone else's agent took the item
- * meanwhile (`item_held`) names them from the server's title ("Ben's agent has this item"); the item then reloads as
- * held, as every write fetches the heap's items again.
+ * What to tell the user about a failed change to an item. A write refused because someone else's agent holds the item
+ * (`item_held`) names them from the server's title ("Ben's agent has this item"), which the code alone can't; the
+ * write's own refetch then shows the item as held.
  */
 export const itemProblem = (error: Error) =>
   error instanceof ApiProblem && error.code === "item_held"
-    ? `${error.message} now.`
+    ? `${error.message}.`
     : (error instanceof ApiProblem && PROBLEM_MESSAGES[error.code]) || error.message;

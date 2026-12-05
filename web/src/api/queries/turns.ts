@@ -32,7 +32,8 @@ export function useSendToAgent() {
       replaceListedItem(queryClient, saved);
     },
     onError: (error, { heap, item }) => {
-      if (error instanceof ApiProblem && error.code === "turn_open") {
+      // Someone else's send got there first, or their agent holds the item now: the item shows it.
+      if (error instanceof ApiProblem && (error.code === "turn_open" || error.code === "item_held")) {
         void queryClient.invalidateQueries({ queryKey: itemKey(heap, item.key) });
       }
     },
