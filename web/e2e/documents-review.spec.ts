@@ -91,7 +91,22 @@ test("a document review is opened from Waiting for me and answered on the docume
     expect(Math.round((await changes.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
   }
 
-  // A comment on a block lifts it.
+  // A comment on a block lifts it. It also fetches the item again: that fetch is held here until the reply has landed,
+  // so its answer, read before the reply, arrives after it, as it can on a slow machine.
+  const itemPath = new RegExp(`/api/v1/teams/[^/]+/heaps/[^/]+/items/${key}$`);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  let caught = () => {};
+  const isHeld = new Promise<void>((resolve) => (caught = resolve));
+  await page.route(itemPath, async (route) => {
+    if (held || route.request().method() !== "GET") return route.fallback();
+    held = true;
+    caught();
+    const stale = await route.fetch();
+    await released;
+    await route.fulfill({ response: stale });
+  });
   await page.locator("[data-block-key]").first().hover();
   await page.locator('[id^="open-block:"]').first().click();
   await fillEditor(page.getByRole("textbox", { name: "Comment on this block", exact: true }), "Which fence?");
@@ -103,6 +118,13 @@ test("a document review is opened from Waiting for me and answered on the docume
   await changes.click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Changes requested" })).toHaveCount(1);
+  // The held answer, with the review still open, doesn't bring the panel back.
+  await isHeld;
+  const staleIn = page.waitForResponse((response) => itemPath.test(response.url()));
+  release();
+  await staleIn;
+  await expect(panel).toHaveCount(0);
+  await page.unroute(itemPath);
 
   // The row has left Waiting for me.
   await page.goto("/waiting");
