@@ -79,6 +79,7 @@ id_type!(DocumentVersionId);
 id_type!(DocumentCommentId);
 id_type!(TurnId);
 id_type!(RunId);
+id_type!(AgentId);
 id_type!(TagId);
 id_type!(SavedViewId);
 id_type!(InviteLinkId);

@@ -764,3 +764,17 @@ own.
 heap but the root lacks a parent, "no parent" is exact. A partial unique index for one root per team isn't portable
 across SQLite, MySQL and Postgres, so the service keeps it, and an older server run on the migrated data could make
 top-level heaps again with nothing to repair them.
+
+## 59. An agent is named by its host, and falls back to the default set
+
+**Context.** One person runs loops on several hosts and wants each to take work from its own heaps. Until now a
+person's agent was every run under their sign-in, with one set of heaps.
+
+**Decision.** There is one agent per person and name, the host name the CLI sends, made by its first claim. An agent
+with no own heaps takes work from the person's default set. Turns are still held by the person: any agent whose
+working set reaches the heap may take it.
+
+**Instead of.** One shared set per person, as before; or nothing until a heap is assigned to an agent.
+
+**Consequences.** Existing loops keep working with no name and no setup. A send checks the person's reach (the default
+set and every agent's own heaps), not one agent.

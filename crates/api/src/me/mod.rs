@@ -19,7 +19,7 @@ use api_types::waiting::{
     WaitingBlockerDto, WaitingDto, WaitingItemDto, WaitingLeftTeamDto, WaitingRowDto, WaitingRowKindDto,
     WaitingStuckDto,
 };
-use api_types::work::AgentHeapsDto;
+use api_types::work::{AgentDto, AgentHeapsDto, AgentsDto};
 use axum::Json;
 use axum::extract::State;
 use domain::due::describe_date;
@@ -53,6 +53,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(get_me, update_me))
         .routes(routes!(get_waiting))
         .routes(routes!(get_agent_heaps))
+        .routes(routes!(get_agents))
         .routes(routes!(get_results))
         .routes(routes!(get_items))
         .routes(routes!(get_closed_items))
@@ -215,6 +216,27 @@ async fn get_agent_heaps(
     let heaps = state.services.list_agent_heaps(principal).await?;
     Ok(Json(AgentHeapsDto {
         heaps: to_agent_heap_dtos(&heaps),
+    }))
+}
+
+/// Your agents, ordered by name then ID: each is made by the first claim that names it. Read-only.
+#[utoipa::path(get, path = "/me/agents", tag = "me", security(("session" = [])),
+    responses((status = 200, body = AgentsDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
+async fn get_agents(
+    State(state): State<AppState>,
+    CurrentUser(principal): CurrentUser,
+) -> Result<Json<AgentsDto>, ApiError> {
+    let agents = state.services.list_agents(principal).await?;
+    Ok(Json(AgentsDto {
+        agents: agents
+            .iter()
+            .map(|agent| AgentDto {
+                id: *agent.id.as_uuid(),
+                name: agent.name.as_str().to_owned(),
+                created_at: agent.created_at.as_millis(),
+                last_claim_at: agent.last_claim_at.map(|at| at.as_millis()),
+            })
+            .collect(),
     }))
 }
 

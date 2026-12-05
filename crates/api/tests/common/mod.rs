@@ -348,6 +348,18 @@ impl TestApp {
         Ok(row.try_get("", "reached")?)
     }
 
+    /// The agent the run `run_id` was claimed by, as stored.
+    pub async fn run_agent_id(&self, run_id: &str) -> Result<Option<String>> {
+        let id: uuid::Uuid = run_id.parse()?;
+        let sql = format!("SELECT agent_id FROM item_runs WHERE id = '{id}'");
+        let row = self
+            .db
+            .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
+            .await?
+            .context("no run row")?;
+        Ok(row.try_get("", "agent_id")?)
+    }
+
     /// Moves the end of the run `run_id` to `ended_at` (UTC milliseconds), so a test can put it long ago.
     pub async fn set_run_ended_at(&self, run_id: &str, ended_at: i64) -> Result<()> {
         let id: uuid::Uuid = run_id.parse()?;

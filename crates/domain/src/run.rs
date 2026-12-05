@@ -13,7 +13,7 @@ use crate::item::{Item, Kind, Need, Stage};
 use crate::text::parse_required;
 use crate::turn::Goal;
 use crate::validation::Field;
-use crate::{Duration, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
+use crate::{AgentId, Duration, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
 
 /// How long a run may go without being heard from, by a heartbeat or a write, before it lapses.
 pub const CLAIM_LAPSE: Duration = Duration::from_minutes(30);
@@ -228,6 +228,8 @@ pub struct Run {
     /// The agent tool that ran it and the model it used. Set by `finish`; `None` when not recorded.
     pub tool: Option<String>,
     pub model: Option<String>,
+    /// The agent that claimed the run, when the claim named one.
+    pub agent_id: Option<AgentId>,
 }
 
 impl Run {
@@ -247,6 +249,7 @@ impl Run {
             tool_ended_at: None,
             tool: None,
             model: None,
+            agent_id: None,
         }
     }
 
