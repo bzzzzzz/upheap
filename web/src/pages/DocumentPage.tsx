@@ -124,6 +124,7 @@ function LoadedDocument({
       item={item}
       number={number}
       shown={shown.number}
+      from={from}
       comments={comments.data?.comments}
       wide={wide}
     />

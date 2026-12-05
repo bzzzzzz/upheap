@@ -26,6 +26,24 @@ function reviewOf(item: Item | undefined, number: number): Question | undefined 
 }
 
 /**
+ * The newest version of document `number` that `person` gave a verdict on, from the item's answered document reviews;
+ * `undefined` when they gave none.
+ */
+function lastReviewedBy(item: Item | undefined, number: number, person: string | undefined): number | undefined {
+  const versions = (item?.questions ?? []).flatMap((question) =>
+    question.kind === "document_review" &&
+    question.state === "answered" &&
+    question.document?.number === number &&
+    question.document.version != null &&
+    person !== undefined &&
+    question.reply?.replied_by?.id === person
+      ? [question.document.version]
+      : [],
+  );
+  return versions.length === 0 ? undefined : Math.max(...versions);
+}
+
+/**
  * The verdict on a document an agent asked for review of (ux.md, Documents): Approve, or Request changes with a note or
  * with comments made on the document since the review was asked. Shown while the item has such an open review the
  * person may reply to. On a wide screen it is a block at the top of the comments rail; on a narrow one, a bar stuck to the
@@ -37,6 +55,7 @@ export function DocumentVerdict({
   item,
   number,
   shown,
+  from,
   comments,
   wide,
 }: {
@@ -44,6 +63,8 @@ export function DocumentVerdict({
   item: string;
   number: number;
   shown: number;
+  /** The older version Show changes compares with, when it is on. */
+  from: number | undefined;
   comments: DocumentComment[] | undefined;
   wide: boolean;
 }) {
@@ -100,6 +121,8 @@ export function DocumentVerdict({
   const canRequest = trimmed !== "" || commented === true;
   const asker = question.asked_by?.display_name ?? "Someone";
   const reviewed = question.document?.version ?? shown;
+  const last = lastReviewedBy(itemRead.data, number, me?.user.id);
+  const since = last !== undefined && last < shown && from !== last ? last : undefined;
   const pending = reply.isPending ? reply.variables.reply.picked?.[0] : undefined;
   const send = (pick: number) => {
     setElsewhere(false);
@@ -133,6 +156,18 @@ export function DocumentVerdict({
             className="text-accent-ink underline underline-offset-2"
           >
             Open v{reviewed}
+          </Link>
+        </p>
+      )}
+      {since !== undefined && (
+        <p className="text-sm">
+          <Link
+            to="/teams/$team/heaps/$heap/items/$item/$document"
+            params={{ ...heap, item, document: `d${number}` }}
+            search={{ v: shown, from: since }}
+            className="text-accent-ink underline underline-offset-2"
+          >
+            Changes since v{since}, the version you last reviewed <span aria-hidden="true">→</span>
           </Link>
         </p>
       )}
