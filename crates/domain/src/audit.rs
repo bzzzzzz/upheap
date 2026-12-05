@@ -182,5 +182,7 @@ coded_enum! {
         Parent = "parent",
         /// On a heap archived or unarchived with another: the heap it came with, as `{"id", "name"}`.
         ArchivedWith = "archived_with",
+        /// On an agent's own-heap entries and its removal: the agent's name. Context for the phrase, never a change.
+        Agent = "agent",
     }
 }

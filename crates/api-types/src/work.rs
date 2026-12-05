@@ -396,7 +396,7 @@ pub struct AgentHeapChangeDto {
     /// Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out).
     pub changed: bool,
     /// The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps
-    /// of the agent the request names. Empty when an agent was removed.
+    /// of the agent the request names. Empty for a request that removes an agent, previewed or done.
     pub heaps: Vec<AgentHeapDto>,
     /// The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
     /// items that the set reached only through it. With `changed` false, what would be. Always present, and empty

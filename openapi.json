@@ -13868,7 +13868,7 @@
             "items": {
               "$ref": "#/components/schemas/AgentHeap"
             },
-            "description": "The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps\nof the agent the request names. Empty when an agent was removed."
+            "description": "The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps\nof the agent the request names. Empty for a request that removes an agent, previewed or done."
           },
           "taken_back": {
             "type": "array",

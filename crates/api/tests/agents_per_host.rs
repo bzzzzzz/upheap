@@ -492,6 +492,20 @@ async fn a_write_naming_a_removed_agent_brings_it_back() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn taking_a_heap_out_for_a_removed_agent_is_not_found() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    w.remove_agent("laptop", false).await?;
+
+    let removed = w.remove_own(&h, "laptop", false).await?;
+
+    expect_that!(removed.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_unknown_agent_is_not_found_and_a_bad_name_is_refused() -> Result<()> {
     let w = world().await?;
     let h = w.make_heap("Blog").await?;

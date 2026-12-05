@@ -2935,7 +2935,7 @@ export interface components {
             finishing?: components["schemas"]["HeldItem"][];
             /**
              * @description The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps
-             *     of the agent the request names. Empty when an agent was removed.
+             *     of the agent the request names. Empty for a request that removes an agent, previewed or done.
              */
             heaps: components["schemas"]["AgentHeap"][];
             /**

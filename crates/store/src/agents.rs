@@ -159,6 +159,12 @@ pub async fn list_own_heaps(db: &impl ConnectionTrait, agent_id: AgentId) -> Res
     read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())], false).await
 }
 
+/// [`list_own_heaps`] as a locking read, as [`list_all_own_heaps`] with `lock`: it sees what a concurrent
+/// transaction committed, not the transaction's snapshot.
+pub async fn list_own_heaps_locking(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<Vec<HeapId>, StoreError> {
+    read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())], true).await
+}
+
 /// The heaps in the own sets of all of `user_id`'s agents; a heap in two sets comes twice. The order is not defined.
 /// `lock` makes both reads locking reads, as [`crate::agent_heaps::list_agent_heaps_locking`] is: the agents are
 /// read first, since MySQL wouldn't lock a subquery and would read it from the transaction's snapshot.

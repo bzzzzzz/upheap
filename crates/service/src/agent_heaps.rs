@@ -343,10 +343,14 @@ impl Services {
         let access = authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
         let agent_id = match agent {
             None => None,
+            // An agent that was removed is not found: only a write brings it back.
             Some(name) => Some(
-                store::agents::find_agent_by_name(&txn, principal.user_id, name.as_str())
+                store::agents::list_agents(&txn, principal.user_id)
                     .await?
-                    .ok_or(ServiceError::NotFound)?,
+                    .into_iter()
+                    .find(|agent| agent.name.as_str() == name.as_str())
+                    .ok_or(ServiceError::NotFound)?
+                    .id,
             ),
         };
         let default = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
@@ -451,7 +455,9 @@ impl Services {
             });
         }
         let now = self.now();
-        for &heap_id in &own {
+        // A run making a heap from its item adds an own row without the personal team's lock: read the rows again,
+        // with the heaps locked, and take out every one that is there now.
+        for heap_id in store::agents::list_own_heaps_locking(&txn, agent.id).await? {
             if store::agents::remove_own_heap(&txn, agent.id, heap_id, now).await? {
                 let entry = self.agent_heap_entry(
                     principal,
@@ -472,7 +478,7 @@ impl Services {
             AuditAction::AgentRemoved,
             EntityType::User,
             *principal.user_id.as_uuid(),
-            json!({ "agent": name }),
+            json!({ AuditField::Agent.code(): name }),
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
@@ -654,9 +660,10 @@ impl Services {
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(txn, &user).await?;
-        // The agent's own set when it has one, else the default set.
+        // The agent's own set when it has one, else the default set. A locking read: the transaction's snapshot may
+        // not show a removal of its last own heap, or a first add, committed since.
         let own = match agent_id {
-            Some(id) if !store::agents::list_own_heaps(txn, id).await?.is_empty() => Some(id),
+            Some(id) if !store::agents::list_own_heaps_locking(txn, id).await?.is_empty() => Some(id),
             _ => None,
         };
         let (added, name) = match own {
@@ -707,7 +714,7 @@ impl Services {
         };
         let mut diff = json!({ AuditField::HeapId.code(): { "before": before, "after": after } });
         if let Some(agent) = agent {
-            diff["agent"] = json!(agent);
+            diff[AuditField::Agent.code()] = json!(agent);
         }
         self.team_audit_entry(
             actor,

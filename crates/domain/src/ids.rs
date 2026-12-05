@@ -275,7 +275,8 @@ mod tests {
                 "url",
                 "used",
                 "parent",
-                "archived_with"
+                "archived_with",
+                "agent"
             ]
         );
         pinned!(
