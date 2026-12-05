@@ -1167,6 +1167,45 @@
         ]
       }
     },
+    "/api/v1/me/agents": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Your agents, ordered by name then ID: each is made by the first claim that names it. Read-only.",
+        "operationId": "get_agents",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agents"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/audit": {
       "get": {
         "tags": [
@@ -12217,6 +12256,15 @@
               "type": "string"
             },
             "example": "ops/backlog,ops/infra"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set. Never makes an agent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12308,6 +12356,15 @@
               "type": "string"
             },
             "example": "ops/backlog,ops/infra"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set. Never makes an agent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12387,7 +12444,7 @@
         "tags": [
           "work"
         ],
-        "summary": "Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET\n/work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that\nnobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets\n`404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs\nare their own record.",
+        "summary": "Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET\n/work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that\nnobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets\n`404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs\nare their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or\nnot a run starts, and the run is recorded as the agent's.",
         "operationId": "claim_run",
         "requestBody": {
           "content": {
@@ -12461,7 +12518,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`)",
+            "description": "`invalid_fields` (`field` `heaps` or `agent`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12911,6 +12968,15 @@
               "type": "string"
             },
             "example": "ops/backlog,ops/infra"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set. Never makes an agent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13472,6 +13538,38 @@
           "new"
         ]
       },
+      "Agent": {
+        "type": "object",
+        "description": "One of a person's agents.",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the agent was made, in UTC milliseconds."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_claim_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a claim last named the agent, in UTC milliseconds; `null` if none has."
+          },
+          "name": {
+            "type": "string",
+            "description": "The host name the loop sends when it claims."
+          }
+        }
+      },
       "AgentHeap": {
         "allOf": [
           {
@@ -13557,6 +13655,22 @@
           "stuck",
           "none"
         ]
+      },
+      "Agents": {
+        "type": "object",
+        "description": "A person's agents.",
+        "required": [
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Agent"
+            },
+            "description": "Ordered by name, then ID."
+          }
+        }
       },
       "ArchiveOptionRequest": {
         "type": "object",
@@ -14151,6 +14265,13 @@
         "type": "object",
         "description": "Claims the next item of the queue over some heaps.",
         "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's name: the host the loop runs on, trimmed, at most 64 characters, without control characters. The\nclaim makes the agent when it is new and records it on the run. Absent or blank means no agent: the claim takes\nfrom your default set."
+          },
           "heaps": {
             "type": "array",
             "items": {

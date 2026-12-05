@@ -710,6 +710,7 @@ impl Shared<'_> {
         let token = self.app.access_token(&client).await?;
         let body = ClaimRequestDto {
             heaps: self.requested.clone(),
+            agent: None,
         };
         client
             .post::<ClaimDto>(&["work", "runs"], &body, &token)

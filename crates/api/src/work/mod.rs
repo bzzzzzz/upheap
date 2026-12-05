@@ -13,7 +13,9 @@ use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use domain::item::Stage;
+use domain::oauth::DeviceName;
 use domain::run::{PullRequestLink, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd};
+use domain::validation::Field;
 use domain::{RunId, Timestamp, TurnId, ValidationError};
 use serde::Deserialize;
 use service::ServiceError;
@@ -51,6 +53,10 @@ struct NextQuery {
     #[param(example = "ops/backlog,ops/infra")]
     #[serde(default)]
     heaps: String,
+    /// The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+    /// has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -154,7 +160,10 @@ async fn next_item(
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WorkNextDto>, ApiError> {
     let heaps = split_heaps(&query.heaps);
-    let queue = state.services.queue_for_agent(principal, &heaps).await?;
+    let queue = state
+        .services
+        .queue_for_agent(principal, &heaps, agent_name(&query.agent))
+        .await?;
     Ok(Json(WorkNextDto {
         item: queue.items.first().map(|queued| work_item_dto(&queued.work)),
         waiting_count: queue.waiting_count,
@@ -182,7 +191,10 @@ async fn queue_items(
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WorkQueueDto>, ApiError> {
     let heaps = split_heaps(&query.heaps);
-    let queue = state.services.queue_for_agent(principal, &heaps).await?;
+    let queue = state
+        .services
+        .queue_for_agent(principal, &heaps, agent_name(&query.agent))
+        .await?;
     Ok(Json(WorkQueueDto {
         items: queue
             .items
@@ -200,6 +212,11 @@ async fn queue_items(
     }))
 }
 
+/// `?agent=` trimmed; blank is none.
+fn agent_name(raw: &Option<String>) -> Option<&str> {
+    raw.as_deref().map(str::trim).filter(|name| !name.is_empty())
+}
+
 /// `?heaps=` as a list: split on commas and trimmed. Nothing at all is an empty list.
 fn split_heaps(raw: &str) -> Vec<String> {
     if raw.trim().is_empty() {
@@ -212,7 +229,8 @@ fn split_heaps(raw: &str) -> Vec<String> {
 /// /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
 /// nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
 /// `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
-/// are their own record.
+/// are their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or
+/// not a run starts, and the run is recorded as the agent's.
 #[utoipa::path(post, path = "/work/runs", tag = "work", security(("session" = [])),
     request_body = ClaimRequestDto,
     responses(
@@ -222,14 +240,21 @@ fn split_heaps(raw: &str) -> Vec<String> {
         (status = 403, description = "`forbidden`, or from inside a run `run_forbidden`", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`)", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `heaps` or `agent`)", body = Problem),
     ))]
 async fn claim_run(
     State(state): State<AppState>,
     CurrentUser(principal): CurrentUser,
     ApiJson(body): ApiJson<ClaimRequestDto>,
 ) -> Result<(StatusCode, Json<ClaimDto>), ApiError> {
-    let claim = state.services.claim_run(principal, &body.heaps).await?;
+    let agent = body
+        .agent
+        .as_deref()
+        .map(DeviceName::parse)
+        .transpose()
+        .map_err(|_| ServiceError::Invalid(ValidationError::FieldInvalid { field: Field::Agent }))?
+        .flatten();
+    let claim = state.services.claim_run(principal, &body.heaps, agent).await?;
     let status = if claim.run.is_some() {
         StatusCode::CREATED
     } else {
@@ -361,7 +386,10 @@ async fn list_watches(
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WatchesDto>, ApiError> {
     let heaps = split_heaps(&query.heaps);
-    let watches = state.services.list_watches(principal, &heaps).await?;
+    let watches = state
+        .services
+        .list_watches(principal, &heaps, agent_name(&query.agent))
+        .await?;
     Ok(Json(WatchesDto {
         watches: watches
             .iter()

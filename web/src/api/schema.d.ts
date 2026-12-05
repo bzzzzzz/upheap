@@ -399,6 +399,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your agents, ordered by name then ID: each is made by the first claim that names it. Read-only. */
+        get: operations["get_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/audit": {
         parameters: {
             query?: never;
@@ -2473,7 +2490,8 @@ export interface paths {
          *     /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
          *     nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
          *     `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
-         *     are their own record.
+         *     are their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or
+         *     not a run starts, and the run is recorded as the agent's.
          */
         post: operations["claim_run"];
         delete?: never;
@@ -2823,6 +2841,23 @@ export interface components {
          * @enum {string}
          */
         Age: "keep" | "new";
+        /** @description One of a person's agents. */
+        Agent: {
+            /**
+             * Format: int64
+             * @description When the agent was made, in UTC milliseconds.
+             */
+            created_at: number;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description When a claim last named the agent, in UTC milliseconds; `null` if none has.
+             */
+            last_claim_at?: number | null;
+            /** @description The host name the loop sends when it claims. */
+            name: string;
+        };
         /** @description A heap the agent takes work from, with how many open turns the caller opened in it. */
         AgentHeap: components["schemas"]["ItemHeap"] & {
             /**
@@ -2867,6 +2902,11 @@ export interface components {
          * @enum {string}
          */
         AgentState: "running" | "queued" | "blocked" | "waits" | "watching" | "stuck" | "none";
+        /** @description A person's agents. */
+        Agents: {
+            /** @description Ordered by name, then ID. */
+            agents: components["schemas"]["Agent"][];
+        };
         ArchiveOptionRequest: {
             /**
              * Format: uuid
@@ -3078,6 +3118,12 @@ export interface components {
         };
         /** @description Claims the next item of the queue over some heaps. */
         ClaimRequest: {
+            /**
+             * @description The agent's name: the host the loop runs on, trimmed, at most 64 characters, without control characters. The
+             *     claim makes the agent when it is new and records it on the run. Absent or blank means no agent: the claim takes
+             *     from your default set.
+             */
+            agent?: string | null;
             /**
              * @description Up to 20 heaps, each `team/heap` by slug. A heap named twice counts once. None means all your agent's heaps; a
              *     named heap outside them gives no work.
@@ -6150,10 +6196,12 @@ export type AddMemberRequest = components['schemas']['AddMemberRequest'];
 export type AddOptionRequest = components['schemas']['AddOptionRequest'];
 export type AddStepRequest = components['schemas']['AddStepRequest'];
 export type Age = components['schemas']['Age'];
+export type Agent = components['schemas']['Agent'];
 export type AgentHeap = components['schemas']['AgentHeap'];
 export type AgentHeapChange = components['schemas']['AgentHeapChange'];
 export type AgentHeaps = components['schemas']['AgentHeaps'];
 export type AgentState = components['schemas']['AgentState'];
+export type Agents = components['schemas']['Agents'];
 export type ArchiveOptionRequest = components['schemas']['ArchiveOptionRequest'];
 export type ArchivedOption = components['schemas']['ArchivedOption'];
 export type ArrangeOptionsRequest = components['schemas']['ArrangeOptionsRequest'];
@@ -7282,6 +7330,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentHeaps"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agents"];
                 };
             };
             /** @description `unauthenticated` */
@@ -14224,6 +14300,11 @@ export interface operations {
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
+                /**
+                 * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+                 *     has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+                 */
+                agent?: string;
             };
             header?: never;
             path?: never;
@@ -14295,6 +14376,11 @@ export interface operations {
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
+                /**
+                 * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+                 *     has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+                 */
+                agent?: string;
             };
             header?: never;
             path?: never;
@@ -14424,7 +14510,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`) */
+            /** @description `invalid_fields` (`field` `heaps` or `agent`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14731,6 +14817,11 @@ export interface operations {
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
+                /**
+                 * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+                 *     has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+                 */
+                agent?: string;
             };
             header?: never;
             path?: never;

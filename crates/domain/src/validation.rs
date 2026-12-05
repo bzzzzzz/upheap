@@ -158,7 +158,7 @@ pub enum Field {
     Reach,
     /// Where a turn goes to.
     Goal,
-    /// Where an item stands with the agents, in a list filter.
+    /// Where an item stands with the agents, in a list filter; or the name of the agent a claim names.
     Agent,
     /// The heaps an agent asks the queue about.
     Heaps,

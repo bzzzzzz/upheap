@@ -5,6 +5,7 @@
 //! are rejected as [`StoreError::CorruptRow`] rather than passed on.
 
 pub mod agent_heaps;
+pub mod agents;
 pub mod audit;
 mod codes;
 pub mod comments;
