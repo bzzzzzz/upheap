@@ -10,7 +10,7 @@ use crate::commands::SharedArgs;
 use crate::commands::heap_api::{ensure_same_team, read_context, resolve_parent};
 use crate::commands::item::add::item_id_of;
 use crate::commands::item::common::locate_item;
-use crate::lookup::{HeapHandle, ItemName, find_personal_team};
+use crate::lookup::{HeapHandle, ItemName, find_personal_team, team_heaps};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -44,8 +44,9 @@ pub struct AddArgs {
 /// Adds the heap with the name and slug as typed: the server checks them, and makes the slug when none is given,
 /// so the output names the heap by the `team/heap` the server kept. With `--from` the heap is made from that note, in
 /// the note's team. `--parent` puts it under that heap, and picks the team when neither `--team` nor `--from` does; a
-/// parent in another team is refused before the request. `--quiet` prints the handle alone and `--json` the created heap. The default heap stays what it
-/// was.
+/// parent in another team is refused before the request. Without it the server puts the heap under the team's root
+/// heap. Human output names the parent the server kept; `--quiet` prints the handle alone and `--json` the created
+/// heap. The default heap stays what it was.
 pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let from_name = args.from.as_deref().map(ItemName::parse).transpose()?;
     let context = match &args.context_file {
@@ -54,11 +55,10 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     };
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
+    // The caller's heaps name the parent in the output, whichever the server picked.
+    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
     let parent = match &args.parent {
-        Some(typed) => {
-            let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-            Some(resolve_parent(typed, &me.value)?)
-        }
+        Some(typed) => Some(resolve_parent(typed, &me.value)?),
         None => None,
     };
     let (team, origin_id, from_key) = match (from_name, args.from.as_deref()) {
@@ -72,10 +72,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             let team = match (args.team, &parent) {
                 (Some(team), _) => team,
                 (None, Some((parent, _))) => parent.team.clone(),
-                (None, None) => {
-                    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-                    find_personal_team(&me.value)?.to_owned()
-                }
+                (None, None) => find_personal_team(&me.value)?.to_owned(),
             };
             (team, None, None)
         }
@@ -93,6 +90,15 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     let added = client
         .post::<HeapDto>(&["teams", &team, "heaps"], &body, &token)
         .await?;
+    let under = added.value.parent_id.and_then(|id| {
+        team_heaps(&me.value, &team)
+            .iter()
+            .find(|heap| heap.heap.id == id)
+            .map(|heap| HeapHandle {
+                team: team.clone(),
+                heap: heap.heap.slug.clone(),
+            })
+    });
     let handle = HeapHandle {
         team,
         heap: added.value.slug,
@@ -101,10 +107,10 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         Mode::Json => out.json(&added.body)?,
         Mode::Quiet => out.line(&handle.to_string())?,
         Mode::Human => {
-            let line = match (from_key, parent) {
-                (Some(key), Some((parent, _))) => format!("Added heap {handle}, made from {key}, under {parent}."),
+            let line = match (from_key, under) {
+                (Some(key), Some(under)) => format!("Added heap {handle}, made from {key}, under {under}."),
                 (Some(key), None) => format!("Added heap {handle}, made from {key}."),
-                (None, Some((parent, _))) => format!("Added heap {handle} under {parent}."),
+                (None, Some(under)) => format!("Added heap {handle} under {under}."),
                 (None, None) => format!("Added heap {handle}."),
             };
             out.line(&line)?;

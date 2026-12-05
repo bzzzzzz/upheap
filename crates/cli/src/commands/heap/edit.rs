@@ -1,4 +1,4 @@
-//! `upheap heap edit [<heap>]`: write or clear a heap's context, or put it under another heap or at the top level.
+//! `upheap heap edit [<heap>]`: write or clear a heap's context, or put it under another heap.
 
 use api_types::heaps::{HeapDto, HeapPatchDto};
 use api_types::me::MeDto;
@@ -7,7 +7,7 @@ use clap::{ArgGroup, Args};
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
 use crate::commands::heap_api::{HeapApi, ensure_same_team, named_heap, read_context, resolve_parent};
-use crate::lookup::resolve_heap;
+use crate::lookup::{HeapHandle, LookupError, find_heap, root_heap, team_heaps};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -26,20 +26,21 @@ pub struct EditArgs {
     /// Put the heap under this heap of the same team: team/heap or its slug
     #[arg(long, value_name = "HEAP", conflicts_with = "no_parent")]
     pub parent: Option<String>,
-    /// Make the heap a top-level heap
-    #[arg(long)]
+    /// Gone, since every heap sits under its team's root heap: kept hidden to refuse it with the --parent that puts the
+    /// heap under the root
+    #[arg(long, hide = true)]
     pub no_parent: bool,
     #[command(flatten)]
     pub shared: SharedArgs,
 }
 
 /// Sets the context from the file as read (the server trims it, so an empty file clears it), or clears it, and puts the
-/// heap under a heap of its team or at the top level, all in one request. A parent of another team is refused before
-/// any write. Human output says what changed; `--quiet` prints nothing and `--json` the heap.
+/// heap under a heap of its team, all in one request. A parent of another team, a parent for the team's root heap and
+/// `--no-parent` are refused before any write. Human output says what changed; `--quiet` prints nothing and `--json` the heap.
 pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     if args.context_file.is_none() && !args.no_context && args.parent.is_none() && !args.no_parent {
         if out.mode() == Mode::Human {
-            out.line("Nothing to change: give --context-file, --no-context, --parent or --no-parent.")?;
+            out.line("Nothing to change: give --context-file, --no-context or --parent.")?;
         }
         return Ok(());
     }
@@ -51,7 +52,31 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-    let handle = resolve_heap(name, &me.value)?;
+    let (handle, overview) = find_heap(name, &me.value)?;
+    let root = root_heap(team_heaps(&me.value, &handle.team));
+    if args.no_parent {
+        let root = root.map_or_else(
+            || "the team's root heap".to_owned(),
+            |root| {
+                HeapHandle {
+                    team: handle.team.clone(),
+                    heap: root.heap.slug.clone(),
+                }
+                .to_string()
+            },
+        );
+        return Err(LookupError::NoTopLevel {
+            heap: handle.to_string(),
+            root,
+        }
+        .into());
+    }
+    if args.parent.is_some() && root.is_some_and(|root| root.heap.id == overview.heap.id) {
+        return Err(LookupError::RootHasNoParent {
+            heap: handle.to_string(),
+        }
+        .into());
+    }
     let parent = match &args.parent {
         Some(typed) => {
             let (parent, id) = resolve_parent(typed, &me.value)?;
@@ -69,10 +94,7 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
     let context_given = context.is_some();
     let patch = HeapPatchDto {
         context,
-        parent_id: match &parent {
-            Some((_, id)) => Some(Some(*id)),
-            None => args.no_parent.then_some(None),
-        },
+        parent_id: parent.as_ref().map(|(_, id)| Some(*id)),
         ..HeapPatchDto::default()
     };
     let edited = api.patch::<HeapDto>(&[], current.value.version, &patch).await?;
@@ -86,11 +108,10 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
             if context_given && edited.value.context != current.value.context {
                 out.line(&format!("Updated the context of {handle}."))?;
             }
-            if edited.value.parent_id != current.value.parent_id {
-                match &parent {
-                    Some((parent, _)) => out.line(&format!("Put {handle} under {parent}."))?,
-                    None => out.line(&format!("Moved {handle} to the top level."))?,
-                }
+            if let Some((parent, _)) = &parent
+                && edited.value.parent_id != current.value.parent_id
+            {
+                out.line(&format!("Put {handle} under {parent}."))?;
             }
         }
     }

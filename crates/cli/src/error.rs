@@ -175,6 +175,9 @@ impl CliError {
             Self::Lookup(
                 LookupError::UnknownHeap { .. }
                 | LookupError::ParentInOtherTeam { .. }
+                | LookupError::RootHasNoParent { .. }
+                | LookupError::RootNotArchived { .. }
+                | LookupError::NoTopLevel { .. }
                 | LookupError::UnknownDueChoice { .. }
                 | LookupError::AmbiguousHeap { .. }
                 | LookupError::NoPersonalTeam

@@ -10,7 +10,7 @@ use crate::client::{ClientError, NO_QUERY};
 use crate::commands::SharedArgs;
 use crate::commands::heap_api::{HeapApi, named_heap};
 use crate::error::shell_quoted;
-use crate::lookup::{HeapHandle, find_heap};
+use crate::lookup::{HeapHandle, LookupError, find_heap, root_heap, team_heaps};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -37,7 +37,8 @@ pub struct UnarchiveArgs {
 }
 
 /// Archives the heap, and the heaps under it when `--with-descendants` says so. One with active heaps under it is
-/// refused without the flag, naming them and the command that goes ahead. Archiving one that is archived already
+/// refused without the flag, naming them and the command that goes ahead. The team's root heap is refused before the
+/// request. Archiving one that is archived already
 /// succeeds and says so. Which heaps went with it is found by comparing `GET /me` before and after, since the response
 /// carries only the heap. Human output says what was done; `--quiet` prints nothing and `--json` the heap.
 pub async fn run(args: ArchiveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
@@ -46,6 +47,12 @@ pub async fn run(args: ArchiveArgs, app: &App, out: &mut Output) -> Result<(), C
     let token = app.access_token(&client).await?;
     let before = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
     let (handle, overview) = find_heap(name, &before.value)?;
+    if root_heap(team_heaps(&before.value, &handle.team)).is_some_and(|root| root.heap.id == overview.heap.id) {
+        return Err(LookupError::RootNotArchived {
+            heap: handle.to_string(),
+        }
+        .into());
+    }
     let was_archived = overview.heap.archived;
     let overview_id = overview.heap.id;
     let api = HeapApi {
