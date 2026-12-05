@@ -285,7 +285,8 @@ or a failure).
    - Taking a heap out takes back, in the same change, every open turn the person holds there that no run is
      working on: the ones in the queue, and the ones that wait for the person, are stuck or wait on a pull
      request. A turn a run is working on stays until that run ends, and is taken back then unless the run ended
-     it. A send that goes all the way opens no further turn there. Before the change the person is shown both
+     it. A run that lapses instead counts as ending when its lapse is written, which the holder's next claim
+     does. A send that goes all the way opens no further turn there. Before the change the person is shown both
      groups, and what happens to each.
    - A person who can no longer edit in a heap (they left the team, were removed, or their account was turned off)
      loses the heap from their agent heaps, and their open turns there are taken back in the same change.

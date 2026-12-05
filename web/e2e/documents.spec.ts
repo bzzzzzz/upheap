@@ -377,6 +377,59 @@ test("a document shows an html block live in a frame, sized to its content", asy
   }
 });
 
+test("an html block is sized to where its content ends, not to the window", async ({ page, heapPath }) => {
+  const source = [
+    "```html",
+    '<title>Full page</title><style>body{min-height:100vh}</style><div style="height:120px">Short</div>',
+    "```",
+    "",
+    "```html",
+    '<title>Modal</title><div style="height:200px">Page</div>',
+    '<div style="position:fixed;inset:0;background:#0006">Dialog</div>',
+    "```",
+    "",
+    "```html",
+    '<title>Dropdown</title><div style="position:relative"><button>Menu</button>',
+    '<div style="position:absolute;top:40px;height:300px">Options</div></div>',
+    "```",
+    "",
+    "```html",
+    '<title>Chart</title><svg width="100" height="200"></svg>',
+    "```",
+    "",
+    "```html",
+    "<title>Menu</title><style>#p{display:none;position:absolute;top:40px;height:300px}#m:checked+#p{display:block}</style>",
+    '<input type="checkbox" id="m" aria-label="Open"><div id="p">Shown</div>',
+    "```",
+    "",
+  ].join("\n");
+  const { key } = await publishBlocks(page, heapPath, "The page", source);
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+
+  // A frame off screen may not lay out, so it reports nothing until it is scrolled to.
+  const height = async (title: string) => {
+    const frame = page.locator(`iframe[title="${title}"]`);
+    await frame.scrollIntoViewIfNeeded();
+    return Math.round((await frame.boundingBox())?.height ?? 0);
+  };
+  await expect(page.frameLocator('iframe[title="Full page"]').getByText("Short")).toBeVisible();
+  // Each is its content and the body's default 8px margins: the fixed overlay doesn't count, the panel hanging
+  // below its parent does.
+  await expect.poll(() => height("Full page")).toBe(136);
+  await expect.poll(() => height("Modal")).toBe(216);
+  await expect.poll(() => height("Dropdown")).toBe(356);
+  // An inline svg sits on the baseline: the line box below it counts too.
+  await expect.poll(() => height("Chart")).toBeGreaterThanOrEqual(220);
+  expect(await height("Chart")).toBeLessThan(240);
+  await expect(page.getByText("Scrolls inside")).toHaveCount(0);
+
+  // A panel that only CSS shows grows the frame when it appears.
+  await expect.poll(() => height("Menu")).toBeLessThan(100);
+  await page.frameLocator('iframe[title="Menu"]').getByRole("checkbox", { name: "Open" }).check();
+  await expect.poll(() => height("Menu")).toBeGreaterThanOrEqual(348);
+});
+
 test("the script of an html block can't reach the reader's session, the network or the page around it", async ({
   page,
   heapPath,
