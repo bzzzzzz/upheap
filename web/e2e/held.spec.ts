@@ -8,8 +8,11 @@ import { expect, fillEditor, isPhone, itemPane, PASSWORD, row, test, uniqueUser 
 const headers = { "x-csrf-protection": "1" };
 const TITLE = "Rotate the certs";
 
-/** A team and a heap the page's user owns, with Ben Kowalski a member of it who has sent an item there. */
-async function heldByBen(page: Page, browser: Browser, testInfo: TestInfo) {
+/**
+ * A team and a heap the page's user owns, with Ben Kowalski a member of it who has sent an item there. With `later`,
+ * the item is added and `send` sends it as Ben when called.
+ */
+async function heldByBen(page: Page, browser: Browser, testInfo: TestInfo, later = false) {
   const created = await page.request.post("/api/v1/teams", {
     headers,
     data: { name: "Acme", slug: `t-${crypto.randomUUID().slice(0, 8)}` },
@@ -37,13 +40,16 @@ async function heldByBen(page: Page, browser: Browser, testInfo: TestInfo) {
   });
   expect(item.status()).toBe(201);
   const { key } = (await item.json()) as { key: string };
-  const sent = await context.request.post(`/api/v1${heapPath}/items/${key}/turn`, {
-    headers,
-    data: { reach: "one", accept_heap: true },
-  });
-  expect(sent.status()).toBe(201);
-  await context.close();
-  return { heapPath, key };
+  const send = async () => {
+    const sent = await context.request.post(`/api/v1${heapPath}/items/${key}/turn`, {
+      headers,
+      data: { reach: "one", accept_heap: true },
+    });
+    expect(sent.status()).toBe(201);
+    await context.close();
+  };
+  if (!later) await send();
+  return { heapPath, key, send };
 }
 
 test("a teammate's held item says whose agent has it, in the row and in the item, with no controls", async ({
@@ -71,7 +77,7 @@ test("a teammate's held item says whose agent has it, in the row and in the item
   const pane = itemPane(page);
   const banner = pane.getByRole("region", { name: "Who holds it" });
   await expect(banner).toHaveText(
-    /^Ben Kowalski's agent has this item since .+\. Only Ben Kowalski can change it until the turn ends\.Take back$/,
+    /^Waits for Ben Kowalski's agent since .+\. No run has taken it yet\. Only Ben Kowalski can change it until the turn ends\.Take back$/,
   );
   const chip = pane.getByRole("button", { name: /^Who has it: Ben Kowalski's agent · to .+$/ });
   await chip.click();
@@ -115,4 +121,47 @@ test("taking back a teammate's item asks inline, then the item is mine to change
 
   await page.goto(heapPath);
   await expect(row(page, TITLE).getByRole("button", { name: `Start ${TITLE}` })).toBeVisible();
+});
+
+test("a save refused because a teammate's agent took the item meanwhile says so, and the item reloads as held", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const { heapPath, key, send } = await heldByBen(page, browser, testInfo, true);
+  await page.goto(`${heapPath}/items/${key}`);
+  const pane = itemPane(page);
+  const title = pane.getByLabel("Title", { exact: true });
+  await expect(title).toBeEnabled();
+
+  // Ben's agent takes it after the page loaded, so the page still shows it as editable.
+  await send();
+  await title.fill("Rotate the certs today");
+  await title.press("Enter");
+
+  await expect(pane.getByRole("alert").filter({ hasText: "agent has this item" })).toHaveText(
+    "Ben Kowalski's agent has this item.",
+  );
+  await expect(pane.getByRole("region", { name: "Who holds it" })).toBeVisible();
+  await expect(title).toBeDisabled();
+  await expect(title).toHaveValue(TITLE);
+});
+
+test("a send refused because a teammate's agent took the item meanwhile says so, and the item reloads as held", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const { heapPath, key, send } = await heldByBen(page, browser, testInfo, true);
+  await page.goto(`${heapPath}/items/${key}`);
+  const pane = itemPane(page);
+  await expect(pane.getByLabel("Title", { exact: true })).toBeEnabled();
+
+  await send();
+  await pane.getByRole("button", { name: "Send to an agent", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Send to an agent", exact: true });
+  await form.getByRole("button", { name: "Send", exact: true }).click();
+
+  // The banner shows once the refused send has fetched the item again, which also closes the form.
+  await expect(pane.getByRole("region", { name: "Who holds it" })).toBeVisible();
+  await expect(pane.getByLabel("Title", { exact: true })).toBeDisabled();
+  await expect(form).toHaveCount(0);
 });

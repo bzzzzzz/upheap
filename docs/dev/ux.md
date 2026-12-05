@@ -201,8 +201,9 @@ saved a different context meanwhile, it shows rendered above the kept draft, and
 the heap's other settings changed, the message says so and Save again saves the draft. Cancel drops the draft without
 asking. Save and Cancel give focus back to Edit.
 
-The **Agents** card, on General, has a switch for whether agents prepare new notes: each note added is sent to an
-agent to fill in its context, or to make it a defined task when it's small and clear, then comes back to the person.
+The **Agents** card, on General, has a switch for whether agents prepare new notes: each note added goes to the agent
+of whoever adds it, when their agent takes work from the heap, to fill in its context, or to make it a defined task
+when it's small and clear, then comes back to them.
 It saves as it is turned, and can't be turned again until the save ends. Only an admin sees the switch; others, and
 everyone in an archived heap, read whether it's on.
 
@@ -674,7 +675,13 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     back** beside it, or under it where there is no room, for whoever the server allows, in every agent state. Take
     back asks first, inline in the banner at every width, and Cancel returns focus to its button. Confirming takes the
     item back, with no toast and no Undo: the banner and the chip go, the fields are editable and the focus goes to ⋯.
-    A failure stays in the question. Everything else on the item reads without controls.
+    A failure stays in the question. Everything else on the item reads without controls. While the turn is queued and
+    no run has taken it yet, the banner's first line reads "Waits for Ben Kowalski's agent since 14:02. No run has
+    taken it yet." The viewer's own item in that state has the banner too: "With your agent, queued since 14:02. No run
+    has taken it yet: start one in a terminal with `upheap work run`." with Take back, which asks the chip's question;
+    the chip's popover keeps its own Take back. Once a run has the item the banner goes and the chip says it.
+    A change or a send refused because someone else's agent took the item after the page loaded says "Ben Kowalski's
+    agent has this item." where the item's other refusals show, and the item reloads as held.
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
     when the server allows it: not on a reminder, a closed item or in an archived heap. A blocked item can be
     sent: the agent holds it and takes it once it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable

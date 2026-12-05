@@ -545,11 +545,12 @@ function ItemFields({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-start gap-2">
-          {/* Keyed by the saved text, so a save from elsewhere shows up here. Labelled by attribute, as a wrapping label
-            would take the text typed in as part of its own. */}
+          {/* Keyed by the saved text, so a save from elsewhere shows up here, and by whether it can be edited, so text a
+            refused save left behind goes once the item turns read-only (held by someone else's agent meanwhile).
+            Labelled by attribute, as a wrapping label would take the text typed in as part of its own. */}
           <textarea
             aria-label="Title"
-            key={item.title}
+            key={`${canEdit}:${item.title}`}
             defaultValue={item.title}
             disabled={!canEdit}
             rows={1}
