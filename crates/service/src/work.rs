@@ -25,11 +25,11 @@ use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
+use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in};
-use crate::agent_heaps::holder_takes_work_from;
+use crate::agent_heaps::{effective_agent_heaps, holder_takes_work_from, with_made_heaps};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
 use crate::items::{OpenRanking, rank_open_items};
 use crate::waiting::list_gone_blockers;
@@ -952,72 +952,47 @@ impl Services {
         Ok(())
     }
 
-    /// The heaps of a queue request, and the heaps made from their items. A request names heaps, and each must be one
-    /// the caller may take work from, but only those in the caller's agent heaps are kept; one outside gives no work.
-    /// One that names none takes every agent heap of the caller's teams that is active and where the caller may edit
-    /// items, skipping the others. Checked outside any transaction: the caller locks them afterwards if it writes.
+    /// The heaps of a queue request: the caller's [`effective_agent_heaps`]. A request that names heaps narrows them:
+    /// each named heap must be one the caller may take work from (active, and they may edit items in it), but only
+    /// those in the effective set are kept, with the heaps made below them; one outside gives no work. Checked outside
+    /// any transaction: the caller locks them afterwards if it writes.
     async fn resolve_queue_heaps(&self, principal: Principal, refs: &[String]) -> Result<Vec<QueueHeap>, ServiceError> {
         let named = parse_heap_refs(refs)?;
-        let agent_heaps = store::agent_heaps::list_agent_heaps(&self.db, principal.user_id).await?;
-        let mut heaps = Vec::new();
-        if named.is_empty() {
-            for &heap_id in &agent_heaps {
-                let access = match authorize_heap(&self.db, principal, heap_id, Permission::EditItems).await {
-                    Ok(access) => access,
-                    Err(ServiceError::NotFound | ServiceError::Forbidden(_)) => continue,
-                    Err(error) => return Err(error),
-                };
-                if access.heap.is_archived() {
-                    continue;
+        let stored = store::agent_heaps::list_agent_heaps(&self.db, principal.user_id).await?;
+        let agent_heaps = effective_agent_heaps(&self.db, principal.user_id, &stored).await?;
+        let given = if named.is_empty() {
+            agent_heaps
+        } else {
+            let counted: HashSet<HeapId> = agent_heaps.iter().map(|heap| heap.id).collect();
+            let mut kept = Vec::new();
+            for (team, slug) in named {
+                let found = self.resolve_heap(principal, &team, &slug).await?;
+                let access = authorize_heap(&self.db, principal, found.heap_id, Permission::EditItems).await?;
+                ensure_active(&access.heap)?;
+                if counted.contains(&found.heap_id) {
+                    kept.push(access.heap);
                 }
-                let team = store::teams::find_team(&self.db, access.heap.team_id)
-                    .await?
-                    .ok_or(ServiceError::NotFound)?;
-                heaps.push(QueueHeap {
-                    heap: access.heap,
-                    team,
-                    priority: HeapPriority::DEFAULT,
-                });
             }
-        }
-        for (team, slug) in named {
-            let found = self.resolve_heap(principal, &team, &slug).await?;
-            let access = authorize_heap(&self.db, principal, found.heap_id, Permission::EditItems).await?;
-            ensure_active(&access.heap)?;
-            if !agent_heaps.contains(&found.heap_id) {
-                continue;
-            }
-            let team = store::teams::find_team(&self.db, found.team_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            with_made_heaps(&self.db, kept).await?
+        };
+        let mut teams: HashMap<TeamId, Team> = HashMap::new();
+        let mut heaps = Vec::with_capacity(given.len());
+        for heap in given {
+            let team = match teams.get(&heap.team_id) {
+                Some(team) => team.clone(),
+                None => {
+                    let team = store::teams::find_team(&self.db, heap.team_id)
+                        .await?
+                        .ok_or(ServiceError::NotFound)?;
+                    teams.insert(team.id, team.clone());
+                    team
+                }
+            };
             heaps.push(QueueHeap {
-                heap: access.heap,
+                heap,
                 team,
                 priority: HeapPriority::DEFAULT,
             });
-        }
-        // A heap made from an item in one of these counts as given too, and so on down: a made heap's items are the
-        // work of the note it came from. Access is by team role, so no check per heap. An archived heap has no open
-        // turn to give and would fail a claim, so it adds nothing.
-        // A made heap is always in its note's team, so the team of a heap in the frontier is the made heap's.
-        let teams: HashMap<_, _> = heaps.iter().map(|queue| (queue.team.id, queue.team.clone())).collect();
-        let mut seen: HashSet<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
-        let mut frontier: Vec<HeapId> = seen.iter().copied().collect();
-        while !frontier.is_empty() {
-            let mut next = Vec::new();
-            for made in store::heaps::list_heaps_made_from_items_in(&self.db, &frontier).await? {
-                if made.is_archived() || !seen.insert(made.id) {
-                    continue;
-                }
-                let team = teams.get(&made.team_id).cloned().ok_or(ServiceError::NotFound)?;
-                next.push(made.id);
-                heaps.push(QueueHeap {
-                    heap: made,
-                    team,
-                    priority: HeapPriority::DEFAULT,
-                });
-            }
-            frontier = next;
         }
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
