@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { AddCommentRequest } from "../schema";
-import { itemKey } from "./keys";
+import { itemKey, writeSavedItem } from "./keys";
 
 /**
  * Adds a comment to the item `key`. Not optimistic: the item the server returns, with the new comment, is written
@@ -18,7 +18,7 @@ export function useAddComment(heap: HeapRef, key: string) {
           body,
         }),
       ),
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: itemKey(heap, key) });
     },

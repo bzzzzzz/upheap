@@ -222,6 +222,20 @@ export function invalidateMe(queryClient: QueryClient) {
 }
 
 /**
+ * Writes the item a write answered with into its cache, in `heap`. A fetch of the item still on its way, such as the
+ * one a document comment or an earlier write starts, may have read it before this write and would put the old item
+ * back after it, so those fetches are cancelled first. One of them may instead have read a change someone made after
+ * this write, so when one was cancelled the item is fetched again, by a fetch that can only read it after the write.
+ */
+export async function writeSavedItem(queryClient: QueryClient, heap: HeapRef, saved: Item) {
+  const queryKey = itemKey(heap, saved.key);
+  const fetching = queryClient.isFetching({ queryKey }) > 0;
+  await queryClient.cancelQueries({ queryKey });
+  queryClient.setQueryData(queryKey, saved);
+  if (fetching) void queryClient.invalidateQueries({ queryKey });
+}
+
+/**
  * Puts the item a turn write answered with into every cached heap list (a heap's list can hold a child's rows), so a
  * row shows the turn, or its end, as soon as the write lands rather than when the refetch after it does: until then the
  * row would still offer to send. Only the ranked lists are changed; the blocker candidates share their key's prefix

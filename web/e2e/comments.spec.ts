@@ -81,3 +81,61 @@ test("a comment renders as Markdown and never runs raw HTML", async ({ page, hea
   await expect(comment.locator("b")).toHaveCount(0);
   await expect(comment).not.toContainText("<b>");
 });
+
+test("an item fetch that read the item before a comment doesn't take the comment away", async ({ page, heapPath }) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Rotate the certs", need: "expected" },
+  });
+  expect(created.status()).toBe(201);
+  const { key } = await created.json();
+  await page.goto(`${heapPath}/items/${key}`);
+  const comments = itemPane(page).getByRole("region", { name: "Comments", exact: true });
+  const field = comments.getByLabel("Add a comment");
+  const send = comments.getByRole("button", { name: "Comment", exact: true });
+  // The item has loaded, so the fetch held below is the one the refusal starts.
+  await expect(field).toBeVisible();
+
+  // A refused comment fetches the item again. That fetch reads the item, with no comment yet, and is held until the
+  // next comment has landed, so its answer arrives after the saved one, as it can on a slow machine.
+  const itemPath = new RegExp(`/api/v1/teams/[^/]+/heaps/[^/]+/items/${key}$`);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let read = () => {};
+  const isRead = new Promise<void>((resolve) => (read = resolve));
+  let held = false;
+  await page.route(itemPath, async (route) => {
+    if (held || route.request().method() !== "GET") return route.fallback();
+    held = true;
+    const stale = await route.fetch();
+    read();
+    await released;
+    await route.fulfill({ response: stale, headers: { ...stale.headers(), "x-held": "1" } });
+  });
+  const commentsPath = new RegExp(`/api/v1/teams/[^/]+/heaps/[^/]+/items/${key}/comments$`);
+  await page.route(commentsPath, (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/problem+json",
+      body: JSON.stringify({ status: 500, code: "internal", title: "Something went wrong on the server" }),
+    }),
+  );
+  await fillEditor(field, "Use the internal CA.");
+  await send.click();
+  await expect(comments.getByRole("alert")).toBeVisible();
+  await isRead;
+  await page.unroute(commentsPath);
+
+  await send.click();
+  await expect(comments.getByRole("heading", { name: "Comments 1", exact: true })).toBeVisible();
+  // The held answer, read before the comment, doesn't take it away. The comment's write fetches the item again too,
+  // so the held answer is told apart by its header. The page reads it and runs a task after it before the check, so a
+  // stale write would be on screen by then.
+  const staleIn = page.waitForResponse((response) => response.headers()["x-held"] === "1");
+  release();
+  await (await staleIn).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  await expect(comments.getByRole("heading", { name: "Comments 1", exact: true })).toBeVisible();
+  await expect(comments.getByRole("listitem")).toHaveCount(1);
+  await page.unroute(itemPath);
+});

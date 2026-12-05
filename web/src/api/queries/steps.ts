@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { AddStepRequest, Item, Step, StepPatch } from "../schema";
-import { itemKey, invalidateHeap } from "./keys";
+import { itemKey, invalidateHeap, writeSavedItem } from "./keys";
 
 /**
  * The scope that makes one item's step writes run one at a time (ux.md, The item): a tick followed quickly by a title
@@ -24,7 +24,7 @@ export function useAddStep(heap: HeapRef, taskKey: string) {
           body,
         }),
       ),
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onSettled: () => invalidateHeap(queryClient, heap),
   });
 }
@@ -54,7 +54,7 @@ export function useUpdateStep(heap: HeapRef, taskKey: string) {
         }),
       );
     },
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onSettled: () => invalidateHeap(queryClient, heap),
   });
 }

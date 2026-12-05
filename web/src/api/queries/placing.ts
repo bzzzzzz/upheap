@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef, type ListViewQuery } from "../client";
 import type { Item, ListSort, PlaceSide, RankedList } from "../schema";
-import { invalidateHeap, itemEditsScope, itemKey, placingKey, rankedKey } from "./keys";
+import { invalidateHeap, itemEditsScope, itemKey, placingKey, rankedKey, writeSavedItem } from "./keys";
 
 /** The newest version of `item` known: the one given, or the cached one if a save has landed since. */
 const newestVersion = (queryClient: QueryClient, heap: HeapRef, item: Item) =>
@@ -62,7 +62,7 @@ export function usePlaceItem(heap: HeapRef) {
         (list) => list && reordered(list, item.id, anchor, side),
       );
     },
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onSettled: () => settled(queryClient, heap),
   });
 }
@@ -82,7 +82,7 @@ export function useResetPlacement(heap: HeapRef) {
           },
         }),
       ),
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onSettled: () => settled(queryClient, heap),
   });
 }

@@ -12,6 +12,7 @@ import {
   invalidateHeap,
   invalidateCounts,
   itemEditsScope,
+  writeSavedItem,
 } from "./keys";
 
 /**
@@ -27,7 +28,7 @@ export function useBecame(heap: HeapRef) {
           params: { path: { ...heap, item: key } },
         }),
       ),
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onSettled: () => invalidateHeap(queryClient, heap),
   });
 }
@@ -52,7 +53,7 @@ export function useMoveItem(heap: HeapRef) {
         }),
       );
     },
-    onSuccess: (saved, { to }) => queryClient.setQueryData(itemKey(to, saved.key), saved),
+    onSuccess: (saved, { to }) => writeSavedItem(queryClient, to, saved),
     onSettled: (saved, _error, { item, to }) => {
       const gone = hashKey(itemKey(heap, item.key));
       // Every list, as a parent heap's list can hold the items of both heaps.
@@ -132,7 +133,7 @@ export function useNoteToStep(heap: HeapRef) {
           body,
         }),
       ),
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onSettled: () => invalidateHeap(queryClient, heap),
   });
 }

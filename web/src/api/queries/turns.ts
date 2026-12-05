@@ -9,6 +9,7 @@ import {
   invalidateCounts,
   replaceListedItem,
   dropStuckRow,
+  writeSavedItem,
 } from "./keys";
 
 /**
@@ -26,8 +27,8 @@ export function useSendToAgent() {
           body,
         }),
       ),
-    onSuccess: (saved, { heap }) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+    onSuccess: async (saved, { heap }) => {
+      await writeSavedItem(queryClient, heap, saved);
       replaceListedItem(queryClient, saved);
     },
     onError: (error, { heap, item }) => {
@@ -60,8 +61,8 @@ export function useTakeBack(heap: HeapRef) {
           params: { path: { ...heap, item: item.key } },
         }),
       ),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+    onSuccess: async (saved) => {
+      await writeSavedItem(queryClient, heap, saved);
       replaceListedItem(queryClient, saved);
       dropStuckRow(queryClient, saved.id);
     },
@@ -87,8 +88,8 @@ export function useRetryTurn(heap: HeapRef) {
           params: { path: { ...heap, item: item.key } },
         }),
       ),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+    onSuccess: async (saved) => {
+      await writeSavedItem(queryClient, heap, saved);
       replaceListedItem(queryClient, saved);
       dropStuckRow(queryClient, saved.id);
     },
@@ -118,8 +119,8 @@ export function useRedoTurn(heap: HeapRef) {
           body: { line },
         }),
       ),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+    onSuccess: async (saved) => {
+      await writeSavedItem(queryClient, heap, saved);
       replaceListedItem(queryClient, saved);
     },
     // Returned, so the caller's error handler runs once the item has been fetched again.

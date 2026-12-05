@@ -9,6 +9,7 @@ import {
   acrossHeapsKey,
   acrossClosedKey,
   invalidateCounts,
+  writeSavedItem,
 } from "./keys";
 
 /**
@@ -27,9 +28,7 @@ export function useAskQuestion(heap: HeapRef, itemId: string) {
           body,
         }),
       ),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
-    },
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: itemKey(heap, itemId) });
     },
@@ -75,10 +74,7 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
       );
     },
     onSuccess: async (saved, { question }) => {
-      // A fetch of the item still on its way, such as the one a document comment starts, may have read it before the
-      // reply and would write the question back as open, with its reply controls, after this.
-      await queryClient.cancelQueries({ queryKey: itemKey(heap, saved.key) });
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+      await writeSavedItem(queryClient, heap, saved);
       // The Waiting page's row leaves and its count drops at once; the refetch below confirms them.
       queryClient.setQueryData<Waiting>(
         waitingKey,
