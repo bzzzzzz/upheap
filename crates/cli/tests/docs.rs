@@ -555,7 +555,10 @@ async fn doc_diff_refuses_a_first_version_and_names_a_missing_one() -> Result<()
 
     // Assert
     expect_that!(only_one.exited(0), eq(false));
-    expect_that!(only_one.stderr, contains_substring("from"));
+    expect_that!(
+        only_one.stderr,
+        contains_substring("from must be a version older than to")
+    );
     expect_that!(missing.exited(4), eq(true));
     expect_that!(missing.stderr, contains_substring(format!("{name} v7")));
     Ok(())

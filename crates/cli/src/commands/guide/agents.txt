@@ -111,8 +111,8 @@ The usual order of work
    changes and comments; on Request changes read `upheap doc comments k3x9a.d1`, publish the next version with
    `upheap doc revise k3x9a.d1 --file spec.md` (`upheap doc diff k3x9a.d1` shows what the new version changed), reply
    in the threads with `upheap doc reply` where useful, and ask again for the next round. Numbers to show go in a
-   document as a fenced block with the info string `chart`, drawn as a bar, line or pie chart; a broken one is refused with its
-   line. One JSON object (optional: title, stacked, a series' unit), for example
+   document as a fenced block with the info string `chart`, drawn as a bar, line or pie chart; a broken one is
+   refused with its line. One JSON object (optional: title, stacked, a series' unit), for example
    {"type":"bar","title":"Runs","x":"week","series":[{"field":"n","label":"Runs"}],"data":[{"week":"Oct 6","n":12}]}
    A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS, SVG and scripts,
    shown live in a sandboxed frame. Nothing loads from the network, images go in only as `data:` URLs, and a block

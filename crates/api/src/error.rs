@@ -654,6 +654,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::SortParameterMismatch => ("sort_parameter_mismatch", Some("sort_parameter")),
         ValidationError::ValueUnknown { field } => ("value_unknown", Some(field.as_str())),
         ValidationError::FieldInvalid { field } => ("invalid_fields", Some(field.as_str())),
+        ValidationError::FromNotOlder => ("invalid_fields", Some(Field::From.as_str())),
         ValidationError::HandleInvalid { field, .. } => ("invalid_handle", Some(field.as_str())),
         ValidationError::ItemKeyInvalid => ("invalid_item_key", None),
         ValidationError::MultipleLines { field } => ("field_not_single_line", Some(field.as_str())),

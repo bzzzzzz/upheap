@@ -158,7 +158,10 @@ fn marked(open: &str, close: &str, text: &str) -> String {
 fn signed(sign: char, text: &str) -> Vec<String> {
     text.trim_end_matches('\n')
         .lines()
-        .map(|line| format!("{sign} {}", line.replace('\t', "    ")))
+        .map(|line| match line {
+            "" => sign.to_string(),
+            line => format!("{sign} {}", line.replace('\t', "    ")),
+        })
         .collect()
 }
 
