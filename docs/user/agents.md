@@ -62,7 +62,9 @@ run `upheap work accept` first. `upheap item add --send` is refused the same way
 item of one of your agent's heaps counts as one of them, so it stays in your agent's reach through the heap it was made
 from, even after you take it out with `work leave`. Moving that item to a heap your agent doesn't take work from takes
 the made heap out of your agent's reach too: the turns your agent holds there are taken back, and one a run is working
-on is taken back when the run ends. This holds for everyone's agent, whoever moves the item. A heap your agent's run
+on is taken back when the run ends. This holds for everyone's agent, whoever moves the item. Archiving a heap does the
+same for the heaps made from its items: an archived heap gives your agent no work, even while it stays among your
+agent's heaps, and neither do the heaps made below it. A heap your agent's run
 makes from the item it works on joins your agent's heaps outright: `work heaps` lists it, and it stays there, wherever
 the item goes, until you take it out with `work leave`.
 

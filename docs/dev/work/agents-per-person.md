@@ -294,7 +294,9 @@ or a failure).
      whose set reached them only through the note's old heap. Their open turns there are taken back in the same
      change, as when a heap is taken out (`agent_heap_removed`), with no preview: a turn a run is working on stays
      until the run ends.
-   - Archiving a heap takes its open turns back, as today.
+   - Archiving a heap takes its open turns back, as today. An archived heap in a set gives no work and isn't walked
+     below, so archiving also takes the heaps made from its items (and below them) out of each set that reached them
+     only through it, and their open turns there are taken back as for a move.
 9. At the upgrade, each person's agent heaps start as the heaps where they hold an open turn. An open turn whose
    opener isn't recorded is taken back.
 

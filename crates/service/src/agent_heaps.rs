@@ -70,12 +70,19 @@ impl Held {
     }
 }
 
-/// `start` and, down from it, every heap made from an item in one of them, an archived one skipped (it has no open
-/// turn to give and isn't walked below): the heaps an agent takes work from when `start` is its person's agent heaps.
+/// `start` and, down from it, every heap made from an item in one of them, an archived one skipped, in `start` too (it
+/// has no open turn to give and isn't walked below, as the queue skips it): the heaps an agent takes work from when
+/// `start` is its person's agent heaps.
 pub(crate) async fn effective_agent_heaps(
     db: &impl ConnectionTrait,
     start: Vec<HeapId>,
 ) -> Result<HashSet<HeapId>, ServiceError> {
+    let start: Vec<HeapId> = store::heaps::find_heaps(db, &start)
+        .await?
+        .into_iter()
+        .filter(|heap| !heap.is_archived())
+        .map(|heap| heap.id)
+        .collect();
     let mut seen: HashSet<HeapId> = start.iter().copied().collect();
     let mut frontier = start;
     while !frontier.is_empty() {
