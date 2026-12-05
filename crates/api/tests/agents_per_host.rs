@@ -150,6 +150,17 @@ async fn a_name_that_is_too_long_or_has_a_control_character_is_refused() -> Resu
         expect_that!(claimed.body["code"], eq(&json!("invalid_fields")));
         expect_that!(claimed.body["field"], eq(&json!("agent")));
     }
+    let read = w
+        .app
+        .send(
+            Method::GET,
+            &format!("/api/v1/work/next?agent={}", "x".repeat(65)),
+            Some(&w.session),
+            None,
+        )
+        .await?;
+    expect_that!(read.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(read.body["field"], eq(&json!("agent")));
     expect_that!(w.app.count_rows("agents").await?, eq(0));
     Ok(())
 }

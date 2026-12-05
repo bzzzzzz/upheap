@@ -54,7 +54,7 @@ struct NextQuery {
     #[serde(default)]
     heaps: String,
     /// The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
-    /// has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+    /// has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.
     #[serde(default)]
     agent: Option<String>,
 }
@@ -152,7 +152,7 @@ fn parse_tool_time(millis: i64) -> Result<Timestamp, ServiceError> {
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse", body = Problem),
     ))]
 async fn next_item(
     State(state): State<AppState>,
@@ -162,7 +162,11 @@ async fn next_item(
     let heaps = split_heaps(&query.heaps);
     let queue = state
         .services
-        .queue_for_agent(principal, &heaps, agent_name(&query.agent))
+        .queue_for_agent(
+            principal,
+            &heaps,
+            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
+        )
         .await?;
     Ok(Json(WorkNextDto {
         item: queue.items.first().map(|queued| work_item_dto(&queued.work)),
@@ -183,7 +187,7 @@ async fn next_item(
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse", body = Problem),
     ))]
 async fn queue_items(
     State(state): State<AppState>,
@@ -193,7 +197,11 @@ async fn queue_items(
     let heaps = split_heaps(&query.heaps);
     let queue = state
         .services
-        .queue_for_agent(principal, &heaps, agent_name(&query.agent))
+        .queue_for_agent(
+            principal,
+            &heaps,
+            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
+        )
         .await?;
     Ok(Json(WorkQueueDto {
         items: queue
@@ -212,9 +220,12 @@ async fn queue_items(
     }))
 }
 
-/// `?agent=` trimmed; blank is none.
-fn agent_name(raw: &Option<String>) -> Option<&str> {
-    raw.as_deref().map(str::trim).filter(|name| !name.is_empty())
+/// The agent a request names, with the rules of a device name: trimmed, and blank is none.
+fn agent_name(raw: Option<&str>) -> Result<Option<DeviceName>, ServiceError> {
+    raw.map(DeviceName::parse)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(|_| ServiceError::Invalid(ValidationError::FieldInvalid { field: Field::Agent }))
 }
 
 /// `?heaps=` as a list: split on commas and trimmed. Nothing at all is an empty list.
@@ -247,13 +258,7 @@ async fn claim_run(
     CurrentUser(principal): CurrentUser,
     ApiJson(body): ApiJson<ClaimRequestDto>,
 ) -> Result<(StatusCode, Json<ClaimDto>), ApiError> {
-    let agent = body
-        .agent
-        .as_deref()
-        .map(DeviceName::parse)
-        .transpose()
-        .map_err(|_| ServiceError::Invalid(ValidationError::FieldInvalid { field: Field::Agent }))?
-        .flatten();
+    let agent = agent_name(body.agent.as_deref())?;
     let claim = state.services.claim_run(principal, &body.heaps, agent).await?;
     let status = if claim.run.is_some() {
         StatusCode::CREATED
@@ -378,7 +383,7 @@ async fn watch(
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse", body = Problem),
     ))]
 async fn list_watches(
     State(state): State<AppState>,
@@ -388,7 +393,11 @@ async fn list_watches(
     let heaps = split_heaps(&query.heaps);
     let watches = state
         .services
-        .list_watches(principal, &heaps, agent_name(&query.agent))
+        .list_watches(
+            principal,
+            &heaps,
+            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
+        )
         .await?;
     Ok(Json(WatchesDto {
         watches: watches

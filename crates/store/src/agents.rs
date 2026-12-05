@@ -1,15 +1,11 @@
 //! A person's agents (`agents`), one per person and name, and the heaps each takes work from besides the person's
 //! default set (`agent_own_heaps`). A claim that names an agent makes it and stamps `last_claim_at`.
 
-use std::collections::HashSet;
-
 use domain::agent::Agent;
 use domain::oauth::DeviceName;
 use domain::{AgentId, HeapId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
-use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
@@ -91,7 +87,7 @@ async fn read_agent_id(
     .transpose()
 }
 
-/// `user_id`'s agents, ordered by name then id.
+/// `user_id`'s agents, ordered by name then id. Reads them all at once: a person runs loops on a few hosts.
 pub async fn list_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<Vec<Agent>, StoreError> {
     agents::Entity::find()
         .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
@@ -120,24 +116,14 @@ pub async fn list_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<V
 }
 
 /// The heaps in `agent_id`'s own set. As [`list_all_own_heaps`], they are read all at once, and the order is not
-/// defined. `lock` makes it a locking read, as for [`crate::agent_heaps::list_agent_heaps_locking`].
-pub async fn list_own_heaps(
-    db: &impl ConnectionTrait,
-    agent_id: AgentId,
-    lock: bool,
-) -> Result<Vec<HeapId>, StoreError> {
-    let query = agent_own_heaps::Entity::find()
-        .filter(agent_own_heaps::Column::AgentId.eq(id_to_db(agent_id.as_uuid())))
-        .filter(agent_own_heaps::Column::RemovedAt.is_null());
-    crate::items::shared_if(query, lock)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|row| own_heap_id(&row))
-        .collect()
+/// defined.
+pub async fn list_own_heaps(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<Vec<HeapId>, StoreError> {
+    read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())], false).await
 }
 
-/// The heaps in the own sets of all of `user_id`'s agents, each once. The order is not defined.
+/// The heaps in the own sets of all of `user_id`'s agents; a heap in two sets comes twice. The order is not defined.
+/// `lock` makes both reads locking reads, as [`crate::agent_heaps::list_agent_heaps_locking`] is: the agents are
+/// read first, since MySQL wouldn't lock a subquery and would read it from the transaction's snapshot.
 ///
 /// Reads them all at once: a person has a few agents, each with a few heaps, tens of rows at most.
 pub async fn list_all_own_heaps(
@@ -145,32 +131,37 @@ pub async fn list_all_own_heaps(
     user_id: UserId,
     lock: bool,
 ) -> Result<Vec<HeapId>, StoreError> {
-    let query = agent_own_heaps::Entity::find()
-        .filter(
-            agent_own_heaps::Column::AgentId.in_subquery(
-                agents::Entity::find()
-                    .select_only()
-                    .column(agents::Column::Id)
-                    .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
-                    .into_query(),
-            ),
-        )
-        .filter(agent_own_heaps::Column::RemovedAt.is_null());
-    let mut seen = HashSet::new();
-    let mut heaps = Vec::new();
-    for row in crate::items::shared_if(query, lock).all(db).await? {
-        let heap = own_heap_id(&row)?;
-        if seen.insert(heap) {
-            heaps.push(heap);
-        }
+    let query = agents::Entity::find().filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())));
+    let agent_ids: Vec<String> = crate::items::shared_if(query, lock)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    if agent_ids.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(heaps)
+    read_own_heaps(db, agent_ids, lock).await
 }
 
-fn own_heap_id(row: &agent_own_heaps::Model) -> Result<HeapId, StoreError> {
-    let read = RowReader {
-        table: "agent_own_heaps",
-        id: &row.agent_id,
-    };
-    Ok(HeapId::from_uuid(read.uuid(&row.heap_id)?))
+async fn read_own_heaps(
+    db: &impl ConnectionTrait,
+    agent_ids: Vec<String>,
+    lock: bool,
+) -> Result<Vec<HeapId>, StoreError> {
+    let query = agent_own_heaps::Entity::find()
+        .filter(agent_own_heaps::Column::AgentId.is_in(agent_ids))
+        .filter(agent_own_heaps::Column::RemovedAt.is_null());
+    crate::items::shared_if(query, lock)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let read = RowReader {
+                table: "agent_own_heaps",
+                id: &row.agent_id,
+            };
+            Ok(HeapId::from_uuid(read.uuid(&row.heap_id)?))
+        })
+        .collect()
 }

@@ -230,7 +230,7 @@ pub struct ClaimRequestDto {
     /// The agent's name: the host the loop runs on, trimmed, at most 64 characters, without control characters. The
     /// claim makes the agent when it is new and records it on the run. Absent or blank means no agent: the claim takes
     /// from your default set.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
 }
 

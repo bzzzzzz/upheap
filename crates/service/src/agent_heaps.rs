@@ -204,7 +204,7 @@ pub(crate) async fn working_set(
     if let Some(name) = agent
         && let Some(agent_id) = store::agents::find_agent_by_name(db, user_id, name).await?
     {
-        stored = store::agents::list_own_heaps(db, agent_id, false).await?;
+        stored = store::agents::list_own_heaps(db, agent_id).await?;
     }
     if stored.is_empty() {
         stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;

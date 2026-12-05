@@ -12260,7 +12260,7 @@
           {
             "name": "agent",
             "in": "query",
-            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set. Never makes an agent.",
+            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.",
             "required": false,
             "schema": {
               "type": "string"
@@ -12319,7 +12319,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`",
+            "description": "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse",
             "content": {
               "application/json": {
                 "schema": {
@@ -12360,7 +12360,7 @@
           {
             "name": "agent",
             "in": "query",
-            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set. Never makes an agent.",
+            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.",
             "required": false,
             "schema": {
               "type": "string"
@@ -12419,7 +12419,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`",
+            "description": "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse",
             "content": {
               "application/json": {
                 "schema": {
@@ -12972,7 +12972,7 @@
           {
             "name": "agent",
             "in": "query",
-            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set. Never makes an agent.",
+            "description": "The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it\nhas any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.",
             "required": false,
             "schema": {
               "type": "string"
@@ -13031,7 +13031,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap`",
+            "description": "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse",
             "content": {
               "application/json": {
                 "schema": {

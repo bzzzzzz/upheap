@@ -14302,7 +14302,7 @@ export interface operations {
                 heaps?: string;
                 /**
                  * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
-                 *     has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+                 *     has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.
                  */
                 agent?: string;
             };
@@ -14356,7 +14356,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14378,7 +14378,7 @@ export interface operations {
                 heaps?: string;
                 /**
                  * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
-                 *     has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+                 *     has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.
                  */
                 agent?: string;
             };
@@ -14432,7 +14432,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14819,7 +14819,7 @@ export interface operations {
                 heaps?: string;
                 /**
                  * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
-                 *     has any, else your default set. None, blank or unknown uses the default set. Never makes an agent.
+                 *     has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.
                  */
                 agent?: string;
             };
@@ -14873,7 +14873,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse */
             422: {
                 headers: {
                     [name: string]: unknown;
