@@ -91,8 +91,6 @@ export function AgentsPage() {
           me={me}
           agent={agent}
           level={3}
-          hasAgents
-          withoutOwn={withoutOwn}
           onAgentRemoved={() => focusAfterRender(() => defaultHeading.current)}
         />
       ))}
@@ -253,9 +251,9 @@ function AddHeapMenu({
       <MenuPopover placement="bottom start">
         <Menu aria-label="Add a heap" className="outline-none">
           {warning && (
-            <MenuSection aria-label={warning}>
-              <MenuHeading>{warning}</MenuHeading>
-            </MenuSection>
+            <MenuEntry id="own-only" isDisabled>
+              {warning}
+            </MenuEntry>
           )}
           {me.teams.length > 1
             ? addable.map(({ team, heaps }) => (
@@ -281,8 +279,8 @@ function HeapSetSection({
   me,
   agent,
   level,
-  hasAgents,
-  withoutOwn,
+  hasAgents = false,
+  withoutOwn = [],
   headingRef,
   onAgentRemoved,
 }: {
@@ -291,9 +289,10 @@ function HeapSetSection({
   agent?: Agent;
   /** The heading's level: 2 when no group heading is above it. */
   level: 2 | 3;
-  hasAgents: boolean;
-  /** The names of the agents with no heaps of their own: they take from the Default heaps. */
-  withoutOwn: string[];
+  /** Whether the person has any agents; read by the Default heaps only. */
+  hasAgents?: boolean;
+  /** The names of the agents with no heaps of their own, who take from the Default heaps; read by them only. */
+  withoutOwn?: string[];
   /** The heading's button, for the page to send focus to. */
   headingRef?: RefObject<HTMLButtonElement | null>;
   /** Runs once the agent is removed, for the page that moves focus on. */
@@ -518,7 +517,11 @@ function RemoveAgent({ agent, onRemoved }: { agent: Agent; onRemoved: () => void
     <>
       <Button
         ref={buttonRef}
-        onPress={ask}
+        // Each press asks afresh: a preview from an earlier, cancelled confirm may no longer hold.
+        onPress={() => {
+          setPreview(null);
+          ask();
+        }}
         className={`${compactButtonClass.bordered} ml-auto outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent max-sm:ml-0`}
       >
         Remove agent

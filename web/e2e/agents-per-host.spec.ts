@@ -59,7 +59,8 @@ test("an agent that claimed is listed, and heaps added to it become its own", as
   await expect(
     page.getByText("laptop will take only from the heaps you add here, not from Default heaps."),
   ).toBeVisible();
-  await page.getByRole("menuitem").first().click();
+  // The warning is the first entry, a line that can't be picked.
+  await page.locator('[role="menuitem"]:not([aria-disabled="true"])').first().click();
 
   await expect(laptop.getByText("0 held")).toBeVisible();
   await expect(laptop.getByRole("button", { name: "laptop · 1 heap of its own" })).toBeVisible();
@@ -104,6 +105,15 @@ test("removing an agent that holds items names them after the first try, then re
   await expect(confirm).toContainText("If a loop on laptop claims again, laptop comes back with no heaps of its own.");
   await expect(confirm).not.toContainText("Rotate the certs");
 
+  await confirm.getByRole("button", { name: "Remove agent", exact: true }).click();
+  await expect(confirm).toContainText("Finishes its run first (1): Rotate the certs.");
+
+  // Cancelled, a new press asks afresh: what the agent held then may have changed.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await laptop.getByRole("button", { name: "Remove agent", exact: true }).click();
+  await expect(confirm).toContainText("Remove laptop? Its own heaps go with it.");
+  await expect(confirm).not.toContainText("Rotate the certs");
   await confirm.getByRole("button", { name: "Remove agent", exact: true }).click();
   await expect(confirm).toContainText("Finishes its run first (1): Rotate the certs.");
 

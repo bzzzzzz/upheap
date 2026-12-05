@@ -105,12 +105,15 @@ export function useRemoveAgent() {
           params: { path: { agent }, query: takeBack ? { take_back: true } : {} },
         }),
       ),
-    // Waits for the agents to be fetched again, so the caller moves focus once the page has dropped the agent: the
-    // Default heaps' heading is made anew when the last agent goes.
-    onSuccess: async ({ changed }, { takeBack }) => {
+    // Drops the agent from the cache at once, so the caller moves focus once the page has dropped it (the Default heaps'
+    // heading is made anew when the last agent goes), and a failed refetch can't leave it listed.
+    onSuccess: ({ changed }, { agent, takeBack }) => {
       if (!changed) return;
+      queryClient.setQueryData<Agents>(
+        agentsKey,
+        (cached) => cached && { agents: cached.agents.filter((each) => each.name !== agent) },
+      );
       if (takeBack) invalidateLists(queryClient);
-      await queryClient.invalidateQueries({ queryKey: agentsKey });
     },
   });
 }

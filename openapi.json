@@ -13835,7 +13835,7 @@
               "string",
               "null"
             ],
-            "description": "How long ago a claim last named the agent, in calendar days in the request's timezone: \"today\", \"2 days ago\".\n`null` if none has."
+            "description": "How long ago a claim last named the agent, counted in calendar days in the request's timezone: \"today\",\n\"2 days ago\", \"3 weeks ago\".\n`null` if none has."
           },
           "name": {
             "type": "string",

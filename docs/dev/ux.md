@@ -1015,8 +1015,8 @@ reached. An agent is one per host name, made by a loop's claim. A teammate's age
    heaps**, and no group heading. With agents, an `h2` "Where agents take work from" sits above the Default heaps and
    a section for each agent, by name; section headings are `h3` then. Every section is folded on every visit.
    - **Default heaps** is what agents without heaps of their own take from. Its heading says how many heaps
-     ("Default heaps · 3") and, from a tablet up, that agents without heaps of their own take from it. Unfolded, it
-     names those agents ("Agents without heaps of their own take from these: build-box, old-mac."), then a row per
+     ("Default heaps · 3") and, from a tablet up and only when there are agents, that agents without heaps of their own
+     take from it. Unfolded, it names those agents ("Agents without heaps of their own take from these: build-box, old-mac."), then a row per
      heap with how many items agents hold there and **Remove**, then **Add a heap**, a menu of the active heaps of the
      person's teams not in the set yet, grouped by team when there is more than one. With no heap it says agents
      without heaps of their own take no work yet, to add a heap and then start a loop with `upheap work run`.

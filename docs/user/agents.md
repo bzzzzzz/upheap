@@ -49,11 +49,12 @@ and `work run` adds them to your agent's heaps. Without either, they take work f
 heaps gives no work to `work next`, `work queue` and `work claim`: add it with `work accept`.
 
 The web app's Agents page shows the set as "Default heaps", folded at first. It lists each heap with how many items
-agents hold there, and has Add a heap and Remove. Each loop's host name appears there as an agent once it has claimed,
-with its own Add a heap and Remove, and Remove agent. An agent with heaps of its own takes work only from them; one
-without takes from the Default heaps. Remove acts at once, with Undo, when agents hold nothing there or in the heaps
-made from its items. When they do hold items, Remove asks first, naming what is taken back now and what finishes its
-run first.
+agents hold there, and has Add a heap and Remove. A loop that names the host it runs on appears there as an agent,
+by host name, once it has claimed, with its own Add a heap and Remove, and Remove agent. An agent with heaps of its
+own takes work only from them; one without takes from the Default heaps. Remove acts at once, with Undo, when agents
+hold nothing there or in the heaps made from its items. When they do hold items, Remove asks first, naming what is
+taken back now and what finishes its run first. Remove agent always asks first and has no Undo: the agent's own heaps
+go with it, and the items it holds there that no other set reaches are taken back.
 
 ## Sending, and heaps your agent doesn't take work from
 

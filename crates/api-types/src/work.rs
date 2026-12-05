@@ -366,7 +366,8 @@ pub struct AgentDto {
     pub created_at: i64,
     /// When a claim last named the agent, in UTC milliseconds; `null` if none has.
     pub last_claim_at: Option<i64>,
-    /// How long ago a claim last named the agent, in calendar days in the request's timezone: "today", "2 days ago".
+    /// How long ago a claim last named the agent, counted in calendar days in the request's timezone: "today",
+    /// "2 days ago", "3 weeks ago".
     /// `null` if none has.
     pub last_claim_label: Option<String>,
     /// The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of

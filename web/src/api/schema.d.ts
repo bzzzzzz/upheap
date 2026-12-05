@@ -2914,7 +2914,8 @@ export interface components {
              */
             last_claim_at?: number | null;
             /**
-             * @description How long ago a claim last named the agent, in calendar days in the request's timezone: "today", "2 days ago".
+             * @description How long ago a claim last named the agent, counted in calendar days in the request's timezone: "today",
+             *     "2 days ago", "3 weeks ago".
              *     `null` if none has.
              */
             last_claim_label?: string | null;
