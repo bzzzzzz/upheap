@@ -110,7 +110,7 @@ test("an item fetch that read the item before a comment doesn't take the comment
     const stale = await route.fetch();
     read();
     await released;
-    await route.fulfill({ response: stale });
+    await route.fulfill({ response: stale, headers: { ...stale.headers(), "x-held": "1" } });
   });
   const commentsPath = new RegExp(`/api/v1/teams/[^/]+/heaps/[^/]+/items/${key}/comments$`);
   await page.route(commentsPath, (route) =>
@@ -128,10 +128,13 @@ test("an item fetch that read the item before a comment doesn't take the comment
 
   await send.click();
   await expect(comments.getByRole("heading", { name: "Comments 1", exact: true })).toBeVisible();
-  // The held answer, read before the comment, doesn't take it away.
-  const staleIn = page.waitForResponse((response) => itemPath.test(response.url()));
+  // The held answer, read before the comment, doesn't take it away. The comment's write fetches the item again too,
+  // so the held answer is told apart by its header. The page reads it and runs a task after it before the check, so a
+  // stale write would be on screen by then.
+  const staleIn = page.waitForResponse((response) => response.headers()["x-held"] === "1");
   release();
-  await staleIn;
+  await (await staleIn).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
   await expect(comments.getByRole("heading", { name: "Comments 1", exact: true })).toBeVisible();
   await expect(comments.getByRole("listitem")).toHaveCount(1);
   await page.unroute(itemPath);
