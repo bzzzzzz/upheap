@@ -434,7 +434,11 @@ impl Services {
         now: Timestamp,
     ) -> Result<Vec<HeapId>, ServiceError> {
         let stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;
-        let effective = effective_agent_heaps(db, stored).await?;
+        let effective: HashSet<HeapId> = effective_agent_heaps(db, user_id, &stored)
+            .await?
+            .into_iter()
+            .map(|heap| heap.id)
+            .collect();
         let outside: Vec<(HeapId, Turn)> = store::turns::list_open_turns_opened_by(db, user_id, None)
             .await?
             .into_iter()
