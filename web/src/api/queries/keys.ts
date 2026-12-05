@@ -132,15 +132,23 @@ export function heapRecordKeys(heap: { team: string; heap?: string }) {
  */
 export const POLL_INTERVAL = 30_000;
 
-export function invalidateHeap(queryClient: QueryClient, heap: HeapRef) {
-  return Promise.all([
-    // Every view of every list, by prefix.
-    queryClient.invalidateQueries({ queryKey: everyRankedKey }),
-    queryClient.invalidateQueries({ queryKey: acrossHeapsKey }),
-    queryClient.invalidateQueries({ queryKey: closedKey(heap) }),
-    queryClient.invalidateQueries({ queryKey: acrossClosedKey }),
-    // Any open item may show a changed blocker or tag, so every cached item is refetched.
-    queryClient.invalidateQueries({ queryKey: everyItemKey }),
+export async function invalidateHeap(queryClient: QueryClient, heap: HeapRef) {
+  // Every view of every list, by prefix, and any open item, which may show a changed blocker or tag.
+  const keys = [everyRankedKey, acrossHeapsKey, closedKey(heap), acrossClosedKey, everyItemKey];
+  // A query on its first load isn't fetched again when invalidated: TanStack Query keeps the fetch under way, which
+  // may have left before this write and come back without it, as when an item is added before the list has loaded.
+  // Cancelling that load first makes the invalidation start a new one. A query with data is cancelled and fetched
+  // again by the invalidation itself.
+  await Promise.all(
+    keys.map((queryKey) =>
+      queryClient.cancelQueries({
+        queryKey,
+        predicate: (query) => query.state.data === undefined && query.state.fetchStatus === "fetching",
+      }),
+    ),
+  );
+  await Promise.all([
+    ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
     invalidateCounts(queryClient),
   ]);
 }

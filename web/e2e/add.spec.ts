@@ -133,6 +133,35 @@ test("the next item can be typed and added while the list catches up", async ({ 
   await expect(row(page, "Call Sam")).toBeVisible();
 });
 
+test("an item added before the list has loaded is on the list once it loads", async ({ page, heapPath }) => {
+  // Only the phone's tabs offer Add while the list loads; elsewhere it's in the list's header.
+  test.skip(!isPhone(page), "Add is in the list's header, which shows once the list has loaded");
+  // The list's first fetch is answered only once the add is saved, as on a slow connection: read before the add, its
+  // answer comes after it, without the item.
+  const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
+  let saved = () => {};
+  const isSaved = new Promise<void>((resolve) => (saved = resolve));
+  let first = true;
+  await page.route(items, async (route) => {
+    if (route.request().method() !== "GET" || !first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    await isSaved;
+    // The page may have given up on it by now.
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await page.goto(heapPath);
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  const dialog = addDialog(page);
+  await dialog.getByLabel("Title").fill("Buy milk");
+  await dialog.getByRole("radiogroup", { name: "Need" }).getByRole("radio", { name: "Expected", exact: true }).click();
+  const added = page.waitForResponse((r) => items.test(r.url()) && r.request().method() === "POST");
+  await dialog.getByLabel("Title").press("Enter");
+  expect((await added).status()).toBe(201);
+  saved();
+  await expect(row(page, "Buy milk")).toBeVisible();
+});
+
 test("an add on its way is no draft to discard, and what's changed meanwhile stays", async ({ page }) => {
   const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
   // The server takes its time to take each item.

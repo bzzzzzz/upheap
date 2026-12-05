@@ -5,6 +5,17 @@ type Size = "S" | "M" | "L" | "XL";
 
 export const test = base.extend<{ heapPath: string }>({
   /**
+   * The emulated tablet and phone report a touch point but have no on-screen keyboard. On a touch device React Aria
+   * keeps a dialog or popover clipped away until the keyboard its text field may open has opened, and with none to
+   * come it waits its whole timeout (600 ms), so the first click into each overlay found only `<body>` and backed off.
+   * No touch point tells it there is no keyboard to wait for. Nothing else reads it: React Aria's iPad check wants more
+   * than one, the app goes by `(pointer: coarse)`, and touch events come from `hasTouch`.
+   */
+  context: async ({ context }, use) => {
+    await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => 0 }));
+    await use(context);
+  },
+  /**
    * Opens a heap of the test's own: a new account's personal heap, which registering through the API signs the page
    * in to (the sign-up form has its own test). So tests can run in parallel. Automatic, so a test that doesn't need
    * the heap's path gets its heap too.

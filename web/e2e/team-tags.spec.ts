@@ -142,10 +142,6 @@ test("the team tags path: made once, used in two heaps, renamed, moved, and heap
   page,
   heapPath,
 }) => {
-  // Seven steps and some forty clicks, many into a sheet or popover that is still opening: about 29 s on a tablet or
-  // a phone, so the default 30 s ran out on the last step now and then. The path is long, not racy: give it the time.
-  test.slow();
-
   // Arrange: heaps A (the personal one), B and C of one team. B has a heap tag infra, as A will.
   const heapA = heapPath;
   const team = /\/teams\/([^/]+)\//.exec(heapA)?.[1] ?? "";
