@@ -11,6 +11,7 @@ import {
   dropWaitingRows,
   itemEditsScope,
   itemEditKey,
+  writeSavedItem,
 } from "./keys";
 
 /**
@@ -86,7 +87,7 @@ export function useUpdateItem(heap: HeapRef) {
     scope: itemEditsScope,
     mutationFn: ({ item, patch }: { item: Item; patch: ItemPatchRequest }) =>
       patchAtNewestVersion(queryClient, heap, item, patch),
-    onSuccess: (saved) => queryClient.setQueryData(itemKey(heap, saved.key), saved),
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     // Always re-render from the server, also after a conflict, so the row shows the latest version.
     onSettled: () => invalidateHeap(queryClient, heap),
   });
@@ -132,7 +133,7 @@ export function useChangeStates() {
         const heap = heapOf(item);
         try {
           const saved = await patchAtNewestVersion(queryClient, heap, item, { state });
-          queryClient.setQueryData(itemKey(heap, saved.key), saved);
+          await writeSavedItem(queryClient, heap, saved);
           changed.push(saved);
         } catch (error) {
           refused.push({ item, error: error instanceof Error ? error : new Error(String(error)) });
@@ -169,8 +170,8 @@ export function useUnblock(heap: HeapRef) {
     scope: itemEditsScope,
     mutationFn: (item: Pick<Item, "key" | "version">) =>
       patchAtNewestVersion(queryClient, heap, item, { state: "open" }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+    onSuccess: async (saved) => {
+      await writeSavedItem(queryClient, heap, saved);
       replaceListedItem(queryClient, saved);
       dropWaitingRows(queryClient, saved.id, "blocker_gone");
       dropWaitingRows(queryClient, saved.id, "blocker_left_team");
