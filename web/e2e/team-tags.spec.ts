@@ -32,11 +32,12 @@ async function tagWith(page: Page, title: string, typed: string, name: string) {
 async function filterByTeamTag(page: Page, name: string, shown: string, hidden: string) {
   await page.getByRole("button", { name: "Filters" }).click();
   const filters = page.getByRole("dialog", { name: "Filters" });
-  await filters
+  const tag = filters
     .getByRole("group", { name: "Tags (any)" })
     // Chrome puts a space before the hidden ", team tag" it reads after the name.
-    .getByRole("button", { name: new RegExp(`^${name}\\s?, team tag$`) })
-    .click();
+    .getByRole("button", { name: new RegExp(`^${name}\\s?, team tag$`) });
+  await tag.click();
+  await expect(tag).toHaveAttribute("aria-pressed", "true");
   await filters.getByRole("button", { name: "Close" }).click();
   await expect(filters).toHaveCount(0);
   await expect(row(page, shown)).toBeVisible();
@@ -141,6 +142,10 @@ test("the team tags path: made once, used in two heaps, renamed, moved, and heap
   page,
   heapPath,
 }) => {
+  // Seven steps and some forty clicks, many into a sheet or popover that is still opening: about 29 s on a tablet or
+  // a phone, so the default 30 s ran out on the last step now and then. The path is long, not racy: give it the time.
+  test.slow();
+
   // Arrange: heaps A (the personal one), B and C of one team. B has a heap tag infra, as A will.
   const heapA = heapPath;
   const team = /\/teams\/([^/]+)\//.exec(heapA)?.[1] ?? "";
