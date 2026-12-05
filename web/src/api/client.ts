@@ -204,6 +204,11 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof ApiProblem && error.status === 404;
 }
 
+/** Whether the server answered `422`: the request was understood, but what it names isn't valid. */
+export function isUnprocessable(error: unknown): boolean {
+  return error instanceof ApiProblem && error.status === 422;
+}
+
 /** The request ID of a failed call, if the server sent one. */
 export function requestIdOf(error: Error): string | undefined {
   return error instanceof ApiProblem ? error.requestId : undefined;

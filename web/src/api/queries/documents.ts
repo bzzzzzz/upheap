@@ -4,6 +4,7 @@ import type { AddDocumentCommentRequest, DocumentCommentAdded } from "../schema"
 import { apiKey, heapPath, itemKey } from "./keys";
 
 const DOCUMENT = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}";
+const DIFF = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/diff";
 const COMMENTS = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments";
 const REPLIES = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies";
 
@@ -17,6 +18,20 @@ export function useDocumentVersion(heap: HeapRef, key: string, number: number, v
   return useQuery({
     queryKey: apiKey(DOCUMENT, { path, query }),
     queryFn: async () => unwrap(await api.GET(DOCUMENT, { params: { path, query } })),
+  });
+}
+
+/**
+ * What changed in document `number` of the item `key` from version `from` to version `to` (the latest when `to` is
+ * left out), block by block. Read only while `from` is given.
+ */
+export function useDocumentDiff(heap: HeapRef, key: string, number: number, from?: number, to?: number) {
+  const path = { ...heapPath(heap), item: key, document: String(number) };
+  const query = { from, to };
+  return useQuery({
+    queryKey: apiKey(DIFF, { path, query }),
+    queryFn: async () => unwrap(await api.GET(DIFF, { params: { path, query } })),
+    enabled: from !== undefined,
   });
 }
 

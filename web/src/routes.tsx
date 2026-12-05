@@ -454,6 +454,10 @@ const itemRoute = createRoute({
   }),
 });
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
 /** `d3` as a document's number, 3; anything else isn't a document. */
 function documentNumber(segment: string): number | undefined {
   const match = /^d([1-9]\d*)$/.exec(segment);
@@ -462,22 +466,25 @@ function documentNumber(segment: string): number | undefined {
 
 /**
  * A document of an item, by its number as `d1`, on a page of its own (ux.md, Documents). `v` is the version to read, a
- * positive integer; without it, the latest.
+ * positive integer; without it, the latest. `from`, also a positive integer, turns on the Show changes view: the
+ * version compared with version `from`.
  */
 const documentRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams/$team/heaps/$heap/items/$item/$document",
-  validateSearch: (search: Record<string, unknown>): { v?: number } =>
-    typeof search.v === "number" && Number.isInteger(search.v) && search.v > 0 ? { v: search.v } : {},
+  validateSearch: (search: Record<string, unknown>): { v?: number; from?: number } => ({
+    ...(isPositiveInteger(search.v) ? { v: search.v } : {}),
+    ...(isPositiveInteger(search.from) ? { from: search.from } : {}),
+  }),
   component: function DocumentRoute() {
     const { team, heap, item, document } = documentRoute.useParams();
-    const { v } = documentRoute.useSearch();
+    const { v, from } = documentRoute.useSearch();
     const navigate = documentRoute.useNavigate();
     const number = documentNumber(document);
     if (number === undefined) {
       return <NotFound heading="Page not found" line="There's nothing at this address." />;
     }
-    // Each pick is a step of the history, so Back returns to the version before.
+    // Each pick is a step of the history, so Back returns to the version or view before.
     return (
       <DocumentPage
         key={`${team}/${heap}/${item}/${number}`}
@@ -485,7 +492,8 @@ const documentRoute = createRoute({
         item={item}
         number={number}
         version={v}
-        onVersion={(next) => void navigate({ search: next === undefined ? {} : { v: next } })}
+        from={from}
+        onSearch={(next) => void navigate({ search: next })}
       />
     );
   },
