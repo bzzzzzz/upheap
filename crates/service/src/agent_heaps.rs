@@ -455,8 +455,13 @@ impl Services {
             });
         }
         let now = self.now();
-        // A run making a heap from its item adds an own row without the personal team's lock: read the rows again,
-        // with the heaps locked, and take out every one that is there now.
+        // A run making a heap from its item adds an own row without the personal team's lock, and the heap locks
+        // don't order the two (the run may hold a heap this one doesn't). The agent row does: the run's
+        // `join_agent_heaps` takes it too, after its heap locks. Take it, then read the rows again, and take out every
+        // one that is there now; a run after this sees the agent removed and joins the default set.
+        if store::agents::lock_agent(&txn, agent.id).await? {
+            return Err(ServiceError::NotFound);
+        }
         for heap_id in store::agents::list_own_heaps_locking(&txn, agent.id).await? {
             if store::agents::remove_own_heap(&txn, agent.id, heap_id, now).await? {
                 let entry = self.agent_heap_entry(
@@ -660,10 +665,18 @@ impl Services {
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(txn, &user).await?;
-        // The agent's own set when it has one, else the default set. A locking read: the transaction's snapshot may
-        // not show a removal of its last own heap, or a first add, committed since.
+        // The agent's own set when it has one, else the default set (also when it was removed). The agent row orders
+        // this against `remove_agent`, which takes the row after its heap locks and before reading the own rows (the
+        // heap locks alone don't: the two may hold different heaps), and orders two runs of the agent against each
+        // other, which would otherwise deadlock on MySQL's range locks. Then a locking read: the transaction's
+        // snapshot may not show a removal of its last own heap, or a first add, committed since.
         let own = match agent_id {
-            Some(id) if !store::agents::list_own_heaps_locking(txn, id).await?.is_empty() => Some(id),
+            Some(id)
+                if !store::agents::lock_agent(txn, id).await?
+                    && !store::agents::list_own_heaps_locking(txn, id).await?.is_empty() =>
+            {
+                Some(id)
+            }
             _ => None,
         };
         let (added, name) = match own {

@@ -6,7 +6,9 @@ use domain::agent::Agent;
 use domain::oauth::DeviceName;
 use domain::{AgentId, HeapId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, TryInsertResult};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TryInsertResult,
+};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
@@ -111,6 +113,17 @@ fn row_agent_id(row: &agents::Model) -> Result<AgentId, StoreError> {
         id: &row.id,
     };
     Ok(AgentId::from_uuid(read.uuid(&row.id)?))
+}
+
+/// Locks the agent's row against other locks until the transaction ends (as [`crate::heaps::lock_heap`] does a heap's)
+/// and says whether it is removed. A row that is gone counts as removed. Two writers of the agent's own heaps meet
+/// here: take it after any heap locks, before reading the own rows.
+pub async fn lock_agent(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<bool, StoreError> {
+    let row = agents::Entity::find_by_id(id_to_db(agent_id.as_uuid()))
+        .lock_exclusive()
+        .one(db)
+        .await?;
+    Ok(row.is_none_or(|row| row.removed_at.is_some()))
 }
 
 /// Marks the agent removed at `now`. Returns whether it changed: false when it already was.
