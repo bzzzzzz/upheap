@@ -158,6 +158,18 @@ async fn a_claim_that_names_an_agent_makes_it() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn the_agents_list_says_in_days_how_long_ago_a_claim_named_the_agent() -> Result<()> {
+    let w = world().await?;
+    w.claim(json!({ "agent": "laptop" })).await?;
+
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_claim_label"], eq(&json!("today")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_same_name_is_one_agent_and_each_claim_moves_its_last_claim() -> Result<()> {
     let w = world().await?;
     w.claim(json!({ "agent": "laptop" })).await?;

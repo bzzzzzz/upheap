@@ -23,7 +23,7 @@ use api_types::waiting::{
 use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapsDto, AgentsDto};
 use axum::Json;
 use axum::extract::State;
-use domain::due::describe_date;
+use domain::due::{describe_ago, describe_date};
 use domain::item::Item;
 use domain::run::RunReached;
 use domain::turn::Goal;
@@ -224,13 +224,15 @@ async fn get_agent_heaps(
 
 /// Your agents, ordered by name then ID, each with its own heaps: each is made by the first claim, or the first write
 /// of an own heap, that names it. Agents you removed are not listed. Read-only.
-#[utoipa::path(get, path = "/me/agents", tag = "me", security(("session" = [])),
+#[utoipa::path(get, path = "/me/agents", tag = "me", security(("session" = [])), params(TimeZoneHeader),
     responses((status = 200, body = AgentsDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
 async fn get_agents(
     State(state): State<AppState>,
     CurrentUser(principal): CurrentUser,
+    ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<AgentsDto>, ApiError> {
     let agents = state.services.list_agents(principal).await?;
+    let as_of = state.services.now();
     Ok(Json(AgentsDto {
         agents: agents
             .iter()
@@ -239,6 +241,7 @@ async fn get_agents(
                 name: agent.name.as_str().to_owned(),
                 created_at: agent.created_at.as_millis(),
                 last_claim_at: agent.last_claim_at.map(|at| at.as_millis()),
+                last_claim_label: agent.last_claim_at.map(|at| describe_ago(at, as_of, &tz)),
                 heaps: to_agent_heap_dtos(heaps),
             })
             .collect(),

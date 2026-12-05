@@ -1174,6 +1174,20 @@
         ],
         "summary": "Your agents, ordered by name then ID, each with its own heaps: each is made by the first claim, or the first write\nof an own heap, that names it. Agents you removed are not listed. Read-only.",
         "operationId": "get_agents",
+        "parameters": [
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -13815,6 +13829,13 @@
             ],
             "format": "int64",
             "description": "When a claim last named the agent, in UTC milliseconds; `null` if none has."
+          },
+          "last_claim_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How long ago a claim last named the agent, counted in calendar days in the request's timezone: \"today\",\n\"2 days ago\", \"3 weeks ago\".\n`null` if none has."
           },
           "name": {
             "type": "string",
