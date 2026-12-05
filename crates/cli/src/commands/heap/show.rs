@@ -10,7 +10,7 @@ use clap::Args;
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
 use crate::commands::heap_api::{HeapApi, indented_context, named_heap};
-use crate::lookup::resolve_heap;
+use crate::lookup::{resolve_heap, root_heap, team_heaps};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
@@ -84,16 +84,14 @@ pub(super) async fn tag_order_names(heap: &HeapDto, api: &HeapApi<'_>) -> Result
         .collect())
 }
 
-/// The lines that place the heap in its team's tree: `Under:` its parent, and `Heaps under it:` its children, archived
-/// ones marked. Each is left out when there is nothing to say.
+/// The lines that place the heap in its team's tree: that it is the team's root heap, or `Under:` its parent, and
+/// `Heaps under it:` its children, archived ones marked. Each is left out when there is nothing to say.
 fn tree_lines(heap: &HeapDto, team: &str, me: &MeDto) -> Vec<String> {
-    let heaps = me
-        .teams
-        .iter()
-        .filter(|candidate| candidate.slug == team)
-        .flat_map(|team| &team.heaps)
-        .collect::<Vec<_>>();
+    let heaps = team_heaps(me, team);
     let mut lines = Vec::new();
+    if root_heap(heaps).is_some_and(|root| root.heap.id == heap.id) {
+        lines.push("The team's root heap: every other heap of the team sits under it.".to_owned());
+    }
     let parent = heaps.iter().find(|other| Some(other.heap.id) == heap.parent_id);
     if let Some(parent) = parent {
         lines.push(format!("Under: {team}/{} ({})", parent.heap.slug, parent.heap.name));

@@ -5,7 +5,7 @@ use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::lookup::{HeapHandle, HeapName, resolve_heap};
+use crate::lookup::{HeapHandle, HeapName, resolve_heap, root_heap};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
@@ -15,8 +15,8 @@ pub struct ListArgs {
     pub shared: SharedArgs,
 }
 
-/// Lists each team with its heaps as a tree, marking archived heaps and the default one with `*`. `--quiet` prints the
-/// heaps' `team/heap` handles one per line.
+/// Lists each team with its heaps as a tree, marking the team's root heap and archived heaps, and the default one with
+/// `*`. `--quiet` prints the heaps' `team/heap` handles one per line.
 pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
@@ -56,6 +56,7 @@ fn render(me: &MeDto, default: Option<&HeapHandle>, out: &mut Output) -> std::io
             continue;
         }
         let is_default = |slug: &str| default.is_some_and(|d| d.team == team.slug && d.heap == slug);
+        let root = root_heap(&team.heaps).map(|root| root.heap.id);
         let ordered = tree_order(&team.heaps);
         let rows: Vec<Vec<Cell>> = ordered
             .iter()
@@ -69,7 +70,16 @@ fn render(me: &MeDto, default: Option<&HeapHandle>, out: &mut Output) -> std::io
                     Cell::toned(format!("{}{}/{}", "  ".repeat(depth), team.slug, heap.heap.slug), tone),
                     Cell::new(heap.heap.name.clone()),
                     Cell::toned(format!("{} open", heap.open_count), Tone::Dim),
-                    Cell::toned(if heap.heap.archived { "archived" } else { "" }, Tone::Dim),
+                    Cell::toned(
+                        if root == Some(heap.heap.id) {
+                            "root"
+                        } else if heap.heap.archived {
+                            "archived"
+                        } else {
+                            ""
+                        },
+                        Tone::Dim,
+                    ),
                 ]
             })
             .collect();

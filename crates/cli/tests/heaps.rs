@@ -58,12 +58,12 @@ async fn heap_list_shows_each_team_with_its_heaps() -> Result<()> {
     expect_that!(
         human.stdout,
         eq("Ada (ada, personal)\n  \
-              ada/personal   Personal  0 open\n    \
+              ada/personal   Personal  0 open  root\n    \
               ada/backlog  backlog   0 open\n    \
               ada/old      old       0 open  archived\n\
             \n\
             Infrastructure (infra)\n  \
-              infra/infra      Infrastructure  0 open\n    \
+              infra/infra      Infrastructure  0 open  root\n    \
               infra/backlog  backlog         0 open\n    \
               infra/ops      ops             1 open\n")
     );
@@ -128,7 +128,7 @@ async fn heap_list_shows_heaps_under_their_parents_at_any_depth() -> Result<()> 
         human.stdout,
         ends_with(concat!(
             "Infrastructure (infra)\n",
-            "  infra/infra         Infrastructure  0 open\n",
+            "  infra/infra         Infrastructure  0 open  root\n",
             "    infra/backlog     backlog         0 open\n",
             "      infra/ops       ops             0 open\n",
             "        infra/kernel  kernel          0 open\n",
@@ -285,7 +285,7 @@ async fn heap_show_prints_the_context_indented_or_how_to_write_one() -> Result<(
     expect_that!(
         default.stdout,
         starts_with(
-            "Personal · Ada · agents prepare new notes: off · your priority: 1\nHeaps under it: ada/backlog, ada/old (archived)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n"
+            "Personal · Ada · agents prepare new notes: off · your priority: 1\nThe team's root heap: every other heap of the team sits under it.\nHeaps under it: ada/backlog, ada/old (archived)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n"
         )
     );
     expect_that!(
@@ -410,7 +410,7 @@ async fn heap_edit_does_nothing_without_a_flag_and_refuses_both_or_an_unreadable
     expect_that!(none.exited(0), eq(true));
     expect_that!(
         none.stdout,
-        eq("Nothing to change: give --context-file, --no-context, --parent or --no-parent.\n")
+        eq("Nothing to change: give --context-file, --no-context or --parent.\n")
     );
     expect_that!(both.exited(2), eq(true));
     expect_that!(missing.exited(2), eq(true));
@@ -437,7 +437,7 @@ async fn heap_add_makes_a_heap_in_the_personal_team_or_the_named_one() -> Result
     let listed = cli.run(&["heap", "list", "-q"]).await;
 
     // Assert
-    expect_that!(personal.stdout, eq("Added heap ada/road-map.\n"));
+    expect_that!(personal.stdout, eq("Added heap ada/road-map under ada/personal.\n"));
     expect_that!(personal.exited(0), eq(true));
     expect_that!(named.stdout, eq("infra/plan\n"));
     let heap: serde_json::Value = serde_json::from_str(&json.stdout)?;
@@ -560,7 +560,7 @@ async fn heap_show_prints_the_weights_with_the_parameters_in_use() -> Result<()>
     expect_that!(
         shown.stdout,
         starts_with(
-            "Personal · Ada · agents prepare new notes: off · your priority: 1\n\nWeights\n  Need      10\n  Age       0 (off)\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n  Area      20       parameter\n  Customer  10       parameter\n\nContext\n"
+            "Personal · Ada · agents prepare new notes: off · your priority: 1\nThe team's root heap: every other heap of the team sits under it.\n\nWeights\n  Need      10\n  Age       0 (off)\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n  Area      20       parameter\n  Customer  10       parameter\n\nContext\n"
         )
     );
     expect_that!(shown.stdout, not(contains_substring("Legacy")));
@@ -854,7 +854,7 @@ async fn heap_priority_refuses_a_number_out_of_range_on_the_command_line() -> Re
 
 #[gtest]
 #[tokio::test]
-async fn heap_edit_puts_a_heap_under_another_and_back_to_the_top_level() -> Result<()> {
+async fn heap_edit_puts_a_heap_under_another_and_refuses_no_parent() -> Result<()> {
     // Arrange
     let server = TestServer::start().await?;
     let ada = ada_with_teams(&server).await?;
@@ -878,9 +878,10 @@ async fn heap_edit_puts_a_heap_under_another_and_back_to_the_top_level() -> Resu
     expect_that!(stored_under["parent_id"], eq(&parent_id));
     expect_that!(listed.stdout, contains_substring("    infra/website"));
     expect_that!(again.stdout, eq("No change to infra/website.\n"));
-    // Every heap but the team's root sits under a parent, so the server refuses this and nothing changes.
+    // Every heap but the team's root sits under a parent: refused before the request, naming the root to give instead.
+    expect_that!(top.exited(3), eq(true));
     expect_that!(top.stdout, eq(""));
-    expect_that!(top.stderr, contains_substring("heap_needs_parent"));
+    expect_that!(top.stderr, contains_substring("give --parent infra/infra"));
     expect_that!(stored_top["parent_id"], eq(&parent_id));
     expect_that!(quiet.stdout, eq(""));
     Ok(())
@@ -909,7 +910,9 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
         ])
         .await;
     let stored = stored_heap(&server, &ada, "infra/website").await?;
-    let parent_only = cli.run(&["heap", "edit", "infra/website", "--no-parent"]).await;
+    let parent_only = cli
+        .run(&["heap", "edit", "infra/website", "--parent", "infra/backlog"])
+        .await;
     let kept = stored_heap(&server, &ada, "infra/website").await?;
     let conflict = cli
         .run(&["heap", "edit", "infra/website", "--parent", "ops", "--no-parent"])
@@ -921,8 +924,7 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
         eq("Updated the context of infra/website.\nPut infra/website under infra/ops.\n")
     );
     expect_that!(stored["context"].as_str(), some(eq("The public site")));
-    expect_that!(parent_only.stdout, eq(""));
-    expect_that!(parent_only.stderr, contains_substring("heap_needs_parent"));
+    expect_that!(parent_only.stdout, eq("Put infra/website under infra/backlog.\n"));
     expect_that!(kept["context"].as_str(), some(eq("The public site")));
     expect_that!(conflict.exited(2), eq(true));
     Ok(())
@@ -1198,5 +1200,33 @@ async fn heap_archive_by_a_member_is_refused() -> Result<()> {
     // Assert
     expect_that!(refused.exited(4), eq(true));
     expect_that!(is_archived(&server, &ada, "infra/ops").await?, eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_root_heap_is_refused_a_parent_and_archiving_before_the_request() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    cli.stdin = b"The whole team\n".to_vec();
+
+    // Act
+    let parent = cli.run(&["heap", "edit", "infra/infra", "--parent", "ops"]).await;
+    let archive = cli.run(&["heap", "archive", "infra/infra"]).await;
+    let context = cli.run(&["heap", "edit", "infra/infra", "--context-file", "-"]).await;
+    let stored = stored_heap(&server, &ada, "infra/infra").await?;
+
+    // Assert
+    expect_that!(parent.exited(3), eq(true));
+    expect_that!(parent.stderr, contains_substring("infra/infra is its team's root heap"));
+    expect_that!(archive.exited(3), eq(true));
+    expect_that!(archive.stderr, contains_substring("can't be archived"));
+    expect_that!(stored["parent_id"].is_null(), eq(true));
+    expect_that!(stored["archived_at"].is_null(), eq(true));
+    // The root's context is edited like any heap's.
+    expect_that!(context.stdout, eq("Updated the context of infra/infra.\n"));
+    expect_that!(stored["context"].as_str(), some(eq("The whole team")));
     Ok(())
 }

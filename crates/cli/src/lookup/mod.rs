@@ -106,6 +106,16 @@ pub enum LookupError {
     UnknownHeap { name: String },
     #[error("--parent names a heap of another team; a heap's parent must be in its team, {team}")]
     ParentInOtherTeam { team: String },
+    #[error(
+        "{heap} is its team's root heap, which sits under no other heap: every other heap of the team sits under it"
+    )]
+    RootHasNoParent { heap: String },
+    #[error("{heap} is its team's root heap, which can't be archived; archive the heaps under it instead")]
+    RootNotArchived { heap: String },
+    #[error(
+        "every heap sits under its team's root heap, so --no-parent is gone; to put {heap} there, give --parent {root}"
+    )]
+    NoTopLevel { heap: String, root: String },
     #[error("you have no personal team: say which team with --team")]
     NoPersonalTeam,
     #[error("more than one of your teams has a heap `{slug}`: say which with {}", candidates.join(" or "))]
@@ -388,6 +398,25 @@ fn normalize_label(label: &str) -> String {
 /// caller's teams has a heap by it.
 pub fn resolve_heap(name: HeapName<'_>, me: &MeDto) -> Result<HeapHandle, LookupError> {
     find_heap(name, me).map(|(handle, _)| handle)
+}
+
+/// The root heap among a team's `heaps`: the one with no parent. `None` when there isn't exactly one, which only a
+/// server older than root heaps returns: then nothing is marked or refused. A team of such a server with one top-level
+/// heap reads as having a root.
+pub fn root_heap(heaps: &[HeapOverviewDto]) -> Option<&HeapOverviewDto> {
+    let mut roots = heaps.iter().filter(|heap| heap.parent_id.is_none());
+    match (roots.next(), roots.next()) {
+        (Some(root), None) => Some(root),
+        _ => None,
+    }
+}
+
+/// The heaps of the team `team` in `me`, none when the caller isn't in it.
+pub fn team_heaps<'m>(me: &'m MeDto, team: &str) -> &'m [HeapOverviewDto] {
+    me.teams
+        .iter()
+        .find(|candidate| candidate.slug == team)
+        .map_or(&[], |team| team.heaps.as_slice())
 }
 
 /// The heap `name` names among the caller's, as [`resolve_heap`] finds it, with its overview from `me`.

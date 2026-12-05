@@ -660,3 +660,49 @@ fn a_choice_question_needs_a_pick() {
         }))
     );
 }
+
+/// Heaps of one team: the first has no parent, and each listed after it sits under the first unless `top` says it is
+/// at the top level too.
+fn tree(slugs: &[&str], top: &[&str]) -> googletest::Result<Vec<HeapOverviewDto>> {
+    let first = Uuid::new_v4();
+    let heaps = slugs
+        .iter()
+        .enumerate()
+        .map(|(index, slug)| {
+            let mut heap = heap(slug);
+            if index == 0 {
+                heap["id"] = json!(first);
+            } else if !top.contains(slug) {
+                heap["parent_id"] = json!(first);
+            }
+            heap
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::from_value(json!(heaps))?)
+}
+
+#[gtest]
+fn the_root_heap_is_the_one_heap_with_no_parent() -> googletest::Result<()> {
+    let heaps = tree(&["infra", "ops", "backlog"], &[])?;
+
+    expect_that!(root_heap(&heaps).map(|root| root.heap.slug.as_str()), some(eq("infra")));
+    Ok(())
+}
+
+#[gtest]
+fn several_heaps_with_no_parent_have_no_root_as_from_an_older_server() -> googletest::Result<()> {
+    let heaps = tree(&["infra", "ops"], &["ops"])?;
+
+    expect_that!(root_heap(&heaps), none());
+    expect_that!(root_heap(&[]), none());
+    Ok(())
+}
+
+#[gtest]
+fn team_heaps_are_none_for_a_team_the_caller_isnt_in() -> googletest::Result<()> {
+    let me = me()?;
+
+    expect_that!(team_heaps(&me, "infra").len(), eq(2));
+    expect_that!(team_heaps(&me, "elsewhere").is_empty(), eq(true));
+    Ok(())
+}

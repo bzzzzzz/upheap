@@ -52,8 +52,9 @@ That default is the command line's own. The web app has its own default heap, wh
 Every team has one root heap, named after the team (your personal team's is the personal one), and every other heap
 sits under it, at any depth. A new heap goes under the root unless you name a parent:
 `upheap heap add "Runbooks" --parent infra/ops`, or `upheap heap edit infra/runbooks --parent infra/ops` for one that
-exists (`--no-parent` is refused). Renaming the team renames its root, which can't be renamed or archived on its own.
-`upheap heap list` shows each heap under its parent, and `upheap heap show` names its parent and the heaps under it.
+exists. Renaming the team renames its root, which can't be renamed, archived or put under another heap.
+`upheap heap list` shows each heap under its parent and marks the root, and `upheap heap show` names its parent and the
+heaps under it.
 In the web app an admin sets the parent in the heap's Settings, under General, and a heap's Open list starts with the
 heaps under it. `upheap item list infra/ops --children direct` lists the heap together with the items of the heaps
 directly under it, ranked by your heap priorities, each of theirs marked with its heap; a saved view can keep it.
