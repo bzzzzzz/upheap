@@ -3,9 +3,9 @@
 import { KeyRound } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { API_ROOT } from "../api/address";
 import type { PersonalToken, PersonalTokenExpiry } from "../api/schema";
 import { useMakePersonalToken, usePersonalTokens, useRevokePersonalToken } from "../api/queries/signIns";
-import { BASE } from "../basePath";
 import { compactButtonClass } from "./buttons";
 import { useCopyText } from "./copyLink";
 import { ProblemText } from "./ProblemText";
@@ -341,7 +341,7 @@ function MadePanel({ made, onDone }: { made: Made; onDone: () => void }) {
       </p>
       <p className="mt-2 text-ink-soft">To use it:</p>
       <p className="mt-1 font-mono text-[0.92em] break-all text-ink">
-        {`UPHEAP_SERVER=${window.location.origin}${BASE} UPHEAP_TOKEN=<token> upheap item list`}
+        {`UPHEAP_SERVER=${API_ROOT} UPHEAP_TOKEN=<token> upheap item list`}
       </p>
       <div className="mt-3">
         <button type="button" onClick={onDone} className={compactButtonClass.primary}>
