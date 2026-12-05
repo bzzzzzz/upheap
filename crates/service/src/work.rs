@@ -217,6 +217,27 @@ impl Services {
         let outside = self
             .heaps_with_lapsed_turns_outside(&self.db, principal.user_id, self.now())
             .await?;
+        // The loop claimed, so the agent is heard whether or not a run starts. In a transaction of its own: the claim's
+        // reads the person's agents with locking reads (to check its reach), and a write to an agent row held across it
+        // would deadlock two hosts' claims.
+        let agent_id = match &agent {
+            Some(name) => {
+                let now = self.now();
+                let stamp = self.db.begin().await.map_err(StoreError::from)?;
+                let id = store::agents::find_or_insert_agent(
+                    &stamp,
+                    principal.user_id,
+                    name,
+                    AgentId::from_uuid(self.new_id(now)),
+                    now,
+                )
+                .await?;
+                store::agents::set_last_claim_at(&stamp, id, now).await?;
+                stamp.commit().await.map_err(StoreError::from)?;
+                Some(id)
+            }
+            None => None,
+        };
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         // Locks first, so every read after them sees what committed while this waited, on MySQL too. The outside
         // heaps are normally not among the queue's, which are agent heaps; one that is (a leave in between) is
@@ -242,22 +263,6 @@ impl Services {
         }
 
         let now = self.now();
-        // The loop claimed, so the agent is heard whether or not a run starts.
-        let agent_id = match &agent {
-            Some(name) => {
-                let id = store::agents::find_or_insert_agent(
-                    &txn,
-                    principal.user_id,
-                    name,
-                    AgentId::from_uuid(self.new_id(now)),
-                    now,
-                )
-                .await?;
-                store::agents::set_last_claim_at(&txn, id, now).await?;
-                Some(id)
-            }
-            None => None,
-        };
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let mut live = HashSet::new();
         let mut lapsed = Vec::new();

@@ -54,7 +54,8 @@ struct NextQuery {
     #[serde(default)]
     heaps: String,
     /// The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
-    /// has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`. Never makes an agent.
+    /// has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`.
+    /// Never makes an agent.
     #[serde(default)]
     agent: Option<String>,
 }
