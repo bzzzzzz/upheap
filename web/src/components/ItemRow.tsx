@@ -1,6 +1,6 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Bot, Check, Eye, GripVertical } from "lucide-react";
-import { animate, motion, useMotionValue, type PanInfo } from "motion/react";
+import { animate, motion, useIsPresent, useMotionValue, type PanInfo } from "motion/react";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Button, Menu, MenuTrigger } from "react-aria-components";
 
@@ -50,10 +50,12 @@ const DONE_DISTANCE = 96;
 
 /** What marks a row's link, for moving between rows with the arrow keys. */
 const ROW_LINK = "data-row-link";
+/** The links of the rows on screen, but not of a row fading out after it left, which is inert. */
+const LIVE_ROW_LINK = `[${ROW_LINK}]:not([inert] *)`;
 
 /** Focuses the row link `step` rows away from `from`, across the list's sections, and returns it. */
 function focusRow(from: HTMLElement, step: number) {
-  const links = [...document.querySelectorAll<HTMLElement>(`[${ROW_LINK}]`)];
+  const links = [...document.querySelectorAll<HTMLElement>(LIVE_ROW_LINK)];
   const row = links[links.indexOf(from) + step];
   row?.focus();
   return row;
@@ -61,7 +63,7 @@ function focusRow(from: HTMLElement, step: number) {
 
 /** Focuses the first row, for the arrow keys when nothing is focused yet. */
 export function focusFirstRow() {
-  document.querySelector<HTMLElement>(`[${ROW_LINK}]`)?.focus();
+  document.querySelector<HTMLElement>(LIVE_ROW_LINK)?.focus();
 }
 
 /** Focuses the row of the item with `key`, for when its item closes. */
@@ -71,7 +73,7 @@ export function focusRowOf(key: string) {
 
 /** The link of the row of the item with `key`, if it is in the list. */
 export function rowOf(key: string) {
-  return document.querySelector<HTMLElement>(`[${ROW_LINK}="${CSS.escape(key)}"]`);
+  return document.querySelector<HTMLElement>(`${LIVE_ROW_LINK}[${ROW_LINK}="${CSS.escape(key)}"]`);
 }
 
 /**
@@ -124,6 +126,10 @@ export function ItemRow({
   onChangeState: ChangeState;
 }) {
   const { item, contributors } = entry;
+  // A row that left its section, or the list, stays on screen while it fades out, and the item may already have its
+  // new row in another section. The leaving one is inert, so no screen reader, focus or arrow key finds it (see
+  // `LIVE_ROW_LINK`), and the item is in one place at a time.
+  const present = useIsPresent();
   const showContributors = !compact && contributors.length > 0;
   const canChangeState = item.allowed_actions.includes("change_state");
   const canSend = !item.turn && item.allowed_actions.includes("send_to_agent");
@@ -245,6 +251,8 @@ export function ItemRow({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.25 }}
+      inert={!present}
+      aria-hidden={present ? undefined : true}
       // A lifted row follows the pointer over the others, with its shadow showing.
       style={place?.lift == null ? undefined : { y: place.lift }}
       className={`relative isolate rounded-lg has-[[data-row-link]:focus-visible]:outline-2 lg:pointer-fine:scroll-mb-12 has-[[data-row-link]:focus-visible]:outline-accent ${
