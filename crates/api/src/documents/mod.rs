@@ -183,5 +183,6 @@ fn to_version_dto(view: DocumentVersionView, as_of: Timestamp, tz: &TimeZone) ->
                 text: block.text,
             })
             .collect(),
+        last_reviewed: view.last_reviewed.map(VersionNumber::get),
     }
 }

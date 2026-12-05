@@ -37,6 +37,7 @@ export function DocumentVerdict({
   item,
   number,
   shown,
+  lastReviewed,
   comments,
   wide,
 }: {
@@ -44,6 +45,8 @@ export function DocumentVerdict({
   item: string;
   number: number;
   shown: number;
+  /** The newest version of this document the person gave a verdict on, when they gave one. */
+  lastReviewed: number | null;
   comments: DocumentComment[] | undefined;
   wide: boolean;
 }) {
@@ -100,6 +103,7 @@ export function DocumentVerdict({
   const canRequest = trimmed !== "" || commented === true;
   const asker = question.asked_by?.display_name ?? "Someone";
   const reviewed = question.document?.version ?? shown;
+  const since = lastReviewed !== null && lastReviewed < reviewed ? lastReviewed : undefined;
   const pending = reply.isPending ? reply.variables.reply.picked?.[0] : undefined;
   const send = (pick: number) => {
     setElsewhere(false);
@@ -133,6 +137,18 @@ export function DocumentVerdict({
             className="text-accent-ink underline underline-offset-2"
           >
             Open v{reviewed}
+          </Link>
+        </p>
+      )}
+      {since !== undefined && (
+        <p className="text-sm">
+          <Link
+            to="/teams/$team/heaps/$heap/items/$item/$document"
+            params={{ ...heap, item, document: `d${number}` }}
+            search={{ v: reviewed, from: since }}
+            className="text-accent-ink underline underline-offset-2"
+          >
+            Changes since v{since}, the version you last reviewed <span aria-hidden="true">→</span>
           </Link>
         </p>
       )}

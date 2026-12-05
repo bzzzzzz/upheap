@@ -80,6 +80,7 @@ test("a document review is opened from Waiting for me and answered on the docume
   const panel = page.getByRole("region", { name: "Review", exact: true });
   await expect(panel).toContainText("Is the plan right?");
   await expect(panel).toContainText("round 1");
+  await expect(panel.getByRole("link", { name: /^Changes since/ })).toHaveCount(0);
   const changes = panel.getByRole("button", { name: "Request changes", exact: true });
   const wide = (page.viewportSize()?.width ?? 0) >= 1280;
   if (!wide) {
@@ -132,4 +133,57 @@ test("a document review is opened from Waiting for me and answered on the docume
   const reply = await (await page.request.get(item)).json();
   expect(reply.questions[0].reply.picked).toEqual([1]);
   expect(reply.questions[0].reply.comment).toBe("See my comment.");
+});
+
+test("the verdict panel links to the changes since the version the person last reviewed", async ({
+  page,
+  heapPath,
+}) => {
+  // A defined task claimed by a run, its document reviewed once with Request changes on v1.
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Paint the fence", need: "expected" },
+  });
+  const { key, version } = await created.json();
+  const item = `/api/v1${heapPath}/items/${key}`;
+  await patch(page, item, version, { kind: "task" });
+  await patch(page, item, (await (await page.request.get(item)).json()).version, { stage: "defined" });
+  expect((await page.request.post(`${item}/turn`, { headers, data: { reach: "one" } })).status()).toBe(201);
+  const claimed = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)] } });
+  const { run } = await claimed.json();
+  const ask = async () => {
+    const asked = await page.request.post(`${item}/questions`, {
+      headers: { ...headers, "upheap-run": run.id },
+      data: { kind: "document_review", text: "Is the plan right?", document: 1 },
+    });
+    expect(asked.status()).toBe(201);
+  };
+  const documents = `${item}/documents`;
+  const published = await page.request.post(documents, {
+    headers,
+    data: { title: "The plan", source: "Paint it red.\n\nBlock B.\n" },
+  });
+  expect(published.status()).toBe(201);
+  await ask();
+  const [first] = (await (await page.request.get(item)).json()).questions;
+  await patch(page, `${item}/questions/${first.number}`, first.version, {
+    reply: { picked: [1], comment: "Blue, please." },
+  });
+
+  // v2, and a second round on it.
+  const revised = await page.request.post(`${documents}/1/versions`, {
+    headers,
+    data: { title: "The plan", source: "Paint it blue.\n\nBlock B.\n" },
+  });
+  expect(revised.status()).toBe(201);
+  await ask();
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+  const panel = page.getByRole("region", { name: "Review", exact: true });
+  await expect(panel).toContainText("round 2");
+  const since = panel.getByRole("link", { name: "Changes since v1, the version you last reviewed" });
+  await since.click();
+  await expect(page).toHaveURL(/\?v=2&from=1$/);
+  await expect(page.locator("[data-diff-row]").filter({ hasText: "Paint it" }).locator("ins")).toContainText("blue");
+  await expect(panel.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
 });

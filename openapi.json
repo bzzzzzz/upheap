@@ -15520,7 +15520,8 @@
           "source",
           "created_at",
           "created_label",
-          "blocks"
+          "blocks",
+          "last_reviewed"
         ],
         "properties": {
           "blocks": {
@@ -15553,6 +15554,15 @@
           "document": {
             "$ref": "#/components/schemas/Document",
             "description": "The document it is a version of, with a summary of every version."
+          },
+          "last_reviewed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The newest version of this document the signed-in person gave a verdict on, from the item's answered document\nreviews; `null` when they gave none. The verdict panel links to the changes since it.",
+            "minimum": 0
           },
           "number": {
             "type": "integer",

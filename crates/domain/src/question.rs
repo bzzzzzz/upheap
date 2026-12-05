@@ -720,6 +720,27 @@ pub fn next_round(questions: &[Question], piece: &ReviewPiece) -> u32 {
     u32::try_from(answered).unwrap_or(u32::MAX).saturating_add(1)
 }
 
+/// The newest version of document `document` that `person` gave a verdict on: the version of the newest answered
+/// document review of it whose reply is theirs. `None` when they gave none. The verdict panel links to the changes
+/// since it (ux.md, Documents).
+pub fn last_reviewed_version(
+    questions: &[Question],
+    document: DocumentNumber,
+    person: UserId,
+) -> Option<VersionNumber> {
+    questions
+        .iter()
+        .filter(|question| {
+            question.kind == QuestionKind::DocumentReview
+                && question
+                    .reply
+                    .as_ref()
+                    .is_some_and(|reply| reply.replied_by == Some(person))
+        })
+        .filter_map(|question| question.document.filter(|on| on.number == document)?.version)
+        .max()
+}
+
 /// Everything that keeps a task from being closed on a done proposal, in the order a message lists it: open steps,
 /// open questions, then each reviewed piece whose latest round is not approved. `Ok` when none does: a task without
 /// steps or reviews passes. `questions` and `steps` are all the item has; withdrawn reviews are not looked at.
@@ -1525,6 +1546,34 @@ mod tests {
         )
         .in_round(round)
         .on_version(VersionNumber::new(2).expect("positive"))
+    }
+
+    #[gtest]
+    fn the_last_reviewed_version_is_the_newest_one_the_person_replied_to() {
+        let person = UserId::from_uuid(Uuid::from_u128(11));
+        let d1 = DocumentNumber::new(1).expect("positive");
+        let version = |n: u32| VersionNumber::new(n).expect("positive");
+        let on = |question: Question, n: u32| question.on_version(version(n));
+        let mut d2 = doc_review_asked(5, 1);
+        d2.document = Some(QuestionDocument {
+            number: DocumentNumber::new(2).expect("positive"),
+            version: Some(version(9)),
+        });
+        let by_teammate = on(doc_review_asked(6, 1), 8)
+            .reply(&[0], None, UserId::from_uuid(Uuid::from_u128(12)), Timestamp::EPOCH)
+            .expect("valid");
+        let questions = vec![
+            answered(&on(doc_review_asked(1, 1), 1), 1),
+            answered(&on(doc_review_asked(2, 2), 3), 0),
+            answered(&on(doc_review_asked(3, 3), 2), 1),
+            on(doc_review_asked(4, 4), 7),
+            answered(&d2, 0),
+            by_teammate,
+            answered(&review_of(7, "v9", 1), 0),
+        ];
+        expect_that!(last_reviewed_version(&questions, d1, person), some(eq(version(3))));
+        expect_that!(last_reviewed_version(&questions[..1], d1, person), some(eq(version(1))));
+        expect_that!(last_reviewed_version(&questions[3..], d1, person), none());
     }
 
     #[gtest]

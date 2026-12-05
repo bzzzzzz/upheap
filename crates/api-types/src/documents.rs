@@ -212,6 +212,13 @@ pub struct DocumentVersionDto {
     pub run_id: Option<Uuid>,
     /// The top-level blocks of the source, in source order.
     pub blocks: Vec<DocumentBlockDto>,
+    /// The newest version of this document the signed-in person gave a verdict on, from the item's answered document
+    /// reviews; `null` when they gave none. The verdict panel links to the changes since it.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema says
+    // required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub last_reviewed: Option<u32>,
 }
 
 /// A top-level block of a version's source.

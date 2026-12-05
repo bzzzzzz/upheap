@@ -3598,6 +3598,12 @@ export interface components {
             document: components["schemas"]["Document"];
             /**
              * Format: int32
+             * @description The newest version of this document the signed-in person gave a verdict on, from the item's answered document
+             *     reviews; `null` when they gave none. The verdict panel links to the changes since it.
+             */
+            last_reviewed: number | null;
+            /**
+             * Format: int32
              * @description The version's number within its document, from 1.
              */
             number: number;
