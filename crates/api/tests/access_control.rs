@@ -79,6 +79,8 @@ enum Target {
     NoteWithTaskMade,
     /// An item with one published document, in `{item}` and `{document}`.
     ItemWithDocument,
+    /// An item with one published document of two versions, in `{item}` and `{document}`.
+    ItemWithTwoVersions,
     /// An item with one published document with one comment, in `{item}`, `{document}` and `{comment}`.
     ItemWithDocumentComment,
     /// An item with one published document whose one block is an `html` block, in `{item}`, `{document}`, `{version}`
@@ -1048,6 +1050,14 @@ fn endpoints() -> Vec<Endpoint> {
             "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}",
             view,
             Target::ItemWithDocument,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::GET,
+            "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/diff",
+            view,
+            Target::ItemWithTwoVersions,
             RequestBody::Empty,
             StatusCode::OK,
         ),
@@ -2486,6 +2496,25 @@ impl World {
             }
             Target::ItemWithDocument => {
                 let key = self.create_item_with_document().await?;
+                path = path.replace("{item}", &key).replace("{document}", "1");
+                target_key = Some(key);
+            }
+            Target::ItemWithTwoVersions => {
+                let key = self.create_item_with_document().await?;
+                let published = self
+                    .app
+                    .send(
+                        Method::POST,
+                        &format!("{}/items/{key}/documents/1/versions", self.heap_path()),
+                        Some(&self.admin.session),
+                        Some(json!({ "title": "Plan", "source": "# Plan\n\nDo it today.\n" })),
+                    )
+                    .await?;
+                anyhow::ensure!(
+                    published.status == StatusCode::CREATED,
+                    "publish failed: {}",
+                    published.body
+                );
                 path = path.replace("{item}", &key).replace("{document}", "1");
                 target_key = Some(key);
             }

@@ -8,11 +8,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use domain::audit::AuditAction;
 use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
+use domain::document_diff::{BlockSide, DiffBlock, diff_blocks};
 use domain::document_image::{ImageAddress, ImageType, image_destinations};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::user::User;
+use domain::validation::Field;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
@@ -49,6 +51,14 @@ pub struct DocumentVersionView {
     /// The Markdown, exactly as it was published.
     pub source: String,
     pub blocks: Vec<BlockView>,
+}
+
+/// What changed between two versions of a document.
+#[derive(Debug)]
+pub struct DocumentDiffView {
+    pub from: VersionSummaryView,
+    pub to: VersionSummaryView,
+    pub blocks: Vec<DiffBlock>,
 }
 
 /// A block with its slice of the source.
@@ -210,6 +220,40 @@ impl Services {
         build_version_view(&self.db, document, version).await
     }
 
+    /// What changed from version `from` to version `to` of document `number` of an item, block by block. `to` is the
+    /// latest version when `None`, and `from` the one before `to`. [`ServiceError::NotFound`] if there is no such
+    /// document or version, and [`ValidationError::FieldInvalid`] on `from` unless `from` is older than `to`.
+    pub async fn diff_document_versions(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        number: DocumentNumber,
+        from: Option<VersionNumber>,
+        to: Option<VersionNumber>,
+    ) -> Result<DocumentDiffView, ServiceError> {
+        self.authorize_item_read(principal, item_id).await?;
+        let document = store::documents::find_document(&self.db, item_id, number)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        // Two plain reads, not a transaction: versions are append-only and never change, so a version read twice is
+        // the same.
+        let to = build_version_view(&self.db, document.clone(), to).await?;
+        let from = match from {
+            Some(from) => Some(from),
+            None => VersionNumber::new(to.version.version.number.get() - 1),
+        };
+        let from = from
+            .filter(|from| *from < to.version.version.number)
+            .ok_or(ValidationError::FieldInvalid { field: Field::From })?;
+        let from = build_version_view(&self.db, document, Some(from)).await?;
+        let blocks = diff_blocks(&block_sides(&from.blocks), &block_sides(&to.blocks));
+        Ok(DocumentDiffView {
+            from: from.version,
+            to: to.version,
+            blocks,
+        })
+    }
+
     /// Stores `bytes` as an image of the item and gives its address, which is the same when the item has the image
     /// already. The caller checks the size. [`ValidationError::UnsupportedImage`] unless the bytes are a PNG, JPEG,
     /// GIF or WebP image. Needs the permission publishing a document needs.
@@ -340,6 +384,17 @@ async fn build_version_view(
         source,
         blocks,
     })
+}
+
+fn block_sides(blocks: &[BlockView]) -> Vec<BlockSide> {
+    blocks
+        .iter()
+        .map(|block| BlockSide {
+            key: block.block.key.clone(),
+            kind: block.block.kind,
+            text: block.text.clone(),
+        })
+        .collect()
 }
 
 fn version_authors(versions: &[DocumentVersion]) -> Vec<UserId> {

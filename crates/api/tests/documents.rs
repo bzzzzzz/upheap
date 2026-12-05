@@ -1114,3 +1114,113 @@ async fn an_html_block_over_256_kb_is_refused_with_its_line() -> Result<()> {
     );
     Ok(())
 }
+
+const DIFF_V1: &str = "Intro stays.\n\nShip the web app on Friday\n\nGoes away.\n";
+const DIFF_V2: &str = "Intro stays.\n\nShip the web app on Monday\n\nGoes away.\n";
+const DIFF_V3: &str = "Intro stays.\n\nShip the web app on Monday\n\nBrand new.\n";
+
+fn changes(diff: &Value) -> Vec<&str> {
+    diff["blocks"]
+        .as_array()
+        .map(|blocks| blocks.iter().filter_map(|block| block["change"].as_str()).collect())
+        .unwrap_or_default()
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_diff_defaults_to_the_latest_version_against_the_one_before() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V3).await?;
+
+    // Act
+    let response = get(&app, &session, &format!("{path}/1/diff")).await?;
+
+    // Assert
+    expect_that!(response.status, eq(StatusCode::OK));
+    expect_that!(response.body["from"]["number"], eq(&json!(2)));
+    expect_that!(response.body["to"]["number"], eq(&json!(3)));
+    expect_that!(
+        changes(&response.body),
+        elements_are![eq(&"same"), eq(&"same"), eq(&"changed")]
+    );
+    let changed = &response.body["blocks"][2];
+    expect_that!(changed["text"], eq(&json!("Brand new.\n")));
+    expect_that!(changed["old"]["text"], eq(&json!("Goes away.\n")));
+    expect_that!(changed["words"], eq(&Value::Null));
+    expect_that!(response.body["blocks"][0]["old"], eq(&Value::Null));
+    expect_that!(response.body["blocks"][0]["words"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_diff_of_an_explicit_pair_has_a_word_diff_in_a_changed_paragraph() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V3).await?;
+
+    // Act
+    let response = get(&app, &session, &format!("{path}/1/diff?from=1&to=3")).await?;
+
+    // Assert
+    expect_that!(response.status, eq(StatusCode::OK));
+    expect_that!(response.body["from"]["number"], eq(&json!(1)));
+    expect_that!(response.body["to"]["number"], eq(&json!(3)));
+    expect_that!(
+        changes(&response.body),
+        elements_are![eq(&"same"), eq(&"changed"), eq(&"changed")]
+    );
+    let paragraph = &response.body["blocks"][1];
+    expect_that!(paragraph["old"]["text"], eq(&json!("Ship the web app on Friday\n")));
+    expect_that!(paragraph["words"]["pieces"].as_array().map(Vec::len), some(gt(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_diff_of_an_unknown_document_or_version_is_not_found() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
+
+    // Act
+    let no_document = get(&app, &session, &format!("{path}/9/diff")).await?;
+    let no_to = get(&app, &session, &format!("{path}/1/diff?to=9")).await?;
+
+    // Assert
+    expect_that!(no_document.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(no_to.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_diff_whose_from_is_not_older_than_to_is_refused_on_from() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
+
+    // Act
+    let no_params = get(&app, &session, &format!("{path}/1/diff")).await?;
+    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
+    let equal = get(&app, &session, &format!("{path}/1/diff?from=2&to=2")).await?;
+    let reversed = get(&app, &session, &format!("{path}/1/diff?from=2&to=1")).await?;
+
+    // Assert
+    for response in [no_params, equal, reversed] {
+        expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+        expect_that!(response.body["code"], eq(&json!("invalid_fields")));
+        expect_that!(response.body["field"], eq(&json!("from")));
+    }
+    Ok(())
+}

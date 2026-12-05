@@ -194,6 +194,8 @@ pub enum Field {
     Version,
     /// The key of the block of a document a comment is made on.
     Block,
+    /// The older version of a document's diff.
+    From,
 }
 
 impl Field {
@@ -248,6 +250,7 @@ impl Field {
             Self::Image => "image",
             Self::Version => "version",
             Self::Block => "block",
+            Self::From => "from",
         }
     }
 }

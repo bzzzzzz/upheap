@@ -6047,6 +6047,142 @@
         ]
       }
     },
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/diff": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "What changed between two versions of a document, block by block. `{document}` is the document's number. `to` is the\nlatest version when left out, and `from` the version before `to`.",
+        "description": "Blocks are matched by the hash of their text, the part of the key before a repeat's `-2`, `-3`. A block removed and one added in the same stretch between unchanged blocks are paired in\norder as `changed`; only a changed block with text on both sides has a word diff in `words`.",
+        "operationId": "diff_document",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "description": "The item's key, unique within the heap.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "k3x9a"
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "description": "The document's number within its item: a positive integer, given when the document was published.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": 1
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The older version's number, from 1. The version before `to` when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The newer version's number, from 1. The latest when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDiff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `from` or `to` that isn't a positive integer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item, document, or `from` or `to` version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`from` isn't older than `to`, which includes the first version without a `from` (`invalid_fields`, field `from`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
       "post": {
         "tags": [
@@ -14981,6 +15117,16 @@
           }
         }
       },
+      "DocumentBlockChange": {
+        "type": "string",
+        "description": "What happened to a block between the two versions. A removed block and an added one in the same stretch between\nunchanged blocks are paired in order as `changed`.",
+        "enum": [
+          "same",
+          "added",
+          "removed",
+          "changed"
+        ]
+      },
       "DocumentBlockKind": {
         "type": "string",
         "description": "What a top-level block is.",
@@ -15114,6 +15260,102 @@
               "$ref": "#/components/schemas/DocumentComment"
             },
             "description": "Every comment in number order. Flat: a reply has the `reply_to` of its thread's root."
+          }
+        }
+      },
+      "DocumentDiff": {
+        "type": "object",
+        "description": "What changed between two versions of a document, block by block.",
+        "required": [
+          "from",
+          "to",
+          "blocks"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentDiffBlock"
+            },
+            "description": "The blocks in reading order: the newer version's, with the removed ones where they were."
+          },
+          "from": {
+            "$ref": "#/components/schemas/DocumentVersionSummary",
+            "description": "The older version."
+          },
+          "to": {
+            "$ref": "#/components/schemas/DocumentVersionSummary",
+            "description": "The newer version."
+          }
+        }
+      },
+      "DocumentDiffBlock": {
+        "type": "object",
+        "description": "One block of a diff.",
+        "required": [
+          "change",
+          "key",
+          "kind",
+          "text",
+          "old",
+          "words"
+        ],
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/DocumentBlockChange"
+          },
+          "key": {
+            "type": "string",
+            "description": "The block's key: the newer version's, or the older version's for a removed block."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DocumentBlockKind"
+          },
+          "old": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DocumentDiffSide",
+                "description": "The older version's block. Only for a changed block; `null` otherwise."
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "The block's text: the newer version's, or the older version's for a removed block."
+          },
+          "words": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AuditTextDiff",
+                "description": "The edit as a word diff. Only for a changed block whose two sides are text (not `mermaid`, `chart` or `frame`),\neach of at most 20,000 characters, when enough words stayed the same; `null` otherwise, so both texts are shown\nin full."
+              }
+            ]
+          }
+        }
+      },
+      "DocumentDiffSide": {
+        "type": "object",
+        "description": "The older version's side of a changed block.",
+        "required": [
+          "key",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DocumentBlockKind"
+          },
+          "text": {
+            "type": "string"
           }
         }
       },
