@@ -170,6 +170,11 @@ The tables and columns are in the migrations. These are the conventions they fol
   counts while it is active and the person may edit items in it, and so do the heaps made from items in one that
   counts, and below them, archived ones skipped. Losing access or archiving a heap therefore needs no write to the
   set.
+  Own heaps are written per agent, by name, through the same endpoints as the default set: a write naming an agent
+  makes it, or brings it back if it was removed. Removing an agent is a soft delete (`agents.removed_at`), since
+  runs refer to it, and takes out all its own heaps. A heap a run makes joins the working set of the run's agent:
+  its own heaps if it has any, else the default set. Taking a heap out of an own set, or removing an agent, checks
+  the reach without that row, so a heap another set still has takes nothing back.
   **An open turn is always in its holder's reach, or in a run that began while it was.** A
   send outside them is refused (`heap_not_agents`) unless it says to add the heap, and then both happen in one
   transaction; an add to a heap that prepares, by someone whose agent doesn't take work from it, is added unsent and
@@ -419,6 +424,9 @@ a fixed time.
    an archive of the parent there. A team rename locks the team's root heap before the team row, since it renames
    the root too. Name checks take no locking reads, which would take gap locks that deadlock the
    tag writes of two teams. `service::access` has the details.
+   An agent's row comes after the heaps and before its own-heap rows: a heap a run makes joins its agent's set under
+   that row, and removing an agent takes it after the heaps it locks, so the two see each other's writes. Claims lock
+   their heaps before they read any agent row.
 2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
    opposite directions can't wait for each other. The heaps made from the moved item, and below them, are locked in
    the same order, since the move takes back the turns there that leave their holder's agent heaps with it. The items that waited for the moved item keep it as their blocker,

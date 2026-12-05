@@ -384,6 +384,7 @@ impl Services {
                     | AuditAction::DefaultHeapChanged
                     | AuditAction::AgentHeapAdded
                     | AuditAction::AgentHeapRemoved
+                    | AuditAction::AgentRemoved
             )
         }) {
             store::teams::list_teams_for_user(&self.db, principal.user_id)
@@ -620,6 +621,17 @@ fn describe_phrase(
         };
         return (Cow::Borrowed(phrase), false);
     }
+    if let Some(agent) = diff.get(AuditField::Agent.code()).and_then(Value::as_str) {
+        let phrase = match action {
+            AuditAction::AgentHeapAdded => Some(format!("added a heap to the heaps of their agent {agent}")),
+            AuditAction::AgentHeapRemoved => Some(format!("took a heap out of the heaps of their agent {agent}")),
+            AuditAction::AgentRemoved => Some(format!("removed their agent {agent}")),
+            _ => None,
+        };
+        if let Some(phrase) = phrase {
+            return (Cow::Owned(phrase), names_entity);
+        }
+    }
     let (lead, key) = match action {
         AuditAction::GroupMemberAdded => ("joined through", AuditField::Groups),
         AuditAction::GroupMemberRemoved => ("left: no longer in", AuditField::Groups),
@@ -715,6 +727,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::DefaultHeapChanged, _) => ("changed their default heap", false),
         (AuditAction::AgentHeapAdded, _) => ("added a heap to their agent's heaps", false),
         (AuditAction::AgentHeapRemoved, _) => ("took a heap out of their agent's heaps", false),
+        (AuditAction::AgentRemoved, _) => ("removed one of their agents", false),
         (AuditAction::PasswordChanged, _) => ("changed their password", false),
         (AuditAction::PasswordResetLinkMade, _) => ("got a reset link", false),
         (AuditAction::PasswordReset, _) => ("set a new password with a reset link", false),
@@ -773,7 +786,10 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::EmailConfirmed
         | AuditAction::OperatorGranted
         | AuditAction::OperatorRemoved => DiffShape::Created,
-        AuditAction::MemberRemoved | AuditAction::MemberLeft | AuditAction::GroupMemberRemoved => DiffShape::Ended,
+        AuditAction::MemberRemoved
+        | AuditAction::MemberLeft
+        | AuditAction::GroupMemberRemoved
+        | AuditAction::AgentRemoved => DiffShape::Ended,
         AuditAction::UserUpdated
         | AuditAction::TeamUpdated
         | AuditAction::MemberRoleChanged
@@ -1002,6 +1018,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Merged => "Merged",
         // Never shown as one change of their own (see `reading`).
         AuditField::ArchivedAt | AuditField::Parameters => field.code(),
+        // Never shown as a change (see `reading`): the phrase names the agent.
+        AuditField::Agent => "Agent",
     }
 }
 
@@ -1062,6 +1080,8 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::ArchivedAt | AuditField::EndsAt => Reading::Unshown,
         // Group membership entries say the groups in their phrase, and `by` is always the provider's groups.
         AuditField::Groups | AuditField::By => Reading::Unshown,
+        // The agent an own-heap entry or a removal is about; `describe_phrase` names it.
+        AuditField::Agent => Reading::Unshown,
         // A heap priority change, the only entry about a user with a name, records the heap's for account history;
         // its `heap_id` already names the heap here.
         AuditField::Name if entity_type == EntityType::User => Reading::Unshown,
@@ -1520,6 +1540,14 @@ mod tests {
     }
 
     #[gtest]
+    fn removing_an_agent_has_a_static_phrase() {
+        expect_that!(
+            describe_action(AuditAction::AgentRemoved, false),
+            eq(("removed one of their agents", false))
+        );
+    }
+
+    #[gtest]
     fn a_step_added_shows_its_title_and_context() {
         let diff = json!({ "step": { "number": 3, "title": "Run in staging" }, "step_context": "Use the blue stack" });
 
@@ -1869,6 +1897,36 @@ mod tests {
         expect_that!(
             changes,
             elements_are![eq(&change("heap_id", "Heap", None, Some("Launch")))]
+        );
+    }
+
+    #[gtest]
+    fn an_own_heap_entry_names_the_heap_and_the_agent_in_its_phrase_not_as_a_change() {
+        let heap = Uuid::from_u128(22);
+        let mut names = Names::default();
+        names.insert(heap, "Launch");
+        let added = json!({ "heap_id": { "before": null, "after": heap.to_string() }, "agent": "laptop" });
+        let removed = json!({ "heap_id": { "before": heap.to_string(), "after": null }, "agent": "laptop" });
+
+        let changes = |action, diff: &Value| {
+            describe_changes(&entry(action, EntityType::User, diff.clone()), &names, &TimeZone::UTC)
+        };
+        expect_that!(
+            changes(AuditAction::AgentHeapAdded, &added),
+            elements_are![eq(&change("heap_id", "Heap", None, Some("Launch")))]
+        );
+        expect_that!(
+            changes(AuditAction::AgentHeapRemoved, &removed),
+            elements_are![eq(&change("heap_id", "Heap", Some("Launch"), None))]
+        );
+        let phrase = |action, diff: &Value| describe_phrase(action, EntityType::User, true, diff).0;
+        expect_that!(
+            phrase(AuditAction::AgentHeapAdded, &added),
+            eq("added a heap to the heaps of their agent laptop")
+        );
+        expect_that!(
+            phrase(AuditAction::AgentHeapRemoved, &removed),
+            eq("took a heap out of the heaps of their agent laptop")
         );
     }
 

@@ -171,12 +171,34 @@ pub struct ArchiveQuery {
     pub with_descendants: bool,
 }
 
+/// Which set a heap is added to.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AddAgentHeapQuery {
+    /// The host name of one of your agents: the heap joins that agent's own heaps. The agent is made when it is new,
+    /// and brought back when it was removed. Without it, or blank, the heap joins your default set.
+    pub agent: Option<String>,
+}
+
 /// Taking a heap out of the agent's heaps when its items are held.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RemoveAgentHeapQuery {
+    /// The host name of one of your agents: the heap is taken out of that agent's own heaps. Without it, or blank,
+    /// out of your default set.
+    pub agent: Option<String>,
     /// Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a
     /// heap where your agent holds items is not taken out. Defaults to false.
+    #[serde(default)]
+    pub take_back: bool,
+}
+
+/// Removing an agent when its items are held.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RemoveAgentQuery {
+    /// Take back the turns your agent holds in its heaps (see the answer's `taken_back`), and go on. Without it, an
+    /// agent holding items is not removed. Defaults to false.
     #[serde(default)]
     pub take_back: bool,
 }

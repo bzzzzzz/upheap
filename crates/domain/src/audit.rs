@@ -27,6 +27,7 @@ coded_enum! {
         DefaultHeapChanged = "default_heap_changed",
         AgentHeapAdded = "agent_heap_added",
         AgentHeapRemoved = "agent_heap_removed",
+        AgentRemoved = "agent_removed",
         ItemCreated = "item_created",
         ItemUpdated = "item_updated",
         ItemMoved = "item_moved",
@@ -181,5 +182,7 @@ coded_enum! {
         Parent = "parent",
         /// On a heap archived or unarchived with another: the heap it came with, as `{"id", "name"}`.
         ArchivedWith = "archived_with",
+        /// On an agent's own-heap entries and its removal: the agent's name. Context for the phrase, never a change.
+        Agent = "agent",
     }
 }

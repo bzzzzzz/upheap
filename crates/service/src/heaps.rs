@@ -214,10 +214,11 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        // A heap a run makes from its item joins the run person's agent heaps, so it stays in their agent's reach
+        // A heap a run makes from its item joins the working set of the run's agent, so it stays in their agent's reach
         // and shows in their set, whatever happens to the note later. A heap made by hand joins nothing.
-        if principal.run.is_some() {
-            self.join_agent_heaps(&txn, principal, heap.id, now).await?;
+        if let Some(run_id) = principal.run {
+            let agent_id = store::runs::find_run(&txn, run_id).await?.and_then(|run| run.agent_id);
+            self.join_agent_heaps(&txn, principal, heap.id, agent_id, now).await?;
         }
         // A heap made from a note starts with each person's priority for the note's heap. Nobody changed their
         // priority, so nothing is logged in their personal teams.

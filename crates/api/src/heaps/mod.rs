@@ -2,8 +2,8 @@
 //! (`POST /teams/{team}/heaps`).
 
 use api_types::heaps::{
-    ArchiveQuery, HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto, HeapWeightsPatchDto,
-    HeapWeightsResultDto, RemoveAgentHeapQuery,
+    AddAgentHeapQuery, ArchiveQuery, HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto,
+    HeapWeightsPatchDto, HeapWeightsResultDto, RemoveAgentHeapQuery,
 };
 use api_types::work::{AgentHeapChangeDto, HeldItemDto};
 use axum::Json;
@@ -24,7 +24,7 @@ use utoipa_axum::routes;
 
 use crate::dto::{IfMatchHeader, to_agent_heap_dtos, to_item_origin_dto};
 use crate::error::Problem;
-use crate::extract::{ApiJson, ApiQuery, IfMatch};
+use crate::extract::{ApiJson, ApiQuery, IfMatch, agent_name};
 use crate::parameters::to_parameter_dto;
 use crate::paths::{HeapParams, HeapPath};
 use crate::{ApiError, AppState};
@@ -232,36 +232,56 @@ async fn clear_default_heap(State(state): State<AppState>, path: HeapPath) -> Re
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Adds the heap to your agent's heaps, the ones it takes work from. Any role that may view the heap may do it, on an
-/// active or an archived heap; nobody else sees it. `changed` is false when the heap was already in. Answers with the
-/// whole set.
+/// Adds the heap to your agents' heaps, the ones they take work from: your default set, or with `agent` the own heaps
+/// of your agent of that name, which the call makes if it is new and brings back if it was removed. Any role that may
+/// view the heap may do it, on an active or an archived heap; nobody else sees it. `changed` is false when the heap
+/// was already in. Answers with the whole set written.
 #[utoipa::path(put, path = "/teams/{team}/heaps/{heap}/agent", tag = "heaps", security(("session" = [])),
-    params(HeapParams),
-    responses((status = 200, body = AgentHeapChangeDto), (status = 404, body = Problem)))]
-async fn add_agent_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<AgentHeapChangeDto>, ApiError> {
-    let change = state.services.add_agent_heap(path.principal, path.heap.heap_id).await?;
+    params(HeapParams, AddAgentHeapQuery),
+    responses(
+        (status = 200, body = AgentHeapChangeDto),
+        (status = 404, body = Problem),
+        (status = 422, description = "`invalid_fields`: `agent` is not a name a claim would accept", body = Problem),
+    ))]
+async fn add_agent_heap(
+    State(state): State<AppState>,
+    path: HeapPath,
+    ApiQuery(query): ApiQuery<AddAgentHeapQuery>,
+) -> Result<Json<AgentHeapChangeDto>, ApiError> {
+    let agent = agent_name(query.agent.as_deref())?;
+    let change = state
+        .services
+        .add_agent_heap(path.principal, path.heap.heap_id, agent.as_ref())
+        .await?;
     Ok(Json(to_agent_heap_change_dto(&change)))
 }
 
-/// Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers
-/// with the whole set.
+/// Takes the heap out of your agents' heaps: your default set, or with `agent` the own heaps of your agent of that name
+/// (`404` if you have none). `changed` is false when it wasn't in. Access as for adding it. Answers with the whole set
+/// written.
 ///
 /// Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and
 /// lists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`
 /// the heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its
 /// last run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the
-/// set reached only through it.
+/// rest of your agents' heaps (the default set and every agent's own heaps) don't reach, so a heap another set still
+/// has takes nothing back.
 #[utoipa::path(delete, path = "/teams/{team}/heaps/{heap}/agent", tag = "heaps", security(("session" = [])),
     params(HeapParams, RemoveAgentHeapQuery),
-    responses((status = 200, body = AgentHeapChangeDto), (status = 404, body = Problem)))]
+    responses(
+        (status = 200, body = AgentHeapChangeDto),
+        (status = 404, body = Problem),
+        (status = 422, description = "`invalid_fields`: `agent` is not a name a claim would accept", body = Problem),
+    ))]
 async fn remove_agent_heap(
     State(state): State<AppState>,
     path: HeapPath,
     ApiQuery(query): ApiQuery<RemoveAgentHeapQuery>,
 ) -> Result<Json<AgentHeapChangeDto>, ApiError> {
+    let agent = agent_name(query.agent.as_deref())?;
     let change = state
         .services
-        .remove_agent_heap(path.principal, path.heap.heap_id, query.take_back)
+        .remove_agent_heap(path.principal, path.heap.heap_id, agent.as_ref(), query.take_back)
         .await?;
     Ok(Json(to_agent_heap_change_dto(&change)))
 }
@@ -275,7 +295,7 @@ fn to_held_item_dto(held: &HeldItem) -> HeldItemDto {
     }
 }
 
-fn to_agent_heap_change_dto(change: &AgentHeapChange) -> AgentHeapChangeDto {
+pub(crate) fn to_agent_heap_change_dto(change: &AgentHeapChange) -> AgentHeapChangeDto {
     AgentHeapChangeDto {
         changed: change.changed,
         heaps: to_agent_heap_dtos(&change.heaps),

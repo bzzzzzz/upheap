@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -13,13 +13,15 @@ use serde_json::{Value, json};
 struct World {
     app: TestApp,
     session: String,
+    /// The personal heap, in the default set.
+    heap: String,
 }
 
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     app.accept_heap(&session, &heap).await?;
-    Ok(World { app, session })
+    Ok(World { app, session, heap })
 }
 
 impl World {
@@ -42,6 +44,83 @@ impl World {
             .await?;
         anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
         Ok(())
+    }
+
+    /// Makes a heap in the personal team and returns its ID.
+    async fn make_heap(&self, name: &str) -> Result<String> {
+        let heaps = self
+            .app
+            .send(Method::GET, "/api/v1/me/agent-heaps", Some(&self.session), None)
+            .await?;
+        let team = heaps.body["heaps"][0]["team_slug"]
+            .as_str()
+            .context("no team")?
+            .to_owned();
+        let made = self
+            .app
+            .send(
+                Method::POST,
+                &format!("/api/v1/teams/{team}/heaps"),
+                Some(&self.session),
+                Some(json!({ "name": name })),
+            )
+            .await?;
+        anyhow::ensure!(made.status == StatusCode::CREATED, "make heap failed: {}", made.body);
+        Ok(made.body["id"].as_str().context("no id")?.to_owned())
+    }
+
+    /// Adds an item to `heap` and sends it to an agent, and returns its key.
+    async fn send_in(&self, heap: &str, title: &str) -> Result<String> {
+        let item = self
+            .app
+            .new_item(&self.session, heap, json!({ "title": title, "description": "Why" }))
+            .await?;
+        let key = item["key"].as_str().context("no key")?.to_owned();
+        let sent = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/items/{key}/turn", self.app.heap_url(heap).await?),
+                Some(&self.session),
+                Some(json!({ "reach": "one" })),
+            )
+            .await?;
+        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        Ok(key)
+    }
+
+    /// The item `key` of `heap`.
+    async fn item(&self, heap: &str, key: &str) -> Result<Value> {
+        let url = format!("{}/items/{key}", self.app.heap_url(heap).await?);
+        Ok(self.app.send(Method::GET, &url, Some(&self.session), None).await?.body)
+    }
+
+    /// `PUT` or `DELETE` of `heap` in the own heaps of `agent`, or the default set without one.
+    async fn write_set(&self, method: Method, heap: &str, query: &str) -> Result<TestResponse> {
+        let url = format!("{}/agent?{query}", self.app.heap_url(heap).await?);
+        self.app.send(method, &url, Some(&self.session), None).await
+    }
+
+    async fn add_own(&self, heap: &str, agent: &str) -> Result<TestResponse> {
+        self.write_set(Method::PUT, heap, &format!("agent={agent}")).await
+    }
+
+    async fn remove_own(&self, heap: &str, agent: &str, take_back: bool) -> Result<TestResponse> {
+        self.write_set(Method::DELETE, heap, &format!("agent={agent}&take_back={take_back}"))
+            .await
+    }
+
+    async fn remove_agent(&self, agent: &str, take_back: bool) -> Result<TestResponse> {
+        let url = format!("/api/v1/me/agents/{agent}?take_back={take_back}");
+        self.app.send(Method::DELETE, &url, Some(&self.session), None).await
+    }
+
+    /// The key of the item a claim by `agent` gets, `None` when it gets nothing.
+    async fn claimed_key(&self, agent: Option<&str>) -> Result<Option<String>> {
+        let body = agent.map_or_else(|| json!({}), |name| json!({ "agent": name }));
+        let claimed = self.claim(body).await?;
+        anyhow::ensure!(claimed.status.is_success(), "claim failed: {}", claimed.body);
+        Ok(claimed.body["run"]["item"]["key"].as_str().map(str::to_owned))
     }
 
     async fn claim(&self, body: Value) -> Result<TestResponse> {
@@ -201,5 +280,393 @@ async fn only_the_callers_agents_are_listed() -> Result<()> {
 
     expect_that!(agents.as_array().map(Vec::len), some(eq(1)));
     expect_that!(agents[0]["name"], eq(&json!("laptop")));
+    Ok(())
+}
+
+fn heap_ids(heaps: &Value) -> Vec<String> {
+    heaps.as_array().map_or_else(Vec::new, |heaps| {
+        heaps
+            .iter()
+            .filter_map(|heap| heap["id"].as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_agent_with_own_heaps_takes_work_from_them_and_not_from_the_default_set() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    let added = w.add_own(&h, "laptop").await?;
+    let in_h = w.send_in(&h, "In the blog").await?;
+    let first = w.send_in(&w.heap, "First default").await?;
+    let second = w.send_in(&w.heap, "Second default").await?;
+
+    let laptop = w.claimed_key(Some("laptop")).await?;
+    let laptop_again = w.claimed_key(Some("laptop")).await?;
+    let desk = w.claimed_key(Some("desk")).await?;
+    let anonymous = w.claimed_key(None).await?;
+
+    expect_that!(added.status, eq(StatusCode::OK));
+    expect_that!(added.body["changed"], eq(true));
+    expect_that!(laptop, some(eq(&in_h)));
+    expect_that!(laptop_again, none());
+    let mut rest = [desk, anonymous].map(|key| key.unwrap_or_default());
+    rest.sort();
+    let mut defaults = [first, second];
+    defaults.sort();
+    expect_that!(rest, eq(&defaults));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_send_counts_a_heap_that_is_only_in_an_agents_own_heaps() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+
+    let item = w
+        .app
+        .new_item(&w.session, &h, json!({ "title": "In the blog", "description": "Why" }))
+        .await?;
+    let key = item["key"].as_str().context("no key")?;
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.app.heap_url(&h).await?),
+            Some(&w.session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+
+    expect_that!(sent.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_agents_list_has_each_agents_own_heaps_and_adding_twice_changes_nothing() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.claim(json!({ "agent": "desk" })).await?;
+
+    let first = w.add_own(&h, "laptop").await?;
+    let second = w.add_own(&h, "laptop").await?;
+
+    expect_that!(first.body["changed"], eq(true));
+    expect_that!(heap_ids(&first.body["heaps"]), elements_are![eq(&h)]);
+    expect_that!(second.body["changed"], eq(false));
+    let agents = w.agents().await?;
+    expect_that!(agents[0]["name"], eq(&json!("desk")));
+    expect_that!(agents[0]["heaps"], eq(&json!([])));
+    expect_that!(agents[1]["name"], eq(&json!("laptop")));
+    expect_that!(heap_ids(&agents[1]["heaps"]), elements_are![eq(&h)]);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn adding_a_heap_for_a_new_name_makes_the_agent() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+
+    w.add_own(&h, "laptop").await?;
+
+    let agents = w.agents().await?;
+    expect_that!(agents.as_array().map(Vec::len), some(eq(1)));
+    expect_that!(agents[0]["name"], eq(&json!("laptop")));
+    expect_that!(agents[0]["last_claim_at"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn removing_a_heap_another_agent_or_the_default_set_still_has_takes_nothing_back() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    w.add_own(&h, "desk").await?;
+    let key = w.send_in(&h, "In the blog").await?;
+
+    let by_agent = w.remove_own(&h, "laptop", false).await?;
+    let after_agent = w.item(&h, &key).await?;
+    w.write_set(Method::PUT, &h, "").await?;
+    let by_default = w.remove_own(&h, "desk", false).await?;
+    let after_default = w.item(&h, &key).await?;
+
+    expect_that!(by_agent.body["changed"], eq(true));
+    expect_that!(by_agent.body["taken_back"], eq(&json!([])));
+    expect_that!(after_agent["turn"], not(eq(&Value::Null)));
+    expect_that!(by_default.body["changed"], eq(true));
+    expect_that!(after_default["turn"], not(eq(&Value::Null)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn removing_the_only_heap_that_reaches_an_open_turn_previews_then_takes_it_back() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    let key = w.send_in(&h, "In the blog").await?;
+
+    let preview = w.remove_own(&h, "laptop", false).await?;
+    let after_preview = w.item(&h, &key).await?;
+    let done = w.remove_own(&h, "laptop", true).await?;
+    let after_done = w.item(&h, &key).await?;
+
+    expect_that!(preview.body["changed"], eq(false));
+    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(key)));
+    expect_that!(after_preview["turn"], not(eq(&Value::Null)));
+    expect_that!(done.body["changed"], eq(true));
+    expect_that!(done.body["taken_back"][0]["key"], eq(&json!(key)));
+    expect_that!(heap_ids(&done.body["heaps"]), is_empty());
+    expect_that!(after_done["turn"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn removing_an_agent_previews_then_takes_back_and_a_claim_brings_it_back_empty() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    let key = w.send_in(&h, "In the blog").await?;
+    let default_key = w.send_in(&w.heap, "In the default").await?;
+
+    let preview = w.remove_agent("laptop", false).await?;
+    let listed_after_preview = w.agents().await?;
+    let done = w.remove_agent("laptop", true).await?;
+    let listed_after = w.agents().await?;
+    let again = w.remove_agent("laptop", true).await?;
+    let item = w.item(&h, &key).await?;
+    let claimed = w.claimed_key(Some("laptop")).await?;
+    let back = w.agents().await?;
+
+    expect_that!(preview.status, eq(StatusCode::OK));
+    expect_that!(preview.body["changed"], eq(false));
+    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(key)));
+    expect_that!(listed_after_preview.as_array().map(Vec::len), some(eq(1)));
+    expect_that!(done.body["changed"], eq(true));
+    expect_that!(done.body["heaps"], eq(&json!([])));
+    expect_that!(listed_after, eq(&json!([])));
+    expect_that!(again.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(item["turn"], eq(&Value::Null));
+    expect_that!(claimed, some(eq(&default_key)));
+    expect_that!(back[0]["name"], eq(&json!("laptop")));
+    expect_that!(back[0]["heaps"], eq(&json!([])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn removing_an_agent_whose_heaps_are_in_the_default_set_takes_nothing_back() -> Result<()> {
+    let w = world().await?;
+    w.add_own(&w.heap, "laptop").await?;
+    let key = w.send_in(&w.heap, "In the default").await?;
+
+    let removed = w.remove_agent("laptop", false).await?;
+
+    expect_that!(removed.body["changed"], eq(true));
+    expect_that!(removed.body["taken_back"], eq(&json!([])));
+    expect_that!(w.item(&w.heap, &key).await?["turn"], not(eq(&Value::Null)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_write_naming_a_removed_agent_brings_it_back() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    w.remove_agent("laptop", false).await?;
+
+    let added = w.add_own(&h, "laptop").await?;
+
+    expect_that!(added.body["changed"], eq(true));
+    expect_that!(w.agents().await?.as_array().map(Vec::len), some(eq(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn taking_a_heap_out_for_a_removed_agent_is_not_found() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    w.remove_agent("laptop", false).await?;
+
+    let removed = w.remove_own(&h, "laptop", false).await?;
+
+    expect_that!(removed.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_unknown_agent_is_not_found_and_a_bad_name_is_refused() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+
+    let agent = w.remove_agent("nobody", false).await?;
+    let own = w.remove_own(&h, "nobody", false).await?;
+    let bad = w.add_own(&h, &"x".repeat(65)).await?;
+
+    expect_that!(agent.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(own.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(bad.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(bad.body["code"], eq(&json!("invalid_fields")));
+    expect_that!(bad.body["field"], eq(&json!("agent")));
+    Ok(())
+}
+
+/// A run claimed by `agent` makes a heap from its note, and the heap's ID.
+async fn heap_made_in_a_run(w: &World, agent: Option<&str>) -> Result<String> {
+    let note = w
+        .app
+        .new_item(&w.session, &w.heap, json!({ "title": "A move", "description": "Why" }))
+        .await?;
+    let key = note["key"].as_str().context("no key")?;
+    w.app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.app.heap_url(&w.heap).await?),
+            Some(&w.session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    let claimed = w
+        .claim(agent.map_or_else(|| json!({}), |name| json!({ "agent": name })))
+        .await?;
+    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
+    let heaps = w
+        .app
+        .send(Method::GET, "/api/v1/me/agent-heaps", Some(&w.session), None)
+        .await?;
+    let team = heaps.body["heaps"][0]["team_slug"]
+        .as_str()
+        .context("no team")?
+        .to_owned();
+    let made = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("/api/v1/teams/{team}/heaps"),
+            Some(&w.session),
+            Some(json!({ "name": "Blog move", "context": "A move.", "origin_id": note["id"] })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    anyhow::ensure!(made.status == StatusCode::CREATED, "make heap failed: {}", made.body);
+    Ok(made.body["id"].as_str().context("no id")?.to_owned())
+}
+
+async fn default_heaps(w: &World) -> Result<Value> {
+    let heaps = w
+        .app
+        .send(Method::GET, "/api/v1/me/agent-heaps", Some(&w.session), None)
+        .await?;
+    Ok(heaps.body["heaps"].clone())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_a_run_makes_joins_its_agents_own_heaps_when_it_has_some() -> Result<()> {
+    let w = world().await?;
+    let own = w.make_heap("Blog").await?;
+    w.add_own(&own, "laptop").await?;
+    let note = w
+        .app
+        .new_item(&w.session, &own, json!({ "title": "A move", "description": "Why" }))
+        .await?;
+    let key = note["key"].as_str().context("no key")?;
+    w.app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.app.heap_url(&own).await?),
+            Some(&w.session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    let claimed = w.claim(json!({ "agent": "laptop" })).await?;
+    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
+    let heaps = default_heaps(&w).await?;
+    let team = heaps[0]["team_slug"].as_str().context("no team")?.to_owned();
+
+    let made = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("/api/v1/teams/{team}/heaps"),
+            Some(&w.session),
+            Some(json!({ "name": "Blog move", "context": "A move.", "origin_id": note["id"] })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+
+    let made_id = made.body["id"].as_str().context("no id")?.to_owned();
+    let agents = w.agents().await?;
+    expect_that!(
+        heap_ids(&agents[0]["heaps"]),
+        unordered_elements_are![eq(&own), eq(&made_id)]
+    );
+    expect_that!(heap_ids(&default_heaps(&w).await?), elements_are![eq(&w.heap)]);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_a_run_makes_joins_the_default_set_without_an_agent_or_own_heaps() -> Result<()> {
+    for agent in [None, Some("laptop")] {
+        let w = world().await?;
+
+        let made = heap_made_in_a_run(&w, agent).await?;
+
+        expect_that!(
+            heap_ids(&default_heaps(&w).await?),
+            unordered_elements_are![eq(&w.heap), eq(&made)]
+        );
+        for listed in w.agents().await?.as_array().into_iter().flatten() {
+            expect_that!(listed["heaps"], eq(&json!([])));
+        }
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_own_heap_write_is_audited_with_the_agent_in_the_personal_team() -> Result<()> {
+    let w = world().await?;
+    let h = w.make_heap("Blog").await?;
+    w.add_own(&h, "laptop").await?;
+    let me = w.app.send(Method::GET, "/api/v1/me", Some(&w.session), None).await?;
+    let user = me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    w.remove_agent("laptop", true).await?;
+
+    let entries = w.app.audit_entries(&user).await?;
+
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, diff)| action == "agent_heap_added" && diff["agent"] == json!("laptop"))
+            .count(),
+        eq(1)
+    );
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, diff)| action == "agent_heap_removed" && diff["agent"] == json!("laptop"))
+            .count(),
+        eq(1)
+    );
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, diff)| action == "agent_removed" && diff == &json!({ "agent": "laptop" }))
+            .count(),
+        eq(1)
+    );
     Ok(())
 }

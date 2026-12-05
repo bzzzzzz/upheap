@@ -406,11 +406,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Your agents, ordered by name then ID: each is made by the first claim that names it. Read-only. */
+        /**
+         * Your agents, ordered by name then ID, each with its own heaps: each is made by the first claim, or the first write
+         *     of an own heap, that names it. Agents you removed are not listed. Read-only.
+         */
         get: operations["get_agents"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Removes your agent of this name (percent-encoded in the path): all its own heaps are taken out and it is no longer
+         *     listed. Its runs keep their record. A claim or a write of an own heap that names it again brings it back with no
+         *     own heaps. `404` for a name that is none of your agents, or one already removed.
+         * @description Without `take_back`, an agent whose heaps hold your items that the rest of your agents' heaps (the default set and
+         *     the other agents' own heaps) don't reach is not removed: the answer has `changed: false` and lists what would be
+         *     taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back` the agent is
+         *     removed and the `taken_back` turns are taken back, as when taking a heap out of its own heaps. `heaps` is empty.
+         */
+        delete: operations["remove_agent"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1100,20 +1128,23 @@ export interface paths {
         };
         get?: never;
         /**
-         * Adds the heap to your agent's heaps, the ones it takes work from. Any role that may view the heap may do it, on an
-         *     active or an archived heap; nobody else sees it. `changed` is false when the heap was already in. Answers with the
-         *     whole set.
+         * Adds the heap to your agents' heaps, the ones they take work from: your default set, or with `agent` the own heaps
+         *     of your agent of that name, which the call makes if it is new and brings back if it was removed. Any role that may
+         *     view the heap may do it, on an active or an archived heap; nobody else sees it. `changed` is false when the heap
+         *     was already in. Answers with the whole set written.
          */
         put: operations["add_agent_heap"];
         post?: never;
         /**
-         * Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers
-         *     with the whole set.
+         * Takes the heap out of your agents' heaps: your default set, or with `agent` the own heaps of your agent of that name
+         *     (`404` if you have none). `changed` is false when it wasn't in. Access as for adding it. Answers with the whole set
+         *     written.
          * @description Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and
          *     lists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`
          *     the heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its
          *     last run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the
-         *     set reached only through it.
+         *     rest of your agents' heaps (the default set and every agent's own heaps) don't reach, so a heap another set still
+         *     has takes nothing back.
          */
         delete: operations["remove_agent_heap"];
         options?: never;
@@ -2870,6 +2901,11 @@ export interface components {
              * @description When the agent was made, in UTC milliseconds.
              */
             created_at: number;
+            /**
+             * @description The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of
+             *     teams you are a member of now, archived ones included, ordered by team slug then heap slug.
+             */
+            heaps: components["schemas"]["AgentHeap"][];
             /** Format: uuid */
             id: string;
             /**
@@ -2888,7 +2924,7 @@ export interface components {
              */
             held: number;
         };
-        /** @description What adding a heap to the agent's heaps, or taking one out, did. */
+        /** @description What adding a heap to the agent's heaps, or taking one out, or removing an agent, did. */
         AgentHeapChange: {
             /** @description Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out). */
             changed: boolean;
@@ -2897,7 +2933,10 @@ export interface components {
              *     unless the run ended the turn. Always present, and empty when adding.
              */
             finishing?: components["schemas"]["HeldItem"][];
-            /** @description The whole set after the request, as `GET /me/agent-heaps` gives it. */
+            /**
+             * @description The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps
+             *     of the agent the request names. Empty for a request that removes an agent, previewed or done.
+             */
             heaps: components["schemas"]["AgentHeap"][];
             /**
              * @description The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
@@ -3003,7 +3042,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -7429,6 +7468,51 @@ export interface operations {
             };
         };
     };
+    remove_agent: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Take back the turns your agent holds in its heaps (see the answer's `taken_back`), and go on. Without it, an
+                 *     agent holding items is not removed. Defaults to false.
+                 */
+                take_back?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The agent's name, percent-encoded */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeapChange"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_audit: {
         parameters: {
             query?: {
@@ -9185,7 +9269,13 @@ export interface operations {
     };
     add_agent_heap: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The host name of one of your agents: the heap joins that agent's own heaps. The agent is made when it is new,
+                 *     and brought back when it was removed. Without it, or blank, the heap joins your default set.
+                 */
+                agent?: string;
+            };
             header?: never;
             path: {
                 /**
@@ -9219,11 +9309,25 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `invalid_fields`: `agent` is not a name a claim would accept */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     remove_agent_heap: {
         parameters: {
             query?: {
+                /**
+                 * @description The host name of one of your agents: the heap is taken out of that agent's own heaps. Without it, or blank,
+                 *     out of your default set.
+                 */
+                agent?: string;
                 /**
                  * @description Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a
                  *     heap where your agent holds items is not taken out. Defaults to false.
@@ -9256,6 +9360,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_fields`: `agent` is not a name a claim would accept */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
