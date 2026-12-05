@@ -2,6 +2,7 @@
 // imported from `./schema` under their own names.
 import createClient, { type Middleware } from "openapi-fetch";
 
+import { API_ROOT } from "./address";
 import type { HeapSummary, MergeReach, ParameterMergeReach, paths, Problem } from "./schema";
 
 /** The list view parameters of the ranked list, without `as_of`. */
@@ -123,7 +124,7 @@ const networkProblems: Middleware = {
 };
 
 export const api = createClient<paths>({
-  baseUrl: window.location.origin,
+  baseUrl: API_ROOT,
   credentials: "same-origin",
   // List parameters are comma-separated (`tag=a,b`), as the spec declares with `explode: false`.
   querySerializer: { array: { style: "form", explode: false } },
