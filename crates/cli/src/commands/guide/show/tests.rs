@@ -150,6 +150,23 @@ fn the_instructions_follow_the_commands() {
 }
 
 #[gtest]
+fn the_instructions_say_what_a_held_item_means_and_that_taking_it_back_is_the_persons() {
+    // Arrange
+    let root = Cli::command();
+
+    // Act
+    let guide = render(&root);
+
+    // Assert
+    expect_that!(guide, contains_substring("\n\nHeld items\n"));
+    expect_that!(guide, contains_substring("item_held"));
+    expect_that!(guide, contains_substring("in its Agent row"));
+    expect_that!(guide, contains_substring("Don't work around a hold"));
+    expect_that!(guide, contains_substring("`upheap item take-back <item>`"));
+    expect_that!(guide, contains_substring("is the person's call"));
+}
+
+#[gtest]
 fn the_head_says_what_upheap_is_and_where_the_instructions_are() {
     // Arrange
     let root = Cli::command();

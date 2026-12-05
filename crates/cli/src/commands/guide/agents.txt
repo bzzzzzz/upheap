@@ -38,6 +38,16 @@ Exit codes
   one this server knows, and they make a new one.
 - On 3 with a conflict, someone changed the item since you read it: read it again before writing.
 
+Held items
+- While an item's turn is open, the item is its holder's: the person who opened the turn, and their agent. Any other
+  write to it is refused with 3 and the code item_held, naming the holder: "Ada's agent has this item".
+  `upheap item show` names them too, in its Agent row.
+- Every member can still rank a held item by hand, mark another item blocked by it and rename its tags.
+- Don't work around a hold: no copy of the item, no writing what was meant for it somewhere else. Leave it, or
+  tell the person.
+- `upheap item take-back <item>` ends the turn: it withdraws the agent's questions and stops its run. Taking an
+  item back is the person's call: run it only when they ask you to.
+
 Long text
 - Anything longer than a line goes in from a file: write the file, then pass it with --context-file (an item's,
   a step's or a heap's context), --details-file (a question's long version), --comment-file (a reply's comment) or
