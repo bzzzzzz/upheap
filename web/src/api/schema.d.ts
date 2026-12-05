@@ -2913,6 +2913,11 @@ export interface components {
              * @description When a claim last named the agent, in UTC milliseconds; `null` if none has.
              */
             last_claim_at?: number | null;
+            /**
+             * @description How long ago a claim last named the agent, in calendar days in the request's timezone: "today", "2 days ago".
+             *     `null` if none has.
+             */
+            last_claim_label?: string | null;
             /** @description The host name the loop sends when it claims. */
             name: string;
         };
@@ -7449,7 +7454,10 @@ export interface operations {
     get_agents: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };

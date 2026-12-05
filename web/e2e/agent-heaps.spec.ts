@@ -1,4 +1,4 @@
-// The agent's heaps (ux.md, Agents): My agent's heaps on the Agents page, and "Add <heap> and send" when a send or a
+// The agent's heaps (ux.md, Agents): the Default heaps on the Agents page, and "Add <heap> and send" when a send or a
 // prepared add is in a heap the agent doesn't take work from. Nothing in the web app runs a loop, so the runs are made
 // through the API, as a loop would. Server build only.
 import type { Page } from "@playwright/test";
@@ -19,7 +19,7 @@ async function takeOut(page: Page, heapPath: string) {
   expect((await page.request.delete(`/api/v1${heapPath}/agent`, { headers })).status()).toBe(200);
 }
 
-const section = (page: Page) => page.getByRole("region", { name: "My agent's heaps" });
+const section = (page: Page) => page.getByRole("region", { name: "Default heaps" });
 
 /** Goes to the Agents page through its navigation entry, after a reload so the sets read are the server's. */
 async function openAgents(page: Page) {
@@ -31,23 +31,23 @@ async function openAgents(page: Page) {
 async function openSection(page: Page) {
   await openAgents(page);
   await section(page)
-    .getByRole("button", { name: /^My agent/ })
+    .getByRole("button", { name: /^Default heaps/ })
     .click();
 }
 
 test("the agent's heaps start folded, and a heap added shows with nothing held", async ({ page, heapPath }) => {
   await takeOut(page, heapPath);
   await openAgents(page);
-  const toggle = section(page).getByRole("button", { name: "My agent works in no heaps" });
+  const toggle = section(page).getByRole("button", { name: "Default heaps · 0" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
   await toggle.click();
-  await expect(section(page).getByText("Your agent takes no work yet.")).toBeVisible();
+  await expect(section(page).getByText("Agents without heaps of their own take no work yet.")).toBeVisible();
   await section(page).getByRole("button", { name: "Add a heap" }).click();
   await page.getByRole("menuitem").first().click();
 
   await expect(section(page).getByText("0 held")).toBeVisible();
-  await expect(section(page).getByRole("button", { name: "My agent works in 1 heap" })).toBeVisible();
+  await expect(section(page).getByRole("button", { name: "Default heaps · 1" })).toBeVisible();
 });
 
 test("removing a heap where the agent holds nothing acts at once, and Undo puts it back", async ({ page }) => {
@@ -57,7 +57,7 @@ test("removing a heap where the agent holds nothing acts at once, and Undo puts 
   await section(page)
     .getByRole("button", { name: /^Remove/ })
     .click();
-  const toast = page.getByRole("status").filter({ hasText: "is out of your agent's heaps." });
+  const toast = page.getByRole("status").filter({ hasText: "is out of Default heaps." });
   await expect(toast).toBeVisible();
   await expect(section(page).getByText("held")).toHaveCount(0);
 
@@ -86,7 +86,7 @@ test("removing a heap where the agent holds items names them, takes them back an
   await expect(confirm).toContainText("Update the footer");
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
 
-  await expect(page.getByRole("status").filter({ hasText: "is out of your agent's heaps." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "is out of Default heaps." })).toBeVisible();
   await expect(section(page).getByText("held")).toHaveCount(0);
   // The queued turn is gone; the running one stays open until its run ends.
   const turns = await Promise.all(

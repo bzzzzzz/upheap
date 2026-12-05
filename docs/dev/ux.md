@@ -1005,24 +1005,41 @@ holds waits for them, and isn't here.
 
 ## Agents
 
-The person's own agent: the heaps it takes work from, and what it finished, the history of its runs that ended as
-reached. A teammate's agent's work is on each item, not here.
+The person's agents: the heaps they take work from, and what they finished, the history of their runs that ended as
+reached. An agent is one per host name, made by a loop's claim. A teammate's agent's work is on each item, not here.
 
 1. Everything is one column at the app's content width, as Waiting for me is, and no item pane opens beside the page.
    A title opens its item over the page, and closing it comes back here. A heap is named by its name, with its team's
    only when the person is in more than one team.
-2. **My agent's heaps** comes first, above History, folded on every visit; its heading says how many heaps ("My
-   agent works in 3 heaps"). Unfolded, a row per heap with how many items the agent holds there and **Remove**, then
-   **Add a heap**, a menu of the active heaps of the person's teams not in the set yet, grouped by team when there is
-   more than one. It is the one place in the web app to see and change the set; the queue itself stays in the
-   terminal. With no heap it says the agent takes no work yet, to add a heap and then start a loop with
-   `upheap work run`.
-   Remove asks the server first. With nothing held there it acts at once, and the toast offers Undo, which puts the
-   heap back. Otherwise it asks inline, since it takes work back, naming what is taken back now and what finishes
-   its run first: "Remove Website from your agent's heaps? Taken back now (2): Rotate the certs, Update the links.
-   Finishes its run first (1): Fix the footer." The held count is the heap's own, while the question covers the
-   heaps made from its items too, so a row with none held can still ask. After a removal the focus goes to the
-   heading.
+2. **Where agents take work from** comes first, above History. With no agent there is one section, **Default
+   heaps**, and no group heading. With agents, an `h2` "Where agents take work from" sits above the Default heaps and
+   a section for each agent, by name; section headings are `h3` then. Every section is folded on every visit.
+   - **Default heaps** is what agents without heaps of their own take from. Its heading says how many heaps
+     ("Default heaps · 3") and, from a tablet up, that agents without heaps of their own take from it. Unfolded, it
+     names those agents ("Agents without heaps of their own take from these: build-box, old-mac."), then a row per
+     heap with how many items agents hold there and **Remove**, then **Add a heap**, a menu of the active heaps of the
+     person's teams not in the set yet, grouped by team when there is more than one. With no heap it says agents
+     without heaps of their own take no work yet, to add a heap and then start a loop with `upheap work run`.
+   - **An agent** shows "laptop · 2 heaps of its own", or "build-box · takes from Default heaps" with none, and
+     beside it, muted, how long ago a claim named it ("claimed today"; under the name on a phone; none if no claim
+     has). Unfolded, its own heaps are rows as above, or a line saying it takes from Default heaps; then Add a heap
+     and **Remove agent**, which wrap on a phone. With no heap of its own yet, the Add a heap menu starts with a line
+     that can't be picked: the agent will take only from the heaps added here, not from Default heaps.
+   - This is the one place in the web app to see and change the sets; the queue itself stays in the terminal. An
+     agent appears only after a claim names it; the web app makes none.
+   - Remove asks the server first. With nothing held there it acts at once, and the toast offers Undo, which puts the
+     heap back. Otherwise it asks inline, since it takes work back, naming what is taken back now and what finishes
+     its run first: "Remove Website from Default heaps? Taken back now (2): Rotate the certs, Update the links.
+     Finishes its run first (1): Fix the footer." The held count is the heap's own, while the question covers the
+     heaps made from its items too, so a row with none held can still ask. The toast says the heap is out of the
+     set, or, when the agent's last own heap goes, that the agent takes from Default heaps again. After a removal the
+     focus goes to the section's heading.
+   - Remove agent asks first, with no request: its own heaps go with it, and a claim that names it again brings it
+     back with none. Confirming asks the server; when the agent holds items the confirm stays open and also names
+     what is taken back now and what finishes its run first, and confirming again takes them back. Done, the toast
+     says the agent is removed, with no Undo, and the focus goes to the Default heaps heading.
+   - Agents that fail to load show their error and request ID under the Default heaps, with no group heading; the
+     Default heaps still work.
 3. **History** lists the runs on turns the person held that ended as reached in the last 30 days, newest first,
    grouped by day in the person's time zone. A row is the time, the item's title as a link and its heap, the state
    the run reached, the result cut short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it

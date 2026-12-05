@@ -1,11 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Plus } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
 import { requestIdOf, type HeapRef } from "../api/client";
-import type { AgentHeap, AgentHeapChange, Me, ResultRow } from "../api/schema";
-import { useAddAgentHeap, useAgentHeaps, useRemoveAgentHeap } from "../api/queries/agentHeaps";
+import type { Agent, AgentHeap, AgentHeapChange, Me, ResultRow } from "../api/schema";
+import {
+  useAddAgentHeap,
+  useAgentHeaps,
+  useAgents,
+  useRemoveAgent,
+  useRemoveAgentHeap,
+} from "../api/queries/agentHeaps";
 import { useMe, useResults } from "../api/queries/me";
 import { compactButtonClass } from "../components/buttons";
 import { InlineConfirm } from "../components/InlineConfirm";
@@ -46,13 +52,20 @@ function heapName(row: ResultRow, me: Me): string {
 }
 
 /**
- * What agents finished across the person's heaps (ux.md, Agents): My agent's heaps, the heaps the person's agent takes
- * work from, folded at first, then the history of the runs that ended as reached, by day.
+ * What agents finished across the person's heaps (ux.md, Agents): where agents take work from, the Default heaps and a
+ * section for each agent, folded at first, then the history of the runs that ended as reached, by day.
  */
 export function AgentsPage() {
   const { data: me } = useMe();
   const results = useResults();
+  const agents = useAgents();
+  const defaultHeading = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   if (!me) return null;
+
+  const list = agents.data?.agents ?? [];
+  const withoutOwn = list.filter((agent) => agent.heaps.length === 0).map((agent) => agent.name);
+  const hasAgents = list.length > 0;
 
   const rows = results.data?.pages.flatMap((page) => page.rows) ?? [];
   const pending = results.isPending;
@@ -64,7 +77,33 @@ export function AgentsPage() {
         <h1 className="text-[22px] font-semibold tracking-[-0.015em]">Agents</h1>
         <p className="text-[13px] text-ink-soft max-sm:text-sm">What agents finished, across your heaps.</p>
       </div>
-      <AgentHeapsSection me={me} />
+      {hasAgents && <h2 className="text-base font-semibold">Where agents take work from</h2>}
+      <HeapSetSection
+        me={me}
+        level={hasAgents ? 3 : 2}
+        hasAgents={hasAgents}
+        withoutOwn={withoutOwn}
+        headingRef={defaultHeading}
+      />
+      {list.map((agent) => (
+        <HeapSetSection
+          key={agent.id}
+          me={me}
+          agent={agent}
+          level={3}
+          hasAgents
+          withoutOwn={withoutOwn}
+          onAgentRemoved={() => focusAfterRender(() => defaultHeading.current)}
+        />
+      ))}
+      {agents.isError && (
+        <div>
+          <p role="alert" className="text-overdue-ink">
+            {agents.error.message}
+          </p>
+          <RequestId error={agents.error} />
+        </div>
+      )}
       {pending ? (
         <p className="py-16 text-center text-muted">Loading…</p>
       ) : failed ? (
@@ -170,33 +209,134 @@ function HistorySection({
   );
 }
 
-const heapsIn = (count: number) => (count === 0 ? "no heaps" : count === 1 ? "1 heap" : `${count} heaps`);
+const ownHeaps = (count: number) => (count === 1 ? "1 heap of its own" : `${count} heaps of its own`);
+
+/** The Add a heap menu: the active heaps of the person's teams that are not in `taken`, grouped by team when there is more than one. */
+function AddHeapMenu({
+  me,
+  taken,
+  warning,
+  pending,
+  onPick,
+}: {
+  me: Me;
+  taken: AgentHeap[];
+  /** A line at the top of the menu that says something and can't be picked. */
+  warning?: string | undefined;
+  pending: boolean;
+  onPick: (heap: HeapRef) => void;
+}) {
+  const addable = me.teams
+    .map((team) => ({
+      team,
+      heaps: team.heaps.filter((heap) => !heap.archived && !taken.some((each) => each.id === heap.id)),
+    }))
+    .filter(({ heaps }) => heaps.length > 0);
+  if (addable.length === 0) return null;
+
+  const entry = (team: { slug: string }, heap: { id: string; slug: string; name: string }) => (
+    <MenuEntry key={heap.id} id={heap.id} onAction={() => onPick({ team: team.slug, heap: heap.slug })}>
+      {heap.name}
+    </MenuEntry>
+  );
+
+  return (
+    <MenuTrigger>
+      <Button
+        isPending={pending}
+        className={`${compactButtonClass.bordered} self-start outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
+      >
+        <Saving pending={pending} />
+        <Plus aria-hidden="true" className="size-4" />
+        Add a heap
+      </Button>
+      <MenuPopover placement="bottom start">
+        <Menu aria-label="Add a heap" className="outline-none">
+          {warning && (
+            <MenuSection aria-label={warning}>
+              <MenuHeading>{warning}</MenuHeading>
+            </MenuSection>
+          )}
+          {me.teams.length > 1
+            ? addable.map(({ team, heaps }) => (
+                <MenuSection key={team.id} aria-label={teamName(team, me)}>
+                  <MenuHeading>{teamName(team, me)}</MenuHeading>
+                  {heaps.map((heap) => entry(team, heap))}
+                </MenuSection>
+              ))
+            : addable.flatMap(({ team, heaps }) => heaps.map((heap) => entry(team, heap)))}
+        </Menu>
+      </MenuPopover>
+    </MenuTrigger>
+  );
+}
 
 /**
- * My agent's heaps: the heaps the person's agent takes work from, with how many items it holds in each, Add a heap and
- * Remove. Folded on every visit. Taking out a heap where the agent holds items asks first, naming what is taken back.
+ * One set of heaps agents take work from (ux.md, Agents): the Default heaps, or with `agent` that agent's own heaps.
+ * Each heap is a row with how many items agents hold there and Remove, with Add a heap below; an agent's section also
+ * has Remove agent. Folded on every visit. Taking out a heap where items are held asks first, naming what is taken
+ * back.
  */
-function AgentHeapsSection({ me }: { me: Me }) {
-  const heaps = useAgentHeaps();
+function HeapSetSection({
+  me,
+  agent,
+  level,
+  hasAgents,
+  withoutOwn,
+  headingRef,
+  onAgentRemoved,
+}: {
+  me: Me;
+  /** Undefined for the Default heaps. */
+  agent?: Agent;
+  /** The heading's level: 2 when no group heading is above it. */
+  level: 2 | 3;
+  hasAgents: boolean;
+  /** The names of the agents with no heaps of their own: they take from the Default heaps. */
+  withoutOwn: string[];
+  /** The heading's button, for the page to send focus to. */
+  headingRef?: RefObject<HTMLButtonElement | null>;
+  /** Runs once the agent is removed, for the page that moves focus on. */
+  onAgentRemoved?: () => void;
+}) {
+  const defaults = useAgentHeaps();
   const add = useAddAgentHeap();
   const setToast = useToast();
   const focusAfterRender = useFocusAfterRender();
   const [folded, setFolded] = useState(true);
-  const heading = useRef<HTMLButtonElement>(null);
-  const set = heaps.data?.heaps;
+  const ownRef = useRef<HTMLButtonElement>(null);
+  const heading = headingRef ?? ownRef;
+  const set = agent ? agent.heaps : defaults.data?.heaps;
+  const Heading = level === 2 ? "h2" : "h3";
   const failed = (error: Error) =>
     setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
 
-  const addable = me.teams.map((team) => ({
-    team,
-    heaps: team.heaps.filter((heap) => !heap.archived && !set?.some((taken) => taken.id === heap.id)),
-  }));
-  const addableTeams = addable.filter(({ heaps }) => heaps.length > 0);
-  const put = (heap: HeapRef) => add.mutateAsync(heap).then(undefined, failed);
+  const put = (heap: HeapRef) => add.mutateAsync({ heap, agent: agent?.name }).then(undefined, failed);
+  const name = agent?.name ?? "Default heaps";
+  const title = agent
+    ? `${agent.name} · ${set?.length ? ownHeaps(set.length) : "takes from Default heaps"}`
+    : set
+      ? `Default heaps · ${set.length}`
+      : "Default heaps";
+  const rows = set && set.length > 0 && (
+    <ul className="flex flex-col divide-y divide-line">
+      {set.map((heap) => (
+        <AgentHeapRow
+          key={heap.id}
+          me={me}
+          agentHeap={heap}
+          agent={agent?.name}
+          onlyOwn={agent !== undefined && set.length === 1}
+          onRemoved={() => focusAfterRender(() => heading.current)}
+          onUndo={put}
+        />
+      ))}
+    </ul>
+  );
 
   return (
-    <section aria-label="My agent's heaps" className="flex flex-col gap-1">
-      <h2 className="text-base font-semibold">
+    <section aria-label={name} className="flex flex-col gap-1">
+      <Heading className="flex flex-wrap items-center gap-x-3 text-base font-semibold">
         <button
           ref={heading}
           type="button"
@@ -205,83 +345,61 @@ function AgentHeapsSection({ me }: { me: Me }) {
           className="-ml-1 flex min-h-11 items-center gap-1.5 rounded-lg px-1 outline-none focus-visible:outline-2 focus-visible:outline-accent"
         >
           <ChevronDown aria-hidden="true" className={`size-4 text-ink-soft ${folded ? "-rotate-90" : ""}`} />
-          {set ? `My agent works in ${heapsIn(set.length)}` : "My agent's heaps"}
+          {title}
         </button>
-      </h2>
+        {!agent && hasAgents && (
+          <span className="text-[13px] font-normal text-muted max-sm:hidden">
+            taken by agents without heaps of their own
+          </span>
+        )}
+        {agent?.last_claim_label && (
+          <span className="text-[13px] font-normal text-muted max-sm:-mt-2 max-sm:basis-full">
+            claimed {agent.last_claim_label}
+          </span>
+        )}
+      </Heading>
       {!folded &&
-        (heaps.isPending ? (
+        (agent ? (
+          <>
+            {rows || <p>No heaps of its own: it takes from Default heaps.</p>}
+            <div className="flex flex-wrap items-start justify-between gap-2 max-sm:flex-col">
+              <AddHeapMenu
+                me={me}
+                taken={agent.heaps}
+                warning={
+                  agent.heaps.length === 0
+                    ? `${agent.name} will take only from the heaps you add here, not from Default heaps.`
+                    : undefined
+                }
+                pending={add.isPending}
+                onPick={(heap) => void put(heap)}
+              />
+              <RemoveAgent agent={agent} onRemoved={() => onAgentRemoved?.()} />
+            </div>
+          </>
+        ) : defaults.isPending ? (
           <p className="text-muted">Loading…</p>
         ) : !set ? (
           <>
             <p role="alert" className="text-overdue-ink">
-              {heaps.error?.message}
+              {defaults.error?.message}
             </p>
-            <RequestId error={heaps.error} />
+            <RequestId error={defaults.error} />
           </>
         ) : (
           <>
-            {set.length === 0 ? (
+            {withoutOwn.length > 0 && (
+              <p>Agents without heaps of their own take from these: {withoutOwn.join(", ")}.</p>
+            )}
+            {rows || (
               <div>
-                <p>Your agent takes no work yet. Add a heap, then start a loop in a terminal:</p>
+                <p>Agents without heaps of their own take no work yet. Add a heap, then start a loop in a terminal:</p>
                 <pre className="mt-2 w-fit rounded-lg border border-line bg-sunken px-3 py-2 text-left font-mono text-[13px]">
                   upheap work run
                 </pre>
               </div>
-            ) : (
-              <ul className="flex flex-col divide-y divide-line">
-                {set.map((heap) => (
-                  <AgentHeapRow
-                    key={heap.id}
-                    me={me}
-                    agentHeap={heap}
-                    onRemoved={() => focusAfterRender(() => heading.current)}
-                    onUndo={put}
-                  />
-                ))}
-              </ul>
             )}
-            {addableTeams.length > 0 && (
-              <MenuTrigger>
-                <Button
-                  isPending={add.isPending}
-                  className={`${compactButtonClass.bordered} self-start outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
-                >
-                  <Saving pending={add.isPending} />
-                  <Plus aria-hidden="true" className="size-4" />
-                  Add a heap
-                </Button>
-                <MenuPopover placement="bottom start">
-                  <Menu aria-label="Add a heap" className="outline-none">
-                    {me.teams.length > 1
-                      ? addableTeams.map(({ team, heaps: choices }) => (
-                          <MenuSection key={team.id} aria-label={teamName(team, me)}>
-                            <MenuHeading>{teamName(team, me)}</MenuHeading>
-                            {choices.map((heap) => (
-                              <MenuEntry
-                                key={heap.id}
-                                id={heap.id}
-                                onAction={() => void put({ team: team.slug, heap: heap.slug })}
-                              >
-                                {heap.name}
-                              </MenuEntry>
-                            ))}
-                          </MenuSection>
-                        ))
-                      : addableTeams.flatMap(({ team, heaps: choices }) =>
-                          choices.map((heap) => (
-                            <MenuEntry
-                              key={heap.id}
-                              id={heap.id}
-                              onAction={() => void put({ team: team.slug, heap: heap.slug })}
-                            >
-                              {heap.name}
-                            </MenuEntry>
-                          )),
-                        )}
-                  </Menu>
-                </MenuPopover>
-              </MenuTrigger>
-            )}
+            <AddHeapMenu me={me} taken={set} pending={add.isPending} onPick={(heap) => void put(heap)} />
           </>
         ))}
     </section>
@@ -289,21 +407,27 @@ function AgentHeapsSection({ me }: { me: Me }) {
 }
 
 /** What taking the heap out would take back and wait for, as the confirm says it: "Taken back now (2): A, B." */
-function confirmQuestion(name: string, preview: AgentHeapChange) {
+const heldGroups = (preview: AgentHeapChange) => {
   const group = (label: string, items: AgentHeapChange["taken_back"]) =>
     items && items.length > 0 ? ` ${label} (${items.length}): ${items.map((item) => item.title).join(", ")}.` : "";
-  return `Remove ${name} from your agent's heaps?${group("Taken back now", preview.taken_back)}${group("Finishes its run first", preview.finishing)}`;
-}
+  return `${group("Taken back now", preview.taken_back)}${group("Finishes its run first", preview.finishing)}`;
+};
 
-/** One heap of the set: its name, what the agent holds there, and Remove. */
+/** One heap of the set: its name, what agents hold there, and Remove. */
 function AgentHeapRow({
   me,
   agentHeap,
+  agent,
+  onlyOwn,
   onRemoved,
   onUndo,
 }: {
   me: Me;
   agentHeap: AgentHeap;
+  /** The agent whose own heaps these are; undefined for the Default heaps. */
+  agent?: string | undefined;
+  /** The agent's last own heap: taking it out puts the agent back on the Default heaps. */
+  onlyOwn: boolean;
   /** Runs once the row is gone, for the caller that moves focus on. */
   onRemoved: () => void;
   onUndo: (heap: HeapRef) => Promise<unknown>;
@@ -316,21 +440,26 @@ function AgentHeapRow({
   // A personal heap goes without its team, whose stored name is the person's (as the page's other rows name a heap).
   const team = me.teams.length > 1 ? titleTeam(me, heap) : undefined;
   const label = team ? `${agentHeap.name} · ${team}` : agentHeap.name;
+  const setName = agent ? `${agent}'s heaps` : "Default heaps";
   const failed = (error: Error) =>
     setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
   const out = (undo?: () => void) => {
-    setToast({ message: `${agentHeap.name} is out of your agent's heaps.`, ...(undo && { undo }) });
+    setToast({
+      message:
+        agent && onlyOwn ? `${agent} takes from Default heaps again.` : `${agentHeap.name} is out of ${setName}.`,
+      ...(undo && { undo }),
+    });
     onRemoved();
   };
 
   const press = () =>
-    remove.mutateAsync({ heap, takeBack: false }).then((answer) => {
+    remove.mutateAsync({ heap, agent, takeBack: false }).then((answer) => {
       if (!answer.changed && ((answer.taken_back ?? []).length > 0 || (answer.finishing ?? []).length > 0)) {
         setPreview(answer);
         ask();
       } else out(() => void onUndo(heap));
     }, failed);
-  const confirm = () => remove.mutateAsync({ heap, takeBack: true }).then(() => out(), failed);
+  const confirm = () => remove.mutateAsync({ heap, agent, takeBack: true }).then(() => out(), failed);
 
   return (
     <li data-heap={agentHeap.id} className="flex flex-col gap-2 py-2">
@@ -353,7 +482,7 @@ function AgentHeapRow({
       </div>
       {confirming && preview && (
         <InlineConfirm
-          question={confirmQuestion(agentHeap.name, preview)}
+          question={`Remove ${agentHeap.name} from ${setName}?${heldGroups(preview)}`}
           confirmLabel="Remove"
           pending={remove.isPending}
           error={null}
@@ -362,5 +491,50 @@ function AgentHeapRow({
         />
       )}
     </li>
+  );
+}
+
+/**
+ * Remove agent: asks first with no request, then removes it. When the server says the agent holds items, the confirm
+ * stays open and names what is taken back now and what finishes its run first, and confirming again takes them back.
+ */
+function RemoveAgent({ agent, onRemoved }: { agent: Agent; onRemoved: () => void }) {
+  const remove = useRemoveAgent();
+  const setToast = useToast();
+  const { confirming, ask, cancel, buttonRef } = useConfirmation();
+  const [preview, setPreview] = useState<AgentHeapChange | null>(null);
+  const failed = (error: Error) =>
+    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+
+  const question = `Remove ${agent.name}? Its own heaps go with it.${preview ? heldGroups(preview) : ""} If a loop on ${agent.name} claims again, ${agent.name} comes back with no heaps of its own.`;
+  const confirm = () =>
+    remove.mutateAsync({ agent: agent.name, takeBack: preview !== null }).then((answer) => {
+      if (!answer.changed) return setPreview(answer);
+      setToast({ message: `${agent.name} is removed.` });
+      onRemoved();
+    }, failed);
+
+  return (
+    <>
+      <Button
+        ref={buttonRef}
+        onPress={ask}
+        className={`${compactButtonClass.bordered} ml-auto outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent max-sm:ml-0`}
+      >
+        Remove agent
+      </Button>
+      {confirming && (
+        <div className="basis-full">
+          <InlineConfirm
+            question={question}
+            confirmLabel="Remove agent"
+            pending={remove.isPending}
+            error={null}
+            onConfirm={() => void confirm()}
+            onCancel={cancel}
+          />
+        </div>
+      )}
+    </>
   );
 }

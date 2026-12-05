@@ -139,7 +139,7 @@ test("a phone's rows and buttons are at least 44 px tall", async ({ page, heapPa
   await openAgents(page);
 
   for (const control of [
-    page.getByRole("button", { name: /^My agent/ }),
+    page.getByRole("button", { name: /^Default heaps/ }),
     page.getByRole("region", { name: "History" }).getByRole("link", { name: "Rotate the certs" }),
   ]) {
     const box = await control.boundingBox();
