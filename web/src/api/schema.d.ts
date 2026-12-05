@@ -1366,6 +1366,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changed between two versions of a document, block by block. `{document}` is the document's number. `to` is the
+         *     latest version when left out, and `from` the version before `to`.
+         * @description Blocks are matched by key. A block removed and one added in the same stretch between unchanged blocks are paired in
+         *     order as `changed`; only a changed block with text on both sides has a word diff in `words`.
+         */
+        get: operations["diff_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
         parameters: {
             query?: never;
@@ -3368,6 +3390,12 @@ export interface components {
             text: string;
         };
         /**
+         * @description What happened to a block between the two versions. A removed block and an added one in the same stretch between
+         *     unchanged blocks are paired in order as `changed`.
+         * @enum {string}
+         */
+        DocumentBlockChange: "same" | "added" | "removed" | "changed";
+        /**
          * @description What a top-level block is.
          * @enum {string}
          */
@@ -3430,6 +3458,32 @@ export interface components {
         DocumentCommentList: {
             /** @description Every comment in number order. Flat: a reply has the `reply_to` of its thread's root. */
             comments: components["schemas"]["DocumentComment"][];
+        };
+        /** @description What changed between two versions of a document, block by block. */
+        DocumentDiff: {
+            /** @description The blocks in reading order: the newer version's, with the removed ones where they were. */
+            blocks: components["schemas"]["DocumentDiffBlock"][];
+            /** @description The older version. */
+            from: components["schemas"]["DocumentVersionSummary"];
+            /** @description The newer version. */
+            to: components["schemas"]["DocumentVersionSummary"];
+        };
+        /** @description One block of a diff. */
+        DocumentDiffBlock: {
+            change: components["schemas"]["DocumentBlockChange"];
+            /** @description The block's key: the newer version's, or the older version's for a removed block. */
+            key: string;
+            kind: components["schemas"]["DocumentBlockKind"];
+            old: null | components["schemas"]["DocumentDiffSide"];
+            /** @description The block's text: the newer version's, or the older version's for a removed block. */
+            text: string;
+            words: null | components["schemas"]["AuditTextDiff"];
+        };
+        /** @description The older version's side of a changed block. */
+        DocumentDiffSide: {
+            key: string;
+            kind: components["schemas"]["DocumentBlockKind"];
+            text: string;
         };
         /** @description An image uploaded to an item. */
         DocumentImage: {
@@ -6199,10 +6253,14 @@ export type DataFigures = components['schemas']['DataFigures'];
 export type DataRuns = components['schemas']['DataRuns'];
 export type Document = components['schemas']['Document'];
 export type DocumentBlock = components['schemas']['DocumentBlock'];
+export type DocumentBlockChange = components['schemas']['DocumentBlockChange'];
 export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
 export type DocumentComment = components['schemas']['DocumentComment'];
 export type DocumentCommentAdded = components['schemas']['DocumentCommentAdded'];
 export type DocumentCommentList = components['schemas']['DocumentCommentList'];
+export type DocumentDiff = components['schemas']['DocumentDiff'];
+export type DocumentDiffBlock = components['schemas']['DocumentDiffBlock'];
+export type DocumentDiffSide = components['schemas']['DocumentDiffSide'];
 export type DocumentImage = components['schemas']['DocumentImage'];
 export type DocumentList = components['schemas']['DocumentList'];
 export type DocumentVersion = components['schemas']['DocumentVersion'];
@@ -10251,6 +10309,81 @@ export interface operations {
                 };
             };
             /** @description A blank or too long `body` (`field` `body`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    diff_document: {
+        parameters: {
+            query?: {
+                /** @description The older version's number, from 1. The version before `to` when left out. */
+                from?: number;
+                /** @description The newer version's number, from 1. The latest when left out. */
+                to?: number;
+            };
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentDiff"];
+                };
+            };
+            /** @description A `from` or `to` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document, or `from` or `to` version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `from` isn't older than `to`, which includes the first version without a `from` (`invalid_fields`, field `from`) */
             422: {
                 headers: {
                     [name: string]: unknown;

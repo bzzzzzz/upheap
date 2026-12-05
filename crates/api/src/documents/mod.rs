@@ -2,6 +2,7 @@
 
 mod blocks;
 mod comments;
+mod diff;
 mod images;
 
 use api_types::common::UserRefDto;
@@ -33,6 +34,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(read_document))
         .merge(blocks::routes())
         .merge(comments::routes())
+        .merge(diff::routes())
         .merge(images::routes())
 }
 
@@ -149,7 +151,7 @@ pub(crate) fn to_document_dto(view: DocumentView, as_of: Timestamp, tz: &TimeZon
     }
 }
 
-fn to_summary_dto(view: VersionSummaryView, as_of: Timestamp, tz: &TimeZone) -> DocumentVersionSummaryDto {
+pub(super) fn to_summary_dto(view: VersionSummaryView, as_of: Timestamp, tz: &TimeZone) -> DocumentVersionSummaryDto {
     let version = view.version;
     DocumentVersionSummaryDto {
         number: version.number.get(),
