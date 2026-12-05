@@ -58,7 +58,7 @@ question point at a document of the item, and `item show` and `question list` na
 
 `doc diff` marks an added block `+` and a removed one `-`; a changed one is `~`, with `[-removed-]` and `{+added+}`
 words, and each run of unchanged blocks is folded to one line. A diagram, chart or HTML block, or a big rewrite, shows
-the old text and then the new in full. `--json` prints the server's body.
+the old text and then the new in full. `--quiet` prints the blocks without the header, and `--json` the server's body.
 
 The title is `--title`, or else the rest of the first `# ` line of the file. A published version never changes, so
 `revise` adds a version and the earlier ones stay readable. An image the file names by a local path, `![mockup](./mockup.png)`, is uploaded by `add` and `revise`, and its path
