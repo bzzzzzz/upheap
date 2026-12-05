@@ -690,6 +690,7 @@ impl Services {
 
     /// The `agent_heap_added` or `agent_heap_removed` entry for `user_id`'s set, or for the own set of their agent named
     /// `agent`, in their personal team, by `actor`.
+    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     fn agent_heap_entry(
         &self,
         actor: Principal,
