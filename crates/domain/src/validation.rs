@@ -94,6 +94,10 @@ pub enum ValidationError {
     /// A document has HTML blocks over the size a block may have: one problem per block, each naming its line.
     #[error("{}", problems.join("\n"))]
     HtmlTooLarge { problems: Vec<String> },
+    /// A document's diff asks for a `from` version that isn't older than its `to`, or for the first version, which has
+    /// none before it.
+    #[error("from must be a version older than to, and the first version has none before it")]
+    FromNotOlder,
     /// A comment on a document names a version the document doesn't have.
     #[error("the document has no such version")]
     UnknownVersion,

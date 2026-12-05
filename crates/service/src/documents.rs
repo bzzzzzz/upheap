@@ -14,7 +14,6 @@ use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::user::User;
-use domain::validation::Field;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
@@ -222,7 +221,7 @@ impl Services {
 
     /// What changed from version `from` to version `to` of document `number` of an item, block by block. `to` is the
     /// latest version when `None`, and `from` the one before `to`. [`ServiceError::NotFound`] if there is no such
-    /// document or version, and [`ValidationError::FieldInvalid`] on `from` unless `from` is older than `to`.
+    /// document or version, and [`ValidationError::FromNotOlder`] unless `from` is older than `to`.
     pub async fn diff_document_versions(
         &self,
         principal: Principal,
@@ -244,7 +243,7 @@ impl Services {
         };
         let from = from
             .filter(|from| *from < to.version.version.number)
-            .ok_or(ValidationError::FieldInvalid { field: Field::From })?;
+            .ok_or(ValidationError::FromNotOlder)?;
         let from = build_version_view(&self.db, document, Some(from)).await?;
         let blocks = diff_blocks(&block_sides(&from.blocks), &block_sides(&to.blocks));
         Ok(DocumentDiffView {

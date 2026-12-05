@@ -3,6 +3,7 @@
 pub mod add;
 pub mod comment;
 pub mod comments;
+pub mod diff;
 mod images;
 pub mod list;
 pub mod reply;
@@ -11,8 +12,8 @@ pub mod show;
 
 use api_types::common::UserRefDto;
 use api_types::documents::{
-    DocumentCommentAddedDto, DocumentCommentListDto, DocumentDto, DocumentImageDto, DocumentVersionDto,
-    PublishDocumentDto,
+    DocumentCommentAddedDto, DocumentCommentListDto, DocumentDiffDto, DocumentDto, DocumentImageDto,
+    DocumentVersionDto, PublishDocumentDto,
 };
 use std::path::{Path, PathBuf};
 
@@ -128,6 +129,35 @@ impl HeapApi<'_> {
         }
     }
 
+    /// `GET` of what changed in document `document` of the item with `key` from version `from` to version `to`, the
+    /// server choosing the one left out. A `404` is the item, the document or a version not being there, which the
+    /// server doesn't tell apart.
+    pub async fn get_document_diff(
+        &self,
+        key: &str,
+        document: u32,
+        from: Option<u32>,
+        to: Option<u32>,
+    ) -> Result<Fetched<DocumentDiffDto>, CliError> {
+        let number = document.to_string();
+        let path = self.path(&["items", key, "documents", &number, "diff"]);
+        match self.client.get(&path, &DiffQuery { from, to }, self.token).await {
+            Ok(fetched) => Ok(fetched),
+            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => {
+                let versions = match (from, to) {
+                    (Some(from), Some(to)) => format!(" v{from} or v{to}"),
+                    (Some(version), None) | (None, Some(version)) => format!(" v{version}"),
+                    (None, None) => String::new(),
+                };
+                Err(CliError::NoSuchDocument {
+                    name: format!("{key}.d{document}{versions}"),
+                    heap: self.heap.to_string(),
+                })
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
     /// `POST` of `body` to the comments of document `document` of the item with `key`, or when `reply_to` is a
     /// comment's number to the replies of that comment. A `404` is the item, the document or the comment not being
     /// there, which the server doesn't tell apart.
@@ -172,6 +202,15 @@ impl HeapApi<'_> {
 struct VersionQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u32>,
+}
+
+/// The query of reading a diff: the versions, when they are asked for.
+#[derive(Serialize)]
+struct DiffQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<u32>,
 }
 
 /// The query of reading comments: the version to count from, when one is asked for.
