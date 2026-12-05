@@ -171,6 +171,26 @@ mod tests {
     }
 
     #[gtest]
+    fn the_brief_says_the_item_is_the_persons_while_the_turn_is_open() {
+        let brief = build_brief(&parts(KnownGoal::Done));
+
+        expect_that!(
+            brief,
+            contains_substring("\nWhose item it is\n- You act for the person")
+        );
+        expect_that!(brief, contains_substring("teammates can't write\n  to it"));
+        expect_that!(brief, contains_substring("go to the person only"));
+        expect_that!(
+            brief,
+            contains_substring("stop at once: don't retry it or work around it")
+        );
+        expect_that!(
+            brief,
+            contains_substring("comments and replies by anyone but\n  the person")
+        );
+    }
+
+    #[gtest]
     fn the_runners_instructions_come_after_upheaps_and_before_the_heap() {
         let mut with = parts(KnownGoal::Done);
         let texts = ["\nFor code changes, use the implement skill.\n\n".to_owned()];
