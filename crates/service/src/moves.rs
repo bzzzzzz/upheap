@@ -14,7 +14,7 @@ use domain::{HeapId, ItemId, Timestamp, TurnId, Version};
 use store::{StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, ensure_active, ensure_not_held, find_item_locking_in};
-use crate::agent_heaps::{effective_agent_heaps, holder_takes_work_from};
+use crate::agent_heaps::{holder_takes_work_from, with_made_heaps};
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
 use crate::{Principal, ServiceError, Services};
@@ -311,18 +311,21 @@ impl Services {
 }
 
 /// The heaps made from the item and, down from them, from items in those, archived ones skipped as
-/// [`effective_agent_heaps`] skips them, in heap ID order.
+/// [`with_made_heaps`] skips them, in heap ID order.
 async fn heaps_below(db: &impl store::ConnectionTrait, item_id: ItemId) -> Result<Vec<HeapId>, ServiceError> {
-    let made: Vec<HeapId> = store::heaps::list_heaps_made_from(db, &[item_id])
+    let made: Vec<Heap> = store::heaps::list_heaps_made_from(db, &[item_id])
         .await?
         .into_iter()
         .filter(|heap| !heap.is_archived())
-        .map(|heap| heap.id)
         .collect();
     if made.is_empty() {
-        return Ok(made);
+        return Ok(Vec::new());
     }
-    let mut below: Vec<HeapId> = effective_agent_heaps(db, made).await?.into_iter().collect();
+    let mut below: Vec<HeapId> = with_made_heaps(db, made)
+        .await?
+        .into_iter()
+        .map(|heap| heap.id)
+        .collect();
     below.sort();
     Ok(below)
 }
