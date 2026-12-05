@@ -121,15 +121,18 @@ fn block_lines(block: &DocumentDiffBlockDto) -> Vec<String> {
         DocumentBlockChangeDto::Changed => match (&block.words, &block.old) {
             (Some(words), _) if words.spacing_only => vec!["~ (only spacing changed)".to_owned()],
             (Some(words), _) => {
-                // As the web app shows it: spacing changed beside a word edit has nothing to see, so a blank removed
-                // piece is left out and a blank added one is plain, and the lines are the new text's.
+                // The lines are the new text's. As the web app shows it, spacing changed beside a word edit has nothing
+                // to see: a blank removed piece is left out and a blank added one is plain.
                 let mut text = String::new();
                 for piece in &words.pieces {
                     let blank = piece.text.trim().is_empty();
                     match piece.kind {
                         AuditDiffPieceKindDto::Same => text.push_str(&piece.text),
                         AuditDiffPieceKindDto::Removed if blank => {}
-                        AuditDiffPieceKindDto::Removed => text.push_str(&marked("[-", "-]", &piece.text)),
+                        // On one line, so the lines stay the new text's.
+                        AuditDiffPieceKindDto::Removed => {
+                            text.push_str(&format!("[-{}-]", piece.text.replace('\n', " ")))
+                        }
                         AuditDiffPieceKindDto::Added if blank => text.push_str(&piece.text),
                         AuditDiffPieceKindDto::Added => text.push_str(&marked("{+", "+}", &piece.text)),
                     }
@@ -204,7 +207,7 @@ mod tests {
     }
 
     #[gtest]
-    fn a_removed_piece_spanning_a_line_break_closes_its_marker_on_each_line() {
+    fn a_removed_piece_spanning_a_line_break_stays_on_one_line() {
         let changed = block(
             DocumentBlockChangeDto::Changed,
             "keep new",
@@ -215,44 +218,47 @@ mod tests {
             ]),
         );
 
-        expect_that!(
-            render_blocks(&[changed]),
-            elements_are![eq("~ keep [-a-]"), eq("~ [-b-]{+new+}")]
-        );
+        expect_that!(render_blocks(&[changed]), elements_are![eq("~ keep [-a b-]{+new+}")]);
+    }
+
+    /// A changed block with the word diff the server makes from `old` to `new`.
+    fn changed(old: &str, new: &str) -> DocumentDiffBlockDto {
+        let mut block = block(DocumentBlockChangeDto::Changed, new, None);
+        block.words = domain::text_diff::diff_words(old, new).map(Into::into);
+        block
     }
 
     #[gtest]
     fn a_rewrapped_paragraph_keeps_the_new_line_breaks_and_marks_only_the_words() {
-        let changed = block(
-            DocumentBlockChangeDto::Changed,
-            "a b new\nc d",
-            Some(vec![
-                (AuditDiffPieceKindDto::Same, "a b"),
-                (AuditDiffPieceKindDto::Removed, "\n"),
-                (AuditDiffPieceKindDto::Added, " "),
-                (AuditDiffPieceKindDto::Added, "new"),
-                (AuditDiffPieceKindDto::Same, "\nc d"),
-            ]),
+        let rewrapped = changed(
+            "one two three four\nfive six seven eight",
+            "one two three four five\nsix seven nine eight",
         );
 
         expect_that!(
-            render_blocks(&[changed]),
-            elements_are![eq("~ a b {+new+}"), eq("~ c d")]
+            render_blocks(&[rewrapped]),
+            elements_are![eq("~ one two three four five"), eq("~ six seven {+nine +}eight")]
+        );
+    }
+
+    #[gtest]
+    fn a_word_moved_over_a_line_break_shows_in_the_new_lines() {
+        let moved = changed("one two three\nfour", "one two\nthree four");
+
+        expect_that!(
+            render_blocks(&[moved]),
+            elements_are![eq("~ one two[- three -]"), eq("~ {+three +}four")]
         );
     }
 
     #[gtest]
     fn a_change_of_spacing_alone_says_so() {
-        let mut changed = block(
-            DocumentBlockChangeDto::Changed,
-            "a b",
-            Some(vec![(AuditDiffPieceKindDto::Same, "a b")]),
-        );
-        if let Some(words) = changed.words.as_mut() {
-            words.spacing_only = true;
-        }
+        let respaced = changed("one two three four", "one  two three four");
 
-        expect_that!(render_blocks(&[changed]), elements_are![eq("~ (only spacing changed)")]);
+        expect_that!(
+            render_blocks(&[respaced]),
+            elements_are![eq("~ (only spacing changed)")]
+        );
     }
 
     #[gtest]
