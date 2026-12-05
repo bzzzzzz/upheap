@@ -400,8 +400,9 @@ pub fn resolve_heap(name: HeapName<'_>, me: &MeDto) -> Result<HeapHandle, Lookup
     find_heap(name, me).map(|(handle, _)| handle)
 }
 
-/// The root heap among a team's `heaps`: the one with no parent. `None` when there isn't exactly one, as from a server
-/// older than root heaps, where a heap with no parent is only at the top level, so nothing is marked or refused there.
+/// The root heap among a team's `heaps`: the one with no parent. `None` when there isn't exactly one, which only a
+/// server older than root heaps returns: then nothing is marked or refused. A team of such a server with one top-level
+/// heap reads as having a root.
 pub fn root_heap(heaps: &[HeapOverviewDto]) -> Option<&HeapOverviewDto> {
     let mut roots = heaps.iter().filter(|heap| heap.parent_id.is_none());
     match (roots.next(), roots.next()) {

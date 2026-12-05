@@ -15,8 +15,8 @@ pub struct ListArgs {
     pub shared: SharedArgs,
 }
 
-/// Lists each team with its heaps as a tree, marking the team's root heap, archived heaps and the default one with `*`. `--quiet` prints the
-/// heaps' `team/heap` handles one per line.
+/// Lists each team with its heaps as a tree, marking the team's root heap and archived heaps, and the default one with
+/// `*`. `--quiet` prints the heaps' `team/heap` handles one per line.
 pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;

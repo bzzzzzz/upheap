@@ -343,7 +343,9 @@ async fn a_note_becomes_a_heap_with_its_items_and_item_show_lists_it() -> Result
     expect_that!(made.exited(0), eq(true));
     expect_that!(
         made.stdout,
-        eq(&format!("Added heap ada/blog-move, made from {note}.\n"))
+        eq(&format!(
+            "Added heap ada/blog-move, made from {note}, under ada/personal.\n"
+        ))
     );
     expect_that!(task.exited(0), eq(true));
     expect_that!(became.exited(0), eq(true));

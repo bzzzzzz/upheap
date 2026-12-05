@@ -910,7 +910,9 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
         ])
         .await;
     let stored = stored_heap(&server, &ada, "infra/website").await?;
-    let parent_only = cli.run(&["heap", "edit", "infra/website", "--no-parent"]).await;
+    let parent_only = cli
+        .run(&["heap", "edit", "infra/website", "--parent", "infra/backlog"])
+        .await;
     let kept = stored_heap(&server, &ada, "infra/website").await?;
     let conflict = cli
         .run(&["heap", "edit", "infra/website", "--parent", "ops", "--no-parent"])
@@ -922,8 +924,7 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
         eq("Updated the context of infra/website.\nPut infra/website under infra/ops.\n")
     );
     expect_that!(stored["context"].as_str(), some(eq("The public site")));
-    expect_that!(parent_only.exited(3), eq(true));
-    expect_that!(parent_only.stdout, eq(""));
+    expect_that!(parent_only.stdout, eq("Put infra/website under infra/backlog.\n"));
     expect_that!(kept["context"].as_str(), some(eq("The public site")));
     expect_that!(conflict.exited(2), eq(true));
     Ok(())

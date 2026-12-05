@@ -38,8 +38,7 @@ pub struct UnarchiveArgs {
 
 /// Archives the heap, and the heaps under it when `--with-descendants` says so. One with active heaps under it is
 /// refused without the flag, naming them and the command that goes ahead. The team's root heap is refused before the
-/// request. Archiving one that is archived already
-/// succeeds and says so. Which heaps went with it is found by comparing `GET /me` before and after, since the response
+/// request. Archiving one that is archived already succeeds and says so. Which heaps went with it is found by comparing `GET /me` before and after, since the response
 /// carries only the heap. Human output says what was done; `--quiet` prints nothing and `--json` the heap.
 pub async fn run(args: ArchiveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = named_heap(args.heap.as_deref(), app)?;

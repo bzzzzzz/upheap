@@ -36,7 +36,9 @@ pub struct EditArgs {
 
 /// Sets the context from the file as read (the server trims it, so an empty file clears it), or clears it, and puts the
 /// heap under a heap of its team, all in one request. A parent of another team, a parent for the team's root heap and
-/// `--no-parent` are refused before any write. Human output says what changed; `--quiet` prints nothing and `--json` the heap.
+/// `--no-parent` are refused before any write, with exit 3 like the server's refusals: `GET /me` comes first, so the
+/// `--no-parent` hint can name the root. Human output says what changed; `--quiet` prints nothing and `--json` the
+/// heap.
 pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     if args.context_file.is_none() && !args.no_context && args.parent.is_none() && !args.no_parent {
         if out.mode() == Mode::Human {
