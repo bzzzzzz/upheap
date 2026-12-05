@@ -1,17 +1,18 @@
 //! A block-by-block diff between two versions of a document, with a word diff inside a changed text block.
 //!
-//! Blocks are matched by key: a block's key is a hash of its text, so an equal key is an unchanged block. Between two
+//! Blocks are matched by the hash in their key: it is a hash of the block's text, so an equal hash is an unchanged
+//! block. The `-2`, `-3` of a repeat is left out, since it moves when a copy is added or removed earlier. Between two
 //! matched blocks, the removed and the added ones are paired in order as changed blocks.
 
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 
 use crate::document::{BlockKey, BlockKind};
+use crate::text::Context;
 use crate::text_diff::{WordDiff, diff_words};
 
-/// The longest text, in characters, a word diff is made of. It is `diff_words`' own sizing: it is made for one text
-/// up to about 20,000 characters, and a version may be 1 MB, so the diff is made per block and only for blocks within
-/// this.
-const MAX_WORD_DIFF_CHARS: usize = 20_000;
+/// The longest text, in characters, a word diff is made of: `diff_words` is sized for one context, and a version may be
+/// 1 MB, so the diff is made per block and only for blocks within this.
+const MAX_WORD_DIFF_CHARS: usize = Context::MAX_CHARS;
 
 /// What happened to a block between the two versions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +49,8 @@ pub struct DiffBlock {
 /// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is the same engine
 /// `diff_words` documents.
 pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
-    let old_keys: Vec<&str> = old.iter().map(|block| block.key.as_str()).collect();
-    let new_keys: Vec<&str> = new.iter().map(|block| block.key.as_str()).collect();
+    let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
+    let new_keys: Vec<&str> = new.iter().map(|block| block.key.text_hash()).collect();
     let mut blocks = Vec::with_capacity(new.len());
     // The gap being collected: unmatched old and new blocks since the last matched one.
     let mut removed: Vec<&BlockSide> = Vec::new();
@@ -146,6 +147,43 @@ mod tests {
 
         expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Same)]);
         expect_that!(diff[1].block.text, eq("Two."));
+    }
+
+    #[gtest]
+    fn repeated_blocks_stay_the_same_when_a_copy_is_added_before_them() {
+        let rule = |key: &str| side(key, BlockKind::Rule, "---");
+        let old = [
+            para("h", "Plan"),
+            para("p1", "One."),
+            rule("r"),
+            para("p2", "Two."),
+            rule("r-2"),
+        ];
+        let new = [
+            para("h", "Plan"),
+            para("p0", "Zero."),
+            rule("r"),
+            para("p1", "One."),
+            rule("r-2"),
+            para("p2", "Two."),
+            rule("r-3"),
+        ];
+
+        let diff = diff_blocks(&old, &new);
+
+        expect_that!(
+            changes(&diff),
+            elements_are![
+                eq(&Same),
+                eq(&Added),
+                eq(&Added),
+                eq(&Same),
+                eq(&Same),
+                eq(&Same),
+                eq(&Same)
+            ]
+        );
+        expect_that!(diff[6].block.key.as_str(), eq("r-3"));
     }
 
     #[gtest]
