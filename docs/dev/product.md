@@ -227,7 +227,7 @@ What it is not:
    sent while blocked: the agent holds it and takes it on its own once it is unblocked, so the person needn't come
    back to send it when its blocker is done.
 8. Nothing reaches the person unless they look: a question, a finished task and an agent's progress all wait in
-   Upheap. The person can see what agents have done across their heaps as one short history of results.
+   Upheap. The person can see what their agent has done across their heaps as one short history of results.
 
 ## Review
 
@@ -251,26 +251,26 @@ What it is not:
 3. Anyone in the heap's team comments on a document, on one of its blocks or on the whole of it, and replies in
    threads. A comment stays with the version it was made on, and shows on later versions where its block is
    unchanged. Comments are never changed or deleted.
-4. Document comments are open to every member at any time, also while an agent has the item: the exception to The agent
-   loop §6.
+4. While an agent has the item, only the person whose agent it is, and that agent, publish to it and comment on its
+   documents, as for the rest of the item (The agent loop §6).
 5. A document carries Mermaid diagrams, charts drawn from data, images, and mockups and widgets in HTML, drawn live in a sandbox, in the web app. Nothing a document carries runs as the reader or in the app.
 
 ## The agent loop
 
 1. The command-line client gives the next item for a person's agent by rules alone: the heaps' ranking, limited to
-   items that person sent that aren't blocked and don't wait for them. The same state gives the same answer, and
+   items handed to that person's agent (§5) that aren't blocked and don't wait for them. The same state gives the same answer, and
    no model is asked.
 2. It reads and writes everything an agent needs: both contexts, checklists, questions, and the moves between
    kinds.
 3. It runs the loop on the person's machine: finds what's next, starts the agent tool the person named with the
    item and its contexts, and waits when there is nothing or everything waits for the person.
-4. The person says which heaps their agent takes work from, and it takes work from no other. A heap an agent makes
-   out of an item in one of those heaps is included.
+4. The person says which heaps their agent takes work from, and it takes work from no other. A heap made out of an
+   item in one of those heaps is included, and so are the heaps made below it.
 5. An item sent to an agent goes to the agent of the person who sent it, whoever wrote or edited it before. No
    other person's loop ever takes it.
 6. From the send until the agent's turn ends, only the person whose agent has the item, and that agent, change it:
-   its context, steps, fields and state, its comments, and the replies to its questions. Everyone else in the team
-   can still read all of it, and comment on its documents (Documents §4).
+   its context, steps, fields and state, its comments, its documents and their comments, and the replies to its
+   questions. Everyone else in the team can still read all of it.
 7. Any member who may send an item can take it back from anyone's agent. That ends the turn and opens the item to
    everyone, and what the agent changed stays.
 

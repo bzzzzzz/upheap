@@ -690,7 +690,12 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     or the sheet keeps them for the next open. Send acts at once, closes the form, gives focus to the chip that
     replaces the button and shows a toast with Undo, which takes it back without asking or a second toast. The list
     row's robot sends the same way but for one step with no line, with the same toast. A failed send or take back says
-    why in the popover, and the form keeps its line. When someone else sent it first, it says so and the chip shows
+    why in the popover, and the form keeps its line. When the person's agent doesn't take work from the item's heap,
+    the form's button row becomes "Your agent doesn't take work from Website." with **Add Website and send** and
+    Cancel, keeping the choice and the line; the row's robot (and its key and swipe) says the same in a toast with
+    Add Website and send as its action. Either adds the heap to the agent's heaps and sends in one request, with no
+    Undo, since the heap may be another than the list's: Take back does that job. Changes asked, a bulk send and an
+    add that sends say only that the agent doesn't take work from the heap; the heap is added on the Agents page. When someone else sent it first, it says so and the chip shows
     it. Start, Done and Won't do in the item ask before they take an item back, inline under the title or in a sheet;
     Blocked and Open don't.
     **Changes asked…** is a chip beside the Send button, shown when the server offers it: an agent brought the item to
@@ -751,7 +756,8 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     with their count and total cost, when any run reported one. Opened, a row for each run, newest first: when it
     started, from which stage to which goal, how it ended, the tool and model that ran it when recorded, and its cost.
     Under it the result or the failure, and the links. It only reads, for every role, so it has no controls. Each run
-    can be linked to (point 21).
+    can be linked to (point 21). Who took a turn back, and when, is the take back's entry in History, so a person
+    whose agent stopped can see why; the web app has no list of turns of its own (`item show` has one).
 21. **History** marks a change an agent made in a run: a robot and whose agent it is in place of the name, linking to
     the run: the item opens with Runs unfolded at that run, which is briefly tinted. Without access to the run's item,
     the mark shows with no link. A person's change shows as before. The heap's Activity marks an agent's change the
@@ -892,7 +898,10 @@ A document is an item's published Markdown, read on a page of its own, a version
    it sends too. In a heap whose agents prepare, Don't send says the heap's agents still take it to with context,
    since prepare still opens its turn; a target replaces it. A reminder has no Agent choice and sends nothing, and
    switching back to Note shows the choice as it was. The choice and the line follow a change of heap, and go back to
-   Don't send after an add with Add another. An item that was sent says so in the toast, with its target.
+   Don't send after an add with Add another. An item that was sent says so in the toast, with its target. In a heap
+   that prepares, when the person's agent doesn't take work from it, the item is added unsent, and the toast says so
+   ("Not sent to an agent: your agent doesn't take work from Website.") with **Add Website and send** in place of the
+   way to open it.
 
 ## Due
 
@@ -970,22 +979,35 @@ holds waits for them, and isn't here.
 
 ## Agents
 
-What agents finished across the person's active heaps: the history of the runs that ended as reached.
+The person's own agent: the heaps it takes work from, and what it finished, the history of its runs that ended as
+reached. A teammate's agent's work is on each item, not here.
 
 1. Everything is one column at the app's content width, as Waiting for me is, and no item pane opens beside the page.
    A title opens its item over the page, and closing it comes back here. A heap is named by its name, with its team's
    only when the person is in more than one team.
-2. **History** lists the runs that ended as reached in the last 30 days, newest first, grouped by day in the person's
-   time zone. A row is the time, the item's title as a link and its heap, the state the run reached, the result cut
-   short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it
+2. **My agent's heaps** comes first, above History, folded on every visit; its heading says how many heaps ("My
+   agent works in 3 heaps"). Unfolded, a row per heap with how many items the agent holds there and **Remove**, then
+   **Add a heap**, a menu of the active heaps of the person's teams not in the set yet, grouped by team when there is
+   more than one. It is the one place in the web app to see and change the set; the queue itself stays in the
+   terminal. With no heap it says the agent takes no work yet, to add a heap and then start a loop with
+   `upheap work run`.
+   Remove asks the server first. With nothing held there it acts at once, and the toast offers Undo, which puts the
+   heap back. Otherwise it asks inline, since it takes work back, naming what is taken back now and what finishes
+   its run first: "Remove Website from your agent's heaps? Taken back now (2): Rotate the certs, Update the links.
+   Finishes its run first (1): Fix the footer." The held count is the heap's own, while the question covers the
+   heaps made from its items too, so a row with none held can still ask. After a removal the focus goes to the
+   heading.
+3. **History** lists the runs on turns the person held that ended as reached in the last 30 days, newest first,
+   grouped by day in the person's time zone. A row is the time, the item's title as a link and its heap, the state
+   the run reached, the result cut short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it
    skipped; a run that ended before the state was recorded shows no state. Turns the person reached, and asked or
    failed runs, are not here: asked and failed runs are on the item. A task an agent proposed closing and the person
    closed has no reached run, so it is not in History.
-3. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
+4. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
    the item, not here.
-4. With no run in the history the page says no agent has finished anything and how to start one in a terminal. The
+5. With no run in the history the page says no agent has finished anything and how to start one in a terminal. The
    history is fetched again on a timer while the tab is visible, and on focus; a failed refresh keeps the rows.
-5. On a phone a row takes two or three lines: the title with the time, then the heap and the state, then the result.
+6. On a phone a row takes two or three lines: the title with the time, then the heap and the state, then the result.
 
 ## All items
 

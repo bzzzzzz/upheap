@@ -145,6 +145,33 @@ The tables and columns are in the migrations. These are the conventions they fol
   made while adding both open their turn in `create_item`'s transaction, so an item is never added unsent and never
   gets two turns. The request's steps are written in that transaction too, before the turn, so an agent never finds
   the task without them.
+  **A turn's holder** is its `opened_by`: the person whose send opened it, who added the item to a heap that
+  prepares (or whose run added it), or who asked for changes. The sender holds it, not the first loop to claim, so
+  the sender knows whose machine, access and cost the work gets; changes asked by someone else are theirs, so the
+  work doesn't go to someone who didn't ask for it. It is set when the turn opens and never changes, and the next
+  turn of an all-the-way send keeps it, so the item is never unheld between stages. Only the holder's runs
+  claim the turn, so a person's agent is every run under their sign-in, with no record of its own. Holding is read
+  off the open turn, never stored: an item is held exactly while its turn is open, and taking back ends both, with
+  no second state to keep in step. A turn with no recorded opener is held by nobody; the upgrade that brought
+  holders took back the open ones.
+- **A person's agent heaps** are the heaps their agent takes work from, rows of their own in `agent_heaps`: the ones
+  the person chose, added by `work run` for the heaps it is started with, by a send that says to add its heap, and
+  when a run of theirs makes a heap from its item. They are kept with the person rather than given to each loop, so
+  a send knows whether any agent of theirs will take the item. What counts is derived, never stored, by one rule the
+  queue, a send, taking a heap out and the end of a run all share (`effective_agent_heaps`): a stored heap counts
+  while it is active and the person may edit items in it, and so do the heaps made from items in one that counts,
+  and below them, archived ones skipped. Losing access or archiving a heap therefore needs no write to the set.
+  **An open turn is always in one of its holder's effective agent heaps, or in a run that began while it was.** A
+  send outside them is refused (`heap_not_agents`) unless it says to add the heap, and then both happen in one
+  transaction; an add to a heap that prepares, by someone whose agent doesn't take work from it, is added unsent and
+  the answer says so. A write that takes heaps out of someone's set (taking one out, losing membership, moving a note
+  that heaps were made from, archiving) takes back, in the same transaction, the turns there that no live run is
+  working on, so no item stays held where no agent can ever take it. A live run's turn stays until the run ends,
+  rather than throwing away work the person didn't ask to stop, and its end takes the turn back unless the run
+  ended it; a run that lapses instead is written as ended by its holder's next claim, which takes it back then. Taking a
+  heap out first answers, changing nothing, with what it would take back and what finishes its run first, since it
+  takes work back. Adding and taking out are audited in the person's personal team, as heap priorities are, since
+  the set is theirs and the heap's log is read by the team.
 - **Runs** are rows of their own in `item_runs`: one go an agent has at a turn, claimed from the queue. Like turns,
   they are never deleted and never bump the item's `version`.
   **There is no lock to give up: a claim lapses.** A run is live while it hasn't ended and was heard from, by a
@@ -584,6 +611,31 @@ described under [Cycle detection and locking](#cycle-detection-and-locking). The
 and each failure has a stable code in `crates/api/src/error.rs`. The team rule is the one that locks the team row
 rather than a heap: every team write locks it before any other read, then counts the remaining admins.
 
+### Held items
+
+While an item's turn is open, only the turn's holder ([Data model](#data-model), turns) and the holder's runs write
+to it ([product.md](product.md#the-agent-loop) §6). The point is that an agent acts on the item as its person sent it,
+and not on what a teammate added while it worked.
+
+1. **One check, `access::ensure_not_held`,** runs in every write to an item and what hangs from it: its fields,
+   context, tags, steps and state, comments, questions and replies, documents and their comments, sending, retrying,
+   becoming, splitting, making a heap from it, moving it, and firing its watch. Anyone but the holder gets `409
+   item_held`, its title naming the holder. The hold covers every write rather than only what a run reads, so no
+   client has to explain a list of exceptions.
+2. It runs after the heap lock and reads the open turn with a locking read: on MySQL a plain read before the lock
+   would fix the snapshot and could miss a turn opened meanwhile. Under the lock, the next turn of an all-the-way
+   send, opened in the transaction that ended the previous one, is always seen. Inside a run it runs after the run's
+   own checks, so a run whose item someone else sent again hears `run_over`.
+3. **Taking back stays open** to every member who may edit items, holder or not, so an item never stays held by
+   someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
+   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context.
+4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
+   someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
+   knowing the rule.
+5. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
+   agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
+   hold, and what nobody holds.
+
 ### Non-web client tokens
 
 1. Access tokens issued to the CLI carry the user's full permissions; there are no narrower scopes yet. Scoped
@@ -701,8 +753,9 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    config file marks the server: every request then carries the provider's ID and access tokens in the headers the
    server published, refreshed under the same token lock. The CLI never checks the ID token; the server does, on
    every request.
-7. **`work run` is the agent loop** over the `/work` routes: it claims an item, starts the agent tool on it with a
-   brief, keeps the claim alive and reports how the tool ended. The server decides how the run ended; the loop never
+7. **`work run` is the agent loop** over the `/work` routes: it claims an item from the person's own queue (the
+   turns they hold, in their agent heaps, or only in the heaps it was started with), starts the agent tool on it with
+   a brief, keeps the claim alive and reports how the tool ended. The server decides how the run ended; the loop never
    works that out. What the loop relies on:
    - **Two clocks.** The heartbeat and the usage-limit hold go by the wall clock, checked often, so they resume soon
      after the machine wakes; the monotonic clock stands still in sleep. The silence timer that stops a tool with no
@@ -737,7 +790,7 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    `as_of` doesn't change the relative order of the others.
 2. **Access control:** a table-driven test runs every endpoint as a non-member, a member and an admin, and every
    write endpoint against an archived heap. Expected statuses come from the permission table, so an endpoint added
-   without a row fails the test.
+   without a row fails the test. Another runs every item write on a held item as its holder and as a teammate.
 3. **Store and service:** the store and API suites (the API suite drives the services) run against in-memory
    SQLite, and again against MySQL and Postgres in CI. `TEST_DATABASE_URL` points them at a server, and each test
    gets its own database there, copied from a template migrated once per run (`store::testing`). Containers CI
