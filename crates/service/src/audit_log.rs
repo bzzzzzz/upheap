@@ -384,6 +384,7 @@ impl Services {
                     | AuditAction::DefaultHeapChanged
                     | AuditAction::AgentHeapAdded
                     | AuditAction::AgentHeapRemoved
+                    | AuditAction::AgentRemoved
             )
         }) {
             store::teams::list_teams_for_user(&self.db, principal.user_id)
@@ -715,6 +716,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::DefaultHeapChanged, _) => ("changed their default heap", false),
         (AuditAction::AgentHeapAdded, _) => ("added a heap to their agent's heaps", false),
         (AuditAction::AgentHeapRemoved, _) => ("took a heap out of their agent's heaps", false),
+        (AuditAction::AgentRemoved, _) => ("removed one of their agents", false),
         (AuditAction::PasswordChanged, _) => ("changed their password", false),
         (AuditAction::PasswordResetLinkMade, _) => ("got a reset link", false),
         (AuditAction::PasswordReset, _) => ("set a new password with a reset link", false),
@@ -773,7 +775,10 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::EmailConfirmed
         | AuditAction::OperatorGranted
         | AuditAction::OperatorRemoved => DiffShape::Created,
-        AuditAction::MemberRemoved | AuditAction::MemberLeft | AuditAction::GroupMemberRemoved => DiffShape::Ended,
+        AuditAction::MemberRemoved
+        | AuditAction::MemberLeft
+        | AuditAction::GroupMemberRemoved
+        | AuditAction::AgentRemoved => DiffShape::Ended,
         AuditAction::UserUpdated
         | AuditAction::TeamUpdated
         | AuditAction::MemberRoleChanged
@@ -1516,6 +1521,14 @@ mod tests {
         expect_that!(
             describe_action(AuditAction::MemberJoined, false),
             eq(("joined through", true))
+        );
+    }
+
+    #[gtest]
+    fn removing_an_agent_has_a_static_phrase() {
+        expect_that!(
+            describe_action(AuditAction::AgentRemoved, false),
+            eq(("removed one of their agents", false))
         );
     }
 

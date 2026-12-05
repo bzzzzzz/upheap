@@ -10,6 +10,7 @@ use api_types::agents::{ResultRowDto, ResultsDto, ResultsQuery, RunLinkDto};
 use api_types::audit::{AcrossHeapsAuditDto, AcrossHeapsAuditEntryDto, AcrossHeapsAuditQuery};
 use api_types::common::HeapSummaryDto;
 use api_types::common::{ItemActionDto, ItemRefDto};
+use api_types::heaps::RemoveAgentQuery;
 use api_types::items::{
     AcrossHeapsClosedDto, AcrossHeapsClosedItemDto, AcrossHeapsClosedQuery, AcrossHeapsItemDto, AcrossHeapsListDto,
     AcrossHeapsQuery, SearchQuery, SearchResultsDto, SearchRowDto,
@@ -19,7 +20,7 @@ use api_types::waiting::{
     WaitingBlockerDto, WaitingDto, WaitingItemDto, WaitingLeftTeamDto, WaitingRowDto, WaitingRowKindDto,
     WaitingStuckDto,
 };
-use api_types::work::{AgentDto, AgentHeapsDto, AgentsDto};
+use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapsDto, AgentsDto};
 use axum::Json;
 use axum::extract::State;
 use domain::due::describe_date;
@@ -45,7 +46,8 @@ use crate::dto::{
     to_ranked_dto, to_turn_dto,
 };
 use crate::error::Problem;
-use crate::extract::{ApiJson, ApiQuery, ClientTimeZone, CurrentUser, IfMatch, TimeZoneHeader};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, ClientTimeZone, CurrentUser, IfMatch, TimeZoneHeader};
+use crate::heaps::to_agent_heap_change_dto;
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -54,6 +56,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(get_waiting))
         .routes(routes!(get_agent_heaps))
         .routes(routes!(get_agents))
+        .routes(routes!(remove_agent))
         .routes(routes!(get_results))
         .routes(routes!(get_items))
         .routes(routes!(get_closed_items))
@@ -219,7 +222,8 @@ async fn get_agent_heaps(
     }))
 }
 
-/// Your agents, ordered by name then ID: each is made by the first claim that names it. Read-only.
+/// Your agents, ordered by name then ID, each with its own heaps: each is made by the first claim, or the first write
+/// of an own heap, that names it. Agents you removed are not listed. Read-only.
 #[utoipa::path(get, path = "/me/agents", tag = "me", security(("session" = [])),
     responses((status = 200, body = AgentsDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
 async fn get_agents(
@@ -230,14 +234,40 @@ async fn get_agents(
     Ok(Json(AgentsDto {
         agents: agents
             .iter()
-            .map(|agent| AgentDto {
+            .map(|(agent, heaps)| AgentDto {
                 id: *agent.id.as_uuid(),
                 name: agent.name.as_str().to_owned(),
                 created_at: agent.created_at.as_millis(),
                 last_claim_at: agent.last_claim_at.map(|at| at.as_millis()),
+                heaps: to_agent_heap_dtos(heaps),
             })
             .collect(),
     }))
+}
+
+/// Removes your agent of this name (percent-encoded in the path): all its own heaps are taken out and it is no longer
+/// listed. Its runs keep their record. A claim or a write of an own heap that names it again brings it back with no
+/// own heaps. `404` for a name that is none of your agents, or one already removed.
+///
+/// Without `take_back`, an agent whose heaps hold your items that the rest of your agents' heaps (the default set and
+/// the other agents' own heaps) don't reach is not removed: the answer has `changed: false` and lists what would be
+/// taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back` the agent is
+/// removed and the `taken_back` turns are taken back, as when taking a heap out of its own heaps. `heaps` is empty.
+#[utoipa::path(delete, path = "/me/agents/{agent}", tag = "me", security(("session" = [])),
+    params(("agent" = String, Path, description = "The agent's name, percent-encoded"), RemoveAgentQuery),
+    responses(
+        (status = 200, body = AgentHeapChangeDto),
+        (status = 401, description = "`unauthenticated`", body = Problem),
+        (status = 404, body = Problem),
+    ))]
+async fn remove_agent(
+    State(state): State<AppState>,
+    CurrentUser(principal): CurrentUser,
+    ApiPath(name): ApiPath<String>,
+    ApiQuery(query): ApiQuery<RemoveAgentQuery>,
+) -> Result<Json<AgentHeapChangeDto>, ApiError> {
+    let change = state.services.remove_agent(principal, &name, query.take_back).await?;
+    Ok(Json(to_agent_heap_change_dto(&change)))
 }
 
 /// What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is

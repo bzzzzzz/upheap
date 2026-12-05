@@ -10,6 +10,7 @@ pub struct Model {
     pub name: String,
     pub created_at: i64,
     pub last_claim_at: Option<i64>,
+    pub removed_at: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

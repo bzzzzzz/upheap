@@ -8,10 +8,11 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use domain::RunId;
-use domain::Version;
+use domain::oauth::DeviceName;
 use domain::personal_token::PERSONAL_TOKEN_PREFIX;
 use domain::run::{RunError, RunForbidden};
+use domain::validation::Field;
+use domain::{RunId, ValidationError, Version};
 use jiff::tz::TimeZone;
 use service::Principal;
 use service::ServiceError;
@@ -28,6 +29,15 @@ pub(crate) const CSRF_HEADER: &str = "x-csrf-protection";
 pub(crate) const TIME_ZONE_HEADER: &str = "time-zone";
 /// The run an agent writes in, set by the CLI when `UPHEAP_RUN` is.
 pub(crate) const RUN_HEADER: &str = "upheap-run";
+
+/// The agent a request names, with the rules of a device name: trimmed, and blank is none. One that no claim would
+/// accept is `422 invalid_fields` on `agent`.
+pub(crate) fn agent_name(raw: Option<&str>) -> Result<Option<DeviceName>, ServiceError> {
+    raw.map(DeviceName::parse)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(|_| ServiceError::Invalid(ValidationError::FieldInvalid { field: Field::Agent }))
+}
 
 /// What a request made in a run (with the `Upheap-Run` header) may do besides read: the one place that says which
 /// writes an agent has (architecture.md, Data model, Runs). A request is allowed when its method and route template

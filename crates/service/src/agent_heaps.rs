@@ -6,10 +6,11 @@ use domain::agent::Agent;
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::heap::Heap;
 use domain::item::Item;
+use domain::oauth::DeviceName;
 use domain::permission::Permission;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn};
-use domain::{HeapId, ItemId, TeamId, Timestamp, TurnId, UserId};
+use domain::{AgentId, HeapId, ItemId, TeamId, Timestamp, TurnId, UserId};
 use serde_json::json;
 use store::audit::NewAuditEntry;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
@@ -236,21 +237,33 @@ pub(crate) async fn holder_takes_work_from(
 }
 
 impl Services {
-    /// The caller's agents, ordered by name then ID.
-    pub async fn list_agents(&self, principal: Principal) -> Result<Vec<Agent>, ServiceError> {
-        Ok(store::agents::list_agents(&self.db, principal.user_id).await?)
+    /// The caller's agents that are not removed, ordered by name then ID, each with its own heaps (see
+    /// [`Services::list_agent_heaps`] for which and in what order).
+    pub async fn list_agents(&self, principal: Principal) -> Result<Vec<(Agent, Vec<AgentHeap>)>, ServiceError> {
+        let mut agents = Vec::new();
+        for agent in store::agents::list_agents(&self.db, principal.user_id).await? {
+            let heaps = self.load_agent_heaps(&self.db, principal, Some(agent.id)).await?;
+            agents.push((agent, heaps));
+        }
+        Ok(agents)
     }
 
-    /// The heaps in the caller's set that are of teams they are a member of now, archived ones included, ordered by
-    /// team slug then heap slug.
+    /// The heaps in the caller's default set that are of teams they are a member of now, archived ones included,
+    /// ordered by team slug then heap slug.
     pub async fn list_agent_heaps(&self, principal: Principal) -> Result<Vec<AgentHeap>, ServiceError> {
-        self.load_agent_heaps(&self.db, principal).await
+        self.load_agent_heaps(&self.db, principal, None).await
     }
 
-    /// Adds the heap to the caller's set. Like the default heap, any role that may view the heap may do it, on an
-    /// active or an archived heap, and non-members get [`ServiceError::NotFound`]. A heap already in the set succeeds
-    /// and writes nothing.
-    pub async fn add_agent_heap(&self, principal: Principal, heap_id: HeapId) -> Result<AgentHeapChange, ServiceError> {
+    /// Adds the heap to the caller's default set, or to the own set of their agent named `agent`, which the write
+    /// makes if it is new and brings back if it was removed. Like the default heap, any role that may view the heap
+    /// may do it, on an active or an archived heap, and non-members get [`ServiceError::NotFound`]. A heap already in
+    /// the set succeeds and writes nothing. Answers with the set written.
+    pub async fn add_agent_heap(
+        &self,
+        principal: Principal,
+        heap_id: HeapId,
+        agent: Option<&DeviceName>,
+    ) -> Result<AgentHeapChange, ServiceError> {
         let user = store::users::find_user(&self.db, principal.user_id)
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
@@ -260,7 +273,23 @@ impl Services {
         store::teams::lock_team(&txn, personal_team).await?;
         authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
         let now = self.now();
-        let changed = store::agent_heaps::add_agent_heap(&txn, principal.user_id, heap_id, now).await?;
+        let (changed, agent_id) = match agent {
+            None => (
+                store::agent_heaps::add_agent_heap(&txn, principal.user_id, heap_id, now).await?,
+                None,
+            ),
+            Some(name) => {
+                let id = store::agents::find_or_insert_agent(
+                    &txn,
+                    principal.user_id,
+                    name,
+                    AgentId::from_uuid(self.new_id(now)),
+                    now,
+                )
+                .await?;
+                (store::agents::add_own_heap(&txn, id, heap_id, now).await?, Some(id))
+            }
+        };
         if changed {
             let entry = self.agent_heap_entry(
                 principal,
@@ -268,11 +297,12 @@ impl Services {
                 principal.user_id,
                 AuditAction::AgentHeapAdded,
                 heap_id,
+                agent.map(DeviceName::as_str),
                 now,
             );
             store::audit::insert_audit_entry(&txn, &entry).await?;
         }
-        let heaps = self.load_agent_heaps(&txn, principal).await?;
+        let heaps = self.load_agent_heaps(&txn, principal, agent_id).await?;
         txn.commit().await.map_err(StoreError::from)?;
         if changed {
             tracing::info!(user_id = %principal.user_id, %heap_id, "agent heap added");
@@ -285,19 +315,22 @@ impl Services {
         })
     }
 
-    /// Takes the heap out of the caller's set. A heap that isn't in it succeeds and writes nothing. Access as for
-    /// [`Services::add_agent_heap`].
+    /// Takes the heap out of the caller's default set, or out of the own set of their agent named `agent` (a name
+    /// that is none of theirs is [`ServiceError::NotFound`]). A heap that isn't in the set succeeds and writes nothing.
+    /// Access as for [`Services::add_agent_heap`].
     ///
-    /// The turns the caller opened in the heap, and in the heaps made from its items that the rest of the set doesn't
-    /// reach ([`effective_agent_heaps`]), are read under those heaps' locks. Those with a live run `finishing`: they stay open and are
+    /// The turns the caller opened in the heap, and in the heaps made from its items that the rest of the reach
+    /// ([`effective_agent_heaps`]: the default set and every agent's own heaps, less this one row) doesn't reach, are
+    /// read under those heaps' locks. Those with a live run `finishing`: they stay open and are
     /// taken back when their last run ends without ending the turn. The rest are `taken_back`. Without `take_back`,
     /// when either list isn't empty, nothing changes and the answer has `changed: false` and the lists: a preview.
     /// With it, the heap is taken out and the `taken_back` turns are taken back, with their runs' questions
-    /// withdrawn.
+    /// withdrawn. Answers with the set written.
     pub async fn remove_agent_heap(
         &self,
         principal: Principal,
         heap_id: HeapId,
+        agent: Option<&DeviceName>,
         take_back: bool,
     ) -> Result<AgentHeapChange, ServiceError> {
         let user = store::users::find_user(&self.db, principal.user_id)
@@ -308,31 +341,31 @@ impl Services {
         // The personal team first, as for the default heap: two requests of one person write one row and one entry.
         store::teams::lock_team(&txn, personal_team).await?;
         let access = authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
-        let stored = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
+        let agent_id = match agent {
+            None => None,
+            Some(name) => Some(
+                store::agents::find_agent_by_name(&txn, principal.user_id, name.as_str())
+                    .await?
+                    .ok_or(ServiceError::NotFound)?,
+            ),
+        };
+        let default = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
+        let mut rest = default.clone();
+        rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id, false).await?);
+        let in_set = match agent_id {
+            None => default.contains(&heap_id),
+            Some(id) => store::agents::list_own_heaps(&txn, id).await?.contains(&heap_id),
+        };
         let mut held = Held::default();
-        if stored.contains(&heap_id) {
-            // The heap and the heaps made below it, less what the rest of the set still reaches. Walked from the heap
-            // itself, not from the set before: a heap that no longer counts (archived, or one the caller may no
-            // longer edit) still gives back the turns the caller holds in it.
-            let mut rest: Vec<HeapId> = stored.into_iter().filter(|&id| id != heap_id).collect();
-            rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id, false).await?);
-            let after: HashSet<HeapId> = effective_agent_heaps(&txn, principal.user_id, &rest)
-                .await?
-                .into_iter()
-                .map(|heap| heap.id)
-                .collect();
-            let mut leaving: Vec<HeapId> = with_made_heaps(&txn, vec![access.heap])
-                .await?
-                .into_iter()
-                .map(|heap| heap.id)
-                .filter(|id| !after.contains(id))
-                .collect();
-            leaving.sort();
-            held = self.read_held(&txn, principal.user_id, &leaving).await?;
+        if in_set {
+            remove_one(&mut rest, heap_id);
+            held = self
+                .read_leaving(&txn, principal.user_id, vec![access.heap], &rest)
+                .await?;
         }
         let holds = !held.taken_back.is_empty() || !held.finishing.is_empty();
         if !take_back && holds {
-            let heaps = self.load_agent_heaps(&txn, principal).await?;
+            let heaps = self.load_agent_heaps(&txn, principal, agent_id).await?;
             return Ok(AgentHeapChange {
                 changed: false,
                 heaps,
@@ -341,7 +374,10 @@ impl Services {
             });
         }
         let now = self.now();
-        let changed = store::agent_heaps::remove_agent_heap(&txn, principal.user_id, heap_id, now).await?;
+        let changed = match agent_id {
+            None => store::agent_heaps::remove_agent_heap(&txn, principal.user_id, heap_id, now).await?,
+            Some(id) => store::agents::remove_own_heap(&txn, id, heap_id, now).await?,
+        };
         if changed {
             let entry = self.agent_heap_entry(
                 principal,
@@ -349,17 +385,13 @@ impl Services {
                 principal.user_id,
                 AuditAction::AgentHeapRemoved,
                 heap_id,
+                agent.map(DeviceName::as_str),
                 now,
             );
             store::audit::insert_audit_entry(&txn, &entry).await?;
         }
-        let person = Principal { run: None, ..principal };
-        for turn in &held.taken_back {
-            let heap = &held.heaps[&held.heap_of[&turn.id]];
-            self.take_back_turn(&txn, heap, person, turn, TakeBackWhy::AgentHeapRemoved, now)
-                .await?;
-        }
-        let heaps = self.load_agent_heaps(&txn, principal).await?;
+        self.take_back_held(&txn, principal, &held, now).await?;
+        let heaps = self.load_agent_heaps(&txn, principal, agent_id).await?;
         let (taken_back, finishing) = (held.list(&held.taken_back), held.list(&held.finishing));
         txn.commit().await.map_err(StoreError::from)?;
         if changed {
@@ -377,6 +409,131 @@ impl Services {
             taken_back,
             finishing,
         })
+    }
+
+    /// Removes the caller's agent named `name`: its own heaps are taken out, and the agent is marked removed (its
+    /// runs refer to it). A name that is none of theirs, or of an agent already removed, is
+    /// [`ServiceError::NotFound`]. The preview and `take_back` are as for [`Services::remove_agent_heap`], over all
+    /// its own heaps together: what the default set and the other agents' own heaps don't reach. The answer has no
+    /// heaps.
+    pub async fn remove_agent(
+        &self,
+        principal: Principal,
+        name: &str,
+        take_back: bool,
+    ) -> Result<AgentHeapChange, ServiceError> {
+        let user = store::users::find_user(&self.db, principal.user_id)
+            .await?
+            .ok_or(ServiceError::Unauthenticated)?;
+        let personal_team = self.load_personal_team(&self.db, &user).await?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        store::teams::lock_team(&txn, personal_team).await?;
+        let agent = store::agents::list_agents(&txn, principal.user_id)
+            .await?
+            .into_iter()
+            .find(|agent| agent.name.as_str() == name)
+            .ok_or(ServiceError::NotFound)?;
+        let own = store::agents::list_own_heaps(&txn, agent.id).await?;
+        let mut rest = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
+        rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id, false).await?);
+        for &heap_id in &own {
+            remove_one(&mut rest, heap_id);
+        }
+        let starts = store::heaps::find_heaps(&txn, &own).await?;
+        let held = self.read_leaving(&txn, principal.user_id, starts, &rest).await?;
+        let holds = !held.taken_back.is_empty() || !held.finishing.is_empty();
+        if !take_back && holds {
+            return Ok(AgentHeapChange {
+                changed: false,
+                heaps: Vec::new(),
+                taken_back: held.list(&held.taken_back),
+                finishing: held.list(&held.finishing),
+            });
+        }
+        let now = self.now();
+        for &heap_id in &own {
+            if store::agents::remove_own_heap(&txn, agent.id, heap_id, now).await? {
+                let entry = self.agent_heap_entry(
+                    principal,
+                    personal_team,
+                    principal.user_id,
+                    AuditAction::AgentHeapRemoved,
+                    heap_id,
+                    Some(name),
+                    now,
+                );
+                store::audit::insert_audit_entry(&txn, &entry).await?;
+            }
+        }
+        store::agents::remove_agent(&txn, agent.id, now).await?;
+        let entry = self.team_audit_entry(
+            principal,
+            personal_team,
+            AuditAction::AgentRemoved,
+            EntityType::User,
+            *principal.user_id.as_uuid(),
+            json!({ "agent": name }),
+            now,
+        );
+        store::audit::insert_audit_entry(&txn, &entry).await?;
+        self.take_back_held(&txn, principal, &held, now).await?;
+        let (taken_back, finishing) = (held.list(&held.taken_back), held.list(&held.finishing));
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(
+            user_id = %principal.user_id,
+            taken_back = taken_back.len(),
+            finishing = finishing.len(),
+            "agent removed"
+        );
+        Ok(AgentHeapChange {
+            changed: true,
+            heaps: Vec::new(),
+            taken_back,
+            finishing,
+        })
+    }
+
+    /// The open turns `user_id` opened in `starts` and the heaps made below them that `rest` (stored heaps, through
+    /// [`effective_agent_heaps`]) doesn't reach, read under those heaps' locks. Walked from `starts` themselves, not
+    /// from the set before: a heap that no longer counts (archived, or one the caller may no longer edit) still gives
+    /// back the turns the caller holds in it.
+    async fn read_leaving(
+        &self,
+        txn: &impl ConnectionTrait,
+        user_id: UserId,
+        starts: Vec<Heap>,
+        rest: &[HeapId],
+    ) -> Result<Held, ServiceError> {
+        let after: HashSet<HeapId> = effective_agent_heaps(txn, user_id, rest)
+            .await?
+            .into_iter()
+            .map(|heap| heap.id)
+            .collect();
+        let mut leaving: Vec<HeapId> = with_made_heaps(txn, starts)
+            .await?
+            .into_iter()
+            .map(|heap| heap.id)
+            .filter(|id| !after.contains(id))
+            .collect();
+        leaving.sort();
+        self.read_held(txn, user_id, &leaving).await
+    }
+
+    /// Takes back the `taken_back` turns of `held` as the caller.
+    async fn take_back_held(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        held: &Held,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
+        let person = Principal { run: None, ..principal };
+        for turn in &held.taken_back {
+            let heap = &held.heaps[&held.heap_of[&turn.id]];
+            self.take_back_turn(txn, heap, person, turn, TakeBackWhy::AgentHeapRemoved, now)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Locks `heaps` in the order given (heap ID order) and reads the open turns `user_id` opened in them, as locking
@@ -478,10 +635,11 @@ impl Services {
         if !accept_heap {
             return Err(ServiceError::HeapNotAgents { heap_id });
         }
-        self.join_agent_heaps(txn, principal, heap_id, now).await
+        self.join_agent_heaps(txn, principal, heap_id, None, now).await
     }
 
-    /// Puts the heap in `principal`'s set, with `agent_heap_added` in their personal team when the row is new. Like
+    /// Puts the heap in `principal`'s set, with `agent_heap_added` in their personal team when the row is new: in the
+    /// own set of the agent `agent_id` if it has any own heaps, else in the default set. Like
     /// [`Self::require_agent_heap`], it doesn't take the personal team's lock: the caller holds the heap's lock, or
     /// made the heap in the same transaction.
     pub(crate) async fn join_agent_heaps(
@@ -489,19 +647,40 @@ impl Services {
         txn: &impl ConnectionTrait,
         principal: Principal,
         heap_id: HeapId,
+        agent_id: Option<AgentId>,
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         let user = store::users::find_user(txn, principal.user_id)
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(txn, &user).await?;
-        if store::agent_heaps::add_agent_heap(txn, principal.user_id, heap_id, now).await? {
+        // The agent's own set when it has one, else the default set.
+        let own = match agent_id {
+            Some(id) if !store::agents::list_own_heaps(txn, id).await?.is_empty() => Some(id),
+            _ => None,
+        };
+        let (added, name) = match own {
+            Some(id) => {
+                let name = store::agents::list_agents(txn, principal.user_id)
+                    .await?
+                    .into_iter()
+                    .find(|agent| agent.id == id)
+                    .map(|agent| agent.name);
+                (store::agents::add_own_heap(txn, id, heap_id, now).await?, name)
+            }
+            None => (
+                store::agent_heaps::add_agent_heap(txn, principal.user_id, heap_id, now).await?,
+                None,
+            ),
+        };
+        if added {
             let entry = self.agent_heap_entry(
                 principal,
                 personal_team,
                 principal.user_id,
                 AuditAction::AgentHeapAdded,
                 heap_id,
+                name.as_ref().map(DeviceName::as_str),
                 now,
             );
             store::audit::insert_audit_entry(txn, &entry).await?;
@@ -509,7 +688,8 @@ impl Services {
         Ok(())
     }
 
-    /// The `agent_heap_added` or `agent_heap_removed` entry for `user_id`'s set, in their personal team, by `actor`.
+    /// The `agent_heap_added` or `agent_heap_removed` entry for `user_id`'s set, or for the own set of their agent named
+    /// `agent`, in their personal team, by `actor`.
     fn agent_heap_entry(
         &self,
         actor: Principal,
@@ -517,19 +697,24 @@ impl Services {
         user_id: UserId,
         action: AuditAction,
         heap_id: HeapId,
+        agent: Option<&str>,
         now: Timestamp,
     ) -> NewAuditEntry {
         let (before, after) = match action {
             AuditAction::AgentHeapAdded => (None, Some(heap_id.to_string())),
             _ => (Some(heap_id.to_string()), None),
         };
+        let mut diff = json!({ AuditField::HeapId.code(): { "before": before, "after": after } });
+        if let Some(agent) = agent {
+            diff["agent"] = json!(agent);
+        }
         self.team_audit_entry(
             actor,
             personal_team,
             action,
             EntityType::User,
             *user_id.as_uuid(),
-            json!({ AuditField::HeapId.code(): { "before": before, "after": after } }),
+            diff,
             now,
         )
     }
@@ -681,6 +866,7 @@ impl Services {
                     user_id,
                     AuditAction::AgentHeapRemoved,
                     heap_id,
+                    None,
                     now,
                 );
                 store::audit::insert_audit_entry(txn, &entry).await?;
@@ -689,12 +875,17 @@ impl Services {
         Ok(())
     }
 
+    /// The heaps in the default set, or in the own set of `agent`, that are of teams the caller is a member of now.
     async fn load_agent_heaps(
         &self,
         db: &impl ConnectionTrait,
         principal: Principal,
+        agent: Option<AgentId>,
     ) -> Result<Vec<AgentHeap>, ServiceError> {
-        let ids = store::agent_heaps::list_agent_heaps(db, principal.user_id).await?;
+        let ids = match agent {
+            None => store::agent_heaps::list_agent_heaps(db, principal.user_id).await?,
+            Some(id) => store::agents::list_own_heaps(db, id).await?,
+        };
         let teams: Vec<Team> = store::teams::list_teams_for_user(db, principal.user_id)
             .await?
             .into_iter()
@@ -717,5 +908,12 @@ impl Services {
             (a.team.slug.as_str(), a.heap.slug.as_str()).cmp(&(b.team.slug.as_str(), b.heap.slug.as_str()))
         });
         Ok(heaps)
+    }
+}
+
+/// Takes one occurrence of `heap_id` out of `heaps`, which holds a heap once for each set it is in.
+fn remove_one(heaps: &mut Vec<HeapId>, heap_id: HeapId) {
+    if let Some(at) = heaps.iter().position(|&id| id == heap_id) {
+        heaps.swap_remove(at);
     }
 }

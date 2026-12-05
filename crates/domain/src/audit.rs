@@ -27,6 +27,7 @@ coded_enum! {
         DefaultHeapChanged = "default_heap_changed",
         AgentHeapAdded = "agent_heap_added",
         AgentHeapRemoved = "agent_heap_removed",
+        AgentRemoved = "agent_removed",
         ItemCreated = "item_created",
         ItemUpdated = "item_updated",
         ItemMoved = "item_moved",

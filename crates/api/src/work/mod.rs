@@ -15,7 +15,6 @@ use axum::http::request::Parts;
 use domain::item::Stage;
 use domain::oauth::DeviceName;
 use domain::run::{PullRequestLink, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd};
-use domain::validation::Field;
 use domain::{RunId, Timestamp, TurnId, ValidationError};
 use serde::Deserialize;
 use service::ServiceError;
@@ -27,7 +26,7 @@ use uuid::Uuid;
 
 use crate::dto::to_item_heap_dto;
 use crate::error::Problem;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, CurrentUser};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, CurrentUser, agent_name};
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -219,14 +218,6 @@ async fn queue_items(
         waiting_count: queue.waiting_count,
         waiting: waiting_dtos(&queue.waiting),
     }))
-}
-
-/// The agent a request names, with the rules of a device name: trimmed, and blank is none.
-fn agent_name(raw: Option<&str>) -> Result<Option<DeviceName>, ServiceError> {
-    raw.map(DeviceName::parse)
-        .transpose()
-        .map(Option::flatten)
-        .map_err(|_| ServiceError::Invalid(ValidationError::FieldInvalid { field: Field::Agent }))
 }
 
 /// `?heaps=` as a list: split on commas and trimmed. Nothing at all is an empty list.

@@ -66,6 +66,7 @@ pub const fn audit_permission(action: AuditAction) -> Permission {
         | AuditAction::DefaultHeapChanged
         | AuditAction::AgentHeapAdded
         | AuditAction::AgentHeapRemoved
+        | AuditAction::AgentRemoved
         | AuditAction::PasswordResetLinkMade
         | AuditAction::PasswordReset
         | AuditAction::AccountDeactivated

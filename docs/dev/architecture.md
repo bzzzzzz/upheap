@@ -170,6 +170,11 @@ The tables and columns are in the migrations. These are the conventions they fol
   counts while it is active and the person may edit items in it, and so do the heaps made from items in one that
   counts, and below them, archived ones skipped. Losing access or archiving a heap therefore needs no write to the
   set.
+  Own heaps are written per agent, by name, through the same endpoints as the default set: a write naming an agent
+  makes it, or brings it back if it was removed. Removing an agent is a soft delete (`agents.removed_at`), since
+  runs refer to it, and takes out all its own heaps. A heap a run makes joins the working set of the run's agent:
+  its own heaps if it has any, else the default set. Taking a heap out of an own set, or removing an agent, checks
+  the reach without that row, so a heap another set still has takes nothing back.
   **An open turn is always in its holder's reach, or in a run that began while it was.** A
   send outside them is refused (`heap_not_agents`) unless it says to add the heap, and then both happen in one
   transaction; an add to a heap that prepares, by someone whose agent doesn't take work from it, is added unsent and

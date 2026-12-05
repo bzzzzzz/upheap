@@ -366,6 +366,9 @@ pub struct AgentDto {
     pub created_at: i64,
     /// When a claim last named the agent, in UTC milliseconds; `null` if none has.
     pub last_claim_at: Option<i64>,
+    /// The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of
+    /// teams you are a member of now, archived ones included, ordered by team slug then heap slug.
+    pub heaps: Vec<AgentHeapDto>,
 }
 
 /// A person's agents.
@@ -386,13 +389,14 @@ pub struct HeldItemDto {
     pub heap_slug: String,
 }
 
-/// What adding a heap to the agent's heaps, or taking one out, did.
+/// What adding a heap to the agent's heaps, or taking one out, or removing an agent, did.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = AgentHeapChange)]
 pub struct AgentHeapChangeDto {
     /// Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out).
     pub changed: bool,
-    /// The whole set after the request, as `GET /me/agent-heaps` gives it.
+    /// The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps
+    /// of the agent the request names. Empty when an agent was removed.
     pub heaps: Vec<AgentHeapDto>,
     /// The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
     /// items that the set reached only through it. With `changed` false, what would be. Always present, and empty

@@ -1172,7 +1172,7 @@
         "tags": [
           "me"
         ],
-        "summary": "Your agents, ordered by name then ID: each is made by the first claim that names it. Read-only.",
+        "summary": "Your agents, ordered by name then ID, each with its own heaps: each is made by the first claim, or the first write\nof an own heap, that names it. Agents you removed are not listed. Read-only.",
         "operationId": "get_agents",
         "responses": {
           "200": {
@@ -1187,6 +1187,76 @@
           },
           "401": {
             "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/agents/{agent}": {
+      "delete": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Removes your agent of this name (percent-encoded in the path): all its own heaps are taken out and it is no longer\nlisted. Its runs keep their record. A claim or a write of an own heap that names it again brings it back with no\nown heaps. `404` for a name that is none of your agents, or one already removed.",
+        "description": "Without `take_back`, an agent whose heaps hold your items that the rest of your agents' heaps (the default set and\nthe other agents' own heaps) don't reach is not removed: the answer has `changed: false` and lists what would be\ntaken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back` the agent is\nremoved and the `taken_back` turns are taken back, as when taking a heap out of its own heaps. `heaps` is empty.",
+        "operationId": "remove_agent",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "The agent's name, percent-encoded",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "take_back",
+            "in": "query",
+            "description": "Take back the turns your agent holds in its heaps (see the answer's `taken_back`), and go on. Without it, an\nagent holding items is not removed. Defaults to false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHeapChange"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3956,7 +4026,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Adds the heap to your agent's heaps, the ones it takes work from. Any role that may view the heap may do it, on an\nactive or an archived heap; nobody else sees it. `changed` is false when the heap was already in. Answers with the\nwhole set.",
+        "summary": "Adds the heap to your agents' heaps, the ones they take work from: your default set, or with `agent` the own heaps\nof your agent of that name, which the call makes if it is new and brings back if it was removed. Any role that may\nview the heap may do it, on an active or an archived heap; nobody else sees it. `changed` is false when the heap\nwas already in. Answers with the whole set written.",
         "operationId": "add_agent_heap",
         "parameters": [
           {
@@ -3978,6 +4048,15 @@
               "type": "string"
             },
             "example": "backlog"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "The host name of one of your agents: the heap joins that agent's own heaps. The agent is made when it is new,\nand brought back when it was removed. Without it, or blank, the heap joins your default set.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4000,6 +4079,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "`invalid_fields`: `agent` is not a name a claim would accept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4015,8 +4104,8 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Takes the heap out of your agent's heaps. `changed` is false when it wasn't in. Access as for adding it. Answers\nwith the whole set.",
-        "description": "Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and\nlists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`\nthe heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its\nlast run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the\nset reached only through it.",
+        "summary": "Takes the heap out of your agents' heaps: your default set, or with `agent` the own heaps of your agent of that name\n(`404` if you have none). `changed` is false when it wasn't in. Access as for adding it. Answers with the whole set\nwritten.",
+        "description": "Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and\nlists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`\nthe heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its\nlast run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the\nrest of your agents' heaps (the default set and every agent's own heaps) don't reach, so a heap another set still\nhas takes nothing back.",
         "operationId": "remove_agent_heap",
         "parameters": [
           {
@@ -4038,6 +4127,15 @@
               "type": "string"
             },
             "example": "backlog"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "The host name of one of your agents: the heap is taken out of that agent's own heaps. Without it, or blank,\nout of your default set.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "name": "take_back",
@@ -4062,6 +4160,16 @@
           },
           "404": {
             "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: `agent` is not a name a claim would accept",
             "content": {
               "application/json": {
                 "schema": {
@@ -13680,13 +13788,21 @@
         "required": [
           "id",
           "name",
-          "created_at"
+          "created_at",
+          "heaps"
         ],
         "properties": {
           "created_at": {
             "type": "integer",
             "format": "int64",
             "description": "When the agent was made, in UTC milliseconds."
+          },
+          "heaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentHeap"
+            },
+            "description": "The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of\nteams you are a member of now, archived ones included, ordered by team slug then heap slug."
           },
           "id": {
             "type": "string",
@@ -13730,7 +13846,7 @@
       },
       "AgentHeapChange": {
         "type": "object",
-        "description": "What adding a heap to the agent's heaps, or taking one out, did.",
+        "description": "What adding a heap to the agent's heaps, or taking one out, or removing an agent, did.",
         "required": [
           "changed",
           "heaps"
@@ -13752,7 +13868,7 @@
             "items": {
               "$ref": "#/components/schemas/AgentHeap"
             },
-            "description": "The whole set after the request, as `GET /me/agent-heaps` gives it."
+            "description": "The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps\nof the agent the request names. Empty when an agent was removed."
           },
           "taken_back": {
             "type": "array",
@@ -13966,6 +14082,7 @@
           "default_heap_changed",
           "agent_heap_added",
           "agent_heap_removed",
+          "agent_removed",
           "item_created",
           "item_updated",
           "item_moved",

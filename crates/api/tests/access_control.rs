@@ -92,6 +92,8 @@ enum Target {
     NoteAndTask,
     /// An open note of the heap, whose ID the body names as the origin of a new heap.
     NoteForHeap,
+    /// An agent of the caller's, made by a claim that names it, in `{agent}`.
+    OwnAgent,
     Tag,
     /// A tag of the shared team, with its version for `If-Match`.
     TeamTag,
@@ -446,6 +448,14 @@ fn endpoints() -> Vec<Endpoint> {
             "/me/agents",
             SignedIn,
             Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::DELETE,
+            "/me/agents/{agent}",
+            SignedIn,
+            Target::OwnAgent,
             RequestBody::Empty,
             StatusCode::OK,
         ),
@@ -2418,6 +2428,21 @@ impl World {
                 path = path.replace("{turn}", &self.create_watching_turn(sender).await?);
             }
             Target::ReachedItem => path = path.replace("{item}", &self.create_reached_item().await?),
+            Target::OwnAgent => {
+                if let Some(session) = session.as_deref() {
+                    let claimed = self
+                        .app
+                        .send(
+                            Method::POST,
+                            "/api/v1/work/runs",
+                            Some(session),
+                            Some(json!({ "agent": "laptop" })),
+                        )
+                        .await?;
+                    anyhow::ensure!(claimed.status.is_success(), "claim failed: {}", claimed.body);
+                }
+                path = path.replace("{agent}", "laptop");
+            }
             Target::OwnRun => {
                 let run = match session.as_deref() {
                     // Only a member of the team can claim in its heap.

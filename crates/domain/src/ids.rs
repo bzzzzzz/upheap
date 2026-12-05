@@ -146,6 +146,7 @@ mod tests {
                 "default_heap_changed",
                 "agent_heap_added",
                 "agent_heap_removed",
+                "agent_removed",
                 "item_created",
                 "item_updated",
                 "item_moved",
