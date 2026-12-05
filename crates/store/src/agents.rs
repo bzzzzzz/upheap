@@ -40,8 +40,9 @@ pub async fn find_or_insert_agent(
         .on_conflict_do_nothing_on([agents::Column::UserId, agents::Column::Name])
         .exec_without_returning(db)
         .await?;
-    // A row the insert lost to is committed by now, so a plain read finds it; a locking read isn't needed.
-    find_agent_by_name(db, user_id, name.as_str()).await?.ok_or_else(|| {
+    // A row the insert lost to is committed by now. A locking read sees it: on MySQL (REPEATABLE READ) a plain read
+    // would use the snapshot of the read above, from before that commit.
+    read_agent_id(db, user_id, name.as_str(), true).await?.ok_or_else(|| {
         RowReader {
             table: TABLE,
             id: name.as_str(),
@@ -67,11 +68,19 @@ pub async fn find_agent_by_name(
     user_id: UserId,
     name: &str,
 ) -> Result<Option<AgentId>, StoreError> {
-    let row = agents::Entity::find()
+    read_agent_id(db, user_id, name, false).await
+}
+
+async fn read_agent_id(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    name: &str,
+    lock: bool,
+) -> Result<Option<AgentId>, StoreError> {
+    let query = agents::Entity::find()
         .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
-        .filter(agents::Column::Name.eq(name))
-        .one(db)
-        .await?;
+        .filter(agents::Column::Name.eq(name));
+    let row = crate::items::shared_if(query, lock).one(db).await?;
     row.map(|row| {
         let read = RowReader {
             table: TABLE,
