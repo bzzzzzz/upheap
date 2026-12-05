@@ -139,12 +139,12 @@ count; in the rail and the tabs the count is a badge on the icon. There is no co
 count is the number of open questions across the person's heaps, fetched with the page and again on the list's
 interval while the tab is visible, so a question an agent asks shows in the count as soon as on its row. It's also
 fetched again on focus and after every change the person makes to an item, a question, a step or an agent's turn. The
-heaps' open counts and the Agents page's Your decision are fetched again with it, all three after each such change,
-since one change can move any of them: a reply can close its item, and sending an item on takes it off Your decision.
+heaps' open counts are fetched again with it, both after each such change, since one change can move either: a reply
+can close its item.
 
 **Agents** is the first entry of the block at the bottom of the sidebar and the rail, above the heap's team, with no
 count. What agents finished is there to look through when the person wants to, not something that waits as a
-question does, so nothing in the navigation counts it; the page's Your decision heading does.
+question does, so nothing counts it.
 
 **All items** is reached from the heap switcher, on every width: nothing in the sidebar, the rail or the tabs leads
 to it. The switcher starts with an "All heaps" row with the person's open items at its right: the sum of the open
@@ -962,40 +962,22 @@ holds waits for them, and isn't here.
 
 ## Agents
 
-What agents finished across the person's active heaps. Your decision is the items an agent brought to a stable state
-that now wait for the person; under it is the history of the runs that ended as reached.
+What agents finished across the person's active heaps: the history of the runs that ended as reached.
 
 1. Everything is one column at the app's content width, as Waiting for me is, and no item pane opens beside the page.
    A title opens its item over the page, and closing it comes back here. A heap is named by its name, with its team's
    only when the person is in more than one team.
-2. **Your decision** is left out when nothing is in it. Its heading folds it and keeps the count, and the person's
-   choice is remembered in this browser. A row is the item's title as a link, its heap, the item's kind and state in
-   words, or, for a note that became other items, what it made, and how long ago the agent finished it. A row has no
-   buttons: the item is where the person sends it on, starts it or closes it.
-3. A row is there while the agent's work is the last thing that happened to the item: its latest turn ended as
-   reached by a run that ended as reached, the item is not in progress or closed, and it is still at the state the run
-   reached. Sending it on, starting it, closing it or setting its stage back takes it out. A turn the person reached
-   (by setting the stage, or agreeing to a done proposal), or one a claim found already met, has no such run and no
-   row, and a note that became a step of a task has none, as the task already existed. A note that became items or
-   heaps is one row standing for them, until any of what it made is sent on, started or closed (being blocked does
-   not take it out). The order is Waiting for me's: the item's score in its own heap times the person's priority for
-   that heap, highest first, then the heap and the position; a note that became items takes the best of its made items
-   that are ranked, and sorts as an unranked item when none is.
-4. The first few rows show, and the rest unfold in place. A reload starts folded again. Past 500 rows the 500 most
-   important show, and the page says how many there are.
-5. **History** lists the runs that ended as reached in the last 30 days, newest first, grouped by day in the person's
+2. **History** lists the runs that ended as reached in the last 30 days, newest first, grouped by day in the person's
    time zone. A row is the time, the item's title as a link and its heap, the state the run reached, the result cut
    short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it
    skipped; a run that ended before the state was recorded shows no state. Turns the person reached, and asked or
    failed runs, are not here: asked and failed runs are on the item. A task an agent proposed closing and the person
    closed has no reached run, so it is not in History.
-6. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
+3. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
    the item, not here.
-7. With nothing in Your decision and no run in the history the page says no agent has finished anything and how to
-   start one in a terminal. Both lists and the count are fetched again on a timer while the tab is visible, and on
-   focus; a failed refresh keeps the rows.
-8. On a phone a row takes two or three lines: the title with the time or how long ago, then the heap and the state,
-   then the result.
+4. With no run in the history the page says no agent has finished anything and how to start one in a terminal. The
+   history is fetched again on a timer while the tab is visible, and on focus; a failed refresh keeps the rows.
+5. On a phone a row takes two or three lines: the title with the time, then the heap and the state, then the result.
 
 ## All items
 

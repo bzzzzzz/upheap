@@ -489,12 +489,11 @@ work from Website. [Add Website and send]", in the add's toast.
 AGENTS · My agent's heaps                         sometimes · core
 ┌──────────────────────────────────────────────┐
 │ Agents                                       │
-│ ▸ My agent works in 3 heaps                  │  folded by default, above Your decision
+│ ▸ My agent works in 3 heaps                  │  folded by default, above History
 │   Website · Acme            2 held   [Remove]│
 │   Launch · Acme             0 held   [Remove]│
 │   Personal                  5 held   [Remove]│
 │   [Add a heap ▾]                             │  the heaps I may edit in and haven't added
-│ Your decision …                              │
 │ History …                                    │
 └──────────────────────────────────────────────┘
 States: none yet ("Your agent takes no work yet", with how to start a loop); loading; a failed change.

@@ -420,30 +420,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * What agents finished that waits for the signed-in user to decide: items an agent brought to a stable state (a
-         *     note with context, a defined task) that are still at it, not started and not closed, and notes that became other
-         *     items and have not been sent on, in the active heaps of their teams, one row each, most important first. Rows are
-         *     ordered by the item's ranking score in its own heap times your priority for that heap, highest first, then by heap
-         *     name and the item's position; a note that became other items takes the best score of what was made from it that is
-         *     ranked, or 0. At most 500 rows come back; `count` is the true total. Read-only, for any member.
-         */
-        get: operations["get_decisions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/me/email-changes": {
         parameters: {
             query?: never;
@@ -3358,36 +3334,6 @@ export interface components {
             /** Format: int32 */
             reached: number;
         };
-        /** @description An item an agent brought to a stable state, which waits for the caller. */
-        DecisionRow: {
-            /**
-             * @description How long ago the agent's turn ended, in calendar days in the client's time zone: "today", "yesterday",
-             *     "4 days ago".
-             */
-            arrived: string;
-            /** @description What a note that became other items became, in words: "made 3 tasks". `null` on any other row. */
-            became_label?: string | null;
-            heap: components["schemas"]["ItemHeap"];
-            /** @description The item, at its stage now. For a note that became other items, the note. It has no open turn. */
-            item: components["schemas"]["WaitingItem"];
-        };
-        /**
-         * @description What waits for the caller's decision: items an agent brought to a stable state, in their active heaps, most
-         *     important first.
-         */
-        Decisions: {
-            /**
-             * Format: int32
-             * @description How many rows wait. At most 500 are in `rows`; this is the true total.
-             */
-            count: number;
-            /**
-             * @description Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap
-             *     name, then the item's position in its heap. A note that became other items takes the best score of what was
-             *     made from it that is ranked, or 0.
-             */
-            rows: components["schemas"]["DecisionRow"][];
-        };
         /** @description A document of an item, named by its item's key and its number, as `k3x9a.d1`. */
         Document: {
             /**
@@ -6247,8 +6193,6 @@ export type DataClosed = components['schemas']['DataClosed'];
 export type DataDays = components['schemas']['DataDays'];
 export type DataFigures = components['schemas']['DataFigures'];
 export type DataRuns = components['schemas']['DataRuns'];
-export type DecisionRow = components['schemas']['DecisionRow'];
-export type Decisions = components['schemas']['Decisions'];
 export type Document = components['schemas']['Document'];
 export type DocumentBlock = components['schemas']['DocumentBlock'];
 export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
@@ -7394,37 +7338,6 @@ export interface operations {
             };
             /** @description `not_found` */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    get_decisions: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
-                "Time-Zone"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Decisions"];
-                };
-            };
-            /** @description `unauthenticated` */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };
