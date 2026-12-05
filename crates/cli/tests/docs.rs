@@ -513,7 +513,6 @@ async fn doc_diff_prints_what_changed_between_two_versions() -> Result<()> {
 
     // Assert
     expect_that!(human.exited(0), eq(true));
-    println!("{}", human.stdout);
     expect_that!(human.stdout, contains_substring(format!("{name}  v1 → v2: ")));
     expect_that!(
         human.stdout,
