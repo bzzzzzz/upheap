@@ -15403,7 +15403,8 @@
           "source",
           "created_at",
           "created_label",
-          "blocks"
+          "blocks",
+          "reviewed"
         ],
         "properties": {
           "blocks": {
@@ -15441,6 +15442,15 @@
             "type": "integer",
             "format": "int32",
             "description": "The version's number within its document, from 1.",
+            "minimum": 0
+          },
+          "reviewed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The newest version of this document the signed-in person gave a verdict on, from the item's answered document\nreviews; `null` when they gave none. The verdict panel links to the changes since it.",
             "minimum": 0
           },
           "run_id": {

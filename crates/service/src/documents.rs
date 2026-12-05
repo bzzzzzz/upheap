@@ -13,6 +13,7 @@ use domain::document_image::{ImageAddress, ImageType, image_destinations};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
+use domain::question::last_reviewed_version;
 use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
@@ -50,6 +51,8 @@ pub struct DocumentVersionView {
     /// The Markdown, exactly as it was published.
     pub source: String,
     pub blocks: Vec<BlockView>,
+    /// The newest version of the document the reader gave a verdict on, from the item's answered document reviews.
+    pub reviewed: Option<VersionNumber>,
 }
 
 /// What changed between two versions of a document.
@@ -134,7 +137,7 @@ impl Services {
         );
         // Read after the commit, so the answer lists every version there is, not those the transaction's snapshot
         // had when it began.
-        build_version_view(&self.db, document, Some(version.number)).await
+        build_version_view(&self.db, document, Some(version.number), principal.user_id).await
     }
 
     /// Numbers and inserts a version of a document of `item`, and the document itself when `existing` is `None`, with
@@ -216,7 +219,7 @@ impl Services {
         let document = store::documents::find_document(&self.db, item_id, number)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        build_version_view(&self.db, document, version).await
+        build_version_view(&self.db, document, version, principal.user_id).await
     }
 
     /// What changed from version `from` to version `to` of document `number` of an item, block by block. `to` is the
@@ -236,7 +239,7 @@ impl Services {
             .ok_or(ServiceError::NotFound)?;
         // Two plain reads, not a transaction: versions are append-only and never change, so a version read twice is
         // the same.
-        let to = build_version_view(&self.db, document.clone(), to).await?;
+        let to = build_version_view(&self.db, document.clone(), to, principal.user_id).await?;
         let from = match from {
             Some(from) => Some(from),
             None => VersionNumber::new(to.version.version.number.get() - 1),
@@ -244,7 +247,7 @@ impl Services {
         let from = from
             .filter(|from| *from < to.version.version.number)
             .ok_or(ValidationError::FromNotOlder)?;
-        let from = build_version_view(&self.db, document, Some(from)).await?;
+        let from = build_version_view(&self.db, document, Some(from), principal.user_id).await?;
         let blocks = diff_blocks(&block_sides(&from.blocks), &block_sides(&to.blocks));
         Ok(DocumentDiffView {
             from: from.version,
@@ -334,13 +337,16 @@ pub(crate) async fn build_document_views(
         .collect())
 }
 
-/// Version `number` of `document`, or its latest, in full.
+/// Version `number` of `document`, or its latest, in full, with the newest version `reader` gave a verdict on.
 async fn build_version_view(
     db: &impl ConnectionTrait,
     document: Document,
     number: Option<VersionNumber>,
+    reader: UserId,
 ) -> Result<DocumentVersionView, ServiceError> {
     let versions = store::documents::list_versions(db, document.id).await?;
+    let questions = store::questions::list_questions(db, document.item_id).await?;
+    let reviewed = last_reviewed_version(&questions, document.number, reader);
     let users = load_users(db, &version_authors(&versions)).await?;
     let summaries = summaries(versions, &users);
     let comment_times = store::documents::list_document_comment_times_in_item(db, document.item_id).await?;
@@ -382,6 +388,7 @@ async fn build_version_view(
         version,
         source,
         blocks,
+        reviewed,
     })
 }
 

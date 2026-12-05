@@ -862,9 +862,9 @@ A document is an item's published Markdown, read on a page of its own, a version
     **Approve**, the primary one, and **Request changes**, which stays off with the hint "Add a comment or a note
     first." until the note isn't blank or the person has commented on this document since the review was asked. A review
     on another version than the one shown says `This review is on v2` with a link to it; the buttons still give the
-    verdict on that version. When the person gave a verdict on an older version of this document than the one shown,
-    the panel links to the changes since the newest such version: `Changes since v1, the version you last reviewed →`
-    opens Show changes from it (`?v=3&from=1`); the link goes while that comparison is on screen. A sent verdict
+    verdict on that version. When the person gave a verdict on an older version of this document than the one under
+    review, the panel links to the changes since the newest such version: `Changes since v1, the version you last
+    reviewed →` opens the version under review with Show changes from it (`?v=3&from=1`). A sent verdict
     removes the panel and the polite status says "Approved" or "Changes requested". On a wide screen the panel is the
     first thing in the comments rail; on a narrower one it is a bar stuck to the foot of the screen, the last thing on
     the page, with the buttons and a **Note** toggle that opens the field; it takes its own room and sits above the

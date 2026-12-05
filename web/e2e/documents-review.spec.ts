@@ -80,6 +80,7 @@ test("a document review is opened from Waiting for me and answered on the docume
   const panel = page.getByRole("region", { name: "Review", exact: true });
   await expect(panel).toContainText("Is the plan right?");
   await expect(panel).toContainText("round 1");
+  await expect(panel.getByRole("link", { name: /^Changes since/ })).toHaveCount(0);
   const changes = panel.getByRole("button", { name: "Request changes", exact: true });
   const wide = (page.viewportSize()?.width ?? 0) >= 1280;
   if (!wide) {
@@ -184,7 +185,5 @@ test("the verdict panel links to the changes since the version the person last r
   await since.click();
   await expect(page).toHaveURL(/\?v=2&from=1$/);
   await expect(page.locator("[data-diff-row]").filter({ hasText: "Paint it" }).locator("ins")).toContainText("blue");
-  // The comparison it offers is on screen, so the link has gone; the panel stays.
   await expect(panel.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-  await expect(since).toHaveCount(0);
 });
