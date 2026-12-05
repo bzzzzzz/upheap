@@ -4,14 +4,12 @@ import { useRef, useState } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
 import { requestIdOf, type HeapRef } from "../api/client";
-import type { AgentHeap, AgentHeapChange, DecisionRow, Me, ResultRow } from "../api/schema";
+import type { AgentHeap, AgentHeapChange, Me, ResultRow } from "../api/schema";
 import { useAddAgentHeap, useAgentHeaps, useRemoveAgentHeap } from "../api/queries/agentHeaps";
-import { useDecisions, useMe, useResults } from "../api/queries/me";
-import { readDecisionsFolded, writeDecisionsFolded } from "../components/agentsStorage";
+import { useMe, useResults } from "../api/queries/me";
 import { compactButtonClass } from "../components/buttons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { itemProblem } from "../components/itemProblems";
-import { KIND_LABELS, STAGE_LABELS } from "../components/labels";
 import { MenuEntry, MenuHeading, MenuPopover } from "../components/Menu";
 import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
@@ -20,16 +18,13 @@ import { useToast } from "../components/UndoToast";
 import { useConfirmation } from "../components/useConfirmation";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 
-/** How many Your decision rows show before "Show N more". */
-const FIRST_DECISIONS = 5;
-
 const heapOf = (row: { heap: { team_slug: string; slug: string } }): HeapRef => ({
   team: row.heap.team_slug,
   heap: row.heap.slug,
 });
 
 /** "Rotate the certs" link: opens the item over the page, and closing it comes back here. */
-function ItemLink({ row }: { row: DecisionRow | ResultRow }) {
+function ItemLink({ row }: { row: ResultRow }) {
   return (
     <Link
       to="/teams/$team/heaps/$heap/items/$item"
@@ -45,30 +40,23 @@ function ItemLink({ row }: { row: DecisionRow | ResultRow }) {
 }
 
 /** The heap's name, with its team's when the person is in more than one team (as Waiting for me names it). */
-function heapName(row: DecisionRow | ResultRow, me: Me): string {
+function heapName(row: ResultRow, me: Me): string {
   const team = me.teams.length > 1 ? titleTeam(me, heapOf(row)) : undefined;
   return team ? `${row.heap.name} · ${team}` : row.heap.name;
 }
 
-/** "note, with context", "task, defined". */
-const stageWords = (row: DecisionRow) =>
-  `${KIND_LABELS[row.item.kind].toLowerCase()}${row.item.stage ? `, ${STAGE_LABELS[row.item.stage].toLowerCase()}` : ""}`;
-
 /**
  * What agents finished across the person's heaps (ux.md, Agents): My agent's heaps, the heaps the person's agent takes
- * work from, folded at first, then Your decision, the items an agent brought to a stable
- * state that wait for the person, then the history of the runs that ended as reached, by day.
+ * work from, folded at first, then the history of the runs that ended as reached, by day.
  */
 export function AgentsPage() {
   const { data: me } = useMe();
-  const decisions = useDecisions();
   const results = useResults();
   if (!me) return null;
 
   const rows = results.data?.pages.flatMap((page) => page.rows) ?? [];
-  const decided = decisions.data?.rows ?? [];
-  const pending = decisions.isPending || results.isPending;
-  const failed = decisions.data === undefined || results.data === undefined;
+  const pending = results.isPending;
+  const failed = results.data === undefined;
 
   return (
     <main className="flex flex-col gap-3.5 text-sm max-sm:text-[15px]">
@@ -82,11 +70,11 @@ export function AgentsPage() {
       ) : failed ? (
         <>
           <p role="alert" className="py-16 text-center text-overdue-ink">
-            {(decisions.error ?? results.error)?.message}
+            {results.error?.message}
           </p>
-          <RequestId error={decisions.error ?? results.error} className="justify-center" />
+          <RequestId error={results.error} className="justify-center" />
         </>
-      ) : decisions.data.count === 0 && rows.length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="py-16 text-center">
           <p>No agent has finished anything yet.</p>
           <p className="mt-1 text-[13px] text-muted">Start one in a terminal:</p>
@@ -95,78 +83,15 @@ export function AgentsPage() {
           </pre>
         </div>
       ) : (
-        <>
-          {decisions.data.count > 0 && <DecisionsSection me={me} count={decisions.data.count} rows={decided} />}
-          {rows.length > 0 && (
-            <HistorySection
-              me={me}
-              rows={rows}
-              hasMore={results.hasNextPage}
-              loading={results.isFetchingNextPage}
-              onMore={() => void results.fetchNextPage()}
-            />
-          )}
-        </>
+        <HistorySection
+          me={me}
+          rows={rows}
+          hasMore={results.hasNextPage}
+          loading={results.isFetchingNextPage}
+          onMore={() => void results.fetchNextPage()}
+        />
       )}
     </main>
-  );
-}
-
-/** Your decision: folds to its heading, shows the first five rows, and the rest on "Show N more". */
-function DecisionsSection({ me, count, rows }: { me: Me; count: number; rows: DecisionRow[] }) {
-  const [folded, setFolded] = useState(readDecisionsFolded);
-  // Not remembered: a reload starts with the first rows only.
-  const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, FIRST_DECISIONS);
-
-  return (
-    <section aria-label="Your decision" className="flex flex-col gap-1">
-      <h2 className="text-base font-semibold">
-        <button
-          type="button"
-          aria-expanded={!folded}
-          onClick={() => {
-            setFolded(!folded);
-            writeDecisionsFolded(!folded);
-          }}
-          className="-ml-1 flex min-h-11 items-center gap-1.5 rounded-lg px-1 outline-none focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <ChevronDown aria-hidden="true" className={`size-4 text-ink-soft ${folded ? "-rotate-90" : ""}`} />
-          Your decision · {count}
-        </button>
-      </h2>
-      {!folded && (
-        <>
-          <ul className="flex flex-col divide-y divide-line">
-            {shown.map((row) => (
-              <li key={`${row.item.id}`} data-item={row.item.id} className="flex flex-col gap-0.5 py-2">
-                <p className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <ItemLink row={row} />
-                  <span className="text-xs text-muted">{row.arrived}</span>
-                </p>
-                <p className="text-xs break-words text-muted">
-                  {heapName(row, me)} · {row.became_label ?? stageWords(row)}
-                </p>
-              </li>
-            ))}
-          </ul>
-          {rows.length > FIRST_DECISIONS && (
-            <button
-              type="button"
-              onClick={() => setAll(!all)}
-              className="min-h-11 self-start rounded-lg px-1 text-[13px] text-ink-soft underline underline-offset-2 outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              {all ? "Show less" : `Show ${rows.length - FIRST_DECISIONS} more`}
-            </button>
-          )}
-          {count > rows.length && (
-            <p className="text-[13px] text-muted">
-              Showing the {rows.length} most important of {count}.
-            </p>
-          )}
-        </>
-      )}
-    </section>
   );
 }
 

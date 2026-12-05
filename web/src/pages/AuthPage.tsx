@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Tab, TabList, TabPanel, Tabs, type Key } from "react-aria-components";
 
+import { apiUrl } from "../api/address";
 import { ApiProblem } from "../api/client";
 import { useOidcProvider, useRegister, useRegistrationOptions, useSignIn, type Registered } from "../api/queries/auth";
 import { usePasswordResetOptions, useRequestPasswordReset } from "../api/queries/passwordReset";
@@ -363,7 +364,7 @@ function ProviderButton({ label, redirect }: { label: string; redirect: string |
   const query = redirect === undefined ? "" : `?${new URLSearchParams({ redirect })}`;
   return (
     <a
-      href={`${BASE}/api/v1/auth/oidc/start${query}`}
+      href={apiUrl(`/api/v1/auth/oidc/start${query}`)}
       className="flex h-[52px] w-full items-center justify-center rounded-[14px] border border-line-strong bg-surface text-base font-semibold text-ink sm:h-11 sm:rounded-[10px] sm:text-sm"
     >
       Sign in with {label}

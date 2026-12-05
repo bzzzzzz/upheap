@@ -607,6 +607,130 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_open_when_its_ori
     Ok(())
 }
 
+/// The keys the queue holds for `session`, with no heaps named: all their agent heaps.
+async fn queue_keys(w: &World, session: &str) -> Result<Vec<String>> {
+    let queue = w
+        .app
+        .send(Method::GET, "/api/v1/work/queue", Some(session), None)
+        .await?;
+    anyhow::ensure!(queue.status == StatusCode::OK, "queue failed: {}", queue.body);
+    Ok(queue.body["items"]
+        .as_array()
+        .context("no items")?
+        .iter()
+        .filter_map(|item| item["item"]["key"].as_str().map(str::to_owned))
+        .collect())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_made_from_an_archived_agent_heap_is_outside_the_set_for_the_queue_and_for_a_send() -> Result<()> {
+    // Arrange: Ada holds a queued turn in a heap made from a note of her agent heap; then her agent heap is archived.
+    let w = world().await?;
+    let (made_id, key) = holding_in_a_made_heap(&w).await?;
+    let queue_before = queue_keys(&w, &w.ada).await?;
+    let other = w
+        .app
+        .new_item(&w.ada, &made_id, json!({ "title": "Publish it", "description": "Why" }))
+        .await?;
+    let other_key = other["key"].as_str().context("key")?;
+    let send_path = format!("{}/turn", w.item_path(&made_id, other_key).await?);
+    w.app.set_heap_archived(&w.heap, true).await?;
+
+    // Act
+    let queue_after = queue_keys(&w, &w.ada).await?;
+    let refused = w
+        .app
+        .send(Method::POST, &send_path, Some(&w.ada), Some(json!({ "reach": "one" })))
+        .await?;
+    let accepted = w
+        .app
+        .send(
+            Method::POST,
+            &send_path,
+            Some(&w.ada),
+            Some(json!({ "reach": "one", "accept_heap": true })),
+        )
+        .await?;
+    let queue_accepted = queue_keys(&w, &w.ada).await?;
+
+    // Assert: the made heap gives work again once it is itself in the set.
+    expect_that!(queue_before, elements_are![eq(&key)]);
+    expect_that!(queue_after, is_empty());
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(code(&refused), some(eq("heap_not_agents")));
+    expect_that!(accepted.status, eq(StatusCode::CREATED));
+    expect_that!(
+        w.agent_heaps(&w.ada).await?,
+        unordered_elements_are![eq(&w.heap), eq(&made_id)]
+    );
+    expect_that!(queue_accepted, unordered_elements_are![eq(&key), eq(other_key)]);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_in_a_heap_made_from_an_agent_heap_archived_meanwhile_has_its_turn_taken_back_at_its_end() -> Result<()> {
+    // Arrange: Ada's run works on an item of a heap made from her agent heap, and her agent heap is archived.
+    let w = world().await?;
+    let (made_id, key) = holding_in_a_made_heap(&w).await?;
+    let run = w.claim(&w.ada).await?;
+    w.app.set_heap_archived(&w.heap, true).await?;
+    let path = w.item_path(&made_id, &key).await?;
+    let asked = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{path}/questions"),
+            Some(&w.ada),
+            Some(json!({ "kind": "question", "text": "Which one?" })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+
+    // Act
+    let finished = w.run_call(&w.ada, &run, "finish", json!({})).await?;
+    let item = w.app.send(Method::GET, &path, Some(&w.ada), None).await?.body;
+
+    // Assert
+    expect_that!(finished.status, eq(StatusCode::OK));
+    expect_that!(item["turn"], eq(&Value::Null));
+    let id = item["id"].as_str().context("id")?;
+    expect_that!(
+        w.app
+            .audit_entries(id)
+            .await?
+            .iter()
+            .filter(|(action, _)| action == "turn_taken_back")
+            .map(|(_, diff)| diff["why"].clone())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&json!("agent_heap_removed"))]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn taking_out_an_archived_agent_heap_takes_back_the_turns_in_the_heaps_made_from_it() -> Result<()> {
+    // Arrange: the agent heap no longer counts once archived, but the turns held below it are still given back.
+    let w = world().await?;
+    let (made_id, key) = holding_in_a_made_heap(&w).await?;
+    w.app.set_heap_archived(&w.heap, true).await?;
+
+    // Act
+    let preview = w.leave(&w.ada, false).await?;
+    let done = w.leave(&w.ada, true).await?;
+    let after = turn_in(&w, &made_id, &key).await?;
+
+    // Assert
+    expect_that!(preview.body["changed"], eq(false));
+    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(key)));
+    expect_that!(done.body["changed"], eq(true));
+    expect_that!(after, eq(&Value::Null));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_heap_with_nothing_held_is_taken_out_at_once() -> Result<()> {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { apiUrl } from "../api/address";
 import { BASE } from "../basePath";
 import { htmlTitle } from "./fence";
 import { linkClass } from "./Markdown";
@@ -12,7 +13,9 @@ type HeapRef = { team: string; heap: string };
 
 /** The address the API serves a version's HTML block from, to frames only. */
 export function htmlBlockAddress(heap: HeapRef, item: string, document: number, version: number, key: string): string {
-  return `/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/documents/${document}/versions/${version}/blocks/${key}`;
+  return apiUrl(
+    `/api/v1/teams/${heap.team}/heaps/${heap.heap}/items/${item}/documents/${document}/versions/${version}/blocks/${key}`,
+  );
 }
 
 /** The web app's page that shows a version's HTML block alone, full width. */

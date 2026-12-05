@@ -70,46 +70,59 @@ impl Held {
     }
 }
 
-/// `start` and, down from it, every heap made from an item in one of them, an archived one skipped, in `start` too (it
-/// has no open turn to give and isn't walked below, as the queue skips it): the heaps an agent takes work from when
-/// `start` is its person's agent heaps.
+/// The heaps the agent of `user_id` takes work from, when `stored` is the set they keep: the one rule the queue,
+/// sends, taking a heap out and the end of a run all share.
+///
+/// A stored heap counts when it is active and `user_id` may edit items in it; the others are skipped, and nothing is
+/// walked below them. Down from those that count, every heap made from an item in one of them counts, unless it is
+/// archived (see [`with_made_heaps`]). A made heap needs no check of its own: it is in its note's team, and access is
+/// by team role.
 pub(crate) async fn effective_agent_heaps(
     db: &impl ConnectionTrait,
-    start: Vec<HeapId>,
-) -> Result<HashSet<HeapId>, ServiceError> {
-    let start: Vec<HeapId> = store::heaps::find_heaps(db, &start)
-        .await?
-        .into_iter()
-        .filter(|heap| !heap.is_archived())
-        .map(|heap| heap.id)
-        .collect();
-    let mut seen: HashSet<HeapId> = start.iter().copied().collect();
-    let mut frontier = start;
+    user_id: UserId,
+    stored: &[HeapId],
+) -> Result<Vec<Heap>, ServiceError> {
+    let person = Principal { user_id, run: None };
+    let mut counted = Vec::new();
+    for &heap_id in stored {
+        match authorize_heap(db, person, heap_id, Permission::EditItems).await {
+            Ok(access) if !access.heap.is_archived() => counted.push(access.heap),
+            Ok(_) | Err(ServiceError::NotFound | ServiceError::Forbidden(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    with_made_heaps(db, counted).await
+}
+
+/// `start` and, down from it, every heap made from an item in one of them, each once. An archived made heap is
+/// skipped: it has no open turn to give and would fail a claim, so it isn't walked below either.
+pub(crate) async fn with_made_heaps(db: &impl ConnectionTrait, start: Vec<Heap>) -> Result<Vec<Heap>, ServiceError> {
+    let mut seen: HashSet<HeapId> = HashSet::new();
+    let mut heaps: Vec<Heap> = start.into_iter().filter(|heap| seen.insert(heap.id)).collect();
+    let mut frontier: Vec<HeapId> = heaps.iter().map(|heap| heap.id).collect();
     while !frontier.is_empty() {
         let mut next = Vec::new();
         for made in store::heaps::list_heaps_made_from_items_in(db, &frontier).await? {
             if !made.is_archived() && seen.insert(made.id) {
                 next.push(made.id);
+                heaps.push(made);
             }
         }
         frontier = next;
     }
-    Ok(seen)
+    Ok(heaps)
 }
 
 /// The heaps in `made` and, down from them, every heap made from an item in one of them, archived ones skipped as
-/// [`effective_agent_heaps`] skips them, in heap ID order: the heaps that can leave a person's agent heaps when what
+/// [`with_made_heaps`] skips them, in heap ID order: the heaps that can leave a person's agent heaps when what
 /// `made` hangs from (an item that moves, a heap that is archived) does.
 pub(crate) async fn heaps_below(db: &impl ConnectionTrait, made: Vec<Heap>) -> Result<Vec<HeapId>, ServiceError> {
-    let made: Vec<HeapId> = made
+    let made: Vec<Heap> = made.into_iter().filter(|heap| !heap.is_archived()).collect();
+    let mut below: Vec<HeapId> = with_made_heaps(db, made)
+        .await?
         .into_iter()
-        .filter(|heap| !heap.is_archived())
         .map(|heap| heap.id)
         .collect();
-    if made.is_empty() {
-        return Ok(made);
-    }
-    let mut below: Vec<HeapId> = effective_agent_heaps(db, made).await?.into_iter().collect();
     below.sort();
     Ok(below)
 }
@@ -156,15 +169,16 @@ async fn read_open_turns(
     Ok(open)
 }
 
-/// Whether the agent of `user_id` takes work from `heap_id`: it is in their agent heaps, or made from an item in one.
-/// Reads the set with a locking read, so every caller holds a heap's lock in a transaction.
+/// Whether the agent of `user_id` takes work from `heap_id`: it is in their [`effective_agent_heaps`]. Reads the set
+/// with a locking read, so every caller holds a heap's lock in a transaction.
 pub(crate) async fn takes_work_from(
     db: &impl ConnectionTrait,
     user_id: UserId,
     heap_id: HeapId,
 ) -> Result<bool, ServiceError> {
     let stored = store::agent_heaps::list_agent_heaps_locking(db, user_id).await?;
-    Ok(effective_agent_heaps(db, stored).await?.contains(&heap_id))
+    let heaps = effective_agent_heaps(db, user_id, &stored).await?;
+    Ok(heaps.iter().any(|heap| heap.id == heap_id))
 }
 
 /// [`takes_work_from`] for a turn's holder, which is nobody for a turn with none.
@@ -227,8 +241,8 @@ impl Services {
     /// Takes the heap out of the caller's set. A heap that isn't in it succeeds and writes nothing. Access as for
     /// [`Services::add_agent_heap`].
     ///
-    /// The turns the caller opened in the heap, and in the heaps made from its items that the set reached only
-    /// through it, are read under those heaps' locks. Those with a live run `finishing`: they stay open and are
+    /// The turns the caller opened in the heap, and in the heaps made from its items that the rest of the set doesn't
+    /// reach ([`effective_agent_heaps`]), are read under those heaps' locks. Those with a live run `finishing`: they stay open and are
     /// taken back when their last run ends without ending the turn. The rest are `taken_back`. Without `take_back`,
     /// when either list isn't empty, nothing changes and the answer has `changed: false` and the lists: a preview.
     /// With it, the heap is taken out and the `taken_back` turns are taken back, with their runs' questions
@@ -246,14 +260,25 @@ impl Services {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         // The personal team first, as for the default heap: two requests of one person write one row and one entry.
         store::teams::lock_team(&txn, personal_team).await?;
-        authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
+        let access = authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
         let stored = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
         let mut held = Held::default();
         if stored.contains(&heap_id) {
-            let before = effective_agent_heaps(&txn, stored.clone()).await?;
+            // The heap and the heaps made below it, less what the rest of the set still reaches. Walked from the heap
+            // itself, not from the set before: a heap that no longer counts (archived, or one the caller may no
+            // longer edit) still gives back the turns the caller holds in it.
             let rest: Vec<HeapId> = stored.into_iter().filter(|&id| id != heap_id).collect();
-            let after = effective_agent_heaps(&txn, rest).await?;
-            let mut leaving: Vec<HeapId> = before.difference(&after).copied().collect();
+            let after: HashSet<HeapId> = effective_agent_heaps(&txn, principal.user_id, &rest)
+                .await?
+                .into_iter()
+                .map(|heap| heap.id)
+                .collect();
+            let mut leaving: Vec<HeapId> = with_made_heaps(&txn, vec![access.heap])
+                .await?
+                .into_iter()
+                .map(|heap| heap.id)
+                .filter(|id| !after.contains(id))
+                .collect();
             leaving.sort();
             held = self.read_held(&txn, principal.user_id, &leaving).await?;
         }
@@ -496,7 +521,11 @@ impl Services {
         now: Timestamp,
     ) -> Result<Vec<HeapId>, ServiceError> {
         let stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;
-        let effective = effective_agent_heaps(db, stored).await?;
+        let effective: HashSet<HeapId> = effective_agent_heaps(db, user_id, &stored)
+            .await?
+            .into_iter()
+            .map(|heap| heap.id)
+            .collect();
         let outside: Vec<(HeapId, Turn)> = store::turns::list_open_turns_opened_by(db, user_id, None)
             .await?
             .into_iter()

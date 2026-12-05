@@ -6,7 +6,7 @@ pub(crate) mod password;
 pub(crate) mod personal_tokens;
 pub(crate) mod sign_ins;
 
-use api_types::agents::{DecisionRowDto, DecisionsDto, ResultRowDto, ResultsDto, ResultsQuery, RunLinkDto};
+use api_types::agents::{ResultRowDto, ResultsDto, ResultsQuery, RunLinkDto};
 use api_types::audit::{AcrossHeapsAuditDto, AcrossHeapsAuditEntryDto, AcrossHeapsAuditQuery};
 use api_types::common::HeapSummaryDto;
 use api_types::common::{ItemActionDto, ItemRefDto};
@@ -22,7 +22,7 @@ use api_types::waiting::{
 use api_types::work::AgentHeapsDto;
 use axum::Json;
 use axum::extract::State;
-use domain::due::{describe_ago, describe_date};
+use domain::due::describe_date;
 use domain::item::Item;
 use domain::run::RunReached;
 use domain::turn::Goal;
@@ -32,7 +32,7 @@ use jiff::tz::TimeZone;
 use service::Principal;
 use service::ServiceError;
 use service::across_heaps::AcrossHeapsEntry;
-use service::agents::{DecisionRow, ReachedCursor, ResultRow};
+use service::agents::{ReachedCursor, ResultRow};
 use service::audit_log::AuditRequest;
 use service::me::{HeapOverview, MeView, TeamView};
 use service::waiting::{WaitingRow, WaitingSubject};
@@ -53,7 +53,6 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(get_me, update_me))
         .routes(routes!(get_waiting))
         .routes(routes!(get_agent_heaps))
-        .routes(routes!(get_decisions))
         .routes(routes!(get_results))
         .routes(routes!(get_items))
         .routes(routes!(get_closed_items))
@@ -448,15 +447,6 @@ fn to_agent_item_dto(item: &Item) -> WaitingItemDto {
     }
 }
 
-fn to_decision_row_dto(row: DecisionRow, as_of: Timestamp, tz: &TimeZone) -> DecisionRowDto {
-    DecisionRowDto {
-        item: to_agent_item_dto(&row.item),
-        heap: to_item_heap_dto(&row.heap, &row.team),
-        arrived: describe_ago(row.arrived_at, as_of, tz),
-        became_label: row.became_label,
-    }
-}
-
 fn to_result_row_dto(row: ResultRow, as_of: Timestamp, tz: &TimeZone) -> ResultRowDto {
     let ended = row.ended;
     let local = ended.at.to_jiff().to_zoned(tz.clone());
@@ -485,32 +475,6 @@ fn to_result_row_dto(row: ResultRow, as_of: Timestamp, tz: &TimeZone) -> ResultR
             .unwrap_or_default(),
         links: ended.links.iter().map(|link| RunLinkDto::new(link.as_str())).collect(),
     }
-}
-
-/// What agents finished that waits for the signed-in user to decide: items an agent brought to a stable state (a
-/// note with context, a defined task) that are still at it, not started and not closed, and notes that became other
-/// items and have not been sent on, in the active heaps of their teams, one row each, most important first. Rows are
-/// ordered by the item's ranking score in its own heap times your priority for that heap, highest first, then by heap
-/// name and the item's position; a note that became other items takes the best score of what was made from it that is
-/// ranked, or 0. At most 500 rows come back; `count` is the true total. Read-only, for any member.
-#[utoipa::path(get, path = "/me/decisions", tag = "me", security(("session" = [])),
-    params(TimeZoneHeader),
-    responses((status = 200, body = DecisionsDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
-async fn get_decisions(
-    State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
-    ClientTimeZone(tz): ClientTimeZone,
-) -> Result<Json<DecisionsDto>, ApiError> {
-    let decisions = state.services.list_decisions(principal).await?;
-    let as_of = state.services.now();
-    Ok(Json(DecisionsDto {
-        count: decisions.count,
-        rows: decisions
-            .rows
-            .into_iter()
-            .map(|row| to_decision_row_dto(row, as_of, &tz))
-            .collect(),
-    }))
 }
 
 /// The history of agent runs that ended as reached on turns you opened, newest first, in the active heaps of the

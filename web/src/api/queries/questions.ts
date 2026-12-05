@@ -74,7 +74,10 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
         }),
       );
     },
-    onSuccess: (saved, { question }) => {
+    onSuccess: async (saved, { question }) => {
+      // A fetch of the item still on its way, such as the one a document comment starts, may have read it before the
+      // reply and would write the question back as open, with its reply controls, after this.
+      await queryClient.cancelQueries({ queryKey: itemKey(heap, saved.key) });
       queryClient.setQueryData(itemKey(heap, saved.key), saved);
       // The Waiting page's row leaves and its count drops at once; the refetch below confirms them.
       queryClient.setQueryData<Waiting>(

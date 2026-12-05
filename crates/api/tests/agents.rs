@@ -1,5 +1,4 @@
-//! The Agents page: a run records what it reached, the history of runs that ended as reached, and the decisions that
-//! wait for the person.
+//! The Agents page: a run records what it reached, and the history of runs that ended as reached.
 
 mod common;
 
@@ -27,12 +26,6 @@ async fn world() -> Result<World> {
 
 fn key_of(item: &Value) -> &str {
     item["key"].as_str().unwrap_or_default()
-}
-
-fn titles(rows: &Value) -> Vec<&str> {
-    rows.as_array()
-        .map(|rows| rows.iter().filter_map(|row| row["item"]["title"].as_str()).collect())
-        .unwrap_or_default()
 }
 
 impl World {
@@ -162,19 +155,6 @@ impl World {
         self.app
             .send_with(method, path, Some(&self.session), body, &[CSRF, ("upheap-run", run)])
             .await
-    }
-
-    async fn decisions(&self) -> Result<Value> {
-        let decisions = self
-            .app
-            .send(Method::GET, "/api/v1/me/decisions", Some(&self.session), None)
-            .await?;
-        anyhow::ensure!(
-            decisions.status == StatusCode::OK,
-            "decisions failed: {}",
-            decisions.body
-        );
-        Ok(decisions.body)
     }
 
     async fn results(&self, query: &str) -> Result<TestResponse> {
@@ -508,201 +488,19 @@ impl World {
 
 #[gtest]
 #[tokio::test]
-async fn an_item_an_agent_reached_is_a_decision_until_it_is_sent_on_started_closed_or_set_back() -> Result<()> {
-    // Arrange: four notes reached by agents.
-    let w = world().await?;
-    let (sent_on, _) = w.reached_note("Sent on").await?;
-    let (started, _) = w.reached_note("Started").await?;
-    let (closed, _) = w.reached_note("Closed").await?;
-    let (set_back, _) = w.reached_note("Set back").await?;
-    let (waiting, _) = w.reached_note("Still waiting").await?;
-
-    // Act
-    let before = w.decisions().await?;
-    w.send_turn(&w.heap, &sent_on).await?;
-    w.edit(&started, json!({ "state": "in_progress" })).await?;
-    w.edit(&closed, json!({ "state": "wont_do" })).await?;
-    w.edit(&set_back, json!({ "stage": "as_written" })).await?;
-    let after = w.decisions().await?;
-
-    // Assert
-    expect_that!(before["count"], eq(&json!(5)));
-    expect_that!(after["count"], eq(&json!(1)));
-    expect_that!(after["rows"][0]["item"]["key"], eq(&json!(waiting)));
-    expect_that!(after["rows"][0]["item"]["stage"], eq(&json!("with_context")));
-    expect_that!(after["rows"][0]["item"]["kind"], eq(&json!("note")));
-    expect_that!(after["rows"][0]["heap"]["id"], eq(&json!(w.heap)));
-    expect_that!(after["rows"][0]["arrived"], eq(&json!("today")));
-    expect_that!(after["rows"][0]["became_label"], eq(&Value::Null));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_turn_the_person_reached_is_not_a_decision() -> Result<()> {
-    // Arrange: a note sent to an agent, whose goal the person meets by setting the stage.
-    let w = world().await?;
-    let note = w.add("Met by the person").await?;
-    w.send_turn(&w.heap, key_of(&note)).await?;
-
-    // Act
-    w.edit(key_of(&note), json!({ "stage": "with_context" })).await?;
-    let decisions = w.decisions().await?;
-
-    // Assert
-    expect_that!(decisions, eq(&json!({ "count": 0, "rows": [] })));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_note_that_became_items_is_one_decision_until_a_task_is_started() -> Result<()> {
+async fn a_run_that_made_a_note_become_items_is_in_the_history_as_became() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let (note, task) = w.became_note("Certs are a mess").await?;
+    let (note, _task) = w.became_note("Certs are a mess").await?;
 
     // Act
-    let before = w.decisions().await?;
-    w.edit(key_of(&task), json!({ "state": "in_progress" })).await?;
-    let after = w.decisions().await?;
-
-    // Assert
-    expect_that!(before["count"], eq(&json!(1)));
-    expect_that!(before["rows"][0]["item"]["key"], eq(&json!(note)));
-    expect_that!(before["rows"][0]["became_label"], eq(&json!("made a task")));
-    expect_that!(after, eq(&json!({ "count": 0, "rows": [] })));
-    // The history still holds the run.
     let results = w.results("").await?;
-    expect_that!(results.body["rows"][0]["reached"], eq(&json!("became")));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn decisions_are_ordered_by_score_times_heap_priority_and_the_cap_keeps_the_count() -> Result<()> {
-    // Arrange: a critical note in the personal heap, an expected one in the shared heap, which the person values more.
-    let w = world().await?;
-    let (_team, shared) = w.app.shared_heap(&w.session).await?;
-    w.app.accept_heap(&w.session, &shared).await?;
-    let critical = w.add_in(&w.heap, "Critical, personal", "critical").await?;
-    w.reach_in(&w.heap, key_of(&critical)).await?;
-    let idea = w.add_in(&shared, "Idea, shared", "expected").await?;
-    w.reach_in(&shared, key_of(&idea)).await?;
-
-    // Act
-    let by_score = w.decisions().await?;
-    w.app.set_priority(&w.session, &shared, 10).await?;
-    let by_priority = w.decisions().await?;
-    let capped = w.app.decisions_capped(&w.user_id().await?, 1).await?;
 
     // Assert
-    expect_that!(
-        titles(&by_score["rows"]),
-        elements_are![eq(&"Critical, personal"), eq(&"Idea, shared")]
-    );
-    expect_that!(
-        titles(&by_priority["rows"]),
-        elements_are![eq(&"Idea, shared"), eq(&"Critical, personal")]
-    );
-    expect_that!(capped, eq((2, 1)));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_note_that_became_items_sent_all_the_way_is_not_a_decision() -> Result<()> {
-    // Arrange and act: a note sent all the way, split into a task in a run, and became. The task's turn opens as the
-    // note's ends.
-    let w = world().await?;
-    w.became_note_reaching("Certs are a mess", "all_the_way").await?;
-    let decisions = w.decisions().await?;
-
-    // Assert
-    expect_that!(decisions, eq(&json!({ "count": 0, "rows": [] })));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_note_that_became_items_leaves_once_a_task_is_sent_on() -> Result<()> {
-    // Arrange
-    let w = world().await?;
-    let (_note, task) = w.became_note("Certs are a mess").await?;
-
-    // Act
-    w.send_turn(&w.heap, key_of(&task)).await?;
-    let decisions = w.decisions().await?;
-
-    // Assert
-    expect_that!(decisions, eq(&json!({ "count": 0, "rows": [] })));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_note_that_became_a_heap_ranks_by_the_best_item_made_in_it() -> Result<()> {
-    // Arrange: a note with a context that an agent reached, and a note that became a heap holding a critical task.
-    let w = world().await?;
-    w.reached_note("Plain, expected").await?;
-    let note = w.add_in(&w.heap, "Move the blog", "critical").await?;
-    let key = key_of(&note).to_owned();
-    w.edit(&key, json!({ "stage": "with_context" })).await?;
-    w.send_turn(&w.heap, &key).await?;
-    let run = w.claim_in(&w.heap).await?;
-    let team = w.heap_ref(&w.heap).await?;
-    let team = team.split('/').next().context("team")?;
-    let heaps = format!("/api/v1/teams/{team}/heaps");
-    let made = w
-        .in_run(
-            &run,
-            Method::POST,
-            &heaps,
-            Some(json!({ "name": "Blog move", "context": "A move.", "origin_id": note["id"] })),
-        )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::CREATED, "heap failed: {}", made.body);
-    let items = format!("{heaps}/{}/items", made.body["slug"].as_str().context("slug")?);
-    let task = w
-        .in_run(
-            &run,
-            Method::POST,
-            &items,
-            Some(json!({
-                "title": "Move the posts",
-                "need": "critical",
-                "kind": "task",
-                "description": "Done when: they are moved.",
-                "origin": { "item_id": note["id"], "age": "keep" },
-            })),
-        )
-        .await?;
-    anyhow::ensure!(task.status == StatusCode::CREATED, "task failed: {}", task.body);
-    let step = w
-        .in_run(
-            &run,
-            Method::POST,
-            &format!("{items}/{}/steps", key_of(&task.body)),
-            Some(json!({ "title": "Move them" })),
-        )
-        .await?;
-    anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
-    let became = w
-        .in_run(
-            &run,
-            Method::POST,
-            &format!("{}/became", w.item_path(&key).await?),
-            None,
-        )
-        .await?;
-    anyhow::ensure!(became.status == StatusCode::OK, "became failed: {}", became.body);
-
-    // Act
-    let decisions = w.decisions().await?;
-
-    // Assert: the note ranks by its critical task, above the plain row.
-    expect_that!(
-        titles(&decisions["rows"]),
-        elements_are![eq(&"Move the blog"), eq(&"Plain, expected")]
-    );
+    let rows = results.body["rows"].as_array().context("rows")?;
+    expect_that!(rows.len(), eq(1));
+    expect_that!(rows[0]["item"]["key"], eq(&json!(note)));
+    expect_that!(rows[0]["reached"], eq(&json!("became")));
+    expect_that!(rows[0]["reached_label"], eq(&json!("became")));
     Ok(())
 }
