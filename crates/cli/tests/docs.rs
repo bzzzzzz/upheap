@@ -489,3 +489,75 @@ async fn a_bad_comment_argument_is_a_usage_error_and_an_unknown_comment_is_not_f
     expect_that!(missing.stderr, contains_substring(format!("{doc} c9")));
     Ok(())
 }
+
+const DIFF_FIRST: &str = "# Rotate the certs\n\nUse the internal CA.\n\nKeep the old key.\n\n- one\n- two\n\nKeep the log.\n\n```mermaid\ngraph TD; A-->B\n```\n";
+const DIFF_SECOND: &str = "# Rotate the certs, again\n\nUse the external CA.\n\nKeep the old key.\n\nKeep the log.\n\n```mermaid\ngraph TD; A-->C\n```\n\nAnd then check.\n";
+
+#[gtest]
+#[tokio::test]
+async fn doc_diff_prints_what_changed_between_two_versions() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", DIFF_FIRST)?])
+        .await;
+    let name = format!("{item}.d1");
+    cli.run(&["doc", "revise", &name, "--file", &file(&dir, "two.md", DIFF_SECOND)?])
+        .await;
+
+    // Act
+    let human = cli.run(&["doc", "diff", &name]).await;
+    let pair = cli.run(&["doc", "diff", &name, "--from", "1", "--to", "2"]).await;
+    let json = cli.run(&["doc", "diff", &name, "--json"]).await;
+    let quiet = cli.run(&["doc", "diff", &name, "--quiet"]).await;
+
+    // Assert
+    expect_that!(human.exited(0), eq(true));
+    println!("{}", human.stdout);
+    expect_that!(human.stdout, contains_substring(format!("{name}  v1 → v2: ")));
+    expect_that!(
+        human.stdout,
+        contains_substring("Title: Rotate the certs → Rotate the certs, again\n")
+    );
+    expect_that!(
+        human.stdout,
+        contains_substring("~ Use the [-internal-]{+external+} CA.\n")
+    );
+    expect_that!(human.stdout, contains_substring("\n+ And then check.\n"));
+    expect_that!(human.stdout, contains_substring("\n- - one\n- - two\n"));
+    expect_that!(human.stdout, contains_substring("\n… 1 unchanged block\n"));
+    expect_that!(
+        human.stdout,
+        contains_substring("- ```mermaid\n- graph TD; A-->B\n- ```\n+ ```mermaid\n+ graph TD; A-->C\n+ ```\n")
+    );
+    expect_that!(pair.stdout, eq(&human.stdout));
+    let body: Value = serde_json::from_str(&json.stdout)?;
+    expect_that!(body["blocks"].as_array().map(Vec::len), some(gt(0)));
+    expect_that!(quiet.exited(0), eq(true));
+    expect_that!(quiet.stdout, starts_with("~ "));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn doc_diff_refuses_a_first_version_and_names_a_missing_one() -> Result<()> {
+    // Arrange
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", DIFF_FIRST)?])
+        .await;
+    let name = format!("{item}.d1");
+
+    // Act
+    let only_one = cli.run(&["doc", "diff", &name]).await;
+    cli.run(&["doc", "revise", &name, "--file", &file(&dir, "two.md", DIFF_SECOND)?])
+        .await;
+    let missing = cli.run(&["doc", "diff", &name, "--to", "7"]).await;
+
+    // Assert
+    expect_that!(only_one.exited(0), eq(false));
+    expect_that!(only_one.stderr, contains_substring("from"));
+    expect_that!(missing.exited(4), eq(true));
+    expect_that!(missing.stderr, contains_substring(format!("{name} v7")));
+    Ok(())
+}

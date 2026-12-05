@@ -42,6 +42,7 @@ the web app.
 upheap doc add k3x9a --file plan.md       # publish it: prints k3x9a.d1 and its link
 upheap doc revise k3x9a.d1 --file -       # the next version, from stdin
 upheap doc show k3x9a.d1                  # the latest version; --version 1 for an earlier one, --blocks for its blocks
+upheap doc diff k3x9a.d1                  # what changed from the version before; --from 1 --to 3 for any pair
 upheap doc list k3x9a                     # the item's documents
 upheap doc comments k3x9a.d1              # the comments, in threads; --since-version 2 for those since v2 was published
 upheap doc comment k3x9a.d1 "Looks good"  # comment on the whole document; --block <KEY> for one block
@@ -54,6 +55,10 @@ look at. The person answers on the document's page with Approve or Request chang
 agent reads them with `doc comments`, publishes the next version with `doc revise` and asks again, which is the next
 round. `--document k3x9a.d1`, or the number alone, on `question ask`, `request`, `review` and `propose-done` makes the
 question point at a document of the item, and `item show` and `question list` name it.
+
+`doc diff` marks an added block `+` and a removed one `-`; a changed one is `~`, with `[-removed-]` and `{+added+}`
+words, and each run of unchanged blocks is folded to one line. A diagram, chart or HTML block, or a big rewrite, shows
+the old text and then the new in full. `--json` prints the server's body.
 
 The title is `--title`, or else the rest of the first `# ` line of the file. A published version never changes, so
 `revise` adds a version and the earlier ones stay readable. An image the file names by a local path, `![mockup](./mockup.png)`, is uploaded by `add` and `revise`, and its path

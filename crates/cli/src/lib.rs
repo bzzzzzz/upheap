@@ -288,6 +288,8 @@ enum DocCommand {
     Revise(commands::doc::revise::ReviseArgs),
     /// Read a version of a document: the latest unless --version says
     Show(commands::doc::show::ShowArgs),
+    /// What changed between two versions of a document: the latest and the one before unless --from and --to say
+    Diff(commands::doc::diff::DiffArgs),
     /// The documents on an item. A comment counts as new when it came after the latest version was published
     List(commands::doc::list::ListArgs),
     /// The comments on a document, in threads
@@ -442,6 +444,7 @@ impl Command {
             Self::Doc(DocCommand::Add(args)) => &args.shared,
             Self::Doc(DocCommand::Revise(args)) => &args.shared,
             Self::Doc(DocCommand::Show(args)) => &args.shared,
+            Self::Doc(DocCommand::Diff(args)) => &args.shared,
             Self::Doc(DocCommand::List(args)) => &args.shared,
             Self::Doc(DocCommand::Comments(args)) => &args.shared,
             Self::Doc(DocCommand::Comment(args)) => &args.shared,
@@ -617,6 +620,7 @@ async fn run_doc(command: DocCommand, app: &App, out: &mut Output) -> Result<(),
         DocCommand::Add(args) => commands::doc::add::run(args, app, out).await,
         DocCommand::Revise(args) => commands::doc::revise::run(args, app, out).await,
         DocCommand::Show(args) => commands::doc::show::run(args, app, out).await,
+        DocCommand::Diff(args) => commands::doc::diff::run(args, app, out).await,
         DocCommand::List(args) => commands::doc::list::run(args, app, out).await,
         DocCommand::Comments(args) => commands::doc::comments::run(args, app, out).await,
         DocCommand::Comment(args) => commands::doc::comment::run(args, app, out).await,
