@@ -30,7 +30,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (a `step` of 0) or `step_not_in_item` (`field` `step`)", body = Problem),
     ))]
 async fn ask_question(

@@ -371,6 +371,19 @@ pub async fn touch_run(db: &impl ConnectionTrait, id: RunId, heard_at: domain::T
     Ok(())
 }
 
+/// Sets the highest comment number the run `id` has been shown.
+pub async fn set_run_comments_shown(db: &impl ConnectionTrait, id: RunId, number: u32) -> Result<(), StoreError> {
+    item_runs::Entity::update_many()
+        .set(item_runs::ActiveModel {
+            comments_shown: Set(i32::try_from(number).unwrap_or(i32::MAX)),
+            ..Default::default()
+        })
+        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 /// How many runs each of `turn_ids` has had, ended or not, in one grouped query per [`IN_LIST_CHUNK`] turns. Turns
 /// with none are left out.
 pub async fn count_runs_for_turns(
@@ -522,6 +535,12 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
         agent_model: Set(run.model.clone()),
         // Left out of the insert when there is none, so a run still goes into a database from before agents.
         agent_id: run.agent_id.map_or(NotSet, |id| Set(Some(id_to_db(id.as_uuid())))),
+        // Left out of the insert when it is 0, the column's default, for the same reason.
+        comments_shown: if run.comments_shown == 0 {
+            NotSet
+        } else {
+            Set(i32::try_from(run.comments_shown).unwrap_or(i32::MAX))
+        },
     }
 }
 
@@ -584,5 +603,7 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
             .as_deref()
             .map(|id| read.uuid(id).map(AgentId::from_uuid))
             .transpose()?,
+        comments_shown: u32::try_from(row.comments_shown)
+            .map_err(|_| read.corrupt(format!("comments_shown {} is negative", row.comments_shown)))?,
     })
 }

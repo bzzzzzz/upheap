@@ -166,9 +166,11 @@ case-insensitive uniqueness a lowercased key column, not a collation.
 **Consequences.** Every query works everywhere, and CI runs the suites on all three: on every push to main, which
 Deploy waits for, and on a pull request that changes `crates/store` or `crates/api`. Other pull requests run them on
 SQLite only, because the MySQL and Postgres runs took most of CI's time and SQL lives in those two crates; a
-portability bug from elsewhere, such as a dependency bump, is caught on main before it deploys. The Postgres port
-needed only small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model).
-Full-text search, if ever needed, is the one place a per-database path is planned.
+portability bug from elsewhere, such as SQL built in another crate, is caught on main before it deploys. A pull
+request that changes the root `Cargo.toml` or `Cargo.lock` runs them too, since pull requests merge without review
+(decision 60). The Postgres port needed only small fixes, listed under "Portable SQL in practice" in
+[architecture.md](architecture.md#data-model). Full-text search, if ever needed, is the one place a per-database path
+is planned.
 
 ## 13. Migrations run at startup, with a lock on Postgres and MySQL
 
@@ -778,3 +780,27 @@ working set reaches the heap may take it.
 
 **Consequences.** Existing loops keep working with no name and no setup. A send checks the person's reach (the default
 set and every agent's own heaps), not one agent.
+
+## 60. The owner's pull requests merge and deploy once CI passes, with no review
+
+**Context.** One person builds Upheap, often through coding agents that work under that person's GitHub login. Branch
+protection on `main` requires CI but no approving review, and the auto-merge workflow turns auto-merge on for every
+ready pull request the owner opens from a branch of this repository. A merge to `main` deploys to production, where
+the server holds the database, and changes the plugin's skills, which every plugin user's Claude Code fetches from
+`main` and runs with that user's own shell and credentials. So a pull request an agent opens or marks ready under the
+owner's login reaches production and every plugin user without a person reading it.
+
+**Decision.** Keep it that way: the owner's pull requests, including the ones an agent opens, merge and deploy once CI
+passes, with no review required. The reason is speed on a one-person project: a required review would put the owner
+in front of every merge, where most changes are small and already checked by CI.
+
+**Instead of.** A label the owner applies by hand before auto-merge turns on; a required approval from a second
+account or an approvals bot; or auto-merge with the plugin, release, packaging and lockfile paths left out.
+
+**Consequences.** Production and every plugin user get a change nobody read, and CI runs code the pull request
+controls, so a passing CI only proves that what the pull request chose to run passed. What still guards a merge: the
+token that enables auto-merge can't merge a change to a workflow file, so those are merged by hand; every required
+check must pass; and a pull request that changes the root `Cargo.toml` or `Cargo.lock` runs the MySQL and Postgres
+suites too, so a database driver bump can't merge on SQLite alone (narrowing decision 12). Serving the plugin from a
+release instead of `main` would take plugin users out of this path. Revisit this when a second person works on the
+repository, or when agents run with less supervision than they do now.
