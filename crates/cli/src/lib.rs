@@ -407,6 +407,26 @@ enum GuideCommand {
 }
 
 impl Command {
+    /// Whether a run's own commands show it the person's new comments first: not `auth ...`, and not the commands
+    /// that end the run, which the server refuses while a comment is unshown (and that refusal shows it).
+    fn shows_new_comments(&self) -> bool {
+        !matches!(
+            self,
+            Self::Auth(_)
+                | Self::Guide(_)
+                | Self::Work(
+                    WorkCommand::Finish(_) | WorkCommand::Reached(_) | WorkCommand::HandBack(_) | WorkCommand::Watch(_)
+                )
+                | Self::Question(
+                    QuestionCommand::Ask(_)
+                        | QuestionCommand::Request(_)
+                        | QuestionCommand::Review(_)
+                        | QuestionCommand::DocReview(_)
+                        | QuestionCommand::ProposeDone(_)
+                )
+        )
+    }
+
     /// The flags every command that talks to the server takes. `None` for one that doesn't.
     fn shared(&self) -> Option<&SharedArgs> {
         Some(match self {
@@ -557,7 +577,15 @@ where
                             .clone()
                             .filter(|key| app.config.servers.contains_key(key));
                     }
-                    dispatch(command, &app, work, &mut out).await
+                    match command.shared() {
+                        Some(shared) if command.shows_new_comments() => {
+                            match commands::work::news::show_new_comments(&app, shared, &mut out).await {
+                                Ok(()) => dispatch(command, &app, work, &mut out).await,
+                                Err(err) => Err(err),
+                            }
+                        }
+                        _ => dispatch(command, &app, work, &mut out).await,
+                    }
                 }
                 Err(err) => Err(err.into()),
             },

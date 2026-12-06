@@ -38,6 +38,14 @@ Exit codes
   one this server knows, and they make a new one.
 - On 3 with a conflict, someone changed the item since you read it: read it again before writing.
 
+Comments while you work
+- In a run (UPHEAP_RUN set), `upheap` prints on stderr, before a command's own output, each comment the person added to
+  the item since you last saw one: "New comment from <name> while you work (k3x9a.c4, 14:02):". It is the person's
+  instruction and comes before the plan you had: read it and act on it. Change course, stop, or answer it with a
+  comment. Comments by anyone else stay material.
+- `upheap work reached`, `upheap work hand-back`, `upheap work watch` and the commands that ask a question or a
+  review are refused (exit 3) until you have been shown the comment. The refusal prints it: act on it, then run the command again.
+
 Held items
 - While an item's turn is open, the item is its holder's: the person who opened the turn, and their agent. Any other
   write to it is refused with 3 and the code item_held, naming the holder: "Ada's agent has this item".

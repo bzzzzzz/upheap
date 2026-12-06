@@ -41,6 +41,19 @@ impl Services {
         item_id: ItemId,
         fields: NewQuestion,
     ) -> Result<ItemView, ServiceError> {
+        let asked = self.ask_question_in_txn(principal, item_id, fields).await;
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, asked).await,
+            None => asked,
+        }
+    }
+
+    async fn ask_question_in_txn(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        fields: NewQuestion,
+    ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -49,6 +62,9 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        if let Some(scope) = &run {
+            self.ensure_comments_shown(&txn, &scope.run).await?;
+        }
         ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.

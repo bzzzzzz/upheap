@@ -693,3 +693,112 @@ async fn with_no_agent_heaps_and_no_heap_named_the_commands_find_no_work_and_cha
     expect_that!(heaps.stdout, eq(""));
     Ok(())
 }
+
+/// Adds a comment to `note` as Ada herself.
+async fn person_comments(server: &TestServer, ada: &TestUser, note: &str, body: &str) -> Result<()> {
+    let sent = server
+        .send(
+            ada,
+            "POST",
+            &format!("/teams/ada/heaps/personal/items/{note}/comments"),
+            Some(json!({ "body": body })),
+        )
+        .await?;
+    anyhow::ensure!(sent.get("key").is_some(), "comment failed: {sent}");
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_is_shown_the_persons_new_comment_before_its_next_command_once() -> Result<()> {
+    // Arrange
+    let (server, ada, mut cli, note) = with_prepared_note().await?;
+    let claim = cli.run(&["work", "claim", "--quiet"]).await;
+    cli.env.run = Some(claim.stdout.trim().to_owned());
+    person_comments(&server, &ada, &note, "Use the internal CA.\nNot Let's Encrypt.").await?;
+
+    // Act
+    let first = cli.run(&["item", "show", &note]).await;
+    let second = cli.run(&["item", "show", &note]).await;
+    person_comments(&server, &ada, &note, "One more").await?;
+    let quiet = cli.run(&["item", "show", &note, "--quiet"]).await;
+    let json = cli.run(&["item", "show", &note, "--json"]).await;
+
+    // Assert
+    expect_that!(first.exited(0), eq(true));
+    expect_that!(
+        first.stderr,
+        starts_with(format!("New comment from Ada while you work ({note}.c1, "))
+    );
+    expect_that!(
+        first.stderr,
+        contains_substring("):\nUse the internal CA.\nNot Let's Encrypt.\n\n")
+    );
+    expect_that!(first.stdout, contains_substring(note.as_str()));
+    expect_that!(second.stderr, eq(""));
+    expect_that!(quiet.stderr, contains_substring(format!("({note}.c2, ")));
+    expect_that!(quiet.stderr, contains_substring("One more"));
+    expect_that!(json.stderr, eq(""));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_end_command_is_refused_with_the_comment_and_goes_through_when_run_again() -> Result<()> {
+    // Arrange
+    let (server, ada, mut cli, note) = with_prepared_note().await?;
+    let dir = tempfile::tempdir()?;
+    let context = dir.path().join("context.md");
+    std::fs::write(&context, "The certs expire on Friday.\n")?;
+    let context = context.to_string_lossy().into_owned();
+    let claim = cli.run(&["work", "claim", "--quiet"]).await;
+    cli.env.run = Some(claim.stdout.trim().to_owned());
+    let edited = cli
+        .run(&["item", "edit", &note, "--context-file", &context, "-q"])
+        .await;
+    person_comments(&server, &ada, &note, "Wait, use the staging certs.").await?;
+
+    // Act
+    let refused = cli.run(&["work", "reached", "--result", "Wrote the context"]).await;
+    let again = cli.run(&["work", "reached", "--result", "Wrote the context"]).await;
+
+    // Assert
+    expect_that!(edited.exited(0), eq(true));
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(
+        refused.stderr,
+        contains_substring("error: The person commented while this run worked.")
+    );
+    expect_that!(
+        refused.stderr,
+        contains_substring("error: Wait, use the staging certs.")
+    );
+    expect_that!(again.exited(0), eq(true));
+    expect_that!(again.stderr, eq(""));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn comment_add_says_the_agent_sees_it_only_while_a_run_is_live() -> Result<()> {
+    // Arrange
+    let (_server, _ada, mut cli, note) = with_prepared_note().await?;
+
+    // Act
+    let before = cli.run(&["comment", "add", &note, "Before the run"]).await;
+    let claim = cli.run(&["work", "claim", "--quiet"]).await;
+    let during = cli.run(&["comment", "add", &note, "During the run"]).await;
+    let quiet = cli.run(&["comment", "add", &note, "Quietly", "--quiet"]).await;
+    cli.env.run = Some(claim.stdout.trim().to_owned());
+    let by_the_run = cli.run(&["comment", "add", &note, "From the run"]).await;
+
+    // Assert
+    expect_that!(before.stdout, not(contains_substring("sees this")));
+    expect_that!(
+        during.stdout,
+        ends_with("The agent working on it sees this at its next upheap command.\n")
+    );
+    expect_that!(quiet.stdout, eq(&format!("{note}.c3\n")));
+    expect_that!(by_the_run.stdout, not(contains_substring("sees this")));
+    Ok(())
+}

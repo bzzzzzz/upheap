@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use crate::comment::CommentNumber;
 use crate::handle::{Handle, ItemKey};
 use crate::heap::Heap;
 use crate::ids::coded_enum;
@@ -230,6 +231,9 @@ pub struct Run {
     pub model: Option<String>,
     /// The agent that claimed the run, when the claim named one.
     pub agent_id: Option<AgentId>,
+    /// The highest number among its item's comments the run has been shown: those there at claim, and those the
+    /// run was given since (architecture.md, Data model, Runs).
+    pub comments_shown: u32,
 }
 
 impl Run {
@@ -250,6 +254,7 @@ impl Run {
             tool: None,
             model: None,
             agent_id: None,
+            comments_shown: 0,
         }
     }
 
@@ -317,6 +322,32 @@ pub enum RunError {
     /// A write only the person makes, tried inside a run.
     #[error("{0}")]
     Forbidden(RunForbidden),
+    /// The person commented while the run worked, and the run ends before it has seen the comment. The comments are
+    /// marked shown by the same refusal, so the run's next try goes through.
+    #[error("{0}")]
+    UnshownComments(UnshownComments),
+}
+
+/// The person's comments a run is shown with the refusal of an end write, as text any client prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnshownComments {
+    pub key: ItemKey,
+    /// Each comment's number, its author's name and its body.
+    pub comments: Vec<(CommentNumber, String, String)>,
+}
+
+impl fmt::Display for UnshownComments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("The person commented while this run worked. Act on it, then run the command again.")?;
+        for (number, author, body) in &self.comments {
+            write!(
+                f,
+                "\n\nNew comment from {author} while you work ({}.c{number}):\n{body}",
+                self.key
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// What a run is refused, and the message it gets.

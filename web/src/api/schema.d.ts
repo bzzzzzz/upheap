@@ -2640,6 +2640,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/work/runs/{run}/new-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The comments the run's person wrote on its item since the run was last shown any, in number order, marked shown:
+         *     each is returned once. The person is whoever the run belongs to; comments an agent wrote in a run are never
+         *     returned. A run that has ended or lapsed gets none. A run starts having been shown the comments its item had at
+         *     the claim. An end write (`reached`, `hand-back`, `watch`, a question) made in the run is refused as
+         *     `unshown_comments` while a comment is unshown, and the refusal shows it.
+         */
+        post: operations["new_comments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/work/runs/{run}/reached": {
         parameters: {
             query?: never;
@@ -4698,6 +4721,13 @@ export interface components {
          * @enum {string}
          */
         Need: "idea" | "nice_to_have" | "expected" | "critical";
+        /** @description The person's comments a run has not been shown yet. */
+        NewComments: {
+            /** @description The comments the item's person wrote since the run last was shown any, in number order. Each is returned once. */
+            comments: components["schemas"]["Comment"][];
+            /** @description The key of the run's item. */
+            key: string;
+        };
         /** @description A step written with a new task: as `POST …/steps` takes one, without `after`. */
         NewStepRequest: {
             /** @description Markdown, at most 20,000 characters; blank means none. */
@@ -6485,6 +6515,7 @@ export type MemberPatchRequest = components['schemas']['MemberPatchRequest'];
 export type MergeReach = components['schemas']['MergeReach'];
 export type MergeReachHeap = components['schemas']['MergeReachHeap'];
 export type Need = components['schemas']['Need'];
+export type NewComments = components['schemas']['NewComments'];
 export type NewStepRequest = components['schemas']['NewStepRequest'];
 export type NotSent = components['schemas']['NotSent'];
 export type OAuthApproval = components['schemas']['OAuthApproval'];
@@ -11285,7 +11316,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14982,7 +15013,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back */
+            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15041,6 +15072,40 @@ export interface operations {
             };
         };
     };
+    new_comments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /** @description The run's ID, from the claim. */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewComments"];
+                };
+            };
+            /** @description No such run, or not the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     reached: {
         parameters: {
             query?: never;
@@ -15083,7 +15148,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back */
+            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`: the person commented while the run worked, and the refusal's title shows it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15145,7 +15210,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; or `watch_while_asking` */
+            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; `watch_while_asking`; or `unshown_comments` */
             409: {
                 headers: {
                     [name: string]: unknown;

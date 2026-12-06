@@ -144,6 +144,14 @@ An agent takes an item one stable state further and stops: a note gets its conte
 then is done. It never closes its own work. It asks for a review with a link to where the work is, and the task
 is done when you agree.
 
+## Correcting a running agent
+
+Comment on the item. The agent sees your comment at its next `upheap` command, and treats it as your instruction: it
+comes before the plan it had, and it can change course, stop, or answer you with a comment. It can't end its run
+(reach the goal, hand the turn back, watch a pull request or ask a question) before it has seen your comment. A
+comment you add after the run ended waits for the item's next turn. Only your own comments reach the run this way.
+`upheap comment add` tells you when an agent is working on the item.
+
 ## What a run may do
 
 1. **A run writes its own item and what it makes from it.** The loop starts the tool with `UPHEAP_RUN` set to the

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::comments::CommentDto;
 use crate::common::{KindDto, StageDto, StateDto};
 use crate::turns::{GoalDto, ReachDto};
 use crate::waiting::ItemHeapDto;
@@ -411,4 +412,14 @@ pub struct AgentHeapChangeDto {
     /// unless the run ended the turn. Always present, and empty when adding.
     #[serde(default)]
     pub finishing: Vec<HeldItemDto>,
+}
+
+/// The person's comments a run has not been shown yet.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = NewComments)]
+pub struct NewCommentsDto {
+    /// The key of the run's item.
+    pub key: String,
+    /// The comments the item's person wrote since the run last was shown any, in number order. Each is returned once.
+    pub comments: Vec<CommentDto>,
 }
