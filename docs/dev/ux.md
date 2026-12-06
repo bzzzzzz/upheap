@@ -791,8 +791,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     colour meaning one thing, agreed for the diff on its mockup; they are their own tokens, so they can move apart. A
     long unchanged stretch folds to the words next to each edit, and the rest unfolds on a click. A change of spacing
     alone says only spacing changed; spacing changed beside a word edit shows as the new spacing. Where there is
-    nothing to diff (set from nothing, cleared, any other field) or too few words stayed the same for a diff to read
-    better than both versions, the change shows as before: the old value struck through, an arrow, the new one.
+    nothing to diff (set from nothing, cleared, any other field), too few words stayed the same for a diff to read
+    better than both versions, or the diff would take the server too long, the change shows as before: the old value
+    struck through, an arrow, the new one.
 23. **Full screen** gives a long item room to read, on a tablet or wide screen, from a button in the header, named "Full screen", then "Exit full screen". It is
     part of the item's address, so a reload or a shared link opens it the same way. It covers the area beside the
     sidebar or the rail, the item's content in a column of reading width. Going full screen from the pane is a step
