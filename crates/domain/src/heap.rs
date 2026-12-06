@@ -2,8 +2,9 @@
 
 use crate::handle::Handle;
 use crate::parameter::Weight;
-use crate::text::{Context, Name};
-use crate::validation::ValidationError;
+use crate::run::RunLink;
+use crate::text::{Context, Name, parse_required};
+use crate::validation::{Field, ValidationError};
 use crate::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use std::collections::BTreeSet;
 
@@ -166,6 +167,49 @@ fn walk<'a>(
     }
 }
 
+/// A named place that may be useful for the heap's work, such as its repository or a dashboard: a one-line name of 1
+/// to 200 characters and an absolute `http` or `https` address, by the same rule as a run's links.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeapLink {
+    name: String,
+    url: String,
+}
+
+impl HeapLink {
+    pub const NAME_MAX_CHARS: usize = 200;
+
+    pub fn parse(name: &str, url: &str) -> Result<Self, ValidationError> {
+        let name = parse_required(name, Field::LinkName, Self::NAME_MAX_CHARS)?;
+        if name.contains(['\n', '\r']) {
+            return Err(ValidationError::MultipleLines { field: Field::LinkName });
+        }
+        let url = RunLink::parse_as(url, Field::Url)?.as_str().to_owned();
+        Ok(Self { name, url })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+/// Checks `raw` (name and address pairs) as a heap's whole list of links, in order. Names are unique, compared
+/// exactly after trimming.
+pub fn parse_links<N: AsRef<str>, U: AsRef<str>>(raw: &[(N, U)]) -> Result<Vec<HeapLink>, ValidationError> {
+    let links = raw
+        .iter()
+        .map(|(name, url)| HeapLink::parse(name.as_ref(), url.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut seen = BTreeSet::new();
+    if links.iter().any(|link| !seen.insert(link.name())) {
+        return Err(ValidationError::DuplicateLinkName);
+    }
+    Ok(links)
+}
+
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
@@ -182,6 +226,64 @@ mod tests {
                 err(eq(&ValidationError::PriorityOutOfRange { min: 1, max: 10 }))
             );
         }
+    }
+
+    #[gtest]
+    fn link_is_trimmed_and_keeps_its_order() {
+        let links = parse_links(&[
+            (" Repo ", " https://github.com/x/y "),
+            ("Docs", "http://docs.example.com"),
+        ]);
+
+        expect_that!(
+            links.map(|links| links
+                .iter()
+                .map(|l| (l.name().to_owned(), l.url().to_owned()))
+                .collect::<Vec<_>>()),
+            ok(elements_are![
+                eq(&("Repo".to_owned(), "https://github.com/x/y".to_owned())),
+                eq(&("Docs".to_owned(), "http://docs.example.com".to_owned()))
+            ])
+        );
+    }
+
+    #[gtest]
+    fn link_name_is_one_line_of_1_to_200_characters() {
+        let url = "https://example.com";
+        expect_that!(HeapLink::parse(&"n".repeat(200), url), ok(anything()));
+        expect_that!(
+            HeapLink::parse("  ", url),
+            err(eq(&ValidationError::Empty { field: Field::LinkName }))
+        );
+        expect_that!(
+            HeapLink::parse(&"n".repeat(201), url),
+            err(eq(&ValidationError::TooLong {
+                field: Field::LinkName,
+                max: 200
+            }))
+        );
+        expect_that!(
+            HeapLink::parse("a\nb", url),
+            err(eq(&ValidationError::MultipleLines { field: Field::LinkName }))
+        );
+    }
+
+    #[gtest]
+    fn link_url_is_a_web_address() {
+        for url in ["ftp://x", "javascript:alert(1)", "https://"] {
+            expect_that!(
+                HeapLink::parse("Repo", url),
+                err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
+            );
+        }
+    }
+
+    #[gtest]
+    fn link_names_are_unique() {
+        expect_that!(
+            parse_links(&[("Repo", "https://a.example"), (" Repo", "https://b.example")]),
+            err(eq(&ValidationError::DuplicateLinkName))
+        );
     }
 
     fn weight(raw: i64) -> Weight {
@@ -221,6 +323,7 @@ mod tests {
             policy: HeapPolicy::default(),
             tag_order: Vec::new(),
             context: None,
+            links: Vec::new(),
             agents_prepare: false,
             origin_id: None,
             archived_at: None,
@@ -336,6 +439,8 @@ pub struct Heap {
     pub tag_order: Vec<TagId>,
     /// What the project is and where its work lives, as written; `None` when nobody has written one.
     pub context: Option<Context>,
+    /// Named places useful for the heap's work, in the order saved. Empty when there are none.
+    pub links: Vec<HeapLink>,
     /// Whether every item added here is sent to an agent to take it one stable state forward (product.md, Working with agents §4).
     pub agents_prepare: bool,
     /// The note this heap was made from, when a note became it. Never changed.

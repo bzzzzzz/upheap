@@ -3920,7 +3920,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`\nneed an admin, the context any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no\nparent) follows the team's name and slug, so a new name or slug on it is refused.",
+        "summary": "Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`\nneed an admin, the context and links any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no\nparent) follows the team's name and slug, so a new name or slug on it is refused.",
         "operationId": "update_heap",
         "parameters": [
           {
@@ -15869,6 +15869,7 @@
           "team_id",
           "slug",
           "name",
+          "links",
           "agents_prepare",
           "tag_order",
           "open_count",
@@ -15908,6 +15909,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapLink"
+            },
+            "description": "Named places useful for the heap's work, in the order saved. Empty when there are none. Set with `PATCH` and\n`links`."
           },
           "name": {
             "type": "string"
@@ -15985,6 +15993,24 @@
           "view_history"
         ]
       },
+      "HeapLink": {
+        "type": "object",
+        "description": "A named place that may be useful for the heap's work: a repository, docs, a dashboard.",
+        "required": [
+          "name",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 200 characters, one line. Unique within the heap."
+          },
+          "url": {
+            "type": "string",
+            "description": "An absolute `http` or `https` address of up to 2,000 characters."
+          }
+        }
+      },
       "HeapOverview": {
         "allOf": [
           {
@@ -16033,6 +16059,16 @@
               "null"
             ],
             "description": "At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug\nneed an admin."
+          },
+          "links": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HeapLink"
+            },
+            "description": "The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Any member may\nchange it. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute\n`http` or `https` one of up to 2,000 characters."
           },
           "name": {
             "type": [

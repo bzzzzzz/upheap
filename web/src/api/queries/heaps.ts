@@ -1,7 +1,14 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, ensureOk, unwrap, type HeapRef } from "../client";
-import type { CreateHeapRequest, Heap, HeapWeightsPatchRequest, ParameterList, RankingPreviewRequest } from "../schema";
+import type {
+  CreateHeapRequest,
+  Heap,
+  HeapLink,
+  HeapWeightsPatchRequest,
+  ParameterList,
+  RankingPreviewRequest,
+} from "../schema";
 import {
   apiKey,
   tagsKey,
@@ -85,6 +92,7 @@ export function useUpdateHeap(team: string) {
         name?: string;
         slug?: string;
         context?: string | null;
+        links?: HeapLink[];
         agents_prepare?: boolean;
         parent_id?: string | null;
       };

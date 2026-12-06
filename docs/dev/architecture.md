@@ -794,7 +794,8 @@ principles; the commands and flags are in `upheap --help`. This section is how i
      and reparenting where a process group doesn't, and macOS has no cgroups. `SIGHUP` is left alone, so `nohup`
      works.
    - **The runner's instructions** go in the brief between Upheap's and the heap's context. The heap's context is
-     shared and says what the work is; how it is done is the runner's, so theirs wins on how.
+     shared and says what the work is; how it is done is the runner's, so theirs wins on how. The heap's links follow
+     its context in the brief, as material, not instructions.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

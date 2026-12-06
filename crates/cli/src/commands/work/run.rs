@@ -769,6 +769,7 @@ impl Shared<'_> {
             heap_name: &run.item.heap.name,
             heap_handle: &handle.to_string(),
             heap_context: heap.context.as_deref(),
+            heap_links: &heap.links,
             item_text: &item_text(&item, self.app.now()),
             line: run.item.line.as_deref(),
             runs: run.item.runs,

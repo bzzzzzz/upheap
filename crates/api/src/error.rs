@@ -650,6 +650,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::DuplicateParameter => ("duplicate_parameter", Some("parameters")),
         ValidationError::TagLinkedAndUnlinked => ("tag_linked_and_unlinked", Some("link")),
         ValidationError::DuplicateTag => ("duplicate_tag", Some("tag_order")),
+        ValidationError::DuplicateLinkName => ("duplicate_link_name", Some("links")),
         ValidationError::LimitOutOfRange { .. } => ("limit_out_of_range", Some("limit")),
         ValidationError::SortParameterMismatch => ("sort_parameter_mismatch", Some("sort_parameter")),
         ValidationError::ValueUnknown { field } => ("value_unknown", Some(field.as_str())),
