@@ -380,6 +380,9 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::Run(RunError::WatchWhileAsking) => {
             simple(StatusCode::CONFLICT, "watch_while_asking", Category::Conflict)
         }
+        ServiceError::Run(RunError::UnshownComments(_)) => {
+            simple(StatusCode::CONFLICT, "unshown_comments", Category::Conflict)
+        }
         ServiceError::WatchOver => simple(StatusCode::CONFLICT, "watch_over", Category::Conflict),
         ServiceError::Run(RunError::CostRecorded) => {
             simple(StatusCode::CONFLICT, "run_cost_recorded", Category::Conflict)

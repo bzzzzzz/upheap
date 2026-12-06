@@ -89,8 +89,9 @@ jobs:
       - name: Golden path
         run: cargo test -p cli --locked --test golden_path
 
-  # Whether a pull request changes the database code, which decides whether the MySQL and Postgres jobs run on it
-  # (decision 12). Pushes to main skip this job and always run them.
+  # Whether a pull request changes the database code, the dependencies that pin the database drivers, or this file,
+  # which decides whether the MySQL and Postgres jobs run on it (decisions 12 and 60). Pull requests merge without
+  # review, so a driver bump must not merge on SQLite alone. Pushes to main skip this job and always run them.
   changes:
     name: Changes
     if: github.event_name == 'pull_request'
@@ -107,6 +108,9 @@ jobs:
             db:
               - 'crates/store/**'
               - 'crates/api/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
 
   # The store and API suites again, on MySQL. Each test creates its own database on this server
   # (crates/store/src/testing.rs), so SQLite-only assumptions in migrations and queries fail here.

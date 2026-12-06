@@ -205,6 +205,12 @@ The tables and columns are in the migrations. These are the conventions they fol
   that the run is the caller's, live, with its turn open, and that the item is its own or one it made. Ending a run
   is one transaction with what it reports (the item's stage, a note closing as became, the next turn of a send), so
   a run that dies half-way leaves nothing half-done.
+  **The person's comments reach a run through its own `upheap` calls.** A run keeps `comments_shown`, the highest
+  comment number of its item it has been shown: those there at its claim, and those `new-comments` returned. The CLI
+  calls that endpoint before each command made in a run and prints what comes on stderr. The person's comment is the
+  run user's own (`run_id` empty). The end writes (`reached`, `hand-back`, `watch`, a question, `became`, a note made a step) are refused with
+  `unshown_comments` while one is unshown; the refusal marks them shown and carries them in its title, so any client
+  prints them, and the run's next try goes through. Nothing is pushed into the tool's session.
   **A watch** lets a run wait on a pull request without holding a claim: the run ends, and the turn stays open with
   the address on it, out of the queue but not waiting for the person. The server never reaches GitHub: the loop that
   runs the agents reads each watched pull request with the person's own `gh`, and fires the watch when something

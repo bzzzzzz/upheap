@@ -2169,6 +2169,33 @@ async fn copilot_rules_may_hold_spaces_and_dashes_but_claudes_may_not() -> Resul
 
 #[gtest]
 #[tokio::test]
+async fn the_brief_of_a_claude_run_and_of_a_copilot_run_both_tell_it_to_act_on_new_comments() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let claude = idle_agent(None);
+    let (_server, _ada, other, _note) = with_prepared_note().await?;
+    let copilot = idle_agent(None);
+
+    // Act
+    cli.run_work(ONCE, &claude).await;
+    other
+        .run_work(&["work", "run", "--tool", "copilot", "--once"], &copilot)
+        .await;
+
+    // Assert
+    for (tool, starts) in [("claude", claude.starts()), ("copilot", copilot.starts())] {
+        assert_that!(starts.len(), eq(1), "{tool}");
+        expect_that!(
+            starts[0].brief,
+            contains_substring("\"New comment from ... while\n  you work\" is their instruction"),
+            "{tool}"
+        );
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_allow_flags_are_in_the_help() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;

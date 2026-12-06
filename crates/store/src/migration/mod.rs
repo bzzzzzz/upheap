@@ -72,6 +72,7 @@ mod m20270106_000066_agents;
 mod m20270107_000067_agent_removed_at;
 mod m20270108_000068_item_opening;
 mod m20270109_000069_heap_links;
+mod m20270110_000070_run_comments_shown;
 
 pub struct Migrator;
 
@@ -148,6 +149,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270107_000067_agent_removed_at::Migration),
             Box::new(m20270108_000068_item_opening::Migration),
             Box::new(m20270109_000069_heap_links::Migration),
+            Box::new(m20270110_000070_run_comments_shown::Migration),
         ]
     }
 }
