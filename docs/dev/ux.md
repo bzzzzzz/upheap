@@ -2,7 +2,8 @@
 
 How the web app looks and behaves, at every width: the principles, the core flows, the toolkit, the layout per
 width, each screen, and the rules that settle questions. What the product promises is in [product.md](product.md).
-The mockups live outside the repository, in the "Upheap layouts" canvas; a board is named where this doc relies on one.
+The mockups live outside the repository, as Upheap documents on the items they belong to; this doc records what they
+agreed and doesn't link them.
 
 This is the record of the agreed design: what each screen does, where things sit, and why. Exact copy, sizes,
 timings, routes, icons and keys are the code's (`web/src`); this doc says them only when the value is itself the
@@ -282,7 +283,7 @@ weight is set on the Ranking page and the name and options on the Team page (bot
 each with its name, its options and a Use button for an admin; with none it points to the Team page. Using one gives
 it the weight it had, or the default weight.
 
-**Ranking** (the canvas boards "Wide · Ranking" and "Phone · Ranking") sets how much each factor counts. A Built in
+**Ranking** sets how much each factor counts. A Built in
 card has a row each for need, age, deadline and value per effort, and a Parameters card, shown when the heap has
 parameters in use, has one per parameter, with its options in order as the description, each a link to the heap's
 list filtered by that option. A team's parameter the heap uses is in the card, marked as the team's, and its weight is
