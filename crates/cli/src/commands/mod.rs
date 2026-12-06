@@ -35,7 +35,8 @@ pub struct SharedArgs {
     /// Print only what a script needs next, such as item keys one per line
     #[arg(long, short)]
     pub quiet: bool,
-    /// The server's address, such as https://upheap.example.com. Beats UPHEAP_SERVER and the config file
+    /// The server's address, such as https://upheap.example.com. Beats UPHEAP_SERVER and the config file, but
+    /// with UPHEAP_TOKEN or UPHEAP_RUN set it must name the server they are for
     #[arg(long, value_name = "URL")]
     pub server: Option<String>,
 }

@@ -258,3 +258,26 @@ async fn with_a_token_and_no_server_set_a_flag_is_refused() -> Result<()> {
     expect_that!(other.was_reached(), eq(false));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn with_a_token_set_login_cant_repoint_the_config_file_to_another_server() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let mut cli = machine_with(&server, "uph_unknown")?;
+    cli.env.server = None;
+    cli.env.config_dir = Some(cli.config_dir.path().to_path_buf());
+    let config = format!("server = \"{}\"\n", server.url);
+    std::fs::write(cli.config_dir.path().join("config.toml"), &config)?;
+    let other = OtherServer::listen()?;
+
+    // Act
+    let login = cli.run(&["auth", "login", "--server", &other.url]).await;
+
+    // Assert
+    expect_that!(login.exited(2), eq(true));
+    expect_that!(login.stderr, contains_substring("isn't the server UPHEAP_TOKEN is for"));
+    expect_that!(other.was_reached(), eq(false));
+    expect_that!(cli.config_text(), eq(&config));
+    Ok(())
+}

@@ -546,7 +546,7 @@ where
         }
         command => match load_app(env, tokens, browser, stdin, clock, http) {
             // Before any request, so a bad run ID is told of once, not as a refusal.
-            Ok(app) => match check_run_env(&app.env).and_then(|()| check_server_flag(&command, &app, env_token_used)) {
+            Ok(app) => match check_run_env(&app.env).and_then(|()| check_server_flag(&command, &app, has_env_token)) {
                 Ok(()) => {
                     if !env_token_used && !matches!(command, Command::Auth(_)) {
                         sign_in_server = command
@@ -592,8 +592,10 @@ fn check_run_env(env: &Environment) -> Result<(), UsageError> {
 
 /// A `--server` that would take a credential elsewhere. `UPHEAP_TOKEN` is sent only to the server `UPHEAP_SERVER` or
 /// the config file names, as it never rotates and can do anything its owner can. Inside a run, every command talks
-/// only to `UPHEAP_SERVER`, whatever the sign-in, so an agent can't be talked into reaching another server.
-fn check_server_flag(command: &Command, app: &App, env_token_used: bool) -> Result<(), UsageError> {
+/// only to `UPHEAP_SERVER`, whatever the sign-in, so an agent can't be talked into reaching another server. `auth login`
+/// is held to the token's rule too, though it doesn't send the token: it writes its server into the config file, which
+/// the next command would send the token to.
+fn check_server_flag(command: &Command, app: &App, has_env_token: bool) -> Result<(), UsageError> {
     let Some(flag) = command.shared().and_then(|shared| shared.server.as_deref()) else {
         return Ok(());
     };
@@ -613,7 +615,7 @@ fn check_server_flag(command: &Command, app: &App, env_token_used: bool) -> Resu
             return Err(UsageError::ServerNotRuns { server });
         }
     }
-    if env_token_used {
+    if has_env_token {
         let own = config::resolve_server(None, app.env.server.as_deref(), app.config.server.as_deref());
         if !same(own.ok()) {
             return Err(UsageError::ServerNotTokens { server });
