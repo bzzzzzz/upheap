@@ -2,7 +2,8 @@
 
 How the web app looks and behaves, at every width: the principles, the core flows, the toolkit, the layout per
 width, each screen, and the rules that settle questions. What the product promises is in [product.md](product.md).
-The mockups live outside the repository, in the "Upheap layouts" canvas; a board is named where this doc relies on one.
+The mockups live outside the repository, as Upheap documents on the items they belong to; this doc records what they
+agreed and doesn't link them.
 
 This is the record of the agreed design: what each screen does, where things sit, and why. Exact copy, sizes,
 timings, routes, icons and keys are the code's (`web/src`); this doc says them only when the value is itself the
@@ -126,6 +127,12 @@ heap and the direct parent always show.
 An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may. Unarchiving
 there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the button is
 replaced by "Unarchive Infra first.", the parent a link.
+
+The heap's **context** is one click from its list: an icon button beside the heap name, after the name on a wide
+screen and a tablet and after the heap switcher on the phone's top bar, opens the Context tab of Settings (Heap
+settings). A screen reader hears it as "Heap context", and its tooltip says "Context". It is a link, so Back returns to
+the list. Everyone who sees the list can open Settings, so everyone sees it, on an archived heap too. It shows on the
+list only: the other pages of the heap reach Settings from the navigation.
 
 **Find** on a phone is a search button at the end of the top bar, before Select, which a screen reader hears as
 "Find in all heaps", on every page with the top bar: one tap opens it
@@ -277,7 +284,7 @@ weight is set on the Ranking page and the name and options on the Team page (bot
 each with its name, its options and a Use button for an admin; with none it points to the Team page. Using one gives
 it the weight it had, or the default weight.
 
-**Ranking** (the canvas boards "Wide · Ranking" and "Phone · Ranking") sets how much each factor counts. A Built in
+**Ranking** sets how much each factor counts. A Built in
 card has a row each for need, age, deadline and value per effort, and a Parameters card, shown when the heap has
 parameters in use, has one per parameter, with its options in order as the description, each a link to the heap's
 list filtered by that option. A team's parameter the heap uses is in the card, marked as the team's, and its weight is
