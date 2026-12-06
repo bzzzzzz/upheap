@@ -98,7 +98,7 @@ impl HeapApi<'_> {
             .post(&self.path(&["items", key, "turn"]), body, self.token)
             .await;
         let hint = format!(
-            "run the same command again with --accept-heap to add {} to your agent's heaps and send",
+            "run the same command again with --accept-heap to add {} to your default heaps and send",
             self.heap
         );
         self.named_if_missing(typed, sent)

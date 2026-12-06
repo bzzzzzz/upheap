@@ -26,7 +26,7 @@ pub struct SendArgs {
     /// Something to tell the agent, or - to read it from stdin. At most 2,000 characters
     #[arg(long, value_name = "TEXT")]
     pub line: Option<String>,
-    /// Add the item's heap to your agent's heaps if it isn't one
+    /// Add the item's heap to your default heaps if no agent of yours takes work from it
     #[arg(long)]
     pub accept_heap: bool,
     #[command(flatten)]
