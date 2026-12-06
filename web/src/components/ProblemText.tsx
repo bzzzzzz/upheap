@@ -53,6 +53,13 @@ const MESSAGES: Record<string, string> = {
   // The Password card on Account. An empty new password has its own words in the card.
   "field_empty.current_password": "Enter your current password.",
   wrong_password: "That isn't your current password.",
+  // The heap's Links card. An address is also a run's or review's link, so its words are generic.
+  "field_empty.url": "An address can't be empty.",
+  "invalid_fields.url": "An address must start with https:// or http://.",
+  "field_empty.link_name": "Each link needs a name.",
+  "field_too_long.link_name": "A link name can have at most 200 characters.",
+  "field_not_single_line.link_name": "A link name must be one line.",
+  duplicate_link_name: "Two links have the same name.",
   // The Command line card's token form.
   "invalid_fields.name": "Use at most 64 characters, without line breaks.",
   // Connecting a client such as the CLI (the consent page). The client built the link, so the fix is to run its

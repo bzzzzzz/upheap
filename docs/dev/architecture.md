@@ -649,7 +649,7 @@ and not on what a teammate added while it worked.
    own checks, so a run whose item someone else sent again hears `run_over`.
 3. **Taking back stays open** to every member who may edit items, holder or not, so an item never stays held by
    someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
-   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context.
+   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context and links.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
    knowing the rule.
@@ -801,7 +801,8 @@ principles; the commands and flags are in `upheap --help`. This section is how i
      whole tree is written once at its top; the nearer heap wins where they disagree. One that can't be read is
      left out with a warning rather than failing the run, since they only add to the item's own heap's context.
    - **The runner's instructions** go in the brief between Upheap's and the heaps' contexts. The heaps' contexts are
-     shared and say what the work is; how it is done is the runner's, so theirs wins on how.
+     shared and say what the work is; how it is done is the runner's, so theirs wins on how. Each heap's links
+     follow its context, as material, not instructions.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

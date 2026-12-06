@@ -57,7 +57,8 @@ Long text
   names its key: add the rest with `upheap step add`, don't add the item again.
 
 The usual order of work
-1. `upheap heap show`: the heap's context says what the project is and how work is done in it. Read it first.
+1. `upheap heap show`: the heap's context says what the project is and how work is done in it, and its links name
+   places that may be useful. Read it first.
 2. `upheap item list`: the ranked list, the most worth doing first. `upheap item show` prints one item in full,
    with its context, comments, steps, and questions with their answers. A reply marked "changed since your last
    run" was changed by the person after your last run: the new reply is the one to act on.
@@ -78,7 +79,8 @@ The usual order of work
    A note that belongs to a task that exists becomes a step of it: `upheap item to-step k3x9a --task m2p4q`; it
    closes the note as became.
    A note too big for tasks becomes a heap of its own: `upheap heap add "<name>" --from k3x9a --context-file -`
-   (the heap's context on stdin: what the project is and where its work lives). Then add its tasks and notes there
+   (the heap's context on stdin: what the project is and where its work lives; name its places with
+   `upheap heap edit <new> --link "Repo=https://…"`). Then add its tasks and notes there
    with `upheap item add "<title>" --heap <new> --from k3x9a --need expected --age keep`, and close the note with
    `upheap item became k3x9a`. The heap goes to the note's team, and
    its items join the queue with it. Add `--parent <the note's heap>` to put the new heap under that heap. In a run the heap is made only from the run's item, with a context.

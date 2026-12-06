@@ -39,6 +39,9 @@ pub enum ValidationError {
     /// A change of a heap's tag links names a tag to link and to unlink.
     #[error("a tag may not be both linked and unlinked")]
     TagLinkedAndUnlinked,
+    /// A heap's links name the same link more than once.
+    #[error("each link name may be listed once")]
+    DuplicateLinkName,
     /// A weights save names a tag more than once in the tag order.
     #[error("each tag may be listed once in the tag order")]
     DuplicateTag,
@@ -186,8 +189,10 @@ pub enum Field {
     BlockedReason,
     /// When a run's agent tool exited.
     ToolEndedAt,
-    /// The pull request a run watches.
+    /// The pull request a run watches, or a heap link's address.
     Url,
+    /// A heap link's name.
+    LinkName,
     /// What came while a pull request was watched.
     What,
     /// A document's Markdown.
@@ -251,6 +256,7 @@ impl Field {
             Self::BlockedReason => "blocked_reason",
             Self::ToolEndedAt => "tool_ended_at",
             Self::Url => "url",
+            Self::LinkName => "link_name",
             Self::What => "what",
             Self::Source => "source",
             Self::Image => "image",

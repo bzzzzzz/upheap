@@ -699,6 +699,7 @@ mod tests {
             name: Name::parse("Ops").expect("valid"),
             policy: crate::heap::HeapPolicy::default(),
             context: None,
+            links: Vec::new(),
             tag_order: Vec::new(),
             agents_prepare: false,
             origin_id: None,

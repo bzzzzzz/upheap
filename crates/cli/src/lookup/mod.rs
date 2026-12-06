@@ -143,6 +143,12 @@ pub enum LookupError {
         heap: String,
         ids: Vec<String>,
     },
+    #[error("{heap} has no link `{name}`{}", known_list(known))]
+    UnknownLink {
+        name: String,
+        heap: String,
+        known: Vec<String>,
+    },
     #[error("{heap} has no parameter `{name}`{}", known_list(known))]
     UnknownParameter {
         name: String,

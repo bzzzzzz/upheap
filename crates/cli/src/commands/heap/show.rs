@@ -1,5 +1,5 @@
 //! `upheap heap show [<heap>]`: a heap's name, where it sits in its team's tree, your priority for it, its ranking
-//! weights and its context.
+//! weights, its links and its context.
 
 use api_types::heaps::{HeapDto, HeapWeightsDto};
 use api_types::me::MeDto;
@@ -23,7 +23,7 @@ pub struct ShowArgs {
     pub shared: SharedArgs,
 }
 
-/// Prints the heap's name, its team, its ranking weights and its context. The parameters' weights cost a request,
+/// Prints the heap's name, its team, its ranking weights, its links and its context. The parameters' weights cost a request,
 /// made only for human output. `--json` prints the heap as the API returns it, and `--quiet` nothing.
 pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = named_heap(args.heap.as_deref(), app)?;
@@ -133,6 +133,23 @@ fn render(
     }
     out.line("")?;
     render_weights(&heap.weights, tag_order, parameters, out)?;
+    out.line("")?;
+    out.line_toned("Links", Tone::Strong)?;
+    if heap.links.is_empty() {
+        out.line_toned(
+            &format!("  None. Add one with: upheap heap edit {handle} --link \"<name>=<url>\""),
+            Tone::Dim,
+        )?;
+    } else {
+        let rows: Vec<Vec<Cell>> = heap
+            .links
+            .iter()
+            .map(|link| vec![Cell::new(link.name.clone()), Cell::new(link.url.clone())])
+            .collect();
+        for line in out.render_table(&rows) {
+            out.table_line("  ", &line)?;
+        }
+    }
     out.line("")?;
     out.line_toned("Context", Tone::Strong)?;
     match heap.context.as_deref().filter(|text| !text.is_empty()) {
