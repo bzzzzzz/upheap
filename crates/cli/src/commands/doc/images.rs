@@ -13,7 +13,8 @@ use crate::{CliError, Environment};
 /// Uploads each distinct local file an inline image of `source` names, to the item with `key` (typed as `typed`),
 /// and gives the source with each such destination replaced by the image's `image:<sha256>` address, the rest byte for
 /// byte. A path is local when it has no URL scheme and doesn't start with `//` or `#`; a relative one starts from
-/// `base_dir`. In a run, each must be under the working directory. Reference-style images and `image:` addresses are left alone.
+/// `base_dir`; in a run, each must be under the working directory. Reference-style images and `image:` addresses are
+/// left alone.
 pub(super) async fn upload_local_images(
     api: &HeapApi<'_>,
     typed: &str,
