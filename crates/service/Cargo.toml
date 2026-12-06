@@ -23,8 +23,8 @@ serde_json.workspace = true
 sha2.workspace = true
 store.workspace = true
 thiserror.workspace = true
-# `sync` for the proxy key fetch's lock.
-tokio = { workspace = true, features = ["sync"] }
+# `sync` for the proxy key fetch's lock and the password hash limit, `time` for the wait on it.
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 uuid.workspace = true
 

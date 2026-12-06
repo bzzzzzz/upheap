@@ -3,13 +3,13 @@
 //! Session tokens are 256-bit random values. The client holds the token; the database holds only its SHA-256,
 //! so a leaked database can't be used to sign in.
 
-use std::sync::LazyLock;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, LazyLock};
 
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use domain::Timestamp;
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
 use domain::heap::Heap;
@@ -18,10 +18,12 @@ use domain::team::Team;
 use domain::text::Name;
 use domain::user::{DisplayName, Email, User, validate_new_password};
 use domain::validation::{Field, ValidationError};
+use domain::{Duration, Timestamp};
 use rand::RngCore;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use store::{StoreError, TransactionTrait};
+use tokio::sync::Semaphore;
 
 use crate::email_confirmation::Registered;
 use crate::{Principal, ServiceError, Services};
@@ -120,16 +122,18 @@ pub(crate) fn validate_registration(registration: Registration<'_>) -> Result<Va
 
 /// Hashes the password of a checked registration. Costly (argon2), so it runs off the async threads and callers do
 /// it as late as they can.
-pub(crate) async fn hash_registration(valid: ValidRegistration) -> Result<NewAccount, ServiceError> {
-    let password = valid.password;
-    let password_hash = run_blocking(move || hash_password(&password)).await?;
-    Ok(NewAccount {
-        email: valid.email,
-        username: valid.username,
-        display_name: valid.display_name,
-        team_name: valid.team_name,
-        password_hash,
-    })
+impl Services {
+    pub(crate) async fn hash_registration(&self, valid: ValidRegistration) -> Result<NewAccount, ServiceError> {
+        let password = valid.password;
+        let password_hash = self.run_blocking(move || hash_password(&password)).await?;
+        Ok(NewAccount {
+            email: valid.email,
+            username: valid.username,
+            display_name: valid.display_name,
+            team_name: valid.team_name,
+            password_hash,
+        })
+    }
 }
 
 /// What a person typed to name an account: an email address, or a username.
@@ -180,7 +184,7 @@ impl Services {
         if !self.settings.allow_registration {
             return Err(ServiceError::RegistrationClosed);
         }
-        let account = hash_registration(validate_registration(registration)?).await?;
+        let account = self.hash_registration(validate_registration(registration)?).await?;
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
@@ -241,12 +245,16 @@ impl Services {
     ///
     /// Unknown logins and wrong passwords fail the same way, with [`ServiceError::InvalidCredentials`], after the
     /// same amount of work, and the attempt stays counted. One past the limit fails with
-    /// [`ServiceError::TooManySignInAttempts`] before the password is checked.
+    /// [`ServiceError::TooManySignInAttempts`] before the password is checked. A login that can't name an account
+    /// fails at once, without the work. If the server is too busy to check the password it fails with
+    /// [`ServiceError::Busy`], and the attempt stays counted.
     pub(crate) async fn verify_login(&self, login: &str, password: &str) -> Result<(User, String), ServiceError> {
         let (user, attempts_key) = self.find_sign_in_user(login).await?;
-        if let Some(key) = &attempts_key {
-            self.count_sign_in_attempt(key).await?;
-        }
+        let Some(attempts_key) = attempts_key else {
+            tracing::info!("sign-in rejected");
+            return Err(ServiceError::InvalidCredentials);
+        };
+        self.count_sign_in_attempt(&attempts_key).await?;
         let stored_hash = match &user {
             Some(user) => store::users::find_password_hash(&self.db, user.id).await?,
             None => None,
@@ -256,11 +264,11 @@ impl Services {
             .or_else(|| DUMMY_HASH.clone())
             .ok_or_else(|| ServiceError::PasswordHashing("no dummy hash".into()))?;
         let password = password.to_owned();
-        let verified = run_blocking(move || Ok(verify_password(&password, &hash))).await?;
+        let verified = self.run_blocking(move || Ok(verify_password(&password, &hash))).await?;
 
-        match (user.filter(|_| known && verified), attempts_key) {
-            (Some(user), Some(key)) => Ok((user, key)),
-            _ => {
+        match user.filter(|_| known && verified) {
+            Some(user) => Ok((user, attempts_key)),
+            None => {
                 tracing::info!("sign-in rejected");
                 Err(ServiceError::InvalidCredentials)
             }
@@ -271,7 +279,7 @@ impl Services {
     /// and the key its attempts are counted under. An account's attempts count under its email address whichever way
     /// it's named, so switching between the two gets no more tries. A name no account has is counted too, under the
     /// address or `@` and the username, which no address can be; one that can't be an address or username at all
-    /// can't have an account, so it isn't.
+    /// can't have an account, so it isn't counted or checked.
     async fn find_sign_in_user(&self, login: &str) -> Result<(Option<User>, Option<String>), ServiceError> {
         let Some(login) = Login::parse(login) else {
             return Ok((None, None));
@@ -375,13 +383,16 @@ impl Services {
             .ok_or(ServiceError::WrongPassword)?;
         let current = current.to_owned();
         let verified_hash = stored_hash.clone();
-        if !run_blocking(move || Ok(verify_password(&current, &verified_hash))).await? {
+        if !self
+            .run_blocking(move || Ok(verify_password(&current, &verified_hash)))
+            .await?
+        {
             self.add_to_sign_in_count(&account_key).await?;
             tracing::info!(user_id = %user.id, "password change rejected");
             return Err(ServiceError::WrongPassword);
         }
         let new = new.to_owned();
-        let new_hash = run_blocking(move || hash_password(&new)).await?;
+        let new_hash = self.run_blocking(move || hash_password(&new)).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();
@@ -589,11 +600,142 @@ pub(crate) fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
-/// Runs CPU-heavy work (argon2) off the async workers.
-pub(crate) async fn run_blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
-) -> Result<T, ServiceError> {
-    tokio::task::spawn_blocking(work)
+/// How long a request waits for a hash permit, and what `Retry-After` then says. Well under the 30 s request
+/// timeout, and long enough to ride out a burst.
+const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The limit on password hashes running at once in this process. Each takes about 19 MiB.
+#[derive(Clone)]
+pub(crate) struct HashLimit {
+    permits: Arc<Semaphore>,
+    /// How long to wait for a permit. [`HASH_WAIT`], shorter in tests.
+    wait: std::time::Duration,
+}
+
+impl HashLimit {
+    pub(crate) fn new(limit: NonZeroUsize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(limit.get())),
+            wait: HASH_WAIT,
+        }
+    }
+}
+
+impl Services {
+    /// Runs CPU-heavy work (argon2) off the async workers, one of at most `password_hash_limit` at a time. Waits up
+    /// to [`HASH_WAIT`] for its turn, and fails with [`ServiceError::Busy`] when it doesn't come.
+    ///
+    /// The permit is taken here and moves into the blocking task, so a request dropped while the work runs doesn't
+    /// free it early.
+    pub(crate) async fn run_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
+    ) -> Result<T, ServiceError> {
+        let limit = &self.hash_limit;
+        let permit = tokio::time::timeout(limit.wait, limit.permits.clone().acquire_owned())
+            .await
+            .map_err(|_| ServiceError::Busy {
+                retry_after: Duration::from_millis(i64::try_from(HASH_WAIT.as_millis()).unwrap_or(i64::MAX)),
+            })?
+            .map_err(|e| ServiceError::PasswordHashing(e.to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        })
         .await
         .map_err(|e| ServiceError::PasswordHashing(e.to_string()))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration as StdDuration;
+
+    use googletest::prelude::*;
+
+    use crate::{ManualClock, Settings};
+
+    use super::*;
+
+    /// Services that allow one hash at a time and wait 50 ms for it.
+    async fn one_at_a_time() -> std::result::Result<Services, Box<dyn std::error::Error>> {
+        let db = store::connect("sqlite::memory:", 1).await?;
+        let settings = Settings {
+            password_hash_limit: NonZeroUsize::MIN,
+            ..Settings::default()
+        };
+        let mut services = Services::new(db, Arc::new(ManualClock::new(Timestamp::EPOCH)), settings);
+        services.hash_limit.wait = StdDuration::from_millis(50);
+        Ok(services)
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn one_permit_runs_one_hash_at_a_time() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        // Arrange
+        let services = one_at_a_time().await?;
+        // A wait long enough for all the jobs to take their turn.
+        let mut services_waiting = services.clone();
+        services_waiting.hash_limit.wait = StdDuration::from_secs(30);
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+
+        // Act
+        let jobs: Vec<_> = (0..4)
+            .map(|_| {
+                let services = services_waiting.clone();
+                let (running, most) = (running.clone(), most.clone());
+                tokio::spawn(async move {
+                    services
+                        .run_blocking(move || {
+                            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(now, Ordering::SeqCst);
+                            std::thread::sleep(StdDuration::from_millis(50));
+                            running.fetch_sub(1, Ordering::SeqCst);
+                            Ok(())
+                        })
+                        .await
+                })
+            })
+            .collect();
+        for job in jobs {
+            job.await??;
+        }
+
+        // Assert
+        expect_that!(most.load(Ordering::SeqCst), eq(1));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn no_permit_in_time_is_busy() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        // Arrange
+        let services = one_at_a_time().await?;
+        let _held = services.hash_limit.permits.clone().acquire_owned().await?;
+
+        // Act
+        let result = services.run_blocking(|| Ok(())).await;
+
+        // Assert
+        expect_that!(result, err(matches_pattern!(ServiceError::Busy { .. })));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_login_that_names_no_account_fails_without_a_hash() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        // Arrange
+        let services = one_at_a_time().await?;
+        let _held = services.hash_limit.permits.clone().acquire_owned().await?;
+
+        // Act
+        let result = services.sign_in("a b", "pw").await;
+
+        // Assert
+        expect_that!(result, err(matches_pattern!(ServiceError::InvalidCredentials)));
+        Ok(())
+    }
 }

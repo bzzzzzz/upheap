@@ -14,7 +14,7 @@ use mail::Mail;
 use serde_json::json;
 use store::{StoreError, TransactionTrait};
 
-use crate::auth::{SessionToken, random_token, run_blocking, sha256_hex, verify_password};
+use crate::auth::{SessionToken, random_token, sha256_hex, verify_password};
 use crate::{MailSettings, Principal, ServiceError, Services};
 
 impl Services {
@@ -81,7 +81,10 @@ impl Services {
             .await?
             .ok_or(ServiceError::WrongPassword)?;
         let current = current_password.to_owned();
-        if !run_blocking(move || Ok(verify_password(&current, &stored_hash))).await? {
+        if !self
+            .run_blocking(move || Ok(verify_password(&current, &stored_hash)))
+            .await?
+        {
             self.add_to_sign_in_count(&sha256_hex(user.email.as_str())).await?;
             tracing::info!(user_id = %user.id, "email change rejected");
             return Err(ServiceError::WrongPassword);

@@ -77,3 +77,10 @@ change is in the account's history. The commands take the same environment varia
 Exit codes: `0` done, or already so, `2` wrong arguments, `3` no such user, `4` the account signs in through the
 provider (`deactivate` and `reactivate`), `5` the database can't be reached, `1` anything else, a database a version
 behind included.
+
+## Password guessing
+
+The server limits sign-in attempts per account and bounds password hashes (`UPHEAP_PASSWORD_HASH_LIMIT`; past it a
+sign-in gets `503`), but neither stops one client trying a password on many accounts, or crowding out real sign-ins.
+Rate-limit `POST /api/v1/auth/login` and `POST /api/v1/auth/register` per client at the reverse proxy, as in the nginx
+example in [Mail](mail.md#setting-it-up).

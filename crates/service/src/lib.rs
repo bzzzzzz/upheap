@@ -95,6 +95,8 @@ pub struct Settings {
     pub base_url: String,
     /// The limits on a document's images.
     pub documents: DocumentLimits,
+    /// The most password hashes run at once. Memory is about this times 19 MiB.
+    pub password_hash_limit: std::num::NonZeroUsize,
 }
 
 /// What a document's images may be, set by the operator.
@@ -117,8 +119,8 @@ impl Default for DocumentLimits {
 }
 
 impl Default for Settings {
-    /// Registration closed, 30-day sessions, the default sign-in limit, no provider or proxy, no group-managed team, no SCIM and
-    /// `http://localhost:8080` as the base URL.
+    /// Registration closed, 30-day sessions, the default sign-in limit, no provider or proxy, no group-managed team, no SCIM,
+    /// `http://localhost:8080` as the base URL, and as many password hashes at once as the process has CPUs.
     fn default() -> Self {
         Self {
             allow_registration: false,
@@ -132,6 +134,7 @@ impl Default for Settings {
             operator_contact: None,
             base_url: "http://localhost:8080".to_owned(),
             documents: DocumentLimits::default(),
+            password_hash_limit: std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
         }
     }
 }
@@ -165,10 +168,13 @@ pub struct Services {
     mail: Option<Arc<MailSettings>>,
     /// Counts IDs made in the same millisecond, so they still sort in the order they were made.
     id_context: Arc<Mutex<uuid::ContextV7>>,
+    /// Bounds the password hashes running at once.
+    hash_limit: auth::HashLimit,
 }
 
 impl Services {
     pub fn new(db: DatabaseConnection, clock: Arc<dyn Clock>, settings: Settings) -> Self {
+        let hash_limit = auth::HashLimit::new(settings.password_hash_limit);
         Self {
             db,
             clock,
@@ -176,6 +182,7 @@ impl Services {
             settings: Arc::new(settings),
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
+            hash_limit,
         }
     }
 

@@ -124,6 +124,7 @@ fn test_settings(allow_registration: bool) -> Settings {
         operator_contact: None,
         base_url: "https://upheap.example".to_owned(),
         documents: service::DocumentLimits::default(),
+        ..Settings::default()
     }
 }
 

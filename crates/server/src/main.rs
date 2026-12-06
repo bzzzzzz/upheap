@@ -81,6 +81,7 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
                 image_max_bytes: config.document_image_max_bytes,
                 max_images: config.document_max_images,
             },
+            password_hash_limit: config.password_hash_limit,
         },
     );
     match &config.mail {

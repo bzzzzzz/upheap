@@ -15,7 +15,7 @@ use mail::Mail;
 use serde_json::json;
 use store::{StoreError, TransactionTrait};
 
-use crate::auth::{Login, SessionGrant, hash_password, random_token, run_blocking, sha256_hex};
+use crate::auth::{Login, SessionGrant, hash_password, random_token, sha256_hex};
 use crate::{MailSettings, Principal, ServiceError, Services};
 
 /// A reset link just made. It holds the only copy of the token.
@@ -174,7 +174,7 @@ impl Services {
         let user = self.load_reset_link_user(&link).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let new = new.to_owned();
-        let new_hash = run_blocking(move || hash_password(&new)).await?;
+        let new_hash = self.run_blocking(move || hash_password(&new)).await?;
 
         // After the hashing, which takes a while.
         let now = self.now();

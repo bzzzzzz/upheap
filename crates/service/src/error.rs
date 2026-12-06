@@ -84,6 +84,9 @@ pub enum ServiceError {
     /// The account used up its address changes for now, which each mail a link.
     #[error("too many address changes for this account; try again in {}", in_minutes(*retry_after))]
     TooManyAddressChanges { retry_after: Duration },
+    /// Too many password hashes are running; try again.
+    #[error("the server is busy; try again shortly")]
+    Busy { retry_after: Duration },
     #[error("an account with this email already exists")]
     EmailTaken,
     /// Another user or team has the username or team slug, or another heap of the team has the heap slug. `hint` is
