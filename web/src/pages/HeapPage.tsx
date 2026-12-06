@@ -12,6 +12,8 @@ import { useMe } from "../api/queries/me";
 import { rowClass } from "../components/HeapSwitcher";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
+import { compactButtonClass } from "../components/buttons";
+import { HeapContextLink } from "../components/HeapContextLink";
 import {
   ComingRow,
   focusFirstRow,
@@ -440,11 +442,14 @@ function ListPage({
       {/* Room under the list, so the last row clears the hint bar and a toast over it. */}
       <div className="lg:pointer-fine:pb-12">
         <div className="flex items-center justify-between gap-4 sm:mt-6 sm:mb-4">
-          {/* On a phone the heap name is already at the top, as the heap switcher. */}
-          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight max-sm:sr-only">
-            {heap.name}
-            {team && <span className="font-normal text-muted"> · {team}</span>}
-          </h1>
+          <div className="flex min-w-0 items-center gap-1">
+            {/* On a phone the heap name is already at the top, as the heap switcher, with the context link beside it. */}
+            <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight max-sm:sr-only">
+              {heap.name}
+              {team && <span className="font-normal text-muted"> · {team}</span>}
+            </h1>
+            <HeapContextLink heapRef={heapRef} className={`${compactButtonClass.icon} max-sm:hidden`} />
+          </div>
           <AddItem heapRef={heapRef} view={view} search={search} disabled={heap.archived} />
         </div>
 
