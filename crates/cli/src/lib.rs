@@ -353,11 +353,11 @@ enum WorkCommand {
     Log(commands::work::log::LogArgs),
     /// Take the next item and start a run on it
     Claim(commands::work::claim::ClaimArgs),
-    /// The heaps your agent takes work from
+    /// The heaps this host takes work from
     Heaps(commands::work::heaps::HeapsListArgs),
-    /// Add a heap to the heaps your agent takes work from
+    /// Add a heap to the heaps this host takes work from
     Accept(commands::work::heaps::AcceptArgs),
-    /// Take a heap out of the heaps your agent takes work from
+    /// Take a heap out of the heaps this host takes work from
     Leave(commands::work::heaps::LeaveArgs),
     /// Work the queue: claim an item, start an agent tool on it, record how the run ended, and go on
     Run(commands::work::run::RunArgs),

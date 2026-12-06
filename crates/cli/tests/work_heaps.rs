@@ -1,4 +1,5 @@
-//! `upheap work heaps`, `work accept` and `work leave`: the heaps your agent takes work from.
+//! `upheap work heaps`, `work accept` and `work leave`: the heaps this host takes work from.
+//! A host with no heaps of its own takes work from the default heaps; the host-specific cases are in `agents_per_host`.
 
 mod common;
 
@@ -24,7 +25,9 @@ async fn a_new_persons_set_is_empty_and_says_how_to_add() -> Result<()> {
     expect_that!(heaps.exited(0), eq(true));
     expect_that!(
         heaps.stdout,
-        eq("Your agent takes work from no heaps yet. Add one with: upheap work accept <heap>\n")
+        eq(
+            "ada-laptop takes work from your default heaps, which has none yet. Add one with: upheap work accept <heap>\n"
+        )
     );
     expect_that!(quiet.stdout, eq(""));
     expect_that!(
@@ -54,13 +57,17 @@ async fn accepting_says_now_then_already_and_the_heap_is_listed() -> Result<()> 
     expect_that!(first.exited(0), eq(true));
     expect_that!(
         first.stdout,
-        eq("Your agent now takes work from Personal (ada/personal).\n")
+        eq("Your default heaps now include Personal (ada/personal).\n")
     );
     expect_that!(
         again.stdout,
-        eq("Your agent already takes work from Personal (ada/personal).\n")
+        eq("Your default heaps already include Personal (ada/personal).\n")
     );
     expect_that!(quiet_accept.stdout, eq("ada/personal\n"));
+    expect_that!(
+        heaps.stdout,
+        starts_with("ada-laptop takes work from your default heaps:\n")
+    );
     expect_that!(heaps.stdout, contains_regex(r"(?m)^HEAP\s+NAME$"));
     expect_that!(heaps.stdout, contains_regex(r"(?m)^ada/personal\s+Personal$"));
     expect_that!(quiet.stdout, eq("ada/personal\n"));
@@ -87,11 +94,11 @@ async fn leaving_says_no_longer_then_didnt() -> Result<()> {
     expect_that!(first.exited(0), eq(true));
     expect_that!(
         first.stdout,
-        eq("Your agent no longer takes work from Personal (ada/personal).\n")
+        eq("Your default heaps no longer include Personal (ada/personal).\n")
     );
     expect_that!(
         again.stdout,
-        eq("Your agent didn't take work from Personal (ada/personal).\n")
+        eq("Your default heaps didn't include Personal (ada/personal).\n")
     );
     expect_that!(heaps.stdout, eq(""));
     Ok(())
@@ -145,7 +152,7 @@ async fn leaving_a_heap_where_the_agent_holds_items_lists_them_and_exits_3_until
     expect_that!(done.exited(0), eq(true));
     expect_that!(
         done.stdout,
-        eq("Your agent no longer takes work from Personal (ada/personal). Took back 2 items; 0 runs finish first.\n")
+        eq("Your default heaps no longer include Personal (ada/personal). Took back 2 items; 0 runs finish first.\n")
     );
     Ok(())
 }

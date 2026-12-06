@@ -6,7 +6,7 @@
 use api_types::work::{ClaimDto, ClaimRequestDto};
 use clap::Args;
 
-use super::{HeapsArgs, journey, missing_agents, resolve_heaps};
+use super::{HeapsArgs, agent_name, journey, missing_agents, resolve_heaps};
 use crate::commands::{SharedArgs, UsageError};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
@@ -30,7 +30,14 @@ pub async fn run(args: ClaimArgs, app: &App, out: &mut Output) -> Result<(), Cli
     let token = app.access_token(&client).await?;
     let heaps = resolve_heaps(&args.heaps, app, &client, &token).await?;
     let claimed = client
-        .post::<ClaimDto>(&["work", "runs"], &ClaimRequestDto { heaps, agent: None }, &token)
+        .post::<ClaimDto>(
+            &["work", "runs"],
+            &ClaimRequestDto {
+                heaps,
+                agent: agent_name(app),
+            },
+            &token,
+        )
         .await
         .map_err(|err| missing_agents(err, None))?;
     match (out.mode(), &claimed.value.run) {

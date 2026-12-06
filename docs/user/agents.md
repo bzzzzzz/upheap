@@ -23,44 +23,51 @@ When it starts, the loop runs `<tool> --version` and refuses to start, before it
 older than the oldest version it supports (step 1) or if it can't read a version in what the tool printed.
 `claude update` or `copilot update` brings the tool up to date.
 
-At start-up, the loop adds the heaps it was started for to your agent's heaps, or your default heap when it was
-started for none, and says so the first time (`Added Website to your agent's heaps.`).
+At start-up, the loop adds the heaps it was started for to this host's heaps, or your default heap when it was
+started for none, and says so the first time (`Added Website to ada-laptop's heaps.`, or `Added Website to your
+default heaps.` when this host has no heaps of its own).
 
-## Your agent's heaps
+## Which heaps your agents take work from
 
-Your agent's heaps are the heaps your agent takes work from. They are kept with your account, so every machine sees
-the same ones.
+Each machine that runs a loop is an agent, named by its host name. An agent takes work from its own heaps when it has
+any, and otherwise from your default heaps. Both are kept with your account, so every machine sees the same ones. A
+machine whose host name can't be read has no agent of its own: its loop says so and takes work from your default
+heaps.
 
 ```sh
-upheap work heaps                  # the heaps your agent takes work from
+upheap work heaps                  # the heaps this host takes work from
 upheap work accept acme/website    # add a heap: team/heap, or a heap slug only one of your teams has
 upheap work leave acme/website     # take a heap out
+upheap work heaps --default        # the same for your default heaps; accept and leave take --default too
 ```
 
-`work heaps` lists them as `team/heap` and the heap's name. Any member of a heap's team may add it, archived or not,
-and adding a heap that is already there, or taking out one that isn't, changes nothing. Leaving a team, or being
-removed from it, takes its heaps out of your agent's heaps, and rejoining doesn't bring them back. `upheap work run`
-adds the heaps it is started for, so you rarely need `work accept`. A loop started with no heap adds your default heap
-back, so to keep your default heap out, start the loop with `--heap`, or pick another default with `upheap heap use`.
+`work heaps` says which of the two this host takes work from and lists the heaps as `team/heap` and the heap's name.
+`work accept` and `work leave` change this host's own heaps when it has some, and your default heaps when it has none.
+Taking out the last of its own heaps puts the host back on your default heaps. With `--default` they change your
+default heaps whichever the host takes work from. Any member of a heap's team may add it, archived or not, and adding
+a heap that is already there, or taking out one that isn't, changes nothing. Leaving a team, or being removed from it,
+takes its heaps out, and rejoining doesn't bring them back.
 
-With `--heap`, or `UPHEAP_HEAP` set, the loop, `work next`, `work queue` and `work claim` look in those heaps only,
-and `work run` adds them to your agent's heaps. Without either, they take work from all of your agent's heaps, and
-`work run` adds your default heap (`upheap heap use`) to them first. A heap named that isn't one of your agent's
-heaps gives no work to `work next`, `work queue` and `work claim`: add it with `work accept`.
+`upheap work run` adds the heaps it is started for. With `--heap`, or `UPHEAP_HEAP` set, they join this host's own
+heaps, which takes the host off your default heaps, and the loop, `work next`, `work queue` and `work claim` look in
+those heaps only. Without either, they take work from this host's heaps, and `work run` adds your default heap
+(`upheap heap use`) to them first: to its own heaps if it has some, else to your default heaps. So to keep your default
+heap out, start the loop with `--heap`, or pick another default with `upheap heap use`. A heap named that isn't one of
+this host's heaps gives no work to `work next`, `work queue` and `work claim`: add it with `work accept`.
 
-The web app's Agents page shows the set as "Default heaps", folded at first. It lists each heap with how many items
-agents hold there, and has Add a heap and Remove. A loop that names the host it runs on appears there as an agent,
-by host name, once it has claimed, with its own Add a heap and Remove, and Remove agent. An agent with heaps of its
-own takes work only from them; one without takes from the Default heaps. Remove acts at once, with Undo, when agents
-hold nothing there or in the heaps made from its items. When they do hold items, Remove asks first, naming what is
-taken back now and what finishes its run first. Remove agent always asks first and has no Undo: the agent's own heaps
-go with it, and the items it holds there that no other set reaches are taken back.
+The web app's Agents page shows your default heaps as "Default heaps", folded at first. It lists each heap with how
+many items agents hold there, and has Add a heap and Remove. Every loop appears there as an agent, by host name, once
+it has claimed, with its own Add a heap and Remove, and Remove agent. An agent with heaps of its own takes work only
+from them; one without takes from the Default heaps. Remove acts at once, with Undo, when agents hold nothing there or
+in the heaps made from its items. When they do hold items, Remove asks first, naming what is taken back now and what
+finishes its run first. Remove agent always asks first and has no Undo: the agent's own heaps go with it, and the
+items it holds there that no other set reaches are taken back.
 
 ## Sending, and heaps your agent doesn't take work from
 
 A send opens a turn for your agent, so it only makes sense in a heap your agent takes work from: a turn in any other
 heap would sit there with nobody to work on it. `upheap item send` in such a heap is refused with `heap_not_agents`.
-Run the same command again with `--accept-heap` to put the heap among your agent's heaps and send in one step, or
+Run the same command again with `--accept-heap` to put the heap among your default heaps and send in one step, or
 run `upheap work accept` first. `upheap item add --send` is refused the same way, and adds nothing. A heap made from an
 item of one of your agent's heaps counts as one of them, so it stays in your agent's reach through the heap it was made
 from, even after you take it out with `work leave`. Moving that item to a heap your agent doesn't take work from takes
@@ -85,7 +92,7 @@ open again and the agent takes it with nothing more to do. If the blocker is clo
 or moves to another heap, the item stays blocked and waits for you, still with its turn; once you unblock it, the
 agent takes it.
 
-`upheap work leave` takes a heap out of your agent's heaps. If your agent holds items there, and in the heaps made from
+`upheap work leave` takes a heap out of this host's heaps (or your default heaps, with `--default`). If your agent holds items there, and in the heaps made from
 its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish
 that run first. A turn whose run ends without reaching its goal is taken back then, and a turn sent all the way opens
 no further stage in the heap. If the run goes quiet instead (its loop stopped), the turn is taken back once the run

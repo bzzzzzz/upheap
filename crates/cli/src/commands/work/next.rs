@@ -6,7 +6,7 @@
 use api_types::work::WorkNextDto;
 use clap::Args;
 
-use super::{HeapsArgs, journey, missing_agents, resolve_heaps, waiting_text};
+use super::{HeapsArgs, agent_name, journey, missing_agents, resolve_heaps, waiting_text};
 use crate::commands::SharedArgs;
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
@@ -26,7 +26,8 @@ pub async fn run(args: NextArgs, app: &App, out: &mut Output) -> Result<(), CliE
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let heaps = resolve_heaps(&args.heaps, app, &client, &token).await?;
-    let query = [("heaps", heaps.join(","))];
+    let mut query = vec![("heaps", heaps.join(","))];
+    query.extend(agent_name(app).map(|name| ("agent", name)));
     let next = client
         .get::<WorkNextDto>(&["work", "next"], &query, &token)
         .await
