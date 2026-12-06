@@ -160,7 +160,7 @@ comment you add after the run ended waits for the item's next turn. Only your ow
    questions and comments, publish documents, and make a note or a reminder a task and start it. It may also add
    items and a heap made from its note, and say which of the items it made block which. Anything else is refused with
    exit 3. A file flag (`--file`, `--context-file` and the like) and the images a document names read only `-`
-   (stdin) or a file under the directory it runs in, symlinks out of it included; anything else is refused with
+   (stdin) or a file under the directory it runs in; a path or a symlink that leads out of it is refused with
    exit 2.
 2. **Without `--root`, a run works in the directory the loop was started in.** To prepare an item (give it its
    context, or make it a defined task), `claude` may run the `upheap` commands a run uses (not `auth`), read files
