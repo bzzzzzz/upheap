@@ -224,7 +224,7 @@ mod tests {
     /// A changed block with the word diff the server makes from `old` to `new`.
     fn changed(old: &str, new: &str) -> DocumentDiffBlockDto {
         let mut block = block(DocumentBlockChangeDto::Changed, new, None);
-        block.words = domain::text_diff::diff_words(old, new).map(Into::into);
+        block.words = domain::text_diff::diff_words(old, new, None).map(Into::into);
         block
     }
 

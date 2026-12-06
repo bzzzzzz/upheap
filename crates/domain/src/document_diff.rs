@@ -110,7 +110,7 @@ fn words_of(old: &BlockSide, new: &BlockSide) -> Option<WordDiff> {
             && side.text.chars().count() <= MAX_WORD_DIFF_CHARS
     };
     if is_text(old) && is_text(new) {
-        diff_words(&old.text, &new.text)
+        diff_words(&old.text, &new.text, None)
     } else {
         None
     }

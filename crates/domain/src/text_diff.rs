@@ -5,6 +5,7 @@
 //! a diff reads worse than the two versions in full, so there is none.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use similar::{ChangeTag, TextDiff};
 
@@ -48,17 +49,21 @@ pub struct WordDiff {
 /// The word diff from `before` to `after`. `None` when the texts are equal, when neither has a word, or when fewer
 /// than [`MIN_KEPT_PERCENT`] of the longer version's words stay the same.
 ///
-/// Size assumption: texts are at most a context's 20,000 characters, some 4,000 words, and a page of history holds up
-/// to 200 edits. Myers' diff costs the texts' length times the number of edits, so it is cheap for the small edits
-/// most changes are. A rewrite would be the costly case, and a count of the words the versions share turns it away
-/// before any diff is made. What gets past the count keeps its words in another order: moving half of a 4,000-word
-/// text takes about 3 ms in a release build, and reversing every word, the worst case, about 80 ms. If such edits
-/// become common or texts grow much longer, bound the diff's work or move it off the async threads.
-pub fn diff_words(before: &str, after: &str) -> Option<WordDiff> {
+/// Myers' diff costs the texts' length times the number of edits, so it is cheap for the small edits most changes
+/// are. A rewrite would be costly, and a count of the words the versions share turns it away before any diff is made.
+/// What gets past the count keeps its words in another order, and that can be costly too: reversing a context of
+/// 10,000 one-letter words takes seconds. So the diff stops at `deadline` when there is one: past it, what is left of
+/// the texts counts as removed and added whole, which usually keeps too little for a diff. The caller, which owns the
+/// clock, drops a diff that finished after its deadline, so a cut-short diff is never shown.
+pub fn diff_words(before: &str, after: &str, deadline: Option<Instant>) -> Option<WordDiff> {
     if before == after || !could_keep_enough(before, after) {
         return None;
     }
-    let diff = TextDiff::from_words(before, after);
+    let mut config = TextDiff::configure();
+    if let Some(deadline) = deadline {
+        config.deadline(deadline);
+    }
+    let diff = config.diff_words(before, after);
     let tokens: Vec<(ChangeTag, &str)> = diff
         .iter_all_changes()
         .map(|change| (change.tag(), change.value()))
@@ -174,6 +179,7 @@ fn is_blank(text: &str) -> bool {
 mod tests {
     use googletest::prelude::*;
     use proptest::prelude::*;
+    use std::time::Duration;
 
     use super::DiffPieceKind::{Added, Removed, Same};
     use super::*;
@@ -182,8 +188,12 @@ mod tests {
         DiffPiece::new(kind, text)
     }
 
+    fn diff_of(before: &str, after: &str) -> Option<WordDiff> {
+        diff_words(before, after, None)
+    }
+
     fn pieces_of(before: &str, after: &str) -> Option<Vec<DiffPiece>> {
-        diff_words(before, after).map(|diff| diff.pieces)
+        diff_of(before, after).map(|diff| diff.pieces)
     }
 
     /// Whether a removed and an added piece are split only by spaces, which grouping should have joined.
@@ -270,28 +280,28 @@ mod tests {
 
     #[gtest]
     fn a_rewrite_has_no_diff() {
-        expect_that!(diff_words("Old plan for the launch", "A wholly new idea here"), none());
+        expect_that!(diff_of("Old plan for the launch", "A wholly new idea here"), none());
         // One word of five kept is 20%, under the cut-off.
-        expect_that!(diff_words("Write the docs today", "Write tests and fix bugs"), none());
+        expect_that!(diff_of("Write the docs today", "Write tests and fix bugs"), none());
     }
 
     #[gtest]
     fn the_cut_off_counts_the_longer_versions_words() {
         // Two of five words kept: exactly 40%.
-        expect_that!(diff_words("one two", "one two three four five"), some(anything()));
+        expect_that!(diff_of("one two", "one two three four five"), some(anything()));
         // Two of six: under.
-        expect_that!(diff_words("one two", "one two three four five six"), none());
+        expect_that!(diff_of("one two", "one two three four five six"), none());
     }
 
     #[gtest]
     fn equal_or_wordless_texts_have_no_diff() {
-        expect_that!(diff_words("Same text", "Same text"), none());
-        expect_that!(diff_words(" ", "\n"), none());
+        expect_that!(diff_of("Same text", "Same text"), none());
+        expect_that!(diff_of(" ", "\n"), none());
     }
 
     #[gtest]
     fn a_spacing_change_is_a_diff_of_whitespace_only() {
-        let diff = diff_words("one two", "one\ntwo");
+        let diff = diff_of("one two", "one\ntwo");
 
         expect_that!(
             diff,
@@ -306,7 +316,7 @@ mod tests {
             }))
         );
         expect_that!(
-            diff_words("ship on Friday", "ship on Monday"),
+            diff_of("ship on Friday", "ship on Monday"),
             some(field!(WordDiff.spacing_only, is_false()))
         );
     }
@@ -335,7 +345,36 @@ mod tests {
     #[gtest]
     fn a_rewrite_with_the_same_words_in_another_order_is_still_judged_by_the_diff() {
         // Every word is shared, so the count lets it through, but the diff keeps only two of six.
-        expect_that!(diff_words("a b c d e f", "f e d c b a"), none());
+        expect_that!(diff_of("a b c d e f", "f e d c b a"), none());
+    }
+
+    /// 10,000 one-letter words, the most a 20,000-character text holds, and the same words in reverse order.
+    fn reversed_pair() -> (String, String) {
+        // Letters from a fixed linear congruential sequence, so the words read as random but every run is the same.
+        let mut state: u32 = 1;
+        let words: Vec<String> = (0..10_000)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
+                char::from(b'a' + letter).to_string()
+            })
+            .collect();
+        let before = words.join(" ");
+        let after: Vec<&str> = words.iter().rev().map(String::as_str).collect();
+        (before, after.join(" "))
+    }
+
+    #[gtest]
+    fn a_reordering_too_costly_to_diff_stops_at_the_deadline() {
+        let (before, after) = reversed_pair();
+        let started = Instant::now();
+
+        // A deadline already passed: the diff gives up at once and keeps too little.
+        let diff = diff_words(&before, &after, Some(started));
+
+        expect_that!(diff, none());
+        // Uncapped, this pair takes seconds; capped, it is the cost of reading the texts.
+        expect_that!(started.elapsed(), lt(Duration::from_millis(500)));
     }
 
     proptest! {
