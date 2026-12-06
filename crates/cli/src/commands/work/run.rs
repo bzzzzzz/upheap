@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
+use api_types::me::MeDto;
 use api_types::work::{
     ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, RunDto, RunEndDto, WatchDto, WatchesDto,
 };
@@ -26,8 +27,9 @@ use reqwest::Url;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
+use uuid::Uuid;
 
-use super::brief::{BriefParts, KnownGoal, build_brief};
+use super::brief::{AboveHeap, BriefParts, KnownGoal, build_brief};
 use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
@@ -46,7 +48,7 @@ use crate::commands::heap_api::HeapApi;
 use crate::commands::item::show::item_text;
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::server_key;
-use crate::lookup::HeapHandle;
+use crate::lookup::{HeapHandle, team_heaps};
 use crate::output::{Cell, Mode, Output, Tone, shorten, spoken_duration};
 use crate::{App, CliError};
 
@@ -763,12 +765,14 @@ impl Shared<'_> {
                 };
             }
         };
+        let above = self.read_above(&run, &handle.team, heap.parent_id).await;
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,
             heap_name: &run.item.heap.name,
             heap_handle: &handle.to_string(),
             heap_context: heap.context.as_deref(),
+            above: &above,
             item_text: &item_text(&item, self.app.now()),
             line: run.item.line.as_deref(),
             runs: run.item.runs,
@@ -1190,14 +1194,8 @@ impl Shared<'_> {
 
     /// The heap, for its context, and the item, as they are now.
     async fn read_heap_and_item(&self, run: &RunDto, handle: &HeapHandle) -> Result<(HeapDto, ItemDto), CliError> {
+        let heap = self.read_heap(handle).await?;
         let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: handle,
-        };
-        let heap = api.get::<HeapDto>(&[], NO_QUERY).await?;
         // A token for each request, so a long loop never keeps one past its expiry.
         let token = self.app.access_token(&client).await?;
         let api = HeapApi {
@@ -1206,7 +1204,77 @@ impl Shared<'_> {
             heap: handle,
         };
         let item = api.get_item(&run.item.key, &run.item.key).await?;
-        Ok((heap.value, item.value))
+        Ok((heap, item.value))
+    }
+
+    /// The heaps above the one under `parent`, the team's root first, for their contexts. The team's tree comes from
+    /// `/me`, and each heap is read for its context. The contexts only add to the brief, so a heap that can't be read
+    /// is left out, and the walk stops at a heap the caller can't see; a run never fails for them.
+    async fn read_above(&self, run: &RunDto, team: &str, mut parent: Option<Uuid>) -> Vec<AboveHeap> {
+        if parent.is_none() {
+            return Vec::new();
+        }
+        let me = match self.read_me().await {
+            Ok(me) => me,
+            Err(err) => {
+                self.warn_left_out(run, "the heaps above it", &err);
+                return Vec::new();
+            }
+        };
+        let heaps = team_heaps(&me, team);
+        let mut above = Vec::new();
+        let mut walked = 0;
+        // A tree has no cycles; the bound only keeps a broken answer from looping.
+        while let Some(id) = parent.take()
+            && walked < heaps.len()
+            && let Some(found) = heaps.iter().find(|heap| heap.heap.id == id)
+        {
+            walked += 1;
+            parent = found.parent_id;
+            let handle = HeapHandle {
+                team: team.to_owned(),
+                heap: found.heap.slug.clone(),
+            };
+            match self.read_heap(&handle).await {
+                Ok(heap) => above.push(AboveHeap {
+                    name: heap.name,
+                    handle: handle.to_string(),
+                    context: heap.context,
+                }),
+                Err(err) => self.warn_left_out(run, &handle.to_string(), &err),
+            }
+        }
+        above.reverse();
+        above
+    }
+
+    /// Says on stderr that the brief of `run` goes without the contexts of `what`, which couldn't be read.
+    fn warn_left_out(&self, run: &RunDto, what: &str, err: &CliError) {
+        tracing::warn!(run_id = %run.id, item = %run.item.key, error = %err, "left out the context of {what}");
+        self.note(&format!(
+            "{}  {}  warning: started without the context of {what}: {}",
+            self.local_time(self.app.now().as_millisecond()),
+            run.item.key,
+            one_line(&err.to_string()),
+        ));
+    }
+
+    /// The caller's teams and the heaps they see in each, with their parents.
+    async fn read_me(&self) -> Result<MeDto, CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        Ok(client.get::<MeDto>(&["me"], NO_QUERY, &token).await?.value)
+    }
+
+    async fn read_heap(&self, handle: &HeapHandle) -> Result<HeapDto, CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        let api = HeapApi {
+            client: &client,
+            token: &token,
+            heap: handle,
+        };
+        Ok(api.get::<HeapDto>(&[], NO_QUERY).await?.value)
     }
 
     /// Waits for the tool, and while it runs says every `heartbeat_every` that the run is alive. The time is kept by

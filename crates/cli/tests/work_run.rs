@@ -228,6 +228,69 @@ async fn the_agent_gets_the_instructions_the_heap_the_item_the_goal_and_the_pers
 
 #[gtest]
 #[tokio::test]
+async fn the_agent_gets_the_contexts_of_the_heaps_above_root_first_without_those_that_have_none() -> Result<()> {
+    // Arrange: Personal, the root, with a context; Clients under it with none; Acme under Clients with its own.
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    change_heap(&server, &ada, HEAP, json!({ "context": "Ada's projects." })).await?;
+    let mut parent = server.send(&ada, "GET", "/teams/ada/heaps/personal", None).await?["id"].clone();
+    for (name, slug) in [("Clients", "clients"), ("Acme", "acme")] {
+        let made = server
+            .send(
+                &ada,
+                "POST",
+                "/teams/ada/heaps",
+                Some(json!({ "name": name, "slug": slug, "parent_id": parent })),
+            )
+            .await?;
+        parent = made["id"].clone();
+    }
+    change_heap(
+        &server,
+        &ada,
+        "ada/acme",
+        json!({ "context": "Bill Acme by the hour." }),
+    )
+    .await?;
+    let note = server
+        .add_item(&ada, "ada/acme", json!({ "title": "Send the invoice" }))
+        .await?;
+    let note = key(&note)?.to_owned();
+    server
+        .send(
+            &ada,
+            "POST",
+            &format!("/teams/ada/heaps/acme/items/{note}/turn"),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
+        )
+        .await?;
+    let cli = cli_in_heap(&server, &ada).await?;
+    let tool = idle_agent(None);
+
+    // Act
+    let outcome = cli.run_work(&[ONCE, &["--heap", "ada/acme"]].concat(), &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let starts = tool.starts();
+    expect_that!(starts.len(), eq(1));
+    let brief = &starts[0].brief;
+    expect_that!(
+        brief,
+        contains_substring(
+            "\n\n# Above the item's heap: Personal (ada/personal)\n\nAda's projects.\n\n# The heap: Acme (ada/acme)\n\nThe heaps above"
+        )
+    );
+    expect_that!(
+        brief,
+        contains_substring("the nearer heap wins.\n\nBill Acme by the hour.\n\n# The item\n\n")
+    );
+    expect_that!(brief, not(contains_substring("Clients")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn with_once_and_nothing_to_do_it_says_so_and_never_starts_the_tool() -> Result<()> {
     // Arrange: one heap with nothing, and one whose only item waits for the person.
     let (_server, _ada, cli, note) = with_prepared_note().await?;
