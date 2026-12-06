@@ -236,6 +236,7 @@ mod tests {
                 "description",
                 "color",
                 "context",
+                "links",
                 "state",
                 "blocked_by",
                 "origin",

@@ -2,15 +2,15 @@
 //! (`POST /teams/{team}/heaps`).
 
 use api_types::heaps::{
-    AddAgentHeapQuery, ArchiveQuery, HeapActionDto, HeapDto, HeapPatchDto, HeapPriorityRequestDto, HeapWeightsDto,
-    HeapWeightsPatchDto, HeapWeightsResultDto, RemoveAgentHeapQuery,
+    AddAgentHeapQuery, ArchiveQuery, HeapActionDto, HeapDto, HeapLinkDto, HeapPatchDto, HeapPriorityRequestDto,
+    HeapWeightsDto, HeapWeightsPatchDto, HeapWeightsResultDto, RemoveAgentHeapQuery,
 };
 use api_types::work::{AgentHeapChangeDto, HeldItemDto};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use domain::handle::Handle;
-use domain::heap::{HeapPolicyPatch, HeapPriority};
+use domain::heap::{HeapPolicyPatch, HeapPriority, parse_links};
 use domain::parameter::Weight;
 use domain::text::{Context, Name};
 use domain::validation::Field;
@@ -48,6 +48,7 @@ pub(crate) fn to_heap_dto(view: HeapView) -> HeapDto {
         slug: heap.slug.to_string(),
         name: heap.name.as_str().to_owned(),
         context: heap.context.as_ref().map(|context| context.as_str().to_owned()),
+        links: heap.links.iter().map(HeapLinkDto::from).collect(),
         agents_prepare: heap.agents_prepare,
         tag_order: heap.tag_order.iter().map(|id| *id.as_uuid()).collect(),
         archived_at: heap.archived_at.map(domain::Timestamp::as_millis),
@@ -74,6 +75,17 @@ fn to_heap_patch(body: &HeapPatchDto) -> Result<HeapPatch, ServiceError> {
             Some(None) => Some(None),
             Some(Some(raw)) => Some(Context::parse(raw)?),
         },
+        links: body
+            .links
+            .as_ref()
+            .map(|links| {
+                let pairs: Vec<(&str, &str)> = links
+                    .iter()
+                    .map(|link| (link.name.as_str(), link.url.as_str()))
+                    .collect();
+                parse_links(&pairs)
+            })
+            .transpose()?,
         agents_prepare: body.agents_prepare,
         parent: body.parent_id.map(|parent| parent.map(HeapId::from_uuid)),
     })
@@ -128,9 +140,9 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
     Ok(Json(to_heap_dto(view)))
 }
 
-/// Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under
+/// Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under
 /// another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
-/// need an admin, the context any member. A body that sets a field the caller may not change is refused whole
+/// need an admin, the context and links any member. A body that sets a field the caller may not change is refused whole
 /// with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
 /// parent) follows the team's name and slug, so a new name or slug on it is refused.
 #[utoipa::path(patch, path = "/teams/{team}/heaps/{heap}", tag = "heaps", security(("session" = [])),

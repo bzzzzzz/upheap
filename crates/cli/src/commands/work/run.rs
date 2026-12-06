@@ -772,6 +772,7 @@ impl Shared<'_> {
             heap_name: &run.item.heap.name,
             heap_handle: &handle.to_string(),
             heap_context: heap.context.as_deref(),
+            heap_links: &heap.links,
             above: &above,
             item_text: &item_text(&item, self.app.now()),
             line: run.item.line.as_deref(),
@@ -1240,6 +1241,7 @@ impl Shared<'_> {
                     name: heap.name,
                     handle: handle.to_string(),
                     context: heap.context,
+                    links: heap.links,
                 }),
                 Err(err) => self.warn_left_out(run, &handle.to_string(), &err),
             }

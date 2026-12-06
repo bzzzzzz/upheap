@@ -982,6 +982,7 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Description => "Description",
         AuditField::Color => "Colour",
         AuditField::Context => "Context",
+        AuditField::Links => "Links",
         AuditField::State => "State",
         AuditField::BlockedBy => "Blocked by",
         AuditField::Origin => "Made from",
@@ -1115,7 +1116,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Question => shown(Form::Numbered('q')),
         AuditField::Comment => shown(Form::Numbered('c')),
         AuditField::Document => shown(Form::Numbered('d')),
-        AuditField::QuestionChoices => shown(Form::Joined),
+        AuditField::QuestionChoices | AuditField::Links => shown(Form::Joined),
         AuditField::Due => shown(Form::Due),
         AuditField::BlockedBy | AuditField::Origin | AuditField::BlockerDone => shown(Form::Named("Unknown item")),
         AuditField::Heap | AuditField::HeapId => shown(Form::Named("Unknown heap")),
@@ -1703,6 +1704,32 @@ mod tests {
                     WordDiff.pieces,
                     contains(eq(&piece(DiffPieceKind::Added, "whole ")))
                 ))
+            )]
+        );
+    }
+
+    #[gtest]
+    fn a_heaps_links_read_as_the_joined_strings() {
+        let diff = json!({ "links": {
+            "before": [],
+            "after": ["Repo <https://github.com/x/y>", "Docs <https://docs.example.com>"],
+        } });
+
+        let changes = describe_changes(
+            &entry(AuditAction::HeapContextUpdated, EntityType::Heap, diff),
+            &Names::default(),
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            changes,
+            elements_are![all!(
+                field!(AuditChange.label, eq("Links")),
+                field!(AuditChange.before, none()),
+                field!(
+                    AuditChange.after,
+                    some(eq("Repo <https://github.com/x/y>, Docs <https://docs.example.com>"))
+                )
             )]
         );
     }

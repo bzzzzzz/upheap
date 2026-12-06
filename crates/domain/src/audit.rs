@@ -138,6 +138,8 @@ coded_enum! {
         Description = "description",
         Color = "color",
         Context = "context",
+        /// A heap's links, as `"<name> <<url>>"` strings.
+        Links = "links",
         State = "state",
         BlockedBy = "blocked_by",
         Origin = "origin",

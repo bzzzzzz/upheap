@@ -17,6 +17,8 @@ pub struct Model {
     /// A JSON list of tag IDs, the highest first; `NULL` when no tag is ranked.
     pub tag_order: Option<String>,
     pub context: Option<String>,
+    /// A JSON list of `{"name", "url"}`, in order; `NULL` when the heap has no links.
+    pub links: Option<String>,
     pub agents_prepare: bool,
     /// The note that became this heap.
     pub origin_id: Option<String>,

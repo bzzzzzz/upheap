@@ -1,6 +1,6 @@
 //! Heaps: reading, renaming, archiving and unarchiving them, and writing their context.
 
-use domain::heap::HeapPolicy;
+use domain::heap::{HeapLink, HeapPolicy};
 use domain::permission::HeapAction;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -17,7 +17,7 @@ pub enum HeapActionDto {
     Rename,
     Archive,
     Unarchive,
-    /// Write the heap's context, on `PATCH` with `context`. Every member has it while the heap is active.
+    /// Write the heap's context and links, on `PATCH` with `context` or `links`. Every member has it while the heap is active.
     EditContext,
     /// Change the heap's weights and its parameters' weights, on `PATCH …/weights`.
     EditWeights,
@@ -76,6 +76,25 @@ impl From<&HeapPolicy> for HeapWeightsDto {
     }
 }
 
+/// A named place that may be useful for the heap's work: a repository, docs, a dashboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[schema(as = HeapLink)]
+pub struct HeapLinkDto {
+    /// 1 to 200 characters, one line. Unique within the heap.
+    pub name: String,
+    /// An absolute `http` or `https` address of up to 2,000 characters.
+    pub url: String,
+}
+
+impl From<&HeapLink> for HeapLinkDto {
+    fn from(link: &HeapLink) -> Self {
+        Self {
+            name: link.name().to_owned(),
+            url: link.url().to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Heap)]
 pub struct HeapDto {
@@ -87,6 +106,13 @@ pub struct HeapDto {
     /// What the project is, where its knowledge lives, where work is reviewed and what finishing a piece means, as
     /// written, in Markdown. `null` when nobody has written one.
     pub context: Option<String>,
+    /// Named places useful for the heap's work, in the order saved. Empty when there are none. Set with `PATCH` and
+    /// `links`.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub links: Vec<HeapLinkDto>,
     /// Whether every item added to the heap is sent to an agent to take it one stable state forward: a note to with
     /// context, a task to defined. Off for a new heap.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
@@ -150,6 +176,11 @@ pub struct HeapPatchDto {
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable)]
     pub context: Option<Option<String>>,
+    /// The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Any member may
+    /// change it. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
+    /// `http` or `https` one of up to 2,000 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<HeapLinkDto>>,
     /// Whether agents prepare new notes. Needs an admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_prepare: Option<bool>,

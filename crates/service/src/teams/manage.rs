@@ -131,6 +131,7 @@ impl Services {
             policy: HeapPolicy::default(),
             tag_order: Vec::new(),
             context: None,
+            links: Vec::new(),
             agents_prepare: false,
             origin_id: None,
             archived_at: None,

@@ -7,7 +7,8 @@
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
 use domain::heap::{
-    Heap, HeapParentError, HeapPolicy, HeapPolicyPatch, HeapPriority, archived_with, check_parent, descendants,
+    Heap, HeapLink, HeapParentError, HeapPolicy, HeapPolicyPatch, HeapPriority, archived_with, check_parent,
+    descendants,
 };
 use domain::item::{Item, Kind};
 use domain::parameter::{ParameterPatch, Weight};
@@ -35,13 +36,15 @@ use crate::parameters::{ParameterEntry, list_parameters_in_use, lock_listed};
 use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_heap_view, to_heap_view, with_origin};
 use crate::{Principal, ServiceError, Services};
 
-/// A change to a heap's name, slug, context, prepare setting and parent. `None` leaves a field as it is; `Some(None)`
-/// clears the context. As a parent it is refused on any heap but the team's root, which has none already.
+/// A change to a heap's name, slug, context, links, prepare setting and parent. `None` leaves a field as it is;
+/// `Some(None)` clears the context, and `Some` of an empty list clears the links. As a parent it is refused on any heap but the team's root, which has none already.
 #[derive(Clone, Debug, Default)]
 pub struct HeapPatch {
     pub name: Option<Name>,
     pub slug: Option<Handle>,
     pub context: Option<Option<Context>>,
+    /// The heap's whole new list of links, in order.
+    pub links: Option<Vec<HeapLink>>,
     /// Whether agents prepare every new item (product.md, Working with agents §4).
     pub agents_prepare: Option<bool>,
     pub parent: Option<Option<HeapId>>,
@@ -196,6 +199,7 @@ impl Services {
             policy: HeapPolicy::default(),
             tag_order: Vec::new(),
             context,
+            links: Vec::new(),
             agents_prepare: false,
             origin_id: origin_item.as_ref().map(|note| note.id),
             archived_at: None,
@@ -267,13 +271,13 @@ impl Services {
         .await
     }
 
-    /// Changes the heap's name, slug, context, prepare setting or parent if it is still at version `expected`. The
+    /// Changes the heap's name, slug, context, links, prepare setting or parent if it is still at version `expected`. The
     /// name, slug and parent need [`Permission::ManageHeaps`], the prepare setting [`Permission::ConfigureHeap`] and
-    /// the context [`Permission::EditItems`]; a patch that sets a field the caller may not change fails with
+    /// the context and the links [`Permission::EditItems`]; a patch that sets a field the caller may not change fails with
     /// [`ServiceError::Forbidden`] and saves nothing. An archived heap is read-only, so
     /// this fails with [`ServiceError::HeapArchived`]. A patch that changes nothing succeeds without an audit entry
     /// or a new version. A save moves the version once; a name, slug or prepare change writes `heap_updated`, a context
-    /// change `heap_context_updated` and a parent change `heap_parent_changed`, each when it changes. A slug another
+    /// or links change `heap_context_updated` (one entry for both) and a parent change `heap_parent_changed`, each when it changes. A slug another
     /// heap of the team has fails with [`ServiceError::HandleTaken`].
     ///
     /// A new parent must be a heap of the same team ([`ServiceError::NotFound`] otherwise), active, and not the heap or
@@ -319,11 +323,18 @@ impl Services {
         let name = patch.name.filter(|name| *name != current.name);
         let slug = patch.slug.filter(|slug| *slug != current.slug);
         let context = patch.context.filter(|context| *context != current.context);
+        let links = patch.links.filter(|links| *links != current.links);
         let agents_prepare = patch
             .agents_prepare
             .filter(|prepare| *prepare != current.agents_prepare);
         let parent = patch.parent.filter(|parent| *parent != current.parent_id);
-        if name.is_none() && slug.is_none() && context.is_none() && agents_prepare.is_none() && parent.is_none() {
+        if name.is_none()
+            && slug.is_none()
+            && context.is_none()
+            && links.is_none()
+            && agents_prepare.is_none()
+            && parent.is_none()
+        {
             return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
         }
         if parent == Some(None) {
@@ -379,16 +390,27 @@ impl Services {
                 json!({ "before": current.agents_prepare, "after": after }),
             );
         }
-        let context_diff = context.as_ref().map(|after| {
-            json!({ AuditField::Context.code(): {
-                "before": current.context.as_ref().map(Context::as_str),
-                "after": after.as_ref().map(Context::as_str),
-            } })
-        });
+        let mut context_diff = serde_json::Map::new();
+        if let Some(after) = &context {
+            context_diff.insert(
+                AuditField::Context.code().into(),
+                json!({
+                    "before": current.context.as_ref().map(Context::as_str),
+                    "after": after.as_ref().map(Context::as_str),
+                }),
+            );
+        }
+        if let Some(after) = &links {
+            context_diff.insert(
+                AuditField::Links.code().into(),
+                json!({ "before": link_lines(&current.links), "after": link_lines(after) }),
+            );
+        }
         let edited = Heap {
             name: name.unwrap_or_else(|| current.name.clone()),
             slug: slug.unwrap_or_else(|| current.slug.clone()),
             context: context.unwrap_or_else(|| current.context.clone()),
+            links: links.unwrap_or_else(|| current.links.clone()),
             agents_prepare: agents_prepare.unwrap_or(current.agents_prepare),
             parent_id: parent.unwrap_or(current.parent_id),
             ..current.clone()
@@ -401,7 +423,9 @@ impl Services {
         if !diff.is_empty() {
             entries.push((AuditAction::HeapUpdated, serde_json::Value::from(diff)));
         }
-        entries.extend(context_diff.map(|diff| (AuditAction::HeapContextUpdated, diff)));
+        if !context_diff.is_empty() {
+            entries.push((AuditAction::HeapContextUpdated, serde_json::Value::from(context_diff)));
+        }
         entries.extend(parent_diff.map(|diff| (AuditAction::HeapParentChanged, diff)));
         let mut entries = entries.into_iter();
         let Some((action, first)) = entries.next() else {
@@ -892,16 +916,24 @@ async fn lock(txn: &store::DatabaseTransaction, heap_id: HeapId) -> Result<Heap,
 /// `Forbidden` unless `role` may change each field `patch` sets. A patch that sets nothing needs the name's permission.
 fn check_patch_roles(role: domain::team::Role, patch: &HeapPatch) -> Result<(), ServiceError> {
     let renames = patch.name.is_some() || patch.slug.is_some() || patch.parent.is_some();
-    if renames || (patch.context.is_none() && patch.agents_prepare.is_none()) {
+    if renames || (patch.context.is_none() && patch.links.is_none() && patch.agents_prepare.is_none()) {
         require(role, Permission::ManageHeaps)?;
     }
     if patch.agents_prepare.is_some() {
         require(role, Permission::ConfigureHeap)?;
     }
-    if patch.context.is_some() {
+    if patch.context.is_some() || patch.links.is_some() {
         require(role, Permission::EditItems)?;
     }
     Ok(())
+}
+
+/// The links as the audit diff records them: `"<name> <<url>>"`, in order.
+fn link_lines(links: &[HeapLink]) -> Vec<String> {
+    links
+        .iter()
+        .map(|link| format!("{} <{}>", link.name(), link.url()))
+        .collect()
 }
 
 /// `Forbidden` unless `role` has `permission`.
