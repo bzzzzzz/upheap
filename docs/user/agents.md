@@ -11,7 +11,9 @@ CLI on it, records the run, and repeats. Upheap runs no model itself.
 2. Sign in to your server: `upheap auth login --server https://<your server>`.
 3. Make or pick a heap: `upheap heap add "Website"`, then `upheap heap use website`.
 4. Write its context: where the repository is, and how work is done and reviewed there. `upheap heap edit
-   --context-file context.md`. Name the places agents should know, such as the repository or the docs, as links:
+   --context-file context.md`. An agent also reads the contexts of the heaps above it, so what holds for all of
+   them can be written once, in the heap at the top; where they disagree, the nearer heap wins. Name the places
+   agents should know, such as the repository or the docs, as links:
    `upheap heap edit --link "Repo=https://github.com/you/website"`. Agents get them with the context.
 5. In the web app, open the heap's settings and turn on "Agents prepare new notes", so each note you add goes to an
    agent. The CLI has no flag for it.

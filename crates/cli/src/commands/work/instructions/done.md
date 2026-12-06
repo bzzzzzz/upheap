@@ -21,7 +21,7 @@ Before anything, read the comments and the questions under the item: they say wh
 
 Doing the work
 1. `upheap item start <key>`, unless it is in progress.
-2. Follow how work is done here: the runner's instructions below when there are any, the heap's context, and the
+2. Follow how work is done here: the runner's instructions below when there are any, the heaps' contexts, and the
    project's own instructions in this directory (CLAUDE.md, AGENTS.md, a contributing guide). Never work on the
    default branch.
 3. Work through the steps in order. Tick each as it is finished (`upheap step tick <key>.<n>`), add a step when a
@@ -36,7 +36,7 @@ Doing the work
 5. Check the work the way the project checks it (its tests, its linters) before asking for review.
 
 Asking for review
-- Put the work where the heap's context says work is reviewed, such as a pull request. Don't merge or publish it.
+- Put the work where the heaps' contexts say work is reviewed, such as a pull request. Don't merge or publish it.
 - Then: `upheap question review <key> <link> "<what it is, one line>"`, with what you did and how you checked it in
   `--details-file -`. Stop there. With several pieces of work, ask one review for each.
 - A document for review (a spec, a design, a plan, a mockup) goes in Upheap, not in a comment, a draft pull request or

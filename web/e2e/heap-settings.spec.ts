@@ -276,6 +276,22 @@ test("General has no Context card, and Context is a tab between General and Tags
   await expect(page.getByRole("region", { name: "Context", exact: true })).toBeVisible();
 });
 
+test("the context link beside the heap name opens the Context tab in one click, and Back returns to the list", async ({
+  page,
+  heapPath,
+}) => {
+  const link = page.getByRole("link", { name: "Heap context" });
+  await expect(link).toHaveAttribute("title", "Context");
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/settings/context$`));
+  await expect(page.getByRole("region", { name: "Context", exact: true })).toBeVisible();
+  // Not on the Settings page itself, on a phone's top bar either: it belongs to the list.
+  await expect(link).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}$`));
+  await expect(link).toBeVisible();
+});
+
 test("the context renders as Markdown, and never runs what it holds", async ({ page }) => {
   await goTo(page, "Context");
   const card = page.getByRole("region", { name: "Context", exact: true });

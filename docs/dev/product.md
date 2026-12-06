@@ -222,7 +222,8 @@ What it is not:
 5. Outside those two cases an agent never picks an item up. At any moment an item is with people or with one
    person's agent, and the list shows which, and whose.
 6. An agent refines and does: it fills in context, turns a note into tasks, asks, adds steps, and does the work,
-   ticking the steps as it goes.
+   ticking the steps as it goes. It works from its heap's context and the contexts of the heaps above it, so what
+   holds for a whole tree of heaps is written once, at its top.
 7. An agent that makes several tasks says which block which. A blocked task is never given to an agent. It can be
    sent while blocked: the agent holds it and takes it on its own once it is unblocked, so the person needn't come
    back to send it when its blocker is done.
