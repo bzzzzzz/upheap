@@ -5,11 +5,11 @@
 # merges once CI passes and deploys to production and to every plugin user with no person reading it. Why, what that
 # accepts and what still guards it: decision 60 in docs/dev/decisions.md.
 #
-# It runs with the AUTO_MERGE_TOKEN secret, a fine-grained personal access token for this repository only (Contents and
-# Pull requests: read and write). GitHub then merges as the owner, and the push to main triggers the workflows that
-# run on it, CI and then Deploy; a merge made with the workflow's own token would trigger none. Without the secret it
-# falls back to that token: pull requests still merge, but nothing runs after. The token can't merge a pull request
-# that changes a workflow; merge those by hand.
+# It runs with the AUTO_MERGE_TOKEN secret of the `auto-merge` environment, a fine-grained personal access token for
+# this repository only (Contents and Pull requests: read and write). GitHub then merges as the owner, and the push to
+# main triggers the workflows that run on it, CI and then Deploy; a merge made with the workflow's own token would
+# trigger none. Without the secret it falls back to that token: pull requests still merge, but nothing runs after.
+# The token can't merge a pull request that changes a workflow; merge those by hand.
 #
 # Only pull requests into the default branch get auto-merge: that is the protected branch, where required checks and
 # review decide when to merge. A pull request stacked on another feature branch would otherwise merge into it as soon
@@ -20,13 +20,17 @@
 # Turn auto-merge off before moving a pull request off the default branch. GitHub keeps auto-merge when someone with
 # write access changes the base, and on an unprotected base it merges at once, before any workflow could turn it off.
 #
-# Only `pull_request`, never `pull_request_target`: for pull requests from forks this trigger gets a read-only
-# token, so even a fork that edits this file can't merge anything.
+# `pull_request_target`, not `pull_request`, so that no branch can read the token. With `pull_request` a branch runs
+# its own copy of this file, and a copy can print a secret. With this trigger the file never comes from the pull
+# request, and the `auto-merge` environment hands the token only to a run on `main`, so a pull request into a branch
+# that carries its own copy gets nothing either. The trigger's usual danger is running a pull request's code with the
+# base branch's secrets. That doesn't apply here: the job checks out nothing and runs one fixed command, and a fork's
+# pull request fails the head-repository test below.
 
 name: Auto-merge
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, ready_for_review, edited]
 
 permissions:
@@ -45,6 +49,10 @@ jobs:
       github.event.pull_request.base.ref == github.event.repository.default_branch &&
       (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
+    # No deployment record: this deploys nothing, and every pull request would get one.
+    environment:
+      name: auto-merge
+      deployment: false
     steps:
       - name: Enable auto-merge
         run: gh pr merge --auto --squash "$PR_URL"

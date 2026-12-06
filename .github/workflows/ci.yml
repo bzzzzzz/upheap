@@ -37,6 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Here because this job is a required check; it needs nothing from Rust.
+      - name: Workflow secrets sit behind environments
+        run: scripts/check-workflow-secrets.py
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}

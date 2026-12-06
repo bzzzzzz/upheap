@@ -7,7 +7,9 @@
 # release, such as a new dependency that stops the musl build being static, is found before a tag.
 #
 # It ships binaries, so every action is pinned to a commit, and release builds use no cache another ref could have
-# written. The tap is pushed to with a deploy key, secret HOMEBREW_TAP_DEPLOY_KEY.
+# written. The tap is pushed to with a deploy key, secret HOMEBREW_TAP_DEPLOY_KEY of the `release` environment, which
+# admits only `v*` tags and waits for the owner's approval: a cask runs code on every Mac that upgrades, so no other
+# ref may reach the key.
 
 name: Release
 
@@ -67,15 +69,15 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Tag $TAG isn't vX.Y.Z. Pre-releases aren't released; delete the tag and push a plain version tag."
+            echo "::error::Tag $TAG isn't vX.Y.Z. Pre-releases aren't released; push a plain version tag."
             exit 1
           fi
           if [ "$TAG" != "v$VERSION" ]; then
-            echo "::error::Tag $TAG doesn't match the cli version $VERSION; bump the workspace version in Cargo.toml first, or delete the tag and push v$VERSION."
+            echo "::error::Tag $TAG doesn't match the cli version $VERSION; it publishes nothing. A version tag can't be moved or deleted; operations.md, \"Releasing the CLI and the server\", says what to do with this one."
             exit 1
           fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Tag $TAG points at a commit that isn't on main; delete it and tag the commit on main."
+            echo "::error::Tag $TAG points at a commit that isn't on main; it publishes nothing. A version tag can't be moved or deleted; operations.md, \"Releasing the CLI and the server\", says what to do with this one."
             exit 1
           fi
 
@@ -330,6 +332,8 @@ jobs:
     name: Homebrew tap
     needs: [version, release]
     runs-on: ubuntu-24.04
+    # Holds the deploy key, and pauses the job until the owner approves it.
+    environment: release
     # One tap push at a time across tags, so two releases in flight don't race on the tap's main.
     concurrency:
       group: homebrew-tap
@@ -349,7 +353,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
           if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::Secret HOMEBREW_TAP_DEPLOY_KEY is empty. Create it as described in operations.md, section \"Releasing the CLI and the server\", then re-run the failed jobs."
+            echo "::error::Secret HOMEBREW_TAP_DEPLOY_KEY is empty. Create it in the release environment as described in operations.md, section \"Releasing the CLI and the server\", then re-run the failed jobs."
             exit 1
           fi
           key="$RUNNER_TEMP/tap_key"
