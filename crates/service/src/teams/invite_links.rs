@@ -32,7 +32,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 use super::manage::{MemberAdded, lock_team_for};
 use super::{TeamDetail, load_team_detail};
 use crate::access::authorize_team;
-use crate::auth::{Registration, hash_registration, random_token, validate_registration};
+use crate::auth::{Registration, random_token, validate_registration};
 use crate::email_confirmation::Registered;
 use crate::{Principal, ServiceError, Services};
 
@@ -189,7 +189,7 @@ impl Services {
         // Only saves a hash for a link that has already stopped working. The check under the lock below is the one
         // that counts: the link may end or be revoked while the password is hashed.
         found.check_join(self.now(), None)?;
-        let account = hash_registration(valid).await?;
+        let account = self.hash_registration(valid).await?;
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;

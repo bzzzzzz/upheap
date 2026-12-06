@@ -23,8 +23,8 @@ serde_json.workspace = true
 sha2.workspace = true
 store.workspace = true
 thiserror.workspace = true
-# `sync` for the proxy key fetch's lock.
-tokio = { workspace = true, features = ["sync"] }
+# `sync` for the proxy key fetch's lock and the password hash limit, `time` for the wait on it.
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 uuid.workspace = true
 
@@ -32,7 +32,8 @@ uuid.workspace = true
 googletest.workspace = true
 # A database for the tests of the code that reads and writes one.
 store = { workspace = true, features = ["sqlite"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+# `test-util` to pause time, so a test of the wait for a hash permit doesn't take the wait.
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [lints]
 workspace = true

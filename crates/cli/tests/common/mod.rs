@@ -200,6 +200,7 @@ impl TestServer {
             operator_contact: None,
             base_url: "http://localhost".to_owned(),
             documents: service::DocumentLimits::default(),
+            ..Settings::default()
         };
         configure(&mut settings);
         let services = Services::new(db, clock.clone(), settings).with_random(random);

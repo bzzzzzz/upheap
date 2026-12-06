@@ -239,6 +239,7 @@ fn classify_service(err: &ServiceError) -> Classified {
         | ServiceError::TooManyAddressChanges { .. } => {
             simple(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", Category::Permission)
         }
+        ServiceError::Busy { .. } => simple(StatusCode::SERVICE_UNAVAILABLE, "busy", Category::Dependency),
         ServiceError::EmailTaken => Classified {
             field: Some(Field::Email.as_str()),
             ..simple(StatusCode::CONFLICT, "email_taken", Category::Conflict)
@@ -763,7 +764,8 @@ impl IntoResponse for ApiError {
         if let ApiError::Service(
             ServiceError::TooManySignInAttempts { retry_after }
             | ServiceError::TooManyResetRequests { retry_after }
-            | ServiceError::TooManyAddressChanges { retry_after },
+            | ServiceError::TooManyAddressChanges { retry_after }
+            | ServiceError::Busy { retry_after },
         ) = &self
         {
             response

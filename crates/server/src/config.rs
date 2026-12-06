@@ -1,6 +1,7 @@
 //! Configuration, read once from environment variables at startup and validated before anything else runs.
 
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,6 +39,9 @@ pub struct Config {
     pub password_sign_in: bool,
     /// `SESSION_TTL_DAYS`, default `30`.
     pub session_ttl_days: u16,
+    /// `UPHEAP_PASSWORD_HASH_LIMIT`, default the number of CPUs: the most password hashes run at once. Each takes
+    /// about 19 MiB.
+    pub password_hash_limit: NonZeroUsize,
     /// `UPHEAP_DOCUMENT_IMAGE_MAX_BYTES`, default 5 MiB: the most bytes a document image may have.
     pub document_image_max_bytes: u64,
     /// `UPHEAP_DOCUMENT_MAX_IMAGES`, default 20: the most distinct images one document version may reference.
@@ -141,6 +145,13 @@ impl Config {
                 .filter(|d| *d >= 1)
                 .context("SESSION_TTL_DAYS must be a whole number of days, at least 1")?,
         };
+        let password_hash_limit = match lookup("UPHEAP_PASSWORD_HASH_LIMIT") {
+            None => std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
+            Some(raw) => raw
+                .parse()
+                .ok()
+                .context("UPHEAP_PASSWORD_HASH_LIMIT must be a whole number, at least 1")?,
+        };
         let document_image_max_bytes = positive_number(&lookup, "UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", 5 * 1024 * 1024)?;
         let document_max_images = positive_number(&lookup, "UPHEAP_DOCUMENT_MAX_IMAGES", 20)?;
         let log_format = match lookup("LOG_FORMAT").as_deref() {
@@ -214,6 +225,7 @@ impl Config {
             allow_registration,
             password_sign_in,
             session_ttl_days,
+            password_hash_limit,
             document_image_max_bytes,
             document_max_images,
             log_format,
@@ -529,6 +541,8 @@ mod tests {
         assert!(config(&[base[0], base[1], ("DATABASE_MAX_CONNECTIONS", "0")]).is_err());
         assert!(config(&[base[0], base[1], ("DATABASE_MAX_CONNECTIONS", "five")]).is_err());
         assert!(config(&[base[0], base[1], ("DATABASE_CONNECT_DEADLINE_SECS", "1m")]).is_err());
+        assert!(config(&[base[0], base[1], ("UPHEAP_PASSWORD_HASH_LIMIT", "0")]).is_err());
+        assert!(config(&[base[0], base[1], ("UPHEAP_PASSWORD_HASH_LIMIT", "two")]).is_err());
     }
 
     #[test]
@@ -537,6 +551,14 @@ mod tests {
         assert_eq!(config(&base)?.database_max_connections, 5);
         let config = config(&[base[0], base[1], ("DATABASE_MAX_CONNECTIONS", "20")])?;
         assert_eq!(config.database_max_connections, 20);
+        Ok(())
+    }
+
+    #[test]
+    fn sets_the_password_hash_limit() -> anyhow::Result<()> {
+        let base = [("DATABASE_URL", "sqlite://x.db"), ("BASE_URL", "https://x")];
+        let config = config(&[base[0], base[1], ("UPHEAP_PASSWORD_HASH_LIMIT", "3")])?;
+        assert_eq!(config.password_hash_limit.get(), 3);
         Ok(())
     }
 
