@@ -1130,9 +1130,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Renames the heap, changes its slug, writes its context, sets whether agents prepare new notes or puts it under
+         * Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under
          *     another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
-         *     need an admin, the context any member. A body that sets a field the caller may not change is refused whole
+         *     need an admin, the context and links any member. A body that sets a field the caller may not change is refused whole
          *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
          *     parent) follows the team's name and slug, so a new name or slug on it is refused.
          */
@@ -3792,6 +3792,11 @@ export interface components {
             context?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Named places useful for the heap's work, in the order saved. Empty when there are none. Set with `PATCH` and
+             *     `links`.
+             */
+            links: components["schemas"]["HeapLink"][];
             name: string;
             /**
              * Format: int32
@@ -3834,6 +3839,13 @@ export interface components {
          * @enum {string}
          */
         HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
+        /** @description A named place that may be useful for the heap's work: a repository, docs, a dashboard. */
+        HeapLink: {
+            /** @description 1 to 200 characters, one line. Unique within the heap. */
+            name: string;
+            /** @description An absolute `http` or `https` address of up to 2,000 characters. */
+            url: string;
+        };
         /** @description A heap of one of the caller's teams, with how many items it has open. */
         HeapOverview: components["schemas"]["HeapSummary"] & {
             /**
@@ -3857,6 +3869,12 @@ export interface components {
              *     need an admin.
              */
             context?: string | null;
+            /**
+             * @description The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Any member may
+             *     change it. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
+             *     `http` or `https` one of up to 2,000 characters.
+             */
+            links?: components["schemas"]["HeapLink"][] | null;
             /** @description 1 to 100 characters. */
             name?: string | null;
             /**
@@ -6410,6 +6428,7 @@ export type Goal = components['schemas']['Goal'];
 export type HandBackRequest = components['schemas']['HandBackRequest'];
 export type Heap = components['schemas']['Heap'];
 export type HeapAction = components['schemas']['HeapAction'];
+export type HeapLink = components['schemas']['HeapLink'];
 export type HeapOverview = components['schemas']['HeapOverview'];
 export type HeapPatchRequest = components['schemas']['HeapPatchRequest'];
 export type HeapPriorityRequest = components['schemas']['HeapPriorityRequest'];

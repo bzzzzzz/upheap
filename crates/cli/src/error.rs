@@ -183,6 +183,7 @@ impl CliError {
                 | LookupError::NoPersonalTeam
                 | LookupError::UnknownTag { .. }
                 | LookupError::UnknownView { .. }
+                | LookupError::UnknownLink { .. }
                 | LookupError::AmbiguousView { .. }
                 | LookupError::UnknownParameter { .. }
                 | LookupError::UnknownOption { .. }

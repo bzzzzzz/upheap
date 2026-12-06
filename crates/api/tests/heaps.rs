@@ -466,6 +466,191 @@ async fn the_context_is_refused_on_an_archived_heap_too_long_or_stale() -> Resul
 
 #[gtest]
 #[tokio::test]
+async fn a_member_saves_the_heaps_links_in_order_and_the_same_list_changes_nothing() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let world = shared(&app).await?;
+    let before = heap_of(&app, &world.member, &world.path).await?;
+    let heap_id = before["id"].as_str().context("no id")?.to_owned();
+    let links = json!([
+        { "name": " Repo ", "url": "https://github.com/x/y" },
+        { "name": "Docs", "url": "http://docs.example.com/a?b=c" },
+    ]);
+
+    // Act
+    let set = app
+        .patch(
+            &world.member,
+            &world.path,
+            &before["version"],
+            json!({ "links": links }),
+        )
+        .await?;
+    let entries_after_set = app.audit_entries(&heap_id).await?;
+    let same = app
+        .patch(
+            &world.member,
+            &world.path,
+            &set.body["version"],
+            json!({ "links": links }),
+        )
+        .await?;
+    let entries_after_same = app.audit_entries(&heap_id).await?.len();
+    let omitted = app
+        .patch(
+            &world.member,
+            &world.path,
+            &set.body["version"],
+            json!({ "context": "Hi" }),
+        )
+        .await?;
+    let cleared = app
+        .patch(
+            &world.member,
+            &world.path,
+            &omitted.body["version"],
+            json!({ "links": [] }),
+        )
+        .await?;
+    let fetched = heap_of(&app, &world.admin, &world.path).await?;
+
+    // Assert
+    expect_that!(before["links"], eq(&json!([])));
+    expect_that!(set.status, eq(StatusCode::OK));
+    expect_that!(
+        set.body["links"],
+        eq(&json!([
+            { "name": "Repo", "url": "https://github.com/x/y" },
+            { "name": "Docs", "url": "http://docs.example.com/a?b=c" },
+        ]))
+    );
+    expect_that!(
+        set.body["version"],
+        eq(&json!(before["version"].as_u64().context("version")? + 1))
+    );
+    expect_that!(same.body["version"], eq(&set.body["version"]));
+    expect_that!(entries_after_same, eq(entries_after_set.len()));
+    expect_that!(omitted.body["links"], eq(&set.body["links"]));
+    expect_that!(cleared.body["links"], eq(&json!([])));
+    expect_that!(fetched["links"], eq(&json!([])));
+    expect_that!(
+        entries_after_set.last(),
+        some(eq(&(
+            "heap_context_updated".to_owned(),
+            json!({ "links": { "before": [], "after": [
+                "Repo <https://github.com/x/y>",
+                "Docs <http://docs.example.com/a?b=c>",
+            ] } })
+        )))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_context_and_the_links_changed_together_share_one_entry_and_one_version() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let world = shared(&app).await?;
+    let before = heap_of(&app, &world.member, &world.path).await?;
+
+    // Act
+    let saved = app
+        .patch(
+            &world.member,
+            &world.path,
+            &before["version"],
+            json!({ "context": "About it", "links": [{ "name": "Repo", "url": "https://example.com" }] }),
+        )
+        .await?;
+
+    // Assert
+    let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
+    expect_that!(
+        saved.body["version"],
+        eq(&json!(before["version"].as_u64().context("version")? + 1))
+    );
+    expect_that!(entries, len(eq(2)));
+    expect_that!(
+        entries.last().map(|(_, diff)| diff),
+        some(eq(&json!({
+            "context": { "before": null, "after": "About it" },
+            "links": { "before": [], "after": ["Repo <https://example.com>"] },
+        })))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn bad_links_are_refused_whole_and_so_are_links_on_an_archived_heap_or_for_outsiders() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let world = shared(&app).await?;
+    let (outsider, _) = app.register("outsider@example.test").await?;
+    let before = heap_of(&app, &world.member, &world.path).await?;
+    let version = &before["version"];
+    let good = json!({ "name": "Repo", "url": "https://example.com" });
+
+    // Act
+    let script = app
+        .patch(
+            &world.member,
+            &world.path,
+            version,
+            json!({ "links": [good, { "name": "Evil", "url": "javascript:alert(1)" }] }),
+        )
+        .await?;
+    let duplicate = app
+        .patch(
+            &world.member,
+            &world.path,
+            version,
+            json!({ "links": [good, { "name": "Repo", "url": "https://example.org" }] }),
+        )
+        .await?;
+    let multiline = app
+        .patch(
+            &world.member,
+            &world.path,
+            version,
+            json!({ "links": [{ "name": "a\nb", "url": "https://example.com" }] }),
+        )
+        .await?;
+    let by_outsider = app
+        .patch(&outsider, &world.path, version, json!({ "links": [good] }))
+        .await?;
+    let unchanged = heap_of(&app, &world.member, &world.path).await?;
+    app.set_heap_archived(before["id"].as_str().context("no id")?, true)
+        .await?;
+    let archived_current = heap_of(&app, &world.member, &world.path).await?;
+    let on_archived = app
+        .patch(
+            &world.member,
+            &world.path,
+            &archived_current["version"],
+            json!({ "links": [good] }),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(script.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(script.body["code"], eq(&json!("invalid_fields")));
+    expect_that!(script.body["field"], eq(&json!("url")));
+    expect_that!(duplicate.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(duplicate.body["code"], eq(&json!("duplicate_link_name")));
+    expect_that!(duplicate.body["field"], eq(&json!("links")));
+    expect_that!(multiline.body["code"], eq(&json!("field_not_single_line")));
+    expect_that!(multiline.body["field"], eq(&json!("link_name")));
+    expect_that!(by_outsider.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(unchanged["version"], eq(version));
+    expect_that!(unchanged["links"], eq(&json!([])));
+    expect_that!(on_archived.body["code"], eq(&json!("heap_archived")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_context_is_on_the_heap_and_in_the_teams_heap_list_and_outsiders_get_not_found() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;

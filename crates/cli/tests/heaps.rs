@@ -273,19 +273,19 @@ async fn heap_show_prints_the_context_indented_or_how_to_write_one() -> Result<(
     expect_that!(
         written.stdout,
         eq(
-            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
+            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nLinks\n  None. Add one with: upheap heap edit infra/ops --link \"<name>=<url>\"\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
         )
     );
     expect_that!(
         empty.stdout,
         eq(
-            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  None. Write one with: upheap heap edit infra/backlog --context-file <file>\n"
+            "backlog · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nLinks\n  None. Add one with: upheap heap edit infra/backlog --link \"<name>=<url>\"\n\nContext\n  None. Write one with: upheap heap edit infra/backlog --context-file <file>\n"
         )
     );
     expect_that!(
         default.stdout,
         starts_with(
-            "Personal · Ada · agents prepare new notes: off · your priority: 1\nThe team's root heap: every other heap of the team sits under it.\nHeaps under it: ada/backlog, ada/old (archived)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n"
+            "Personal · Ada · agents prepare new notes: off · your priority: 1\nThe team's root heap: every other heap of the team sits under it.\nHeaps under it: ada/backlog, ada/old (archived)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nLinks\n  None. Add one with: upheap heap edit ada/personal --link \"<name>=<url>\"\n\nContext\n"
         )
     );
     expect_that!(
@@ -367,7 +367,7 @@ async fn heap_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
     expect_that!(
         shown.stdout,
         eq(
-            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
+            "ops · Infrastructure · agents prepare new notes: off · your priority: 1\nUnder: infra/infra (Infrastructure)\n\nWeights\n  Need      10\n  Age       10\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n\nLinks\n  None. Add one with: upheap heap edit infra/ops --link \"<name>=<url>\"\n\nContext\n  Docs: the wiki\n      Review on GitHub\n"
         )
     );
     expect_that!(again.stdout, eq("No change to infra/ops.\n"));
@@ -379,6 +379,69 @@ async fn heap_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
         stored["context"].as_str(),
         some(eq("Docs: the wiki\r\n\tReview on GitHub"))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_edit_adds_replaces_and_removes_named_links_and_heap_show_lists_them() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let added = cli
+        .run(&[
+            "heap",
+            "edit",
+            "infra/ops",
+            "--link",
+            "Repo=https://example.com/repo",
+            "--link",
+            "Search=https://example.com/?q=a=b",
+        ])
+        .await;
+    let replaced = cli
+        .run(&["heap", "edit", "infra/ops", "--link", "Repo=https://example.com/new"])
+        .await;
+    let same = cli
+        .run(&["heap", "edit", "infra/ops", "--link", "Repo=https://example.com/new"])
+        .await;
+    let shown = cli.run(&["heap", "show", "infra/ops"]).await;
+    let unknown = cli.run(&["heap", "edit", "infra/ops", "--unlink", "Board"]).await;
+    let bad_scheme = cli
+        .run(&["heap", "edit", "infra/ops", "--link", "Evil=javascript:alert(1)"])
+        .await;
+    let no_equals = cli.run(&["heap", "edit", "infra/ops", "--link", "Repo"]).await;
+    let both = cli
+        .run(&["heap", "edit", "infra/ops", "--no-links", "--unlink", "Repo"])
+        .await;
+    let unlinked = cli.run(&["heap", "edit", "infra/ops", "--unlink", "Repo"]).await;
+    let cleared = cli.run(&["heap", "edit", "infra/ops", "--no-links"]).await;
+    let stored = server.send(&ada, "GET", "/teams/infra/heaps/ops", None).await?;
+
+    // Assert
+    expect_that!(added.stdout, eq("Updated the links of infra/ops.\n"));
+    expect_that!(replaced.stdout, eq("Updated the links of infra/ops.\n"));
+    expect_that!(same.stdout, eq("No change to infra/ops.\n"));
+    expect_that!(
+        shown.stdout,
+        contains_substring(
+            "\nLinks\n  Repo    https://example.com/new\n  Search  https://example.com/?q=a=b\n\nContext\n"
+        )
+    );
+    expect_that!(unknown.exited(3), eq(true));
+    expect_that!(
+        unknown.stderr,
+        contains_substring("infra/ops has no link `Board`; it has Repo, Search")
+    );
+    expect_that!(bad_scheme.exited(0), eq(false));
+    expect_that!(no_equals.exited(2), eq(true));
+    expect_that!(both.exited(2), eq(true));
+    expect_that!(unlinked.stdout, eq("Updated the links of infra/ops.\n"));
+    expect_that!(cleared.stdout, eq("Updated the links of infra/ops.\n"));
+    expect_that!(stored["links"], eq(&json!([])));
     Ok(())
 }
 
@@ -410,7 +473,7 @@ async fn heap_edit_does_nothing_without_a_flag_and_refuses_both_or_an_unreadable
     expect_that!(none.exited(0), eq(true));
     expect_that!(
         none.stdout,
-        eq("Nothing to change: give --context-file, --no-context or --parent.\n")
+        eq("Nothing to change: give --context-file, --no-context, --link, --unlink, --no-links or --parent.\n")
     );
     expect_that!(both.exited(2), eq(true));
     expect_that!(missing.exited(2), eq(true));
@@ -560,7 +623,7 @@ async fn heap_show_prints_the_weights_with_the_parameters_in_use() -> Result<()>
     expect_that!(
         shown.stdout,
         starts_with(
-            "Personal · Ada · agents prepare new notes: off · your priority: 1\nThe team's root heap: every other heap of the team sits under it.\n\nWeights\n  Need      10\n  Age       0 (off)\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n  Area      20       parameter\n  Customer  10       parameter\n\nContext\n"
+            "Personal · Ada · agents prepare new notes: off · your priority: 1\nThe team's root heap: every other heap of the team sits under it.\n\nWeights\n  Need      10\n  Age       0 (off)\n  Deadline  10\n  Value     10\n  Tags      0 (off)\n  Area      20       parameter\n  Customer  10       parameter\n\nLinks\n  None. Add one with: upheap heap edit ada/personal --link \"<name>=<url>\"\n\nContext\n"
         )
     );
     expect_that!(shown.stdout, not(contains_substring("Legacy")));

@@ -109,6 +109,7 @@ async fn existing_comments_get_the_run_of_their_audit_entry() -> Result<()> {
         name: Name::parse("Heap")?,
         policy: HeapPolicy::default(),
         context: None,
+        links: Vec::new(),
         tag_order: Vec::new(),
         agents_prepare: false,
         origin_id: None,
