@@ -459,7 +459,7 @@ function Sidebar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined
   );
 }
 
-/** The heap name on a phone, which switches heap, then Find and Select at the end. */
+/** The heap name on a phone, which switches heap, then on the list the heap's context, then Find and Select at the end. */
 function PhoneTopBar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined; onFind: () => void }) {
   const { heap } = useShellLinks(me, heapRef);
   const team = titleTeam(me, heapRef);
@@ -484,7 +484,8 @@ function PhoneTopBar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undef
           </button>
         )}
       </HeapSwitcher>
-      <PhoneContextLink heapRef={heapRef} />
+      {/* Only for a heap that is there, so a heap not found offers no link to its settings. */}
+      {heap && <PhoneContextLink heapRef={heapRef} />}
       <div className="ml-auto flex shrink-0 items-center">
         <button
           type="button"
