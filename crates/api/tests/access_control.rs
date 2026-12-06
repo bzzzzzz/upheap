@@ -1180,6 +1180,14 @@ fn endpoints() -> Vec<Endpoint> {
         ),
         row(
             Method::POST,
+            "/work/runs/{run}/new-comments",
+            Access::OwnRun,
+            Target::OwnRun,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
             "/work/runs/{run}/reached",
             Access::OwnRun,
             Target::OwnRun,

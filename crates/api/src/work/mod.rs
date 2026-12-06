@@ -4,9 +4,9 @@
 //! extractor reads (`extract.rs`).
 
 use api_types::work::{
-    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, HandBackRequestDto, QueuedItemDto,
-    ReachedRequestDto, RunDto, WaitingInHeapDto, WatchDto, WatchRequestDto, WatchesDto, WorkItemDto, WorkNextDto,
-    WorkQueueDto,
+    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, HandBackRequestDto, NewCommentsDto,
+    QueuedItemDto, ReachedRequestDto, RunDto, WaitingInHeapDto, WatchDto, WatchRequestDto, WatchesDto, WorkItemDto,
+    WorkNextDto, WorkQueueDto,
 };
 use axum::Json;
 use axum::extract::{FromRequestParts, State};
@@ -24,9 +24,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::dto::to_item_heap_dto;
+use crate::dto::{to_comment_dto, to_item_heap_dto};
 use crate::error::Problem;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, CurrentUser, agent_name};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, ClientTimeZone, CurrentUser, TimeZoneHeader, agent_name};
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -35,6 +35,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(queue_items))
         .routes(routes!(claim_run))
         .routes(routes!(heartbeat))
+        .routes(routes!(new_comments))
         .routes(routes!(reached))
         .routes(routes!(hand_back))
         .routes(routes!(watch))
@@ -281,6 +282,34 @@ async fn heartbeat(State(state): State<AppState>, path: RunPath) -> Result<Statu
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The comments the run's person wrote on its item since the run was last shown any, in number order, marked shown:
+/// each is returned once. The person is whoever the run belongs to; comments an agent wrote in a run are never
+/// returned. A run that has ended or lapsed gets none. A run starts having been shown the comments its item had at
+/// the claim. An end write (`reached`, `hand-back`, `watch`, a question) made in the run is refused as
+/// `unshown_comments` while a comment is unshown, and the refusal shows it.
+#[utoipa::path(post, path = "/work/runs/{run}/new-comments", tag = "work", security(("session" = [])),
+    params(RunParams, TimeZoneHeader),
+    responses(
+        (status = 200, body = NewCommentsDto),
+        (status = 404, description = "No such run, or not the caller's", body = Problem),
+    ))]
+async fn new_comments(
+    State(state): State<AppState>,
+    path: RunPath,
+    ClientTimeZone(tz): ClientTimeZone,
+) -> Result<Json<NewCommentsDto>, ApiError> {
+    let view = state.services.new_comments(path.principal, path.run_id).await?;
+    let now = state.services.now();
+    Ok(Json(NewCommentsDto {
+        key: view.key.to_string(),
+        comments: view
+            .comments
+            .into_iter()
+            .map(|comment| to_comment_dto(comment, now, &tz))
+            .collect(),
+    }))
+}
+
 /// Says the run reached the turn's goal. The item is checked as it is now: `with_context` needs an open item with a
 /// description and no open question; `defined` needs an open task with a description, a step that isn't dropped and no
 /// open question; `done` never passes until reviews exist. On a pass the run ends as `reached`, the turn ends, the
@@ -294,7 +323,7 @@ async fn heartbeat(State(state): State<AppState>, path: RunPath) -> Result<Statu
         (status = 200, body = RunDto),
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 404, description = "No such run, or not the caller's", body = Problem),
-        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back", body = Problem),
+        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`: the person commented while the run worked, and the refusal's title shows it", body = Problem),
         (status = 422, description = "`not_reached`, or invalid fields: a `result` that is empty or over 2,000 characters, more than 10 `links`, a link that isn't an absolute `http` or `https` address, or a `stage` that is below the turn's goal or given for a turn to `done`", body = Problem),
     ))]
 async fn reached(
@@ -326,7 +355,7 @@ async fn reached(
         (status = 200, body = RunDto),
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 404, description = "No such run, or not the caller's", body = Problem),
-        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back", body = Problem),
+        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`", body = Problem),
         (status = 422, description = "`field_empty` or `field_too_long` (`field` `reason`): empty or over 2,000 characters", body = Problem),
     ))]
 async fn hand_back(
@@ -351,7 +380,7 @@ async fn hand_back(
         (status = 200, body = RunDto),
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 404, description = "No such run, or not the caller's", body = Problem),
-        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; or `watch_while_asking`", body = Problem),
+        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; `watch_while_asking`; or `unshown_comments`", body = Problem),
         (status = 422, description = "`field_empty`, `field_too_long` or `field_invalid` (`field` `url`): not an `http` or `https` address of a pull request, `/<owner>/<repo>/pull/<number>`", body = Problem),
     ))]
 async fn watch(

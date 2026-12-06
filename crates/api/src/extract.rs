@@ -47,7 +47,8 @@ pub(crate) fn agent_name(raw: Option<&str>) -> Result<Option<DeviceName>, Servic
 /// context, to any heap the person can edit; one it makes from its own item (a split) may start blocked by another
 /// it made. It closes its own item as became once something was made from it, or makes it a step of a task of the heap.
 /// It makes a heap from its own item, with a context, and never edits a heap after. It publishes documents and versions
-/// of them, uploads their images, and comments on and replies in their threads, on its own item.
+/// of them, uploads their images, and comments on and replies in their threads, on its own item. It asks for the
+/// person's new comments on its item.
 ///
 /// Templates are those the routes are registered with, under `/api/v1`.
 const RUN_ALLOWED_WRITES: &[(Method, &str)] = &[
@@ -75,6 +76,7 @@ const RUN_ALLOWED_WRITES: &[(Method, &str)] = &[
         "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions",
     ),
     (Method::POST, "/work/runs/{run}/heartbeat"),
+    (Method::POST, "/work/runs/{run}/new-comments"),
     (Method::POST, "/work/runs/{run}/reached"),
     (Method::POST, "/work/runs/{run}/hand-back"),
     (Method::POST, "/work/runs/{run}/watch"),

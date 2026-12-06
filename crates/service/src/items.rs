@@ -1794,7 +1794,7 @@ async fn build_question_views(
 
 /// `comments` of an item with the users who wrote them. The comments of an item are bounded
 /// ([`domain::comment::MAX_COMMENTS`]) and so are the people who write them.
-async fn build_comment_views(
+pub(crate) async fn build_comment_views(
     db: &impl ConnectionTrait,
     comments: Vec<Comment>,
 ) -> Result<Vec<CommentView>, ServiceError> {

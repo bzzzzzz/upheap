@@ -50,6 +50,14 @@ impl Services {
     /// including one whose ended turn was the heap's prepare turn, which the person didn't send; one whose ended
     /// turn the person sent on stays as they left it, with no turn or with that turn's own follow-on.
     pub async fn became_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
+        let became = self.became_item_in_txn(principal, item_id).await;
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, became).await,
+            None => became,
+        }
+    }
+
+    async fn became_item_in_txn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -90,6 +98,9 @@ impl Services {
             .collect();
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        if let Some(scope) = &scope {
+            self.ensure_comments_shown(&txn, &scope.run).await?;
+        }
         ensure_not_held(&txn, principal, &found).await?;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?
@@ -316,6 +327,19 @@ impl Services {
         item_id: ItemId,
         task_id: ItemId,
     ) -> Result<ItemView, ServiceError> {
+        let became = self.note_to_step_in_txn(principal, item_id, task_id).await;
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, became).await,
+            None => became,
+        }
+    }
+
+    async fn note_to_step_in_txn(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        task_id: ItemId,
+    ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -325,6 +349,9 @@ impl Services {
             .map_err(|error| in_run(principal, error))?;
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        if let Some(scope) = &scope {
+            self.ensure_comments_shown(&txn, &scope.run).await?;
+        }
         ensure_not_held(&txn, principal, &found).await?;
         let heap = &access.heap;
         let note = store::items::find_item_locking(&txn, item_id)
