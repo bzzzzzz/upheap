@@ -120,9 +120,9 @@ pub(crate) fn validate_registration(registration: Registration<'_>) -> Result<Va
     })
 }
 
-/// Hashes the password of a checked registration. Costly (argon2), so it runs off the async threads and callers do
-/// it as late as they can.
 impl Services {
+    /// Hashes the password of a checked registration. Costly (argon2), so it runs off the async threads and callers
+    /// do it as late as they can.
     pub(crate) async fn hash_registration(&self, valid: ValidRegistration) -> Result<NewAccount, ServiceError> {
         let password = valid.password;
         let password_hash = self.run_blocking(move || hash_password(&password)).await?;
