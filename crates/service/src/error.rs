@@ -1,7 +1,7 @@
 use domain::comment::CommentError;
 use domain::email_change::EmailChangeLinkError;
 use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapParentError};
+use domain::heap::{Heap, HeapParentError, MAX_TEAM_HEAPS};
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
 use domain::oauth::{AuthorizationError, GrantError, RevokeReason};
@@ -112,6 +112,9 @@ pub enum ServiceError {
     /// The heap asked to be a parent can't be one.
     #[error(transparent)]
     HeapParent(#[from] HeapParentError),
+    /// Making a heap in a team that has the most heaps it may.
+    #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
+    TooManyHeaps,
     /// Archiving a heap without the request saying its active descendants go with it; `heaps` are those, in the
     /// order of the walk below the heap.
     #[error("This heap has heaps under it; archive them with it or move them first")]

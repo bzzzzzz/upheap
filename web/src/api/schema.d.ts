@@ -9219,7 +9219,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, `heap_tree_too_deep` (more than 16 levels), `too_many_heaps` (the team has 1,000), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9328,7 +9328,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle` or `heap_needs_parent` */
+            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle`, `heap_needs_parent` or `heap_tree_too_deep` (more than 16 levels) */
             409: {
                 headers: {
                     [name: string]: unknown;

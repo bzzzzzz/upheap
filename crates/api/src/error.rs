@@ -267,6 +267,10 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::HeapParent(HeapParentError::Cycle) => {
             simple(StatusCode::CONFLICT, "parent_cycle", Category::Conflict)
         }
+        ServiceError::HeapParent(HeapParentError::TooDeep) => {
+            simple(StatusCode::CONFLICT, "heap_tree_too_deep", Category::Conflict)
+        }
+        ServiceError::TooManyHeaps => simple(StatusCode::CONFLICT, "too_many_heaps", Category::Conflict),
         ServiceError::HeapParent(HeapParentError::Missing) => {
             simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)
         }

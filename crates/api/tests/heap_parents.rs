@@ -581,3 +581,51 @@ async fn the_root_heap_keeps_its_name_and_slug_and_is_not_archived_but_takes_a_c
     expect_that!(read["version"], eq(&json!(2)));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_tree_is_at_most_16_levels_deep() -> Result<()> {
+    // Arrange
+    // The root is level 1; 15 more make 16.
+    let ada = ada().await?;
+    let mut parent = ada.home.clone();
+    for level in 2..=16 {
+        parent = ada.heap(&format!("Level {level}"), Some(&parent)).await?;
+    }
+    let aside = ada.heap("Aside", None).await?;
+    let below = ada.heap("Below aside", Some(&aside)).await?;
+
+    // Act
+    let too_deep = ada.create("Level 17", Some(&parent)).await?;
+    let moved = ada.set_parent(&aside, Some(&parent)).await?;
+    let one_level = ada.set_parent(&below, Some(&ada.home)).await?;
+
+    // Assert
+    expect_that!(too_deep.status, eq(StatusCode::CONFLICT));
+    expect_that!(code(&too_deep), some(eq("heap_tree_too_deep")));
+    expect_that!(moved.status, eq(StatusCode::CONFLICT));
+    expect_that!(code(&moved), some(eq("heap_tree_too_deep")));
+    expect_that!(one_level.status, eq(StatusCode::OK));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_team_has_at_most_1000_heaps() -> Result<()> {
+    // Arrange
+    // The team starts with its root heap.
+    let ada = ada().await?;
+    for n in 1..999 {
+        ada.heap(&format!("Heap {n}"), None).await?;
+    }
+
+    // Act
+    let thousandth = ada.create("Heap 1000", None).await?;
+    let one_more = ada.create("Heap 1001", None).await?;
+
+    // Assert
+    expect_that!(thousandth.status, eq(StatusCode::CREATED));
+    expect_that!(one_more.status, eq(StatusCode::CONFLICT));
+    expect_that!(code(&one_more), some(eq("too_many_heaps")));
+    Ok(())
+}
