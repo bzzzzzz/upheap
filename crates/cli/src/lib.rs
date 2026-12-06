@@ -546,7 +546,7 @@ where
         }
         command => match load_app(env, tokens, browser, stdin, clock, http) {
             // Before any request, so a bad run ID is told of once, not as a refusal.
-            Ok(app) => match check_run_env(&app.env) {
+            Ok(app) => match check_run_env(&app.env).and_then(|()| check_server_flag(&command, &app, env_token_used)) {
                 Ok(()) => {
                     if !env_token_used && !matches!(command, Command::Auth(_)) {
                         sign_in_server = command
@@ -588,6 +588,38 @@ fn check_run_env(env: &Environment) -> Result<(), UsageError> {
         Some(run) if uuid::Uuid::parse_str(run).is_err() => Err(UsageError::BadRunEnv),
         _ => Ok(()),
     }
+}
+
+/// A `--server` that would take a credential elsewhere. `UPHEAP_TOKEN` is sent only to the server `UPHEAP_SERVER` or
+/// the config file names, as it never rotates and can do anything its owner can. Inside a run, every command talks
+/// only to `UPHEAP_SERVER`, whatever the sign-in, so an agent can't be talked into reaching another server.
+fn check_server_flag(command: &Command, app: &App, env_token_used: bool) -> Result<(), UsageError> {
+    let Some(flag) = command.shared().and_then(|shared| shared.server.as_deref()) else {
+        return Ok(());
+    };
+    // A flag that isn't a server address fails as such in the command, before any request.
+    let Ok(wanted) = config::resolve_server(Some(flag), None, None) else {
+        return Ok(());
+    };
+    let same = |own: Option<Url>| own.is_some_and(|own| config::server_key(&own) == config::server_key(&wanted));
+    let server = flag.to_owned();
+    if app.env.run.is_some() {
+        let own = app
+            .env
+            .server
+            .as_deref()
+            .map(|env| config::resolve_server(Some(env), None, None));
+        if !same(own.and_then(Result::ok)) {
+            return Err(UsageError::ServerNotRuns { server });
+        }
+    }
+    if env_token_used {
+        let own = config::resolve_server(None, app.env.server.as_deref(), app.config.server.as_deref());
+        if !same(own.ok()) {
+            return Err(UsageError::ServerNotTokens { server });
+        }
+    }
+    Ok(())
 }
 
 fn load_app(

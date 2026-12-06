@@ -13,6 +13,10 @@ UPHEAP_SERVER=https://upheap.example.com UPHEAP_TOKEN=uph_... UPHEAP_HEAP=sam/pe
   upheap item add "Rotate the staging certs"
 ```
 
+The token goes only to the server `UPHEAP_SERVER` (or the config file) names. A `--server` naming any other server
+is refused with exit 2 before a request is made, so a command can't hand the token to a server it doesn't belong to.
+To use a token with another server, set `UPHEAP_SERVER` to it.
+
 A token can do anything you can, until it expires or you revoke it on the same page. Changing or resetting your
 password revokes all of them. When the server refuses the token, the command exits 6 and says whether it was revoked,
 has expired or isn't one the server knows.

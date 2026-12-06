@@ -22,10 +22,12 @@ sign-on proxy: [sso-proxy.md](sso-proxy.md). An older `upheap` can't read a file
 
 `UPHEAP_TOKEN`, a personal token made on the web app's Account page ([tokens.md](tokens.md)), wins over the
 keychain sign-in: when it is set, every command uses it and never opens a browser, except `auth login` and
-`auth logout`, which manage the keychain sign-in.
+`auth logout`, which manage the keychain sign-in. It goes only to the server `UPHEAP_SERVER` or the file names: a
+`--server` naming another one exits 2.
 
 With `UPHEAP_RUN` set to a run's ID, every request is made inside that run
-([agents.md](agents.md#what-a-run-may-do)).
+([agents.md](agents.md#what-a-run-may-do)), and only to `UPHEAP_SERVER`: a `--server` naming another one exits 2,
+whatever the sign-in.
 
 ## Naming things
 

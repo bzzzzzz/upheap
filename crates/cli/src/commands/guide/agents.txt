@@ -15,7 +15,8 @@ Naming
 Signing in
 - UPHEAP_TOKEN holds a personal token made on the web app's Account page. When it is set, every command uses it
   instead of the keychain sign-in, and never opens a browser, except `auth login` and `auth logout`, which manage
-  the keychain sign-in. UPHEAP_SERVER says which server it belongs to.
+  the keychain sign-in. UPHEAP_SERVER says which server it belongs to, and a --server naming another exits 2.
+- Inside a run (UPHEAP_RUN set), a --server naming anything but UPHEAP_SERVER exits 2.
 
 Output
 - Results go to stdout, errors to stderr. Without a flag the output is text for people.

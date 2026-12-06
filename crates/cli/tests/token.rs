@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, TestUser};
+use common::{HEAP, OtherServer, TestCli, TestServer, TestUser};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -196,5 +196,65 @@ async fn with_a_token_and_no_server_the_setup_error_comes_first() -> Result<()> 
     // Assert
     expect_that!(listed.exited(2), eq(true));
     expect_that!(listed.stderr, contains_substring("or set UPHEAP_SERVER"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_token_never_goes_to_another_server_named_by_flag() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let (secret, _) = make_token(&server, &ada, "90_days").await?;
+    let cli = machine_with(&server, &secret)?;
+    let other = OtherServer::listen()?;
+
+    // Act
+    let listed = cli.run(&["item", "list", "--server", &other.url]).await;
+
+    // Assert
+    expect_that!(listed.exited(2), eq(true));
+    expect_that!(
+        listed.stderr,
+        contains_substring("isn't the server UPHEAP_TOKEN is for")
+    );
+    expect_that!(other.was_reached(), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_flag_naming_the_tokens_own_server_is_fine() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let (secret, _) = make_token(&server, &ada, "90_days").await?;
+    let cli = machine_with(&server, &secret)?;
+
+    // Act
+    let listed = cli
+        .run(&["item", "list", "--server", &format!("{}/", server.url)])
+        .await;
+
+    // Assert
+    expect_that!(listed.exited(0), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn with_a_token_and_no_server_set_a_flag_is_refused() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let mut cli = machine_with(&server, "uph_unknown")?;
+    cli.env.server = None;
+    let other = OtherServer::listen()?;
+
+    // Act
+    let listed = cli.run(&["item", "list", "--server", &other.url]).await;
+
+    // Assert
+    expect_that!(listed.exited(2), eq(true));
+    expect_that!(other.was_reached(), eq(false));
     Ok(())
 }
