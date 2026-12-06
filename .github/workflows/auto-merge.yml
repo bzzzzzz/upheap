@@ -1,6 +1,10 @@
 # Turns on auto-merge for the repository owner's pull requests. GitHub then squash-merges them once the required
 # checks pass; branch protection still decides when that is.
 #
+# No review is required, on purpose: a ready pull request under the owner's login, including one an agent opens,
+# merges once CI passes and deploys to production and to every plugin user with no person reading it. Why, what that
+# accepts and what still guards it: decision 60 in docs/dev/decisions.md.
+#
 # It runs with the AUTO_MERGE_TOKEN secret, a fine-grained personal access token for this repository only (Contents and
 # Pull requests: read and write). GitHub then merges as the owner, and the push to main triggers the workflows that
 # run on it, CI and then Deploy; a merge made with the workflow's own token would trigger none. Without the secret it
