@@ -107,11 +107,12 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let own = host_agent(args.default, app, &client, &token).await?;
-    // The host's entry when it has own heaps, else the default heaps: both have `heaps` of the same shape.
+    // The host's own heaps when it has some, else the default heaps, in the shape `/me/agent-heaps` answers.
     let (heaps, body, own_host) = match own {
         Some(agent) => {
-            let body = serde_json::to_string(&agent).map_err(std::io::Error::other)?;
-            (agent.heaps, body, Some(agent.name))
+            let set = AgentHeapsDto { heaps: agent.heaps };
+            let body = serde_json::to_string(&set).map_err(std::io::Error::other)?;
+            (set.heaps, body, Some(agent.name))
         }
         None => {
             let set = read_agent_heaps(&client, &token).await?;
@@ -132,7 +133,7 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
                 (None, Some(host)) => (
                     format!("{host} takes work from your default heaps:"),
                     format!(
-                        "{host} takes work from your default heaps, which has none yet. Add one with: upheap work accept <heap>"
+                        "{host} takes work from your default heaps; there are none yet. Add one with: upheap work accept <heap>"
                     ),
                 ),
                 (None, None) => (
@@ -172,7 +173,8 @@ pub async fn accept(args: AcceptArgs, app: &App, out: &mut Output) -> Result<(),
     change(&args.heap, args.default, &args.shared, Change::Add, app, out).await
 }
 
-/// Takes a heap out of the heaps this host takes work from (`--default`: your default heaps) and says so, or says it wasn't one. Output as for `accept`.
+/// Takes a heap out of the heaps this host takes work from (`--default`: your default heaps) and says so, or says it
+/// wasn't one. Output as for `accept`.
 pub async fn leave(args: LeaveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     change(
         &args.heap,

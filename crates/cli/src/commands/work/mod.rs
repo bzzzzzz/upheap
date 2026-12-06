@@ -92,10 +92,12 @@ pub(super) async fn resolve_named_heaps(
     Ok((find_heaps(&default, client, token).await?, false))
 }
 
-/// This host's name as the agent's: the host name, cleaned as the sign-in's device name is. `None` when it can't be
-/// read or is blank.
+/// This host's name as the agent's: the host name up to its first `.`, cleaned as the sign-in's device name is. `None`
+/// when it can't be read or is blank. The domain part is dropped because it follows the network (`.local` at home,
+/// `.lan` or a company domain elsewhere), and one machine should stay one agent.
 pub(super) fn agent_name(app: &App) -> Option<String> {
-    app.env.hostname.as_deref().and_then(crate::auth::device_name)
+    let hostname = app.env.hostname.as_deref()?;
+    crate::auth::device_name(hostname.split('.').next().unwrap_or(hostname))
 }
 
 /// The agent named `name`, when it has at least one heap of its own: the heaps this host takes work from. Without

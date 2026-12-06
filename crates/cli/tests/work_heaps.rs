@@ -26,7 +26,7 @@ async fn a_new_persons_set_is_empty_and_says_how_to_add() -> Result<()> {
     expect_that!(
         heaps.stdout,
         eq(
-            "ada-laptop takes work from your default heaps, which has none yet. Add one with: upheap work accept <heap>\n"
+            "ada-laptop takes work from your default heaps; there are none yet. Add one with: upheap work accept <heap>\n"
         )
     );
     expect_that!(quiet.stdout, eq(""));

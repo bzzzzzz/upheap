@@ -29,7 +29,8 @@ default heaps.` when this host has no heaps of its own).
 
 ## Which heaps your agents take work from
 
-Each machine that runs a loop is an agent, named by its host name. An agent takes work from its own heaps when it has
+Each machine that runs a loop is an agent, named by its host name without the domain (`ada-laptop`, not
+`ada-laptop.local`). An agent takes work from its own heaps when it has
 any, and otherwise from your default heaps. Both are kept with your account, so every machine sees the same ones. A
 machine whose host name can't be read has no agent of its own: its loop says so and takes work from your default
 heaps.
@@ -74,9 +75,10 @@ from, even after you take it out with `work leave`. Moving that item to a heap y
 the made heap out of your agent's reach too: the turns your agent holds there are taken back, and one a run is working
 on is taken back when the run ends. This holds for everyone's agent, whoever moves the item. Archiving a heap does the
 same for the heaps made from its items: an archived heap gives your agent no work, even while it stays among your
-agent's heaps, and neither do the heaps made below it. A heap your agent's run
-makes from the item it works on joins your agent's heaps outright: `work heaps` lists it, and it stays there, wherever
-the item goes, until you take it out with `work leave`.
+agent's heaps, and neither do the heaps made below it. A heap a run makes from
+the item it works on joins the heaps of the agent that ran it outright (its own heaps if it has some, else your default
+heaps): `work heaps` on that host lists it, and it stays there, wherever the item goes, until you take it out with
+`work leave`.
 
 A heap set so agents prepare new notes prepares only what you add when your agent takes work from it. Otherwise the
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you
@@ -92,8 +94,8 @@ open again and the agent takes it with nothing more to do. If the blocker is clo
 or moves to another heap, the item stays blocked and waits for you, still with its turn; once you unblock it, the
 agent takes it.
 
-`upheap work leave` takes a heap out of this host's heaps (or your default heaps, with `--default`). If your agent holds items there, and in the heaps made from
-its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish
+`upheap work leave` takes a heap out of this host's heaps (or your default heaps, with `--default`). If your agent
+holds items there, and in the heaps made from its items, it stops and lists them (exit 3): the ones taken back now, and the ones whose run is going, which finish
 that run first. A turn whose run ends without reaching its goal is taken back then, and a turn sent all the way opens
 no further stage in the heap. If the run goes quiet instead (its loop stopped), the turn is taken back once the run
 lapses, at your loop's next claim or a teammate's claim in that heap. Run it again with `--take-back` to go on.

@@ -228,7 +228,7 @@ async fn work_heaps_says_whose_heaps_it_lists() -> Result<()> {
     expect_that!(
         empty_host.stdout,
         eq(
-            "ada-laptop takes work from your default heaps, which has none yet. Add one with: upheap work accept <heap>\n"
+            "ada-laptop takes work from your default heaps; there are none yet. Add one with: upheap work accept <heap>\n"
         )
     );
     expect_that!(
@@ -254,7 +254,7 @@ async fn work_heaps_says_whose_heaps_it_lists() -> Result<()> {
         ]
     );
     let json: Value = serde_json::from_str(&json.stdout)?;
-    expect_that!(json["name"], eq(&json!("ada-laptop")));
+    expect_that!(json.as_object().map(|object| object.len()), some(eq(1)));
     expect_that!(json["heaps"][0]["slug"], eq(&json!("personal")));
     let default_json: Value = serde_json::from_str(&default_json.stdout)?;
     expect_that!(default_json["heaps"][0]["slug"], eq(&json!("house")));
@@ -265,12 +265,12 @@ async fn work_heaps_says_whose_heaps_it_lists() -> Result<()> {
 #[tokio::test]
 async fn two_hosts_claim_from_their_own_working_sets() -> Result<()> {
     // Arrange: host A has Personal of its own, host B takes from the default heaps, which hold House. One item is
-    // sent in each.
+    // sent in each. B's host name has a domain, which the agent's name leaves out.
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
     add_house(&server, &ada).await?;
     let a = cli_in_heap(&server, &ada).await?;
-    let b = host(&server, &ada, "bob-desktop").await?;
+    let b = host(&server, &ada, "bob-desktop.local").await?;
     give_own(&server, &ada, "ada/personal", "ada-laptop").await?;
     b.run(&["work", "accept", "--default", "house"]).await;
     let in_personal = server
