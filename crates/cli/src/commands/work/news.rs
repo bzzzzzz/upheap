@@ -13,7 +13,8 @@ use crate::{App, CliError};
 
 /// Prints, on stderr, each comment the person added to the run's item since the run was last shown any, before the
 /// command's own output, in every output mode. Does nothing without `UPHEAP_RUN`. A `404` (a server without the
-/// route, or a run it doesn't know) counts as no comments.
+/// route, or a run it doesn't know) counts as no comments. Any other failure is a warning, and the command runs: the
+/// server still refuses the end commands while a comment is unshown, so none is missed.
 pub(crate) async fn show_new_comments(app: &App, shared: &SharedArgs, out: &mut Output) -> Result<(), CliError> {
     let Some(run) = app.env.run.as_deref() else {
         return Ok(());
@@ -26,7 +27,10 @@ pub(crate) async fn show_new_comments(app: &App, shared: &SharedArgs, out: &mut 
     let news = match fetched {
         Ok(fetched) => fetched.value,
         Err(ClientError::Problem { problem, .. }) if problem.status == 404 => return Ok(()),
-        Err(err) => return Err(err.into()),
+        Err(err) => {
+            out.note(&format!("warning: couldn't check for new comments on the item: {err}"))?;
+            return Ok(());
+        }
     };
     for comment in &news.comments {
         let author = comment
