@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
-use api_types::me::{HeapOverviewDto, MeDto};
+use api_types::me::MeDto;
 use api_types::work::{
     ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, RunDto, RunEndDto, WatchDto, WatchesDto,
 };
@@ -48,7 +48,7 @@ use crate::commands::heap_api::HeapApi;
 use crate::commands::item::show::item_text;
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::server_key;
-use crate::lookup::HeapHandle;
+use crate::lookup::{HeapHandle, team_heaps};
 use crate::output::{Cell, Mode, Output, Tone, shorten, spoken_duration};
 use crate::{App, CliError};
 
@@ -765,7 +765,7 @@ impl Shared<'_> {
                 };
             }
         };
-        let above = self.read_above(&handle.team, heap.parent_id).await;
+        let above = self.read_above(&run, &handle.team, heap.parent_id).await;
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,
@@ -1194,14 +1194,8 @@ impl Shared<'_> {
 
     /// The heap, for its context, and the item, as they are now.
     async fn read_heap_and_item(&self, run: &RunDto, handle: &HeapHandle) -> Result<(HeapDto, ItemDto), CliError> {
+        let heap = self.read_heap(handle).await?;
         let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: handle,
-        };
-        let heap = api.get::<HeapDto>(&[], NO_QUERY).await?;
         // A token for each request, so a long loop never keeps one past its expiry.
         let token = self.app.access_token(&client).await?;
         let api = HeapApi {
@@ -1210,23 +1204,24 @@ impl Shared<'_> {
             heap: handle,
         };
         let item = api.get_item(&run.item.key, &run.item.key).await?;
-        Ok((heap.value, item.value))
+        Ok((heap, item.value))
     }
 
     /// The heaps above the one under `parent`, the team's root first, for their contexts. The team's tree comes from
     /// `/me`, and each heap is read for its context. The contexts only add to the brief, so a heap that can't be read
     /// is left out, and the walk stops at a heap the caller can't see; a run never fails for them.
-    async fn read_above(&self, team: &str, mut parent: Option<Uuid>) -> Vec<AboveHeap> {
+    async fn read_above(&self, run: &RunDto, team: &str, mut parent: Option<Uuid>) -> Vec<AboveHeap> {
         if parent.is_none() {
             return Vec::new();
         }
-        let heaps = match self.team_heaps(team).await {
-            Ok(heaps) => heaps,
+        let me = match self.read_me().await {
+            Ok(me) => me,
             Err(err) => {
-                tracing::debug!(error = %err, "left out the heaps above: the team's heaps couldn't be read");
+                self.warn_left_out(run, "the heaps above it", &err);
                 return Vec::new();
             }
         };
+        let heaps = team_heaps(&me, team);
         let mut above = Vec::new();
         let mut walked = 0;
         // A tree has no cycles; the bound only keeps a broken answer from looping.
@@ -1246,25 +1241,29 @@ impl Shared<'_> {
                     handle: handle.to_string(),
                     context: heap.context,
                 }),
-                Err(err) => tracing::debug!(heap = %handle, error = %err, "left out a heap above: it couldn't be read"),
+                Err(err) => self.warn_left_out(run, &handle.to_string(), &err),
             }
         }
         above.reverse();
         above
     }
 
-    /// The heaps of `team` the caller sees, with their parents; none when the caller isn't in it.
-    async fn team_heaps(&self, team: &str) -> Result<Vec<HeapOverviewDto>, CliError> {
+    /// Says on stderr that the brief of `run` goes without the contexts of `what`, which couldn't be read.
+    fn warn_left_out(&self, run: &RunDto, what: &str, err: &CliError) {
+        tracing::warn!(run_id = %run.id, item = %run.item.key, error = %err, "left out the context of {what}");
+        self.note(&format!(
+            "{}  {}  warning: started without the context of {what}: {}",
+            self.local_time(self.app.now().as_millisecond()),
+            run.item.key,
+            one_line(&err.to_string()),
+        ));
+    }
+
+    /// The caller's teams and the heaps they see in each, with their parents.
+    async fn read_me(&self) -> Result<MeDto, CliError> {
         let client = self.app.client(self.server.clone())?;
         let token = self.app.access_token(&client).await?;
-        let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-        Ok(me
-            .value
-            .teams
-            .into_iter()
-            .find(|found| found.slug == team)
-            .map(|found| found.heaps)
-            .unwrap_or_default())
+        Ok(client.get::<MeDto>(&["me"], NO_QUERY, &token).await?.value)
     }
 
     async fn read_heap(&self, handle: &HeapHandle) -> Result<HeapDto, CliError> {

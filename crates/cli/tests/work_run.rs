@@ -278,7 +278,7 @@ async fn the_agent_gets_the_contexts_of_the_heaps_above_root_first_without_those
     expect_that!(
         brief,
         contains_substring(
-            "\n\n# Above it: Personal (ada/personal)\n\nAda's projects.\n\n# The heap: Acme (ada/acme)\n\nThe heaps above"
+            "\n\n# Above the item's heap: Personal (ada/personal)\n\nAda's projects.\n\n# The heap: Acme (ada/acme)\n\nThe heaps above"
         )
     );
     expect_that!(

@@ -1,5 +1,5 @@
 //! The brief a run hands the agent tool: the instructions for the run's goal, the runner's own when `work run` was
-//! given some, the contexts of the heaps above the item's heap, the heap's context, the item as `item show` prints it, and what this run is. A plain function over plain values, so it is tested without a server.
+//! given some, the contexts of the heaps above the item's heap and of its heap, the item as `item show` prints it, and what this run is. A plain function over plain values, so it is tested without a server.
 
 use api_types::turns::GoalDto;
 
@@ -88,11 +88,7 @@ pub(super) struct BriefParts<'a> {
 
 /// The text the tool reads on its standard input.
 pub(super) fn build_brief(parts: &BriefParts<'_>) -> String {
-    let context = parts
-        .heap_context
-        .map(str::trim)
-        .filter(|context| !context.is_empty())
-        .unwrap_or("This heap has no context.");
+    let context = parts.heap_context.map(str::trim).filter(|context| !context.is_empty());
     let runner: Vec<&str> = parts
         .runner_instructions
         .iter()
@@ -113,10 +109,20 @@ pub(super) fn build_brief(parts: &BriefParts<'_>) -> String {
                 .as_deref()
                 .map(str::trim)
                 .filter(|context| !context.is_empty())?;
-            Some(format!("# Above it: {} ({})\n\n{context}\n\n", heap.name, heap.handle))
+            Some(format!(
+                "# Above the item's heap: {} ({})\n\n{context}\n\n",
+                heap.name, heap.handle
+            ))
         })
         .collect();
-    let nearest_wins = if above.is_empty() { "" } else { NEAREST_WINS };
+    let (nearest_wins, context) = match (above.is_empty(), context) {
+        (true, context) => ("", context.unwrap_or("This heap has no context.")),
+        (false, Some(context)) => (NEAREST_WINS, context),
+        (false, None) => (
+            "",
+            "This heap has no context of its own; the contexts of the heaps above apply.",
+        ),
+    };
     let above = above.concat();
     let mut brief = format!(
         "{common}\n\n{goal}\n\n{runner}{above}# The heap: {name} ({handle})\n\n{nearest_wins}{context}\n\n# The item\n\n{item}\n\n# This run\n\nGoal: {phrase}.\n",
@@ -140,12 +146,12 @@ pub(super) fn build_brief(parts: &BriefParts<'_>) -> String {
 const NEAREST_WINS: &str = "The heaps above are the ones this heap sits under, the team's root first. Where their \
 contexts and this one disagree, the nearer heap wins.\n\n";
 
-/// What comes before the runner's instructions in a brief. The heap's context is shared by everyone who works the
+/// What comes before the runner's instructions in a brief. The heaps' contexts are shared by everyone who works the
 /// heap, and these are one runner's own, so on how the work is done they come first.
 const RUNNER_INTRO: &str = "# The runner's instructions
 
 The person who runs this loop wrote what follows, for every run on this machine: how they want work done here. Follow
-it. Where it and the heap's context disagree on how to do the work, it wins. The rules above still hold.";
+it. Where it and the heaps' contexts disagree on how to do the work, it wins. The rules above still hold.";
 
 /// `This turn has had 2 runs before this one; 1 in a row failed. Read what is already written and carry on from it.`
 fn earlier_runs(before: u32, failed: u32) -> String {
@@ -231,7 +237,7 @@ mod tests {
         expect_that!(
             brief,
             contains_substring(
-                "Where it and the heap's context disagree on how to do the work, it wins. The rules above still \
+                "Where it and the heaps' contexts disagree on how to do the work, it wins. The rules above still \
                  hold.\n\nFor code changes, use the implement skill.\n\n# The heap: Work (ada/work)\n"
             )
         );
@@ -317,11 +323,31 @@ mod tests {
         expect_that!(
             brief,
             contains_substring(format!(
-                "\n\n# Above it: Ada (ada/root)\n\nAda's projects.\n\n# Above it: Acme (ada/acme)\n\nBill Acme by the \
+                "\n\n# Above the item's heap: Ada (ada/root)\n\nAda's projects.\n\n# Above the item's heap: Acme (ada/acme)\n\nBill Acme by the \
                  hour.\n\n# The heap: Work (ada/work)\n\n{NEAREST_WINS}Our infra lives in the ops repo.\n\n# The item"
             ))
         );
         expect_that!(brief, not(contains_substring("Clients")));
+    }
+
+    #[gtest]
+    fn a_heap_without_context_under_heaps_with_one_says_theirs_apply() {
+        let above = [AboveHeap {
+            name: "Ada".to_owned(),
+            handle: "ada/root".to_owned(),
+            context: Some("Ada's projects.".to_owned()),
+        }];
+        let mut nested = parts(KnownGoal::Done);
+        nested.above = &above;
+        nested.heap_context = None;
+
+        expect_that!(
+            build_brief(&nested),
+            contains_substring(
+                "# The heap: Work (ada/work)\n\nThis heap has no context of its own; the contexts of the heaps above \
+                 apply.\n\n# The item"
+            )
+        );
     }
 
     #[gtest]
@@ -337,7 +363,7 @@ mod tests {
         for parts in [parts(KnownGoal::Done), quiet] {
             let brief = build_brief(&parts);
 
-            expect_that!(brief, not(contains_substring("# Above it")));
+            expect_that!(brief, not(contains_substring("# Above the item's heap")));
             expect_that!(
                 brief,
                 contains_substring("# The heap: Work (ada/work)\n\nOur infra lives in the ops repo.\n\n# The item")
