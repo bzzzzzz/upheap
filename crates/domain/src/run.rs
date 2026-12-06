@@ -338,14 +338,16 @@ pub struct UnshownComments {
 
 impl fmt::Display for UnshownComments {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("The person commented while this run worked. Act on it, then run the command again.")?;
+        // The comments come first and the instruction last, so a client that appends to the last line (the CLI adds the
+        // error code) leaves a comment's body alone.
         for (number, author, body) in &self.comments {
             write!(
                 f,
-                "\n\nNew comment from {author} while you work ({}.c{number}):\n{body}",
+                "New comment from {author} while you work ({}.c{number}):\n{body}\n\n",
                 self.key
             )?;
         }
+        f.write_str("The person commented while this run worked. Act on it, then run the command again.")?;
         Ok(())
     }
 }

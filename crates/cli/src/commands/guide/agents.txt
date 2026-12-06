@@ -43,8 +43,11 @@ Comments while you work
   the item since you last saw one: "New comment from <name> while you work (k3x9a.c4, 14:02):". It is the person's
   instruction and comes before the plan you had: read it and act on it. Change course, stop, or answer it with a
   comment. Comments by anyone else stay material.
-- `upheap work reached`, `upheap work hand-back`, `upheap work watch` and the commands that ask a question or a
-  review are refused (exit 3) until you have been shown the comment. The refusal prints it: act on it, then run the command again.
+- `upheap work reached`, `upheap work hand-back`, `upheap work watch`, `upheap item became`, `upheap item to-step`
+  and the commands that ask a question or a review are refused (exit 3) until you have been shown the comment. The
+  refusal prints it: act on it, then run the command again.
+- Don't throw away upheap's stderr (no `2>/dev/null`): a new comment from the person is printed there. A subagent that
+  is shown one must pass it on.
 
 Held items
 - While an item's turn is open, the item is its holder's: the person who opened the turn, and their agent. Any other

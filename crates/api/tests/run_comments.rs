@@ -132,6 +132,19 @@ impl Scene {
         self.call("new-comments", None).await
     }
 
+    /// POSTs `action` of the item in the run, the way an agent's `upheap item` command does.
+    async fn item_write(&self, action: &str, body: Option<Value>) -> Result<TestResponse> {
+        self.app
+            .send_with(
+                Method::POST,
+                &format!("{}/{action}", self.path),
+                Some(&self.session),
+                body,
+                &[CSRF, ("upheap-run", &self.run)],
+            )
+            .await
+    }
+
     async fn ask(&self, kind: &str) -> Result<TestResponse> {
         self.app
             .send_with(
@@ -341,5 +354,89 @@ async fn a_teammates_run_is_shown_the_teammates_comment() -> Result<()> {
         shown.body["comments"][0]["created_by"]["display_name"],
         eq(&json!("Bob"))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_note_that_became_in_the_run_is_refused_while_a_comment_is_unshown_and_goes_through_after() -> Result<()> {
+    // Arrange
+    let s = scene(&[]).await?;
+    let (items, _) = s.path.rsplit_once("/items/").context("item path")?;
+    let note = s.app.send(Method::GET, &s.path, Some(&s.session), None).await?;
+    let task = s
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{items}/items"),
+            Some(&s.session),
+            Some(json!({
+                "title": "Renew the certs",
+                "need": "expected",
+                "kind": "task",
+                "description": "Done when: it works.",
+                "origin": { "item_id": note.body["id"], "age": "keep" },
+            })),
+            &[CSRF, ("upheap-run", &s.run)],
+        )
+        .await?;
+    anyhow::ensure!(task.status == StatusCode::CREATED, "task failed: {}", task.body);
+    let step = s
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{items}/items/{}/steps", task.body["key"].as_str().context("key")?),
+            Some(&s.session),
+            Some(json!({ "title": "Do it" })),
+            &[CSRF, ("upheap-run", &s.run)],
+        )
+        .await?;
+    anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+    s.comment("Wait, keep it a note").await?;
+    // Act
+    let refused = s.item_write("became", None).await?;
+    let again = s.item_write("became", None).await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
+    expect_that!(refused.body["code"], eq(&json!("unshown_comments")));
+    expect_that!(
+        refused.body["title"].as_str().unwrap_or_default(),
+        contains_substring("Wait, keep it a note")
+    );
+    expect_that!(again.status, eq(StatusCode::OK), "{}", again.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_note_made_a_step_in_the_run_is_refused_while_a_comment_is_unshown_and_goes_through_after() -> Result<()> {
+    // Arrange: a task in the note's heap to take the step.
+    let s = scene(&[]).await?;
+    let (items, _) = s.path.rsplit_once("/items/").context("item path")?;
+    let task = s
+        .app
+        .send(
+            Method::POST,
+            &format!("{items}/items"),
+            Some(&s.session),
+            Some(json!({ "title": "Renew the certs", "kind": "task", "need": "expected" })),
+        )
+        .await?;
+    anyhow::ensure!(task.status == StatusCode::CREATED, "task failed: {}", task.body);
+    s.comment("Not a step, a task of its own").await?;
+    // Act
+    let body = json!({ "task_id": task.body["id"] });
+    let refused = s.item_write("to-step", Some(body.clone())).await?;
+    let again = s.item_write("to-step", Some(body)).await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
+    expect_that!(refused.body["code"], eq(&json!("unshown_comments")));
+    expect_that!(
+        refused.body["title"].as_str().unwrap_or_default(),
+        contains_substring("Not a step, a task of its own")
+    );
+    expect_that!(again.status, eq(StatusCode::OK), "{}", again.body);
     Ok(())
 }

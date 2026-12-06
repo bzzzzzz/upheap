@@ -423,6 +423,7 @@ impl Command {
                         | WorkCommand::HandBack(_)
                         | WorkCommand::Watch(_)
                 )
+                | Self::Item(ItemCommand::Became(_) | ItemCommand::ToStep(_))
                 | Self::Question(
                     QuestionCommand::Ask(_)
                         | QuestionCommand::Request(_)

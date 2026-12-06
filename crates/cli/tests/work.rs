@@ -722,6 +722,7 @@ async fn a_run_is_shown_the_persons_new_comment_before_its_next_command_once() -
     let second = cli.run(&["item", "show", &note]).await;
     person_comments(&server, &ada, &note, "One more").await?;
     let quiet = cli.run(&["item", "show", &note, "--quiet"]).await;
+    person_comments(&server, &ada, &note, "Seen as JSON").await?;
     let json = cli.run(&["item", "show", &note, "--json"]).await;
 
     // Assert
@@ -738,7 +739,12 @@ async fn a_run_is_shown_the_persons_new_comment_before_its_next_command_once() -
     expect_that!(second.stderr, eq(""));
     expect_that!(quiet.stderr, contains_substring(format!("({note}.c2, ")));
     expect_that!(quiet.stderr, contains_substring("One more"));
-    expect_that!(json.stderr, eq(""));
+    expect_that!(json.stderr, contains_substring(format!("({note}.c3, ")));
+    expect_that!(json.stderr, contains_substring("Seen as JSON"));
+    expect_that!(
+        serde_json::from_str::<serde_json::Value>(&json.stdout).is_ok(),
+        eq(true)
+    );
     Ok(())
 }
 

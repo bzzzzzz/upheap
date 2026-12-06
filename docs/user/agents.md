@@ -148,7 +148,8 @@ is done when you agree.
 
 Comment on the item. The agent sees your comment at its next `upheap` command, and treats it as your instruction: it
 comes before the plan it had, and it can change course, stop, or answer you with a comment. It can't end its run
-(reach the goal, hand the turn back, watch a pull request or ask a question) before it has seen your comment. A
+(reach the goal, hand the turn back, watch a pull request, ask a question, or turn a note into tasks or a step)
+before it has seen your comment. A
 comment you add after the run ended waits for the item's next turn. Only your own comments reach the run this way.
 `upheap comment add` tells you when an agent is working on the item.
 
