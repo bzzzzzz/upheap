@@ -677,7 +677,13 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
             <button type="button" onClick={close} className={`${compactButtonClass.quiet} max-sm:flex-1`}>
               Cancel
             </button>
-            <ProblemText error={update.error} className="text-overdue-ink" />
+            {update.error instanceof ApiProblem && update.error.code === "version_conflict" ? (
+              <p role="alert" className="basis-full text-sm text-overdue-ink">
+                Someone else changed this heap meanwhile. Save again to replace their links with yours.
+              </p>
+            ) : (
+              <ProblemText error={update.error} className="text-overdue-ink" />
+            )}
           </div>
         </form>
       ) : (

@@ -383,6 +383,16 @@ test("the heap's links are edited on the Context tab: add, reorder, remove, Save
   await expect(links.first()).toHaveAttribute("href", "https://example.com/repo");
   await expect(links.first()).toHaveAttribute("target", "_blank");
 
+  // An address without a scheme is refused in the card's own words; the form stays, and fixing it saves.
+  await edit.click();
+  await card.getByLabel("Link 2 address").fill("github.com/x/y");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("alert")).toHaveText("An address must start with https:// or http://.");
+  await card.getByLabel("Link 2 address").fill("https://github.com/x/y");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeFocused();
+  await expect(links.last()).toHaveAttribute("href", "https://github.com/x/y");
+
   // Remove moves focus to the next row's name; Save keeps the one left.
   await edit.click();
   await card.getByRole("button", { name: "Remove link 1" }).click();

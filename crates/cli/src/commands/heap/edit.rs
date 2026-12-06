@@ -67,9 +67,10 @@ fn apply_link_changes(
 ) -> Result<Vec<HeapLinkDto>, LookupError> {
     let mut links = current.to_vec();
     for name in unlink {
-        let Some(at) = links.iter().position(|existing| existing.name == *name) else {
+        let name = name.trim();
+        let Some(at) = links.iter().position(|existing| existing.name == name) else {
             return Err(LookupError::UnknownLink {
-                name: name.clone(),
+                name: name.to_owned(),
                 heap: heap.to_owned(),
                 known: current.iter().map(|existing| existing.name.clone()).collect(),
             });

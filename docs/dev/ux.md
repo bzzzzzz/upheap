@@ -204,7 +204,8 @@ Edit on a heap with no links opens with no rows and focus on "Add a link"; Remov
 field, else the previous one, else "Add a link". The draft is copied when Edit is pressed, so a refetch doesn't touch
 it. Save sends the rows as typed, so a blank row or a bad address comes back as the server's refusal, shown under the
 buttons; a failed save, a version conflict included, keeps the form and the draft open, and Save again uses the
-refetched heap's version. Nothing shows what someone else saved meanwhile. Escape does nothing, Cancel drops the draft
+refetched heap's version. A version conflict reads "Someone else changed this heap meanwhile. Save again to replace
+their links with yours." Nothing shows what someone else saved meanwhile. Escape does nothing, Cancel drops the draft
 without asking, and Save and Cancel give focus back to Edit.
 
 The Context card shows the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds
