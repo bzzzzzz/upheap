@@ -7,6 +7,7 @@ import type { BlockerGone, WaitingBlocker } from "../api/schema";
 import { useUnblock } from "../api/queries/items";
 import { compactButtonClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
+import { useOpensFullScreen } from "./ItemPane";
 import { useOverListLink } from "./overList";
 import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
@@ -70,6 +71,7 @@ export function BlockerGoneRow({
 }) {
   const unblock = useUnblock(heapRef);
   const overList = useOverListLink();
+  const opensFull = useOpensFullScreen();
   const blockerHeap = { ...heapRef, heap: blocker.gone.moved_to?.slug ?? heapRef.heap };
   const canUnblock = blocker.allowed_actions.includes("change_state");
   const unblockNow = () =>
@@ -118,6 +120,7 @@ export function BlockerGoneRow({
             <Link
               to="/teams/$team/heaps/$heap/items/$item"
               params={{ ...heapRef, item: item.key }}
+              search={opensFull ? { full: 1 } : undefined}
               // Closing the item goes back here, not to the heap's list.
               state={(prev) => ({ ...prev, closesBack: true })}
               aria-label={`Open ${item.title}`}

@@ -205,6 +205,8 @@ pub enum Field {
     Block,
     /// The older version of a document's diff.
     From,
+    /// How a person opens items from a list.
+    ItemOpening,
 }
 
 impl Field {
@@ -261,6 +263,7 @@ impl Field {
             Self::Version => "version",
             Self::Block => "block",
             Self::From => "from",
+            Self::ItemOpening => "item_opening",
         }
     }
 }

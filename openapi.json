@@ -1567,6 +1567,58 @@
         ]
       }
     },
+    "/api/v1/me/item-opening": {
+      "put": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Sets how the signed-in user opens items from a list on a tablet or a wide screen. No `If-Match`: the request says\nwhat the setting should end up as, so repeating it is safe. Setting the way the user already has succeeds.",
+        "operationId": "set_item_opening",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemOpeningRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`value_unknown`: a way to open items this server doesn't know",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/items": {
       "get": {
         "tags": [
@@ -14101,6 +14153,7 @@
           "heap_parent_changed",
           "heap_priority_changed",
           "default_heap_changed",
+          "item_opening_changed",
           "agent_heap_added",
           "agent_heap_removed",
           "agent_removed",
@@ -17074,6 +17127,27 @@
           }
         }
       },
+      "ItemOpening": {
+        "type": "string",
+        "description": "How an item opens from a list on a tablet or a wide screen. A phone always shows it as a sheet.",
+        "enum": [
+          "pane",
+          "full_screen"
+        ]
+      },
+      "ItemOpeningRequest": {
+        "type": "object",
+        "description": "What the signed-in user sets to change how items open.",
+        "required": [
+          "item_opening"
+        ],
+        "properties": {
+          "item_opening": {
+            "$ref": "#/components/schemas/ItemOpening"
+          }
+        },
+        "additionalProperties": false
+      },
       "ItemOption": {
         "type": "object",
         "description": "The option an item has for a parameter.",
@@ -17979,7 +18053,8 @@
           "teams",
           "allowed_actions",
           "operator",
-          "default_heap"
+          "default_heap",
+          "item_opening"
         ],
         "properties": {
           "allowed_actions": {
@@ -17996,6 +18071,10 @@
             ],
             "format": "uuid",
             "description": "The heap the user marked as their default, as stored, or null: it may be archived, or of a team the user has\nleft, so check it against `teams`. The web app opens on it."
+          },
+          "item_opening": {
+            "$ref": "#/components/schemas/ItemOpening",
+            "description": "How the user opens an item from a list on a tablet or a wide screen: beside the list, or full screen. Set with\n`PUT /me/item-opening`."
           },
           "operator": {
             "type": "boolean",

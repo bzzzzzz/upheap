@@ -1,7 +1,8 @@
 //! The signed-in user, their teams and heaps.
 
 use domain::personal_token::TokenExpiry;
-use domain::user::User;
+use domain::user::{ItemOpening, User};
+use domain::validation::{Field, ValidationError};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -315,6 +316,60 @@ pub struct MeDto {
     #[serde(default)]
     #[schema(required = true)]
     pub default_heap: Option<Uuid>,
+    /// How the user opens an item from a list on a tablet or a wide screen: beside the list, or full screen. Set with
+    /// `PUT /me/item-opening`.
+    // Defaults so this client reads a server older than this setting, which has none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub item_opening: ItemOpeningDto,
+}
+
+/// How an item opens from a list on a tablet or a wide screen. A phone always shows it as a sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ItemOpening)]
+pub enum ItemOpeningDto {
+    /// In the pane beside the list.
+    #[default]
+    Pane,
+    /// Full screen.
+    FullScreen,
+    /// A way this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
+    /// schema.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl From<ItemOpening> for ItemOpeningDto {
+    fn from(item_opening: ItemOpening) -> Self {
+        match item_opening {
+            ItemOpening::Pane => Self::Pane,
+            ItemOpening::FullScreen => Self::FullScreen,
+        }
+    }
+}
+
+impl TryFrom<ItemOpeningDto> for ItemOpening {
+    type Error = ValidationError;
+
+    /// Fails on a way this server doesn't know, which a request can carry.
+    fn try_from(item_opening: ItemOpeningDto) -> Result<Self, Self::Error> {
+        match item_opening {
+            ItemOpeningDto::Pane => Ok(Self::Pane),
+            ItemOpeningDto::FullScreen => Ok(Self::FullScreen),
+            ItemOpeningDto::Unknown => Err(ValidationError::ValueUnknown {
+                field: Field::ItemOpening,
+            }),
+        }
+    }
+}
+
+/// What the signed-in user sets to change how items open.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ItemOpeningRequest)]
+#[serde(deny_unknown_fields)]
+pub struct ItemOpeningPutDto {
+    pub item_opening: ItemOpeningDto,
 }
 
 #[derive(Deserialize, ToSchema)]

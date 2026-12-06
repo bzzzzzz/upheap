@@ -339,6 +339,16 @@ export function useFullScreenShown() {
 }
 
 /**
+ * Whether an item opened from a list opens full screen: the person's "Open items" setting says so, and the screen isn't
+ * a phone, where an item is always a sheet (ux.md, The item §23). Nothing is built until `me` has loaded.
+ */
+export function useOpensFullScreen() {
+  const { data: me } = useMe();
+  const phone = useMedia(PHONE);
+  return me?.item_opening === "full_screen" && !phone;
+}
+
+/**
  * Whether the open item is full screen, which the location's `full=1` says, and the way in and out of it (ux.md, The
  * item). Going in is a history entry of its own, marked `fullBack`, so leaving by Escape or ⤡ goes back to the pane;
  * an item reached by a full link or a reload has no such entry, so leaving replaces it with the pane's address. The

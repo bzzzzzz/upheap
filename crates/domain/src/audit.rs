@@ -25,6 +25,7 @@ coded_enum! {
         HeapParentChanged = "heap_parent_changed",
         HeapPriorityChanged = "heap_priority_changed",
         DefaultHeapChanged = "default_heap_changed",
+        ItemOpeningChanged = "item_opening_changed",
         AgentHeapAdded = "agent_heap_added",
         AgentHeapRemoved = "agent_heap_removed",
         AgentRemoved = "agent_removed",
@@ -186,5 +187,7 @@ coded_enum! {
         ArchivedWith = "archived_with",
         /// On an agent's own-heap entries and its removal: the agent's name. Context for the phrase, never a change.
         Agent = "agent",
+        /// How a person opens items from a list: `pane` or `full_screen`.
+        ItemOpening = "item_opening",
     }
 }

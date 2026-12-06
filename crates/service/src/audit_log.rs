@@ -18,6 +18,7 @@ use domain::tag::TagColor;
 use domain::team::{Role, Team};
 use domain::text_diff::{WordDiff, diff_words};
 use domain::turn::{Goal, Reach, TakeBackWhy, TurnSource};
+use domain::user::ItemOpening;
 use domain::{HeapId, ItemId, RunId, SavedViewId, TeamId, Timestamp, UserId};
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value};
@@ -725,6 +726,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::InviteLinkRevoked, _) => ("revoked", true),
         (AuditAction::HeapPriorityChanged, _) => ("changed their priority for a heap", false),
         (AuditAction::DefaultHeapChanged, _) => ("changed their default heap", false),
+        (AuditAction::ItemOpeningChanged, _) => ("changed how items open", false),
         (AuditAction::AgentHeapAdded, _) => ("added a heap to their agent's heaps", false),
         (AuditAction::AgentHeapRemoved, _) => ("took a heap out of their agent's heaps", false),
         (AuditAction::AgentRemoved, _) => ("removed one of their agents", false),
@@ -800,6 +802,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::HeapParentChanged
         | AuditAction::HeapPriorityChanged
         | AuditAction::DefaultHeapChanged
+        | AuditAction::ItemOpeningChanged
         | AuditAction::AgentHeapAdded
         | AuditAction::AgentHeapRemoved
         | AuditAction::ItemUpdated
@@ -1021,6 +1024,7 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::ArchivedAt | AuditField::Parameters => field.code(),
         // Never shown as a change (see `reading`): the phrase names the agent.
         AuditField::Agent => "Agent",
+        AuditField::ItemOpening => "Open items",
     }
 }
 
@@ -1106,6 +1110,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Effort | AuditField::Impact => coded(|code| Size::from_code(code).map(Size::label)),
         AuditField::Color => coded(|code| TagColor::from_code(code).map(TagColor::label)),
         AuditField::Role => coded(|code| Role::from_code(code).map(Role::label)),
+        AuditField::ItemOpening => coded(|code| ItemOpening::from_code(code).map(ItemOpening::label)),
         AuditField::StepPlace => shown(Form::Place),
         AuditField::Step => shown(Form::Step),
         AuditField::Question => shown(Form::Numbered('q')),
@@ -1905,6 +1910,27 @@ mod tests {
         expect_that!(
             changes,
             elements_are![eq(&change("heap_id", "Heap", Some("Launch"), Some("Garden")))]
+        );
+    }
+
+    #[gtest]
+    fn an_item_opening_change_names_the_way_before_and_after() {
+        let diff = json!({ "item_opening": { "before": "pane", "after": "full_screen" } });
+
+        let changes = describe_changes(
+            &entry(AuditAction::ItemOpeningChanged, EntityType::User, diff),
+            &Names::default(),
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            changes,
+            elements_are![eq(&change(
+                "item_opening",
+                "Open items",
+                Some("Beside the list"),
+                Some("Full screen")
+            ))]
         );
     }
 

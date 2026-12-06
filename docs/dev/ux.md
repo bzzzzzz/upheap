@@ -74,6 +74,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
    pairs on every element. Which one shows is the Account page's Appearance setting: System (the default) follows the
    device, and Light or Dark overrides it. It's kept per browser, not on the server, as it's about the screen rather
    than the account, and applied before the first paint, so a reload doesn't flash the other theme.
+   Open items, in the same card, is kept on the server, as it is a reading habit of the account rather than the screen.
 2. **React Aria Components** for behaviour, the list included: unstyled, one dependency rather than copied code, and
    sound on touch and for accessibility
    ([decisions.md](decisions.md#24-react-aria-components-rather-than-a-copied-component-library)). The other
@@ -799,6 +800,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     and ↓ keep walking the list in full screen, and leaving after a walk shows the pane of the item walked to. The
     list stays under it, so it keeps its scroll position and selection. A phone has no button, as the sheet already
     fills most of the screen; a full-screen link opened on a phone shows the sheet at full height.
+    The Account page's "Open items" setting can make the items opened from a list (a heap's, All items and Waiting
+    for me) open full screen on a tablet or wide screen, as a full link does; leaving works as from a link. A phone
+    always shows the sheet.
 24. An item that was placed by hand (The list point 20) says so, up or down, in a muted line under the status line,
     with a small **Reset** for someone who can edit it. Reset puts the item back by its fields, with Undo in its
     toast, which places it next to the row it had above it (below it, when it was first) in the ranked group on

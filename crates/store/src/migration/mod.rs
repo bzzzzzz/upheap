@@ -70,7 +70,8 @@ mod m20270104_000064_question_documents;
 mod m20270105_000065_team_root_heaps;
 mod m20270106_000066_agents;
 mod m20270107_000067_agent_removed_at;
-mod m20270108_000068_heap_links;
+mod m20270108_000068_item_opening;
+mod m20270109_000069_heap_links;
 
 pub struct Migrator;
 
@@ -145,7 +146,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20270105_000065_team_root_heaps::Migration),
             Box::new(m20270106_000066_agents::Migration),
             Box::new(m20270107_000067_agent_removed_at::Migration),
-            Box::new(m20270108_000068_heap_links::Migration),
+            Box::new(m20270108_000068_item_opening::Migration),
+            Box::new(m20270109_000069_heap_links::Migration),
         ]
     }
 }
