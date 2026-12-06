@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestServer, ada_with_items, cli_in_a_run, cli_in_heap, key};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -255,5 +255,147 @@ async fn item_show_has_no_comments_section_for_an_item_without_comments() -> Res
 
     // Assert
     expect_that!(shown.stdout, not(contains_substring("Comments")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_a_file_outside_the_working_directory_is_refused_and_nothing_is_added() -> Result<()> {
+    // Arrange
+    let (server, ada, item) = with_item().await?;
+    let work = tempfile::tempdir()?;
+    let elsewhere = tempfile::tempdir()?;
+    let secret = elsewhere.path().join("secret.txt");
+    std::fs::write(&secret, "hunter2\n")?;
+    let secret = secret.to_string_lossy().into_owned();
+    let cli = cli_in_a_run(&server, &ada, &item, work.path()).await?;
+
+    // Act
+    let refused = cli.run(&["comment", "add", &item, "--file", &secret]).await;
+
+    // Assert
+    expect_that!(refused.exited(2), eq(true));
+    expect_that!(refused.stderr, contains_substring("--file names"));
+    expect_that!(refused.stderr, contains_substring(secret.clone()));
+    expect_that!(refused.stderr, contains_substring("working directory"));
+    let read = server.read_item(&ada, HEAP, &item).await?;
+    expect_that!(read["comments"].as_array().map(Vec::len), some(eq(0)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_a_file_under_the_working_directory_or_stdin_is_added() -> Result<()> {
+    // Arrange
+    let (server, ada, item) = with_item().await?;
+    let work = tempfile::tempdir()?;
+    std::fs::create_dir(work.path().join("notes"))?;
+    std::fs::write(work.path().join("notes/comment.md"), "From a subfolder\n")?;
+    let mut cli = cli_in_a_run(&server, &ada, &item, work.path()).await?;
+    let absolute = work.path().join("notes/comment.md").to_string_lossy().into_owned();
+
+    // Act
+    let relative = cli
+        .run(&["comment", "add", &item, "--file", "notes/comment.md", "-q"])
+        .await;
+    let by_path = cli.run(&["comment", "add", &item, "--file", &absolute, "-q"]).await;
+    cli.stdin = b"From stdin\n".to_vec();
+    let from_stdin = cli.run(&["comment", "add", &item, "--file", "-", "-q"]).await;
+
+    // Assert
+    expect_that!(relative.exited(0), eq(true));
+    expect_that!(by_path.exited(0), eq(true));
+    expect_that!(from_stdin.exited(0), eq(true));
+    let read = server.read_item(&ada, HEAP, &item).await?;
+    expect_that!(read["comments"][0]["body"], eq("From a subfolder"));
+    expect_that!(read["comments"][1]["body"], eq("From a subfolder"));
+    expect_that!(read["comments"][2]["body"], eq("From stdin"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_a_parent_directory_escape_is_refused() -> Result<()> {
+    // Arrange
+    let (server, ada, item) = with_item().await?;
+    let outer = tempfile::tempdir()?;
+    let work = outer.path().join("work");
+    std::fs::create_dir(&work)?;
+    std::fs::write(outer.path().join("secret.txt"), "hunter2\n")?;
+    let cli = cli_in_a_run(&server, &ada, &item, &work).await?;
+
+    // Act
+    let refused = cli.run(&["comment", "add", &item, "--file", "../secret.txt"]).await;
+
+    // Assert
+    expect_that!(refused.exited(2), eq(true));
+    expect_that!(refused.stderr, contains_substring("../secret.txt"));
+    expect_that!(refused.stderr, contains_substring("working directory"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[gtest]
+#[tokio::test]
+async fn in_a_run_a_symlink_to_a_file_outside_the_working_directory_is_refused() -> Result<()> {
+    // Arrange
+    let (server, ada, item) = with_item().await?;
+    let work = tempfile::tempdir()?;
+    let elsewhere = tempfile::tempdir()?;
+    std::fs::write(elsewhere.path().join("secret.txt"), "hunter2\n")?;
+    std::os::unix::fs::symlink(elsewhere.path().join("secret.txt"), work.path().join("link.txt"))?;
+    let cli = cli_in_a_run(&server, &ada, &item, work.path()).await?;
+
+    // Act
+    let refused = cli.run(&["comment", "add", &item, "--file", "link.txt"]).await;
+
+    // Assert
+    expect_that!(refused.exited(2), eq(true));
+    expect_that!(refused.stderr, contains_substring("working directory"));
+    let read = server.read_item(&ada, HEAP, &item).await?;
+    expect_that!(read["comments"].as_array().map(Vec::len), some(eq(0)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_a_missing_file_is_the_unreadable_file_error() -> Result<()> {
+    // Arrange
+    let (server, ada, item) = with_item().await?;
+    let work = tempfile::tempdir()?;
+    let cli = cli_in_a_run(&server, &ada, &item, work.path()).await?;
+
+    // Act
+    let refused = cli.run(&["comment", "add", &item, "--file", "gone.md"]).await;
+
+    // Assert
+    expect_that!(refused.exited(2), eq(true));
+    expect_that!(refused.stderr, contains_substring("can't read gone.md for --file"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_the_context_and_details_flags_read_only_under_the_working_directory() -> Result<()> {
+    // Arrange
+    let (server, ada, item) = with_item().await?;
+    let work = tempfile::tempdir()?;
+    let elsewhere = tempfile::tempdir()?;
+    let secret = elsewhere.path().join("secret.txt");
+    std::fs::write(&secret, "hunter2\n")?;
+    let secret = secret.to_string_lossy().into_owned();
+    let cli = cli_in_a_run(&server, &ada, &item, work.path()).await?;
+
+    // Act
+    let context = cli.run(&["item", "edit", &item, "--context-file", &secret]).await;
+    let details = cli
+        .run(&["question", "ask", &item, "Why?", "--details-file", &secret])
+        .await;
+
+    // Assert
+    expect_that!(context.exited(2), eq(true));
+    expect_that!(context.stderr, contains_substring("--context-file names"));
+    expect_that!(details.exited(2), eq(true));
+    expect_that!(details.stderr, contains_substring("--details-file names"));
     Ok(())
 }

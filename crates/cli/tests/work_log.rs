@@ -56,6 +56,7 @@ async fn a_reached_run_shows_its_result_and_links() -> Result<()> {
     cli.run(&["work", "accept", HEAP]).await;
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
+    cli.env.working_dir = Some(dir.path().to_path_buf());
     cli.run(&["item", "edit", &note, "--context-file", &context, "-q"])
         .await;
     cli.run(&[

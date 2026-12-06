@@ -5,20 +5,21 @@ use std::path::Path;
 
 use domain::document_image::image_destinations;
 
-use crate::CliError;
 use crate::client::ClientError;
 use crate::commands::UsageError;
-use crate::commands::heap_api::HeapApi;
+use crate::commands::heap_api::{HeapApi, RunPathError, run_readable};
+use crate::{CliError, Environment};
 
 /// Uploads each distinct local file an inline image of `source` names, to the item with `key` (typed as `typed`),
 /// and gives the source with each such destination replaced by the image's `image:<sha256>` address, the rest byte for
 /// byte. A path is local when it has no URL scheme and doesn't start with `//` or `#`; a relative one starts from
-/// `base_dir`. Reference-style images and `image:` addresses are left alone.
+/// `base_dir`. In a run, each must be under the working directory. Reference-style images and `image:` addresses are left alone.
 pub(super) async fn upload_local_images(
     api: &HeapApi<'_>,
     typed: &str,
     key: &str,
     base_dir: &Path,
+    env: &Environment,
     source: &str,
 ) -> Result<String, CliError> {
     let mut replacements = Vec::new();
@@ -39,7 +40,26 @@ pub(super) async fn upload_local_images(
         if addresses.contains_key(path) {
             continue;
         }
-        let bytes = read_image(path, &base_dir.join(path))?;
+        let resolved = base_dir.join(path);
+        let readable = match run_readable(&resolved, env) {
+            Ok(readable) => readable,
+            Err(RunPathError::Outside { dir }) => {
+                return Err(UsageError::ImageOutsideWorkingDir {
+                    path: path.clone(),
+                    dir,
+                }
+                .into());
+            }
+            Err(RunPathError::Unreadable(source)) => {
+                return Err(UsageError::UnreadableImage {
+                    path: path.clone(),
+                    resolved: resolved.display().to_string(),
+                    source,
+                }
+                .into());
+            }
+        };
+        let bytes = read_image(path, &readable)?;
         let uploaded = api
             .post_document_image(typed, key, bytes)
             .await
