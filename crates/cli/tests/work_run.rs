@@ -33,9 +33,10 @@ async fn with_preparing_heap() -> Result<(TestServer, TestUser)> {
 /// [`with_preparing_heap`], with a note added in it, and the CLI signed in as Ada. Returns the note's key.
 async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)> {
     let (server, ada) = with_preparing_heap().await?;
-    // A heap prepares only for an adder whose agent takes work from it.
+    // A heap prepares only for an adder whose agent takes work from it. A loop started with `--heap` makes the heap
+    // one of its host's own heaps, so it is already there and no run says it was added.
     server
-        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent?agent=ada-laptop", None)
         .await?;
     let note = add_note(&server, &ada, "Rotate the certs").await?;
     let cli = cli_in_heap(&server, &ada).await?;
@@ -256,7 +257,7 @@ async fn with_once_and_nothing_to_do_it_says_so_and_never_starts_the_tool() -> R
 
 #[gtest]
 #[tokio::test]
-async fn a_loop_adds_its_heap_to_the_agents_heaps_and_says_so_only_the_first_time() -> Result<()> {
+async fn a_loop_adds_its_heap_to_the_hosts_own_heaps_and_says_so_only_the_first_time() -> Result<()> {
     // Arrange: nothing is prepared, since a heap prepares only for an adder whose agent takes work from it.
     let (server, ada) = with_preparing_heap().await?;
     let cli = cli_in_heap(&server, &ada).await?;
@@ -266,12 +267,14 @@ async fn a_loop_adds_its_heap_to_the_agents_heaps_and_says_so_only_the_first_tim
     let first = cli.run_work(ONCE, &tool).await;
     let second = cli.run_work(ONCE, &tool).await;
     let heaps = cli.run(&["work", "heaps", "--quiet"]).await;
+    let default_heaps = cli.run(&["work", "heaps", "--default", "--quiet"]).await;
 
     // Assert
     expect_that!(first.exited(0), eq(true));
+    expect_that!(default_heaps.stdout, eq(""));
     expect_that!(
         lines_with(&first.stdout, "Added"),
-        elements_are![eq(&"Added Personal to your agent's heaps.")]
+        elements_are![eq(&"Added Personal to ada-laptop's heaps.")]
     );
     expect_that!(second.exited(0), eq(true));
     expect_that!(lines_with(&second.stdout, "Added"), is_empty());
@@ -347,7 +350,7 @@ async fn an_agent_that_does_nothing_fails_with_the_servers_text_and_a_failed_too
 
     // Assert
     expect_that!(did_nothing.exited(0), eq(true));
-    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
     let lines: Vec<&str> = did_nothing.stdout.lines().skip(1).collect();
     expect_that!(
         lines[0],
@@ -840,7 +843,7 @@ async fn a_second_ctrl_c_stops_the_tool_and_the_run_counts_as_failed() -> Result
     // Assert
     pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
     let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
     expect_that!(lines[0], contains_substring(format!("  {note}  ")));
     expect_that!(lines[0], contains_substring("  failed  "));
@@ -1045,7 +1048,7 @@ async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
     // Assert
     pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
     let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
     expect_that!(lines.len(), eq(4));
     for pair in lines.chunks(2) {
@@ -1345,7 +1348,7 @@ async fn a_run_that_showed_no_activity_fails_with_that_text_and_points_to_its_lo
         .path()
         .join("runs")
         .join(format!("{}.jsonl", run_id_of(&silent.starts()[0])));
-    // The header, then the run's lines: the heap is among the agent's heaps already, so none says it was added.
+    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
     let lines: Vec<&str> = with_log.stdout.lines().skip(1).collect();
     expect_that!(lines[0], contains_substring("failed"));
     expect_that!(lines[1], eq("       The agent showed no activity for 30 minutes."));
@@ -2402,13 +2405,12 @@ async fn change_heap_house(server: &TestServer, ada: &TestUser) -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn with_no_heap_flag_a_loop_works_in_all_the_agents_heaps() -> Result<()> {
-    // Arrange: two agent heaps, the default heap one of them, and no heap named.
+async fn with_no_heap_flag_a_loop_works_in_all_the_hosts_heaps() -> Result<()> {
+    // Arrange: two heaps of the host's own, the default heap one of them, and no heap named.
     let (server, ada, mut cli, _note) = with_prepared_note().await?;
     add_house(&server, &ada).await?;
-    server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
     server
-        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .send(&ada, "PUT", "/teams/ada/heaps/house/agent?agent=ada-laptop", None)
         .await?;
     cli.env.heap = None;
     cli.run(&["heap", "use", "personal"]).await;
@@ -2429,7 +2431,8 @@ async fn with_no_heap_flag_a_loop_works_in_all_the_agents_heaps() -> Result<()> 
 
 #[gtest]
 #[tokio::test]
-async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_agents_heaps() -> Result<()> {
+async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_default_heaps_of_a_host_without_its_own() -> Result<()>
+{
     // Arrange: the agent's heaps hold House only, which has a prepared note, and the default heap is Personal.
     let (server, ada) = with_preparing_heap().await?;
     add_house(&server, &ada).await?;
@@ -2455,7 +2458,7 @@ async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_agents_heaps() -
     );
     expect_that!(
         lines_with(&looped.stdout, "Added"),
-        elements_are![eq(&"Added Personal to your agent's heaps.")]
+        elements_are![eq(&"Added Personal to your default heaps.")]
     );
     expect_that!(looped.stdout, contains_substring(note.as_str()));
     Ok(())

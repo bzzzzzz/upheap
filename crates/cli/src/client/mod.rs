@@ -555,6 +555,19 @@ impl ApiClient {
         self.read_json(response).await
     }
 
+    /// `PUT /api/v1/<path>?<query>` with `body` as JSON and no `If-Match`, as [`ApiClient::put`] does.
+    pub async fn put_with_query<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        query: &(impl Serialize + ?Sized),
+        body: &(impl Serialize + ?Sized),
+        credential: &Credential,
+    ) -> Result<Fetched<T>, ClientError> {
+        let request = credential.apply(self.http.put(self.api_url(path)).query(query).json(body));
+        let response = self.send(request).await?;
+        self.read_json(response).await
+    }
+
     /// `PUT /api/v1/<path>` with `body` as JSON, for the row at `version`, sent in `If-Match` as
     /// [`ApiClient::patch`] sends it.
     pub async fn put_at_version<T: DeserializeOwned>(

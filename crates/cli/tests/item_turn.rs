@@ -129,7 +129,7 @@ async fn send_in_a_heap_your_agent_doesnt_take_work_from_is_refused_until_accept
     expect_that!(
         refused.stderr,
         contains_substring(format!(
-            "error: your agent doesn't take work from {HEAP} (heap_not_agents)\nhint: run the same command again with --accept-heap to add {HEAP} to your agent's heaps and send"
+            "error: your agent doesn't take work from {HEAP} (heap_not_agents)\nhint: run the same command again with --accept-heap to add {HEAP} to your default heaps and send"
         ))
     );
     expect_that!(sent.exited(0), eq(true));

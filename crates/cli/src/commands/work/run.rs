@@ -28,12 +28,13 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use super::brief::{BriefParts, KnownGoal, build_brief};
+use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
 use super::watches::what_came;
 use super::{
-    HeapsArgs, NamedHeap, add_to_agent_heaps, agent_heaps, end_word, ended_journey, journey, missing_agents,
-    resolve_named_heaps, waiting_by_heap_text, waiting_text,
+    HeapsArgs, NamedHeap, add_to_agent_heaps, agent_name, end_word, ended_journey, journey, missing_agents,
+    named_heaps, own_agent, resolve_named_heaps, waiting_by_heap_text, waiting_text,
 };
 use crate::agent::leftovers;
 use crate::agent::{
@@ -200,13 +201,17 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
     work.tools.check(args.tool).await?;
     let root = args.root.as_deref().map(make_root).transpose()?;
     let instructions = read_instructions(args.instructions).await?;
-    // Given heaps are the loop's, and go among your agent's heaps. Without them, the default heap joins your agent's
-    // heaps, as a loop started with no heap worked there before, and the loop works in all of them.
-    let added: Vec<String> = add_to_agent_heaps(&heaps, &client, &token)
-        .await?
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    // The host is the agent the loop claims as. Given heaps are the loop's, and go among its own heaps. Without them,
+    // the default heap joins the host's working set, its own heaps if it has some, else your default heaps, and the
+    // loop works in all of them.
+    let agent = agent_name(app);
+    let own = match (&agent, given) {
+        (Some(name), false) => own_agent(&client, &token, name).await?,
+        _ => None,
+    };
+    let target = agent.as_deref().filter(|_| given || own.is_some());
+    let (added, written) = add_to_agent_heaps(&heaps, target, &client, &token).await?;
+    let added: Vec<String> = added.into_iter().map(str::to_owned).collect();
     let requested: Vec<String> = if given {
         heaps.iter().map(|heap| heap.handle.clone()).collect()
     } else {
@@ -215,13 +220,25 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
     let heaps = if given {
         heaps
     } else {
-        agent_heaps(&client, &token).await?
+        // The write's answer is the whole set; with no default heap there was none, so the set is read.
+        let set = match (written, own) {
+            (Some(set), _) => set,
+            (None, Some(own)) => own.heaps,
+            (None, None) => read_agent_heaps(&client, &token).await?.value.heaps,
+        };
+        named_heaps(set)?
     };
     let mode = out.mode();
     if mode == Mode::Human {
         out.line(&header(&heaps, args.tool, args.once, args.workers))?;
+        if agent.is_none() {
+            out.line("Can't read this machine's host name, so this loop takes work from your default heaps.")?;
+        }
         for name in added {
-            out.line(&format!("Added {name} to your agent's heaps."))?;
+            match target {
+                Some(host) => out.line(&format!("Added {name} to {host}'s heaps."))?,
+                None => out.line(&format!("Added {name} to your default heaps."))?,
+            }
         }
         if let Some(config_dir) = &app.env.config_dir {
             let note = format!(
@@ -250,6 +267,7 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
         tool: args.tool,
         model: args.model,
         requested,
+        agent,
         heaps: heaps.into_iter().map(|heap| heap.handle).collect(),
         once: args.once,
         workers: args.workers,
@@ -450,9 +468,11 @@ struct Shared<'a> {
     model: Option<String>,
     /// The heaps the queue is over, each as `team/heap`.
     heaps: Vec<String>,
-    /// The heaps its requests name: those given with `--heap` or `UPHEAP_HEAP`, or none, which the server takes as all
-    /// your agent's heaps.
+    /// The heaps its requests name: those given with `--heap` or `UPHEAP_HEAP`, or none, which the server takes as this
+    /// host's working set.
     requested: Vec<String>,
+    /// The agent the loop claims as: this host's name; `None` when it can't be read.
+    agent: Option<String>,
     once: bool,
     /// How many workers there are.
     workers: u8,
@@ -710,7 +730,7 @@ impl Shared<'_> {
         let token = self.app.access_token(&client).await?;
         let body = ClaimRequestDto {
             heaps: self.requested.clone(),
-            agent: None,
+            agent: self.agent.clone(),
         };
         client
             .post::<ClaimDto>(&["work", "runs"], &body, &token)
@@ -971,7 +991,8 @@ impl Shared<'_> {
     async fn list_watches(&self) -> Result<Fetched<WatchesDto>, CliError> {
         let client = self.app.client(self.server.clone())?;
         let token = self.app.access_token(&client).await?;
-        let query = [("heaps", self.requested.join(","))];
+        let mut query = vec![("heaps", self.requested.join(","))];
+        query.extend(self.agent.clone().map(|name| ("agent", name)));
         Ok(client.get::<WatchesDto>(&["work", "watches"], &query, &token).await?)
     }
 
