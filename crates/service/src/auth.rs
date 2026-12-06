@@ -25,7 +25,6 @@ use sha2::{Digest, Sha256};
 use store::{StoreError, TransactionTrait};
 use tokio::sync::Semaphore;
 
-use crate::email_change::cancel_address_links;
 use crate::email_confirmation::Registered;
 use crate::{Principal, ServiceError, Services};
 
@@ -345,11 +344,10 @@ impl Services {
     /// Changes the caller's password, ends their other sign-ins and records it, in one transaction.
     ///
     /// `session` is the caller's own web session. It is replaced: every session of the user is deleted, that one
-    /// included, and a new one is opened in the same transaction, so a copy of the old cookie stops working too.
-    /// Every token family of theirs is revoked, so nothing signed in with the old password keeps working. Their
-    /// working password reset, email change and confirmation links are cancelled, so a copy of one can't be used to undo
-    /// the change. The new
-    /// password may equal the current one: that ends the other sign-ins all the same.
+    /// included, and a new one is opened in the same transaction, so a copy of the old cookie stops working too. Every
+    /// token family of theirs is revoked, so nothing signed in with the old password keeps working. Their working
+    /// password reset, email change and confirmation links are cancelled, so a copy of one can't be used to undo the
+    /// change. The new password may equal the current one: that ends the other sign-ins all the same.
     ///
     /// Empty or unacceptable input fails with [`ValidationError`] before anything is counted. Then the attempt is
     /// counted per session (`domain::sign_in`, the same limit as sign-in), and one past the limit fails with
@@ -424,7 +422,7 @@ impl Services {
             .await?;
         let session = self.open_session(&txn, user.clone(), now, None).await?;
         store::password_resets::cancel_working_reset_links(&txn, user.id, now).await?;
-        cancel_address_links(&txn, user.id, now).await?;
+        crate::email_change::cancel_address_links(&txn, user.id, now).await?;
         let entry = self.team_audit_entry(
             principal,
             personal_team,

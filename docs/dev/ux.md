@@ -1393,8 +1393,8 @@ answers is the state:
 - **Changed:** names the new address, with a way to the account page (and so to sign-in when signed out). A signed-in
   tab reads `me` again for the new address.
 - **Not a working link** for a token the server doesn't know: check the whole link was copied.
-- **Used**, **cancelled** (a newer link was asked for) and **ended** show the server's words as the heading, with the
-  way to the account page.
+- **Used**, **cancelled** (a newer link was asked for, the password was changed or reset, or the account was turned
+  off since) and **ended** show the server's words as the heading, with the way to the account page.
 - **Address taken** since it was asked for: another account uses it now, so the address stays the same, and no button.
   The link keeps working until it ends.
 
@@ -1410,8 +1410,9 @@ the server answers is the state:
 - **Confirmed:** the browser is signed in as the link's user, whoever it was signed in as. It lands on the user's heap,
   replacing the page in the history, with a toast shown once like the reset page's.
 - **Not a working link** for a token the server doesn't know: check the whole link was copied.
-- **Used**, **cancelled** (a newer one was mailed, which a refused sign-in or Send it again does) and **ended** show
-  the server's words as the heading, with **Open Upheap**.
+- **Used**, **cancelled** (a newer one was mailed, as a refused sign-in or Send it again does, or since then the address
+  was confirmed another way or changed, the password changed, or the account was turned off) and **ended** show the
+  server's words as the heading, with **Open Upheap**.
 
 Anything else is the server's message above the button. When the page changes state, focus moves to its heading. A
 `401` on this page never sends the user to sign-in.

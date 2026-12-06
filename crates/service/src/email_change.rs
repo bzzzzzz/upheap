@@ -145,12 +145,12 @@ impl Services {
     /// [`ServiceError::EmailChangeLink`]. An address another account has by now fails with
     /// [`ServiceError::EmailTaken`], and the link keeps working.
     ///
-    /// Applying marks the link used (a conditional update, so of two requests racing for one link exactly one wins
-    /// and the other fails like a used link), sets the address and bumps the user's version, and cancels the user's
-    /// working password reset link and confirmation link, since one mailed to the old address mustn't keep working. The new address is
-    /// proven by the link, so it counts as confirmed. Sessions and tokens are
-    /// left alone. The change is recorded in the user's personal team with the address before and after. After it
-    /// commits the notice is sent, in a task of its own, to the old address. Returns the new address.
+    /// Applying marks the link used (a conditional update, so of two requests racing for one link exactly one wins and
+    /// the other fails like a used link), sets the address and bumps the user's version, and cancels the user's working
+    /// password reset link and confirmation link, since one mailed to the old address mustn't keep working. The new
+    /// address is proven by the link, so it counts as confirmed. Sessions and tokens are left alone. The change is
+    /// recorded in the user's personal team with the address before and after. After it commits the notice is sent, in
+    /// a task of its own, to the old address. Returns the new address.
     pub async fn apply_email_change(&self, token: &ResetToken) -> Result<Email, ServiceError> {
         let Some(mail) = &self.mail else {
             return Err(ServiceError::NotFound);
@@ -222,9 +222,9 @@ impl Services {
 }
 
 /// Cancels the user's working email change and confirmation links, in the caller's transaction. Called wherever a
-/// sign-in ends for a reason a mailed link mustn't outlive: a password change or reset, and an operator turning the
-/// account off. Without it, someone thrown out could apply an email change link they asked for while signed in,
-/// take the address, and reset the password to it.
+/// sign-in ends for a reason a mailed link mustn't outlive: a password change or reset, and an operator or the provider
+/// turning the account off. Without it, someone thrown out could apply an email change link they asked for while signed
+/// in, take the address, and reset the password to it.
 pub(crate) async fn cancel_address_links(
     txn: &impl store::ConnectionTrait,
     user_id: UserId,

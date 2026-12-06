@@ -154,12 +154,13 @@ impl Services {
     /// password fails with [`ValidationError`] and leaves the link working. The new password may equal the old one.
     ///
     /// Setting it marks the link used (a conditional update, so of two requests racing for one link exactly one wins
-    /// and the other fails like a used link), and ends every sign-in of the user: their unused authorization codes,
-    /// web sessions and token families, whichever browser or client made them. The caller gets a new session. Any
-    /// other working reset link of the user is cancelled, and so are their email change and confirmation links. The user's sign-in attempt count starts over, since the person
-    /// holding the link has proved who they are. The user's address counts as confirmed, as the link was mailed to it (an
-    /// operator's link is the same kind of link). The reset is recorded in the user's personal team with the number of
-    /// sign-ins it ended and nothing about the password or the token.
+    /// and the other fails like a used link), and ends every sign-in of the user: their unused authorization codes, web
+    /// sessions and token families, whichever browser or client made them. The caller gets a new session. Any other
+    /// working reset link of the user is cancelled, and so are their email change and confirmation links. The user's
+    /// sign-in attempt count starts over, since the person holding the link has proved who they are. The user's address
+    /// counts as confirmed, as the link was mailed to it (an operator's link is the same kind of link). The reset is
+    /// recorded in the user's personal team with the number of sign-ins it ended and nothing about the password or the
+    /// token.
     pub async fn reset_password(&self, token: &ResetToken, new: &str) -> Result<SessionGrant, ServiceError> {
         self.ensure_password_sign_in()?;
         let token_hash = sha256_hex(token.expose());

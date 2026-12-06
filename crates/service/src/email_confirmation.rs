@@ -294,11 +294,11 @@ impl Services {
         Ok(session)
     }
 
-    /// Confirms the address of the account `login` names: an email address when it has an `@`, a username
-    /// otherwise. The operator runs it on the server, which is the permission, and it needs no mail. The entry is in
-    /// the user's personal team with the user as its actor, since an entry needs an account as its actor and the
-    /// operator has none; its diff says who confirmed. The working confirmation link is cancelled, since it would sign its
-    /// holder in. An address already confirmed writes nothing.
+    /// Confirms the address of the account `login` names: an email address when it has an `@`, a username otherwise.
+    /// The operator runs it on the server, which is the permission, and it needs no mail. The entry is in the user's
+    /// personal team with the user as its actor, since an entry needs an account as its actor and the operator has
+    /// none; its diff says who confirmed. The working confirmation link is cancelled, since it would sign its holder
+    /// in. An address already confirmed writes nothing.
     ///
     /// Fails with [`ServiceError::NotFound`] when no account has that name.
     pub async fn confirm_email_by_operator(&self, login: &str) -> Result<OperatorConfirmed, ServiceError> {
