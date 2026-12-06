@@ -552,8 +552,8 @@ async fn present_page_off_workers(
     let tz = tz.clone();
     tokio::task::spawn_blocking(move || present_page(entries, next, &names, &runs, &tz))
         .await
-        // The task fails only if `present_page` panics, or the runtime shuts down under it: carry on as a panic would
-        // have run inline.
+        // The task fails only if `present_page` panics, which carries on as it would have inline, or if the runtime shuts
+        // down before it starts, when `into_panic` panics in its place: the server is stopping either way.
         .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
 }
 
@@ -1364,6 +1364,35 @@ mod tests {
             run_id: None,
             created_at: Timestamp::EPOCH,
         }
+    }
+
+    /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
+    /// same. 10,000 is the most a 20,000-character text holds.
+    fn random_words(count: usize) -> Vec<String> {
+        let mut state: u32 = 1;
+        (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
+                char::from(b'a' + letter).to_string()
+            })
+            .collect()
+    }
+
+    /// The words, and the same words with the last `reversed` of them in reverse order.
+    fn reordered_pair(words: &[String], reversed: usize) -> (String, String) {
+        let (kept, tail) = words.split_at(words.len() - reversed);
+        let after: Vec<&str> = kept.iter().chain(tail.iter().rev()).map(String::as_str).collect();
+        (words.join(" "), after.join(" "))
+    }
+
+    #[gtest]
+    fn a_diff_that_misses_its_deadline_is_dropped() {
+        // The unchanged opening keeps enough words for a diff, but the reordered rest takes longer than a diff may, so
+        // the diff is cut short and would mark kept words as removed and added.
+        let (before, after) = reordered_pair(&random_words(10_000), 4_000);
+
+        expect_that!(DiffBudget::start().diff(&before, &after), none());
     }
 
     /// The changes of one entry, with a page's budget for its word diffs.
@@ -2179,18 +2208,9 @@ mod tests {
 
     #[gtest]
     fn a_page_of_costly_edits_gives_up_its_diffs_within_the_budget() {
-        // 10,000 one-letter words, the most a context holds, and the same words in reverse order: every word is
+        // 10,000 one-letter words, the most a description holds, and the same words in reverse order: every word is
         // shared, so the count lets it through, and a full diff takes about a second.
-        let mut state: u32 = 1;
-        let words: Vec<String> = (0..10_000)
-            .map(|_| {
-                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
-                char::from(b'a' + letter).to_string()
-            })
-            .collect();
-        let before = words.join(" ");
-        let after = words.iter().rev().map(String::as_str).collect::<Vec<_>>().join(" ");
+        let (before, after) = reordered_pair(&random_words(10_000), 10_000);
         let edit = entry(
             AuditAction::ItemUpdated,
             EntityType::Item,

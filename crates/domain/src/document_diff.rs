@@ -10,8 +10,9 @@ use crate::document::{BlockKey, BlockKind};
 use crate::text::Context;
 use crate::text_diff::{WordDiff, diff_words};
 
-/// The longest text, in characters, a word diff is made of: `diff_words` is sized for one context, and a version may be
-/// 1 MB, so the diff is made per block and only for blocks within this.
+/// The longest text, in characters, a word diff is made of: a version may be 1 MB, so the diff is made per block and
+/// only for blocks within this. It has no deadline, so a block this long with its words reordered can take up to about
+/// a second (see `diff_words`).
 const MAX_WORD_DIFF_CHARS: usize = Context::MAX_CHARS;
 
 /// What happened to a block between the two versions.
@@ -46,8 +47,8 @@ pub struct DiffBlock {
 /// The blocks of the new version in reading order, each with what happened to it, and the removed ones where they
 /// were. In a gap between matched blocks the changed pairs come first, then the removed ones left over, then the added.
 ///
-/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is the same engine
-/// `diff_words` documents.
+/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is cheap at that size. Each
+/// changed text block's word diff runs with no deadline, at the cost [`MAX_WORD_DIFF_CHARS`] gives.
 pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
     let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
     let new_keys: Vec<&str> = new.iter().map(|block| block.key.text_hash()).collect();

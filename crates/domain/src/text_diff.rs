@@ -51,8 +51,9 @@ pub struct WordDiff {
 ///
 /// Myers' diff costs the texts' length times the number of edits, so it is cheap for the small edits most changes
 /// are. A rewrite would be costly, and a count of the words the versions share turns it away before any diff is made.
-/// What gets past the count keeps its words in another order, and that can be costly too: reversing a context of
-/// 10,000 one-letter words takes seconds. So the diff stops at `deadline` when there is one: past it, what is left of
+/// What gets past the count keeps its words in another order, and that can be costly too: texts are at most a
+/// context's 20,000 characters, and reversing one of 10,000 one-letter words takes about a second in a release build.
+/// So the diff stops at `deadline` when there is one: past it, what is left of
 /// the texts counts as removed and added whole, which usually keeps too little for a diff. The caller, which owns the
 /// clock, drops a diff that finished after its deadline, so a cut-short diff is never shown.
 pub fn diff_words(before: &str, after: &str, deadline: Option<Instant>) -> Option<WordDiff> {
@@ -348,33 +349,46 @@ mod tests {
         expect_that!(diff_of("a b c d e f", "f e d c b a"), none());
     }
 
-    /// 10,000 one-letter words, the most a 20,000-character text holds, and the same words in reverse order.
-    fn reversed_pair() -> (String, String) {
-        // Letters from a fixed linear congruential sequence, so the words read as random but every run is the same.
+    /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
+    /// same. 10,000 is the most a 20,000-character text holds.
+    fn random_words(count: usize) -> Vec<String> {
         let mut state: u32 = 1;
-        let words: Vec<String> = (0..10_000)
+        (0..count)
             .map(|_| {
                 state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
                 char::from(b'a' + letter).to_string()
             })
-            .collect();
-        let before = words.join(" ");
-        let after: Vec<&str> = words.iter().rev().map(String::as_str).collect();
-        (before, after.join(" "))
+            .collect()
+    }
+
+    /// The words, and the same words with the last `reversed` of them in reverse order.
+    fn reordered_pair(words: &[String], reversed: usize) -> (String, String) {
+        let (kept, tail) = words.split_at(words.len() - reversed);
+        let after: Vec<&str> = kept.iter().chain(tail.iter().rev()).map(String::as_str).collect();
+        (words.join(" "), after.join(" "))
     }
 
     #[gtest]
     fn a_reordering_too_costly_to_diff_stops_at_the_deadline() {
-        let (before, after) = reversed_pair();
+        let (before, after) = reordered_pair(&random_words(10_000), 10_000);
         let started = Instant::now();
 
         // A deadline already passed: the diff gives up at once and keeps too little.
         let diff = diff_words(&before, &after, Some(started));
 
         expect_that!(diff, none());
-        // Uncapped, this pair takes seconds; capped, it is the cost of reading the texts.
+        // Uncapped, this pair takes about a second; capped, it is the cost of reading the texts.
         expect_that!(started.elapsed(), lt(Duration::from_millis(500)));
+    }
+
+    #[gtest]
+    fn a_diff_cut_short_can_still_keep_enough_words() {
+        // The unchanged opening is 60% of the words, so a diff that gives up on the rest still passes the cut-off. The
+        // caller has to drop it, since it marks the reordered words as removed and added rather than kept.
+        let (before, after) = reordered_pair(&random_words(10_000), 4_000);
+
+        expect_that!(diff_words(&before, &after, Some(Instant::now())), some(anything()));
     }
 
     proptest! {
