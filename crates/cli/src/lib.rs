@@ -407,15 +407,21 @@ enum GuideCommand {
 }
 
 impl Command {
-    /// Whether a run's own commands show it the person's new comments first: not `auth ...`, and not the commands
-    /// that end the run, which the server refuses while a comment is unshown (and that refusal shows it).
+    /// Whether a run's own commands show it the person's new comments first: not `auth ...`, not `work claim` and
+    /// `work run`, which refuse inside a run, not `work finish`, which the loop sends after the tool exited, and not
+    /// the commands that end the run, which the server refuses while a comment is unshown (and that refusal shows it).
     fn shows_new_comments(&self) -> bool {
         !matches!(
             self,
             Self::Auth(_)
                 | Self::Guide(_)
                 | Self::Work(
-                    WorkCommand::Finish(_) | WorkCommand::Reached(_) | WorkCommand::HandBack(_) | WorkCommand::Watch(_)
+                    WorkCommand::Claim(_)
+                        | WorkCommand::Run(_)
+                        | WorkCommand::Finish(_)
+                        | WorkCommand::Reached(_)
+                        | WorkCommand::HandBack(_)
+                        | WorkCommand::Watch(_)
                 )
                 | Self::Question(
                     QuestionCommand::Ask(_)
