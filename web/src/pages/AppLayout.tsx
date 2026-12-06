@@ -525,7 +525,7 @@ function PhoneBack({ me }: { me: Me }) {
   );
 }
 
-/** The heap's context, after the heap name on the phone's top bar, on the heap's list (ux.md, The list). */
+/** The heap's context, after the heap name on the phone's top bar, on the heap's list (ux.md, Layout). */
 function PhoneContextLink({ heapRef }: { heapRef: HeapRef | undefined }) {
   const onList = useMatch({ from: "/app/teams/$team/heaps/$heap", shouldThrow: false }) !== undefined;
   if (!onList || !heapRef) return null;

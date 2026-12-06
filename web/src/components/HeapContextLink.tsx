@@ -4,7 +4,7 @@ import { ScrollText } from "lucide-react";
 import type { HeapRef } from "../api/client";
 
 /**
- * The heap's context, one click from its list (ux.md, The list): an icon link beside the heap name to the Context tab
+ * The heap's context, one click from its list (ux.md, Layout): an icon link beside the heap name to the Context tab
  * of Settings, which everyone who sees the list can open. A link, so Back returns to the list.
  */
 export function HeapContextLink({ heapRef, className }: { heapRef: HeapRef; className: string }) {
