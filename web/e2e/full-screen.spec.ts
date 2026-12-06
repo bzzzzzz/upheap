@@ -2,7 +2,7 @@
 // out of it. A phone has no button, only the full-height sheet a full link opens.
 import type { Page } from "@playwright/test";
 
-import { addItem, closeItem, expect, isPhone, itemPane, openItem, row, test } from "./fixtures";
+import { addItem, closeItem, expect, goTo, isPhone, itemPane, openItem, row, seed, test } from "./fixtures";
 
 const fullButton = (page: Page) => itemPane(page).getByRole("button", { name: "Full screen", exact: true });
 const exitButton = (page: Page) => itemPane(page).getByRole("button", { name: "Exit full screen", exact: true });
@@ -152,4 +152,64 @@ test("on a phone, the sheet has no full screen button, and a full link opens it 
   await expect(itemPane(page)).toBeVisible();
   await expect.poll(async () => Math.round((await itemPane(page).boundingBox())?.y ?? 1)).toBe(0);
   await expect(itemPane(page)).toHaveCSS("border-top-left-radius", "0px");
+});
+
+/** Picks Full screen in Account's Open items, and waits for `me` to show it saved. */
+async function openItemsFullScreen(page: Page) {
+  await goTo(page, "Account");
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.url().includes("/api/v1/me/item-opening"),
+  );
+  await page
+    .getByRole("radiogroup", { name: "Open items", exact: true })
+    .getByRole("radio", { name: "Full screen" })
+    .click();
+  await saved;
+  await expect(
+    page.getByRole("radiogroup", { name: "Open items", exact: true }).getByRole("radio", { name: "Full screen" }),
+  ).toBeChecked();
+}
+
+test("with Open items on Full screen, a heap list, All items and Waiting for me open items full screen", async ({
+  page,
+  heapPath,
+}) => {
+  test.skip(isPhone(page), "a phone always shows the item as a sheet");
+  await addItem(page, "Plan the launch");
+  const asked = await seed(page, heapPath, "Pick the venue");
+  const question = await page.request.post(`${asked.item}/questions`, {
+    headers: { "x-csrf-protection": "1" },
+    data: { kind: "question", text: "Which hall?" },
+  });
+  expect(question.status()).toBe(201);
+  await openItemsFullScreen(page);
+
+  await page.goto(heapPath);
+  await row(page, "Plan the launch").getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/items\/[^/?]+\?full=1$/);
+  await expect(exitButton(page)).toBeVisible();
+  // Leaving goes to the pane, as it does from a full link.
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/full=/);
+  await expect(fullButton(page)).toBeVisible();
+
+  await page.goto("/all");
+  await openItem(page, "Plan the launch");
+  await expect(page).toHaveURL(/item=[^&]+&full=1$/);
+  await expect(exitButton(page)).toBeVisible();
+
+  await page.goto("/waiting");
+  await page.getByRole("link", { name: "Pick the venue", exact: true }).click();
+  await expect(page).toHaveURL(/\/items\/[^/?]+\?full=1$/);
+  await expect(exitButton(page)).toBeVisible();
+});
+
+test("on a phone, Open items on Full screen still opens the item as a sheet", async ({ page, heapPath }) => {
+  test.skip(!isPhone(page), "only a phone shows the sheet");
+  await addItem(page, "Plan the launch");
+  await openItemsFullScreen(page);
+
+  await page.goto(heapPath);
+  await openItem(page, "Plan the launch");
+  await expect(page).not.toHaveURL(/full=/);
 });

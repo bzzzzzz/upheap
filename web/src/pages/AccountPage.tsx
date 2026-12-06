@@ -1,9 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useId } from "react";
+import type { ItemOpening } from "../api/schema";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 
 import { useSignOut } from "../api/queries/auth";
-import { useMe, useUpdateMe } from "../api/queries/me";
+import { useMe, useSetItemOpening, useUpdateMe } from "../api/queries/me";
 import { HistoryCard } from "../components/AccountHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
@@ -30,9 +31,14 @@ const themes: readonly { id: Theme; label: string }[] = [
   { id: "dark", label: "Dark" },
 ];
 
+const itemOpenings: readonly { id: ItemOpening; label: string }[] = [
+  { id: "pane", label: "Beside the list" },
+  { id: "full_screen", label: "Full screen" },
+];
+
 /**
- * The signed-in user's display name, which teammates see, their email address, their password, this browser's theme and where the CLI is
- * signed in as them, and the history of their account.
+ * The signed-in user's display name, which teammates see, their email address, their password, this browser's theme,
+ * how items open, and where the CLI is signed in as them, and the history of their account.
  * Sign out is here rather than in the navigation, at the bottom, where the server allows it.
  */
 export function AccountPage() {
@@ -80,7 +86,7 @@ export function AccountPage() {
         ) : (
           <NoPasswordCard />
         )}
-        <AppearanceSection />
+        <AppearanceSection itemOpening={me.item_opening} />
         {me.allowed_actions.includes("manage_sign_ins") && <SignInsSection />}
         <HistoryCard />
         {me.allowed_actions.includes("sign_out") && (
@@ -110,13 +116,16 @@ export function AccountPage() {
 }
 
 /**
- * The theme for this browser. Unlike ChoiceButtons, pressing the picked button again keeps it: a theme always has one
- * value, and System is the way back to none.
+ * The theme for this browser, and how items open, which the account keeps on the server. Unlike ChoiceButtons,
+ * pressing the picked button again keeps it: each has always one value, and System is the way back to none.
  */
-function AppearanceSection() {
+function AppearanceSection({ itemOpening }: { itemOpening: ItemOpening }) {
   const [theme, setTheme] = useTheme();
+  const setItemOpening = useSetItemOpening();
   const labelId = useId();
   const hintId = useId();
+  const openingLabelId = useId();
+  const openingHintId = useId();
   return (
     <section aria-labelledby="appearance" className="rounded-[14px] border border-line bg-surface p-5">
       <h2 id="appearance" className="text-base font-semibold">
@@ -152,6 +161,37 @@ function AppearanceSection() {
         <span id={hintId} className="text-xs text-muted">
           System follows your device. Kept in this browser only.
         </span>
+      </div>
+      <div className="mt-4 flex flex-col gap-1.5">
+        <span id={openingLabelId} className="text-sm font-medium text-ink">
+          Open items
+        </span>
+        <ToggleButtonGroup
+          aria-labelledby={openingLabelId}
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={[itemOpening]}
+          onSelectionChange={(keys) => {
+            const [picked] = [...keys];
+            if (picked !== undefined) setItemOpening.mutate(String(picked) as ItemOpening);
+          }}
+          className="grid max-w-xs auto-cols-fr grid-flow-col gap-1"
+        >
+          {itemOpenings.map((option) => (
+            <ToggleButton
+              key={option.id}
+              id={option.id}
+              aria-describedby={openingHintId}
+              className={`${choiceButtonClass} rounded-lg`}
+            >
+              {option.label}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        <span id={openingHintId} className="text-xs text-muted">
+          On a tablet or a wide screen. A phone always shows the item as a sheet.
+        </span>
+        <ProblemText error={setItemOpening.error} className="text-overdue-ink" />
       </div>
     </section>
   );

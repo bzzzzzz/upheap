@@ -8,7 +8,7 @@ import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
 import { focusFirstRow, type HeapLabel, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
-import { ItemPane, useFullScreenShown } from "../components/ItemPane";
+import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { FilterChips, ListControls, type Panel, type TeamScope } from "../components/ListControls";
 import { useListSearch } from "../components/listSearch";
 import {
@@ -272,6 +272,7 @@ function AcrossRow({
   const changeState = useChangeState(heapRef, undefined);
   const agentConfirm = useConfirmAgentStateChange(changeState.run);
   const item = addressOf(row);
+  const opensFull = useOpensFullScreen();
   return (
     <>
       <ItemRow
@@ -281,7 +282,7 @@ function AcrossRow({
         itemOpen={itemOpen}
         compact={compact}
         heapLabel={heapLabel}
-        link={{ to: "/all", search: (prev) => ({ ...prev, item }) }}
+        link={{ to: "/all", search: (prev) => ({ ...prev, item, ...(opensFull && { full: 1 as const }) }) }}
         onChangeState={agentConfirm.onChangeState}
       />
       {agentConfirm.confirm}

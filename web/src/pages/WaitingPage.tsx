@@ -10,6 +10,7 @@ import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "../components
 import { kindWord, QuestionRow } from "../components/ItemQuestions";
 import { proposalSummary } from "../components/proposalSummary";
 import { Markdown } from "../components/Markdown";
+import { useOpensFullScreen } from "../components/ItemPane";
 import { StuckRow } from "../components/StuckRow";
 import { titleTeam } from "../components/teamName";
 import { RequestId } from "../components/RequestId";
@@ -43,6 +44,7 @@ export function WaitingPage() {
   const { data: me } = useMe();
   const waiting = useWaiting();
   const navigate = useNavigate();
+  const opensFull = useOpensFullScreen();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [message, setMessage] = useState("");
@@ -185,6 +187,7 @@ export function WaitingPage() {
                       void navigate({
                         to: "/teams/$team/heaps/$heap/items/$item",
                         params: { ...heapOf(row), item: row.item.key },
+                        search: opensFull ? { full: 1 } : undefined,
                         state: (prev) => ({ ...prev, closesBack: true }),
                       })
                     }
@@ -235,6 +238,7 @@ function ProposalRow(props: ComponentProps<typeof QuestionRow>) {
  */
 function RowLine({ row, team }: { row: WaitingRow; team: string | undefined }) {
   const gone = goneBlockerOf(row);
+  const opensFull = useOpensFullScreen();
   return (
     <p className="text-xs break-words text-muted">
       {gone ? blockerGoneWord(gone.gone) : row.kind === "stuck" || !row.question ? "Stuck" : kindWord(row.question)}
@@ -242,6 +246,7 @@ function RowLine({ row, team }: { row: WaitingRow; team: string | undefined }) {
       <Link
         to="/teams/$team/heaps/$heap/items/$item"
         params={{ ...heapOf(row), item: row.item.key }}
+        search={opensFull ? { full: 1 } : undefined}
         // Closing the item goes back here, not to the heap's list.
         state={(prev) => ({ ...prev, closesBack: true })}
         // What closing the item focuses on the way back (`focusRowOf`), as a list row's link is.
