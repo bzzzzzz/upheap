@@ -32,7 +32,8 @@ uuid.workspace = true
 googletest.workspace = true
 # A database for the tests of the code that reads and writes one.
 store = { workspace = true, features = ["sqlite"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+# `test-util` to pause time, so a test of the wait for a hash permit doesn't take the wait.
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [lints]
 workspace = true

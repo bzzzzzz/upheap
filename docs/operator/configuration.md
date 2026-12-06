@@ -17,7 +17,7 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to close sign-ups; a team admin's invite link still lets a new person create an account |
 | `UPHEAP_PASSWORD_SIGN_IN` | `true` | Set to `false` to make the provider, or the sign-on proxy, the only way to sign in. Needs the `UPHEAP_OIDC_*` provider or the `UPHEAP_PROXY_AUTH_*` proxy, or the server stops. Must be `false` with the proxy. See [Provider only](sign-in.md#provider-only) |
 | `SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
-| `UPHEAP_PASSWORD_HASH_LIMIT` | the number of CPUs | The most password checks and hashes the server runs at once. Each takes about 19 MiB, so keep the limit times 19 MiB well inside the instance's memory. A sign-in, sign-up or password change that waits more than 5 s for one gets `503` with `Retry-After` |
+| `UPHEAP_PASSWORD_HASH_LIMIT` | the number of CPUs | The most password checks and hashes the server runs at once. Each takes about 19 MiB, so keep the limit times 19 MiB well inside the instance's memory. A sign-in, sign-up, password change or reset, or address change that waits more than 5 s for one gets `503` with `Retry-After` |
 | `UPHEAP_DOCUMENT_IMAGE_MAX_BYTES` | `5242880` | The most bytes an image in a document may have (5 MiB). A larger upload is refused. On MySQL, `max_allowed_packet` must be larger. A document's source is at most 1 MB, whatever is set |
 | `UPHEAP_DOCUMENT_MAX_IMAGES` | `20` | The most different images one version of a document may name |
 | `LOG_FORMAT` | `json` | `json` or `pretty`; levels via `RUST_LOG` |

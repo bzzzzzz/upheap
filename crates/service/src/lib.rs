@@ -169,12 +169,12 @@ pub struct Services {
     /// Counts IDs made in the same millisecond, so they still sort in the order they were made.
     id_context: Arc<Mutex<uuid::ContextV7>>,
     /// Bounds the password hashes running at once.
-    hash_limit: auth::HashLimit,
+    hash_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl Services {
     pub fn new(db: DatabaseConnection, clock: Arc<dyn Clock>, settings: Settings) -> Self {
-        let hash_limit = auth::HashLimit::new(settings.password_hash_limit);
+        let hash_permits = auth::hash_permits(settings.password_hash_limit);
         Self {
             db,
             clock,
@@ -182,7 +182,7 @@ impl Services {
             settings: Arc::new(settings),
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
-            hash_limit,
+            hash_permits,
         }
     }
 

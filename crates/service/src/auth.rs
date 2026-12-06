@@ -260,11 +260,16 @@ impl Services {
             None => None,
         };
         let known = stored_hash.is_some();
-        let hash = stored_hash
-            .or_else(|| DUMMY_HASH.clone())
-            .ok_or_else(|| ServiceError::PasswordHashing("no dummy hash".into()))?;
         let password = password.to_owned();
-        let verified = self.run_blocking(move || Ok(verify_password(&password, &hash))).await?;
+        // The dummy hash is made on first use, so that is inside the limit too.
+        let verified = self
+            .run_blocking(move || {
+                let hash = stored_hash
+                    .or_else(|| DUMMY_HASH.clone())
+                    .ok_or_else(|| ServiceError::PasswordHashing("no dummy hash".into()))?;
+                Ok(verify_password(&password, &hash))
+            })
+            .await?;
 
         match user.filter(|_| known && verified) {
             Some(user) => Ok((user, attempts_key)),
@@ -600,25 +605,15 @@ pub(crate) fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
-/// How long a request waits for a hash permit, and what `Retry-After` then says. Well under the 30 s request
-/// timeout, and long enough to ride out a burst.
+/// How long a request waits for a hash permit. Well under the 30 s request timeout, and long enough to ride out a
+/// burst.
 const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// What `Retry-After` says when no permit came: as long as the wait.
+const HASH_RETRY_AFTER: Duration = Duration::from_millis(5_000);
 
-/// The limit on password hashes running at once in this process. Each takes about 19 MiB.
-#[derive(Clone)]
-pub(crate) struct HashLimit {
-    permits: Arc<Semaphore>,
-    /// How long to wait for a permit. [`HASH_WAIT`], shorter in tests.
-    wait: std::time::Duration,
-}
-
-impl HashLimit {
-    pub(crate) fn new(limit: NonZeroUsize) -> Self {
-        Self {
-            permits: Arc::new(Semaphore::new(limit.get())),
-            wait: HASH_WAIT,
-        }
-    }
+/// The permits for password hashes running at once in this process, `limit` of them. Each hash takes about 19 MiB.
+pub(crate) fn hash_permits(limit: NonZeroUsize) -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(limit.get()))
 }
 
 impl Services {
@@ -631,11 +626,10 @@ impl Services {
         &self,
         work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
     ) -> Result<T, ServiceError> {
-        let limit = &self.hash_limit;
-        let permit = tokio::time::timeout(limit.wait, limit.permits.clone().acquire_owned())
+        let permit = tokio::time::timeout(HASH_WAIT, Arc::clone(&self.hash_permits).acquire_owned())
             .await
             .map_err(|_| ServiceError::Busy {
-                retry_after: Duration::from_millis(i64::try_from(HASH_WAIT.as_millis()).unwrap_or(i64::MAX)),
+                retry_after: HASH_RETRY_AFTER,
             })?
             .map_err(|e| ServiceError::PasswordHashing(e.to_string()))?;
         tokio::task::spawn_blocking(move || {
@@ -658,15 +652,16 @@ mod tests {
 
     use super::*;
 
-    /// Services that allow one hash at a time and wait 50 ms for it.
+    /// Services that allow one hash at a time, with time paused from then on, so waiting for a permit takes no
+    /// real time. The database is opened first, while time still runs.
     async fn one_at_a_time() -> std::result::Result<Services, Box<dyn std::error::Error>> {
         let db = store::connect("sqlite::memory:", 1).await?;
         let settings = Settings {
             password_hash_limit: NonZeroUsize::MIN,
             ..Settings::default()
         };
-        let mut services = Services::new(db, Arc::new(ManualClock::new(Timestamp::EPOCH)), settings);
-        services.hash_limit.wait = StdDuration::from_millis(50);
+        let services = Services::new(db, Arc::new(ManualClock::new(Timestamp::EPOCH)), settings);
+        tokio::time::pause();
         Ok(services)
     }
 
@@ -675,16 +670,13 @@ mod tests {
     async fn one_permit_runs_one_hash_at_a_time() -> std::result::Result<(), Box<dyn std::error::Error>> {
         // Arrange
         let services = one_at_a_time().await?;
-        // A wait long enough for all the jobs to take their turn.
-        let mut services_waiting = services.clone();
-        services_waiting.hash_limit.wait = StdDuration::from_secs(30);
         let running = Arc::new(AtomicUsize::new(0));
         let most = Arc::new(AtomicUsize::new(0));
 
         // Act
         let jobs: Vec<_> = (0..4)
             .map(|_| {
-                let services = services_waiting.clone();
+                let services = services.clone();
                 let (running, most) = (running.clone(), most.clone());
                 tokio::spawn(async move {
                     services
@@ -713,7 +705,7 @@ mod tests {
     async fn no_permit_in_time_is_busy() -> std::result::Result<(), Box<dyn std::error::Error>> {
         // Arrange
         let services = one_at_a_time().await?;
-        let _held = services.hash_limit.permits.clone().acquire_owned().await?;
+        let _held = Arc::clone(&services.hash_permits).acquire_owned().await?;
 
         // Act
         let result = services.run_blocking(|| Ok(())).await;
@@ -729,7 +721,7 @@ mod tests {
     {
         // Arrange
         let services = one_at_a_time().await?;
-        let _held = services.hash_limit.permits.clone().acquire_owned().await?;
+        let _held = Arc::clone(&services.hash_permits).acquire_owned().await?;
 
         // Act
         let result = services.sign_in("a b", "pw").await;
