@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
+use api_types::me::{HeapOverviewDto, MeDto};
 use api_types::work::{
     ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, RunDto, RunEndDto, WatchDto, WatchesDto,
 };
@@ -26,8 +27,9 @@ use reqwest::Url;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
+use uuid::Uuid;
 
-use super::brief::{BriefParts, KnownGoal, build_brief};
+use super::brief::{AboveHeap, BriefParts, KnownGoal, build_brief};
 use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
@@ -763,12 +765,14 @@ impl Shared<'_> {
                 };
             }
         };
+        let above = self.read_above(&handle.team, heap.parent_id).await;
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,
             heap_name: &run.item.heap.name,
             heap_handle: &handle.to_string(),
             heap_context: heap.context.as_deref(),
+            above: &above,
             item_text: &item_text(&item, self.app.now()),
             line: run.item.line.as_deref(),
             runs: run.item.runs,
@@ -1207,6 +1211,71 @@ impl Shared<'_> {
         };
         let item = api.get_item(&run.item.key, &run.item.key).await?;
         Ok((heap.value, item.value))
+    }
+
+    /// The heaps above the one under `parent`, the team's root first, for their contexts. The team's tree comes from
+    /// `/me`, and each heap is read for its context. The contexts only add to the brief, so a heap that can't be read
+    /// is left out, and the walk stops at a heap the caller can't see; a run never fails for them.
+    async fn read_above(&self, team: &str, mut parent: Option<Uuid>) -> Vec<AboveHeap> {
+        if parent.is_none() {
+            return Vec::new();
+        }
+        let heaps = match self.team_heaps(team).await {
+            Ok(heaps) => heaps,
+            Err(err) => {
+                tracing::debug!(error = %err, "left out the heaps above: the team's heaps couldn't be read");
+                return Vec::new();
+            }
+        };
+        let mut above = Vec::new();
+        let mut walked = 0;
+        // A tree has no cycles; the bound only keeps a broken answer from looping.
+        while let Some(id) = parent.take()
+            && walked < heaps.len()
+            && let Some(found) = heaps.iter().find(|heap| heap.heap.id == id)
+        {
+            walked += 1;
+            parent = found.parent_id;
+            let handle = HeapHandle {
+                team: team.to_owned(),
+                heap: found.heap.slug.clone(),
+            };
+            match self.read_heap(&handle).await {
+                Ok(heap) => above.push(AboveHeap {
+                    name: heap.name,
+                    handle: handle.to_string(),
+                    context: heap.context,
+                }),
+                Err(err) => tracing::debug!(heap = %handle, error = %err, "left out a heap above: it couldn't be read"),
+            }
+        }
+        above.reverse();
+        above
+    }
+
+    /// The heaps of `team` the caller sees, with their parents; none when the caller isn't in it.
+    async fn team_heaps(&self, team: &str) -> Result<Vec<HeapOverviewDto>, CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
+        Ok(me
+            .value
+            .teams
+            .into_iter()
+            .find(|found| found.slug == team)
+            .map(|found| found.heaps)
+            .unwrap_or_default())
+    }
+
+    async fn read_heap(&self, handle: &HeapHandle) -> Result<HeapDto, CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        let api = HeapApi {
+            client: &client,
+            token: &token,
+            heap: handle,
+        };
+        Ok(api.get::<HeapDto>(&[], NO_QUERY).await?.value)
     }
 
     /// Waits for the tool, and while it runs says every `heartbeat_every` that the run is alive. The time is kept by
