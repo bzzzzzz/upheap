@@ -21,5 +21,5 @@ Who each folder is for, what each doc holds, and when to update it. The rules th
 `dev/work/` holds the designs of unbuilt work, each deleted once it's built; there is none right now. Plans,
 progress and ideas are in Upheap. Everything beside it is permanent.
 
-The web app's mockups live outside the repository, in the "Upheap layouts" canvas. ux.md names a board where it
-relies on one.
+The web app's mockups live outside the repository, as Upheap documents on the items they belong to, and are approved
+there. Once one is approved, ux.md or the design doc records what was agreed.
