@@ -1660,3 +1660,57 @@ async fn deactivating_a_linked_person_takes_back_their_turns_and_empties_their_a
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn deactivating_a_linked_person_cancels_their_working_email_change_link() -> Result<()> {
+    // Arrange: Sam has a password, and asked, on a server with mail, to change the address.
+    let h = harness().await?;
+    first_sign_in(&h, sam()).await?;
+    let link = h.app.make_reset_link("sam").await?;
+    let password = "sam has a long password";
+    let set_password = h
+        .app
+        .send(
+            Method::POST,
+            &format!("/api/v1/password-resets/{link}"),
+            None,
+            Some(json!({ "password": password })),
+        )
+        .await?;
+    let session = set_password.session_cookie.context("no session")?;
+    let dir = tempfile::tempdir()?;
+    let with_mail = h.app.with_mail(dir.path())?;
+    let asked = with_mail
+        .send(
+            Method::POST,
+            "/api/v1/me/email-changes",
+            Some(&session),
+            Some(json!({ "email": "taker@example.test", "current_password": password })),
+        )
+        .await?;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    let mail = &common::wait_for_mails(dir.path(), 1).await?[0];
+    let (_, after) = mail.split_once("/change-email/").context("no link in the mail")?;
+    let token: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+
+    // Act
+    patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{ "op": "replace", "value": { "active": false } }]),
+    )
+    .await?;
+    let applied = with_mail
+        .send(Method::POST, &format!("/api/v1/email-changes/{token}"), None, None)
+        .await?;
+
+    // Assert
+    expect_that!(applied.status, eq(StatusCode::CONFLICT));
+    expect_that!(applied.body["code"], eq(&json!("email_change_cancelled")));
+    Ok(())
+}

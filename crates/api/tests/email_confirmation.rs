@@ -151,7 +151,9 @@ async fn a_refused_sign_in_mails_a_new_link_and_cancels_the_earlier_one() -> Res
     expect_that!(problem_code(&old), eq("confirmation_link_cancelled"));
     expect_that!(
         old.body["title"],
-        eq(&json!("This link no longer works: a newer one was asked for."))
+        eq(&json!(
+            "This link no longer works: a newer one was asked for, or the account changed since."
+        ))
     );
     expect_that!(new.status, eq(StatusCode::OK));
     Ok(())
@@ -614,5 +616,90 @@ async fn a_field_the_sign_in_requests_do_not_have_is_refused_and_does_nothing() 
     expect_that!(mailed, eq(1));
     // The refused registration made no account, so the address is still free.
     expect_that!(grace.status, eq(StatusCode::ACCEPTED), "{}", grace.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_password_reset_cancels_a_working_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let token = token_of_mail(dir.path(), 1).await?;
+    let reset = app.make_reset_link("ada").await?;
+    app.send(
+        Method::POST,
+        &format!("/api/v1/password-resets/{reset}"),
+        None,
+        Some(json!({ "password": "another long password" })),
+    )
+    .await?;
+
+    // Act
+    let confirmed = confirm(&app, &token).await?;
+
+    // Assert
+    expect_that!(confirmed.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&confirmed), eq("confirmation_link_cancelled"));
+    expect_that!(confirmed.session_cookie, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_operator_confirming_cancels_a_working_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let token = token_of_mail(dir.path(), 1).await?;
+    app.services.confirm_email_by_operator("ada").await?;
+
+    // Act
+    let confirmed = confirm(&app, &token).await?;
+
+    // Assert
+    expect_that!(confirmed.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&confirmed), eq("confirmation_link_cancelled"));
+    expect_that!(confirmed.session_cookie, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn turning_the_account_off_and_on_cancels_a_working_link() -> Result<()> {
+    // Arrange: Bo is an operator, made on the same database without mail so his account needs no confirming.
+    let dir = tempfile::tempdir()?;
+    let plain = TestApp::start().await?;
+    let (operator, _) = plain.register("bo@example.test").await?;
+    plain.services.grant_operator("bo").await?;
+    let app = plain.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let token = token_of_mail(dir.path(), 1).await?;
+    let accounts = app
+        .send(Method::GET, "/api/v1/operator/accounts", Some(&operator), None)
+        .await?;
+    let ada_id = accounts.body["accounts"]
+        .as_array()
+        .context("no accounts")?
+        .iter()
+        .find(|account| account["email"] == json!(EMAIL))
+        .and_then(|account| account["id"].as_str())
+        .context("no ada")?
+        .to_owned();
+    let base = format!("/api/v1/operator/accounts/{ada_id}");
+    app.send(Method::POST, &format!("{base}/deactivate"), Some(&operator), None)
+        .await?;
+    app.send(Method::POST, &format!("{base}/reactivate"), Some(&operator), None)
+        .await?;
+
+    // Act
+    let confirmed = confirm(&app, &token).await?;
+
+    // Assert
+    expect_that!(confirmed.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&confirmed), eq("confirmation_link_cancelled"));
+    expect_that!(confirmed.session_cookie, none());
     Ok(())
 }

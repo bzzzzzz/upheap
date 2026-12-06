@@ -4,12 +4,12 @@
 //! A link's token is a 256-bit random value. The database holds only its SHA-256, so the link exists only in the
 //! mail.
 
-use domain::UserId;
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::email_change::{EmailChangeLink, EmailChangeLinkError};
 use domain::password_reset::ResetToken;
 use domain::user::{Email, User};
 use domain::validation::{Field, ValidationError};
+use domain::{Timestamp, UserId};
 use mail::Mail;
 use serde_json::json;
 use store::{StoreError, TransactionTrait};
@@ -145,12 +145,12 @@ impl Services {
     /// [`ServiceError::EmailChangeLink`]. An address another account has by now fails with
     /// [`ServiceError::EmailTaken`], and the link keeps working.
     ///
-    /// Applying marks the link used (a conditional update, so of two requests racing for one link exactly one wins
-    /// and the other fails like a used link), sets the address and bumps the user's version, and cancels the user's
-    /// working password reset link, since one mailed to the old address mustn't keep working. The new address is
-    /// proven by the link, so it counts as confirmed. Sessions and tokens are
-    /// left alone. The change is recorded in the user's personal team with the address before and after. After it
-    /// commits the notice is sent, in a task of its own, to the old address. Returns the new address.
+    /// Applying marks the link used (a conditional update, so of two requests racing for one link exactly one wins and
+    /// the other fails like a used link), sets the address and bumps the user's version, and cancels the user's working
+    /// password reset link and confirmation link, since one mailed to the old address mustn't keep working. The new
+    /// address is proven by the link, so it counts as confirmed. Sessions and tokens are left alone. The change is
+    /// recorded in the user's personal team with the address before and after. After it commits the notice is sent, in
+    /// a task of its own, to the old address. Returns the new address.
     pub async fn apply_email_change(&self, token: &ResetToken) -> Result<Email, ServiceError> {
         let Some(mail) = &self.mail else {
             return Err(ServiceError::NotFound);
@@ -187,6 +187,8 @@ impl Services {
             });
         }
         store::password_resets::cancel_working_reset_links(&txn, user.id, now).await?;
+        // A confirmation link went to the old address, and the new one is confirmed by now.
+        store::email_confirmations::cancel_working_confirmation_links(&txn, user.id, now).await?;
         let entry = self.team_audit_entry(
             Principal {
                 user_id: user.id,
@@ -217,6 +219,20 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)
     }
+}
+
+/// Cancels the user's working email change and confirmation links, in the caller's transaction. Called wherever a
+/// sign-in ends for a reason a mailed link mustn't outlive: a password change or reset, and an operator or the provider
+/// turning the account off. Without it, someone thrown out could apply an email change link they asked for while signed
+/// in, take the address, and reset the password to it.
+pub(crate) async fn cancel_address_links(
+    txn: &impl store::ConnectionTrait,
+    user_id: UserId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    store::email_changes::cancel_working_email_change_links(txn, user_id, now).await?;
+    store::email_confirmations::cancel_working_confirmation_links(txn, user_id, now).await?;
+    Ok(())
 }
 
 fn corrupt_link(user_id: UserId, problem: &'static str) -> StoreError {

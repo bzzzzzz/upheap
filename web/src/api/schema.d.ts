@@ -256,11 +256,12 @@ export interface paths {
         put?: never;
         /**
          * Changes the account's email address to the one the link was mailed to, and mails a notice to the old address. The
-         *     link works once, for a day. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is
-         *     ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner that
-         *     opens the link changes nothing.
-         * @description The account's sessions and tokens are left alone. Its working password reset link is cancelled, since one mailed
-         *     to the old address must not keep working. Not rate limited, as a token can't be guessed.
+         *     link works once, for a day. A newer ask cancels it, and so do a password change or reset and an operator or the
+         *     provider turning the account off. Anyone holding the token may; no sign-in is needed, a session cookie or bearer
+         *     token is ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner
+         *     that opens the link changes nothing.
+         * @description The account's sessions and tokens are left alone. Its working password reset and confirmation links are cancelled,
+         *     since one mailed to the old address must not keep working. Not rate limited, as a token can't be guessed.
          */
         post: operations["apply_email_change"];
         delete?: never;
@@ -279,10 +280,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The
-         *     link works once, for a day, and a newer one for the account cancels it. Anyone holding the token may; a session
-         *     cookie or bearer token is ignored, and the answer's cookie replaces any session cookie the browser had. There is
-         *     no read of a link: confirming is a `POST`, so a mail scanner that opens the link confirms nothing.
+         * Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The link
+         *     works once, for a day. A newer one for the account cancels it, and so do a password change or reset, a change of
+         *     address, the operator confirming the address, and an operator or the provider turning the account off. Anyone
+         *     holding the token may; a session cookie or bearer token is ignored, and the answer's cookie replaces any session
+         *     cookie the browser had. There is no read of a link: confirming is a `POST`, so a mail scanner that opens the link
+         *     confirms nothing.
          * @description Works whether the server has mail set up or not. Not rate limited, as a token can't be guessed.
          */
         post: operations["confirm_email"];

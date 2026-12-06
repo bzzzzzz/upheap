@@ -27,12 +27,13 @@ pub(crate) struct EmailChangeTokenParams {
 }
 
 /// Changes the account's email address to the one the link was mailed to, and mails a notice to the old address. The
-/// link works once, for a day. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is
-/// ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner that
-/// opens the link changes nothing.
+/// link works once, for a day. A newer ask cancels it, and so do a password change or reset and an operator or the
+/// provider turning the account off. Anyone holding the token may; no sign-in is needed, a session cookie or bearer
+/// token is ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner
+/// that opens the link changes nothing.
 ///
-/// The account's sessions and tokens are left alone. Its working password reset link is cancelled, since one mailed
-/// to the old address must not keep working. Not rate limited, as a token can't be guessed.
+/// The account's sessions and tokens are left alone. Its working password reset and confirmation links are cancelled,
+/// since one mailed to the old address must not keep working. Not rate limited, as a token can't be guessed.
 #[utoipa::path(post, path = "/email-changes/{token}", tag = "auth",
     params(EmailChangeTokenParams),
     responses(
