@@ -108,6 +108,7 @@ mod tests {
     use crate::tag::TagColor;
     use crate::team::Role;
     use crate::turn::{Goal, Reach, TakeBackWhy, TurnEnd, TurnSource};
+    use crate::user::ItemOpening;
 
     /// Pins an enum's codes, written out here, in order: a new variant, a changed code or a reorder fails. Every
     /// value must also read back from its code.
@@ -144,6 +145,7 @@ mod tests {
                 "heap_parent_changed",
                 "heap_priority_changed",
                 "default_heap_changed",
+                "item_opening_changed",
                 "agent_heap_added",
                 "agent_heap_removed",
                 "agent_removed",
@@ -276,7 +278,8 @@ mod tests {
                 "used",
                 "parent",
                 "archived_with",
-                "agent"
+                "agent",
+                "item_opening"
             ]
         );
         pinned!(
@@ -342,6 +345,7 @@ mod tests {
         );
         pinned!(StepState, ["open", "ticked", "dropped"]);
         pinned!(Role, ["admin", "member"]);
+        pinned!(ItemOpening, ["pane", "full_screen"]);
         pinned!(
             TagColor,
             ["blue", "sky", "teal", "green", "lime", "rose", "pink", "grey"]

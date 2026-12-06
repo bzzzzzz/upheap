@@ -1,6 +1,7 @@
 //! Users and their credentials rules.
 
 use crate::handle::Handle;
+use crate::ids::coded_enum;
 use crate::text::parse_required;
 use crate::validation::{Field, ValidationError};
 use crate::{Timestamp, UserId, Version};
@@ -59,6 +60,26 @@ pub struct User {
     pub display_name: DisplayName,
     pub created_at: Timestamp,
     pub version: Version,
+}
+
+coded_enum! {
+    /// How an item opens from a list on a tablet or a wide screen: in the pane beside the list, or full screen.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum ItemOpening {
+        #[default]
+        Pane = "pane",
+        FullScreen = "full_screen",
+    }
+}
+
+impl ItemOpening {
+    /// The words the audit log shows the way in.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pane => "Beside the list",
+            Self::FullScreen => "Full screen",
+        }
+    }
 }
 
 /// The shortest text a user lookup matches on, so a lookup can't list every user one letter at a time.

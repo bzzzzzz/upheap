@@ -516,6 +516,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/item-opening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets how the signed-in user opens items from a list on a tablet or a wide screen. No `If-Match`: the request says
+         *     what the setting should end up as, so repeating it is safe. Setting the way the user already has succeeds.
+         */
+        put: operations["set_item_opening"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/items": {
         parameters: {
             query?: never;
@@ -3048,7 +3068,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -4247,6 +4267,15 @@ export interface components {
             /** @description What the single move would have answered with for this item. */
             problem: components["schemas"]["Problem"];
         };
+        /**
+         * @description How an item opens from a list on a tablet or a wide screen. A phone always shows it as a sheet.
+         * @enum {string}
+         */
+        ItemOpening: "pane" | "full_screen";
+        /** @description What the signed-in user sets to change how items open. */
+        ItemOpeningRequest: {
+            item_opening: components["schemas"]["ItemOpening"];
+        };
         /** @description The option an item has for a parameter. */
         ItemOption: {
             /** @description Closed items keep archived options; open items switch to the replacement. */
@@ -4593,6 +4622,11 @@ export interface components {
              *     left, so check it against `teams`. The web app opens on it.
              */
             default_heap: string | null;
+            /**
+             * @description How the user opens an item from a list on a tablet or a wide screen: beside the list, or full screen. Set with
+             *     `PUT /me/item-opening`.
+             */
+            item_opening: components["schemas"]["ItemOpening"];
             /** @description Whether the user is an operator of the server, who reads every account and turns local ones off and on. */
             operator: boolean;
             teams: components["schemas"]["TeamSummary"][];
@@ -6400,6 +6434,8 @@ export type ItemAction = components['schemas']['ItemAction'];
 export type ItemHeap = components['schemas']['ItemHeap'];
 export type ItemMoveRequest = components['schemas']['ItemMoveRequest'];
 export type ItemNotMoved = components['schemas']['ItemNotMoved'];
+export type ItemOpening = components['schemas']['ItemOpening'];
+export type ItemOpeningRequest = components['schemas']['ItemOpeningRequest'];
 export type ItemOption = components['schemas']['ItemOption'];
 export type ItemOrigin = components['schemas']['ItemOrigin'];
 export type ItemParameter = components['schemas']['ItemParameter'];
@@ -7679,6 +7715,45 @@ export interface operations {
                 };
             };
             /** @description `invalid_cursor` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_item_opening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemOpeningRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_body`, such as an unknown way to open items */
             400: {
                 headers: {
                     [name: string]: unknown;

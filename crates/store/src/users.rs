@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use domain::handle::Handle;
-use domain::user::{DisplayName, Email, User, UserQuery};
+use domain::user::{DisplayName, Email, ItemOpening, User, UserQuery};
 use domain::{HeapId, Timestamp, UserId, Version};
 use sea_orm::ExprTrait;
 use sea_orm::sea_query::{BinOper, Expr, Func, LikeExpr};
@@ -35,6 +35,7 @@ pub async fn insert_user(db: &impl ConnectionTrait, user: &User) -> Result<(), S
         deactivated_at: Set(None),
         last_sign_in_at: Set(None),
         default_heap_id: Set(None),
+        item_opening: Set(ItemOpening::default().code().to_owned()),
     };
     users::Entity::insert(row).exec_without_returning(db).await?;
     Ok(())
@@ -351,6 +352,31 @@ pub async fn set_default_heap(
             users::Column::DefaultHeapId,
             Expr::value(heap_id.map(|id| id_to_db(id.as_uuid()))),
         )
+        .filter(users::Column::Id.eq(id_to_db(user_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// How the user opens items from a list. A missing user has the default.
+pub async fn find_item_opening(db: &impl ConnectionTrait, user_id: UserId) -> Result<ItemOpening, StoreError> {
+    let id = id_to_db(user_id.as_uuid());
+    let row = users::Entity::find_by_id(id.clone()).one(db).await?;
+    let read = RowReader { table: TABLE, id: &id };
+    row.map_or(Ok(ItemOpening::default()), |row| {
+        ItemOpening::from_code(&row.item_opening)
+            .ok_or_else(|| read.corrupt(format!("unknown item_opening {:?}", row.item_opening)))
+    })
+}
+
+/// Sets how the user opens items from a list. Doesn't touch the user's `version`.
+pub async fn set_item_opening(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    item_opening: ItemOpening,
+) -> Result<(), StoreError> {
+    users::Entity::update_many()
+        .col_expr(users::Column::ItemOpening, Expr::value(item_opening.code()))
         .filter(users::Column::Id.eq(id_to_db(user_id.as_uuid())))
         .exec(db)
         .await?;

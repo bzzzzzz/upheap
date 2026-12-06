@@ -21,7 +21,7 @@ import {
   type RowFilters,
 } from "../components/ItemRow";
 import { STATE_LABELS } from "../components/labels";
-import { ItemPane, useFullScreenShown } from "../components/ItemPane";
+import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { useListSearch } from "../components/listSearch";
 import { itemProblem } from "../components/itemProblems";
 import { FilterChips, ListControls, type Panel } from "../components/ListControls";
@@ -309,6 +309,7 @@ function ListPage({
   select: SelectState | undefined;
 }) {
   const { data: me } = useMe();
+  const opensFull = useOpensFullScreen();
   const team = titleTeam(me, heapRef);
   const filters = filterCount(view);
   const changed = filters > 0 || viewChanges(view).length > 0;
@@ -516,7 +517,7 @@ function ListPage({
                     selected={item.key === itemKey && childHeaps.get(item.heap_id)?.slug === itemHeap}
                     itemOpen={itemKey !== undefined}
                     filters={rowFilters}
-                    {...childRowProps(heapRef, childHeaps.get(item.heap_id), item.key)}
+                    {...childRowProps(heapRef, childHeaps.get(item.heap_id), item.key, opensFull)}
                   />
                 ))}
               </ol>
@@ -660,15 +661,19 @@ function directChildren<H extends { parent_id?: string | null; archived: boolean
   return heaps?.filter((heap) => heap.parent_id === parentId && !heap.archived) ?? [];
 }
 
-/** What a row of a heap under this one needs to open its item over this list; nothing for this heap's own rows. */
-function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: string) {
+/**
+ * What a row needs to open its item over this list, which also keeps the list's search; `opensFull` opens it full
+ * screen (ux.md, The item §23). A row of a heap under this one names that heap.
+ */
+function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: string, opensFull: boolean) {
+  const full = opensFull ? { full: 1 as const } : {};
   return child
     ? {
         heapLabel: { text: child.name, heap: { team: parent.team, heap: child.slug } },
         link: {
           to: "/teams/$team/heaps/$heap/items/$item",
           params: { ...parent, item: key },
-          search: (prev: object) => ({ ...prev, in: child.slug }),
+          search: (prev: object) => ({ ...prev, in: child.slug, ...full }),
         } satisfies LinkProps,
       }
     : {
@@ -676,7 +681,7 @@ function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: str
         link: {
           to: "/teams/$team/heaps/$heap/items/$item",
           params: { ...parent, item: key },
-          search: (prev: object) => ({ ...prev, in: undefined }),
+          search: (prev: object) => ({ ...prev, in: undefined, ...full }),
         } satisfies LinkProps,
       };
 }
@@ -711,6 +716,7 @@ function ItemList({
   /** Set for the group whose rows can be placed by hand: the drag over the list, and what each row needs. */
   placing?: ReturnType<typeof usePlaceRows>;
 }) {
+  const opensFull = useOpensFullScreen();
   return (
     <ol
       ref={placing?.listRef}
@@ -745,7 +751,7 @@ function ItemList({
               itemOpen={itemKey !== undefined}
               compact={compact(entry)}
               filters={filters}
-              {...childRowProps(heapRef, undefined, entry.item.key)}
+              {...childRowProps(heapRef, undefined, entry.item.key, opensFull)}
               onChangeState={onChangeState}
               place={placing?.rowPlace(entry.item.id, index)}
               selection={selection}
@@ -792,6 +798,7 @@ function ChildRow({
   const heapRef = { team: parent.team, heap: child.slug };
   const changeState = useChangeState(heapRef, undefined);
   const agentConfirm = useConfirmAgentStateChange(changeState.run);
+  const opensFull = useOpensFullScreen();
   return (
     <>
       <ItemRow
@@ -803,7 +810,7 @@ function ChildRow({
         filters={filters}
         selection={selection}
         onChangeState={agentConfirm.onChangeState}
-        {...childRowProps(parent, child, entry.item.key)}
+        {...childRowProps(parent, child, entry.item.key, opensFull)}
       />
       {agentConfirm.confirm}
     </>

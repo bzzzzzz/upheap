@@ -15,7 +15,7 @@ use api_types::items::{
     AcrossHeapsClosedDto, AcrossHeapsClosedItemDto, AcrossHeapsClosedQuery, AcrossHeapsItemDto, AcrossHeapsListDto,
     AcrossHeapsQuery, SearchQuery, SearchResultsDto, SearchRowDto,
 };
-use api_types::me::{HeapOverviewDto, MeActionDto, MeDto, MePatchDto, TeamDto, UserDto};
+use api_types::me::{HeapOverviewDto, ItemOpeningPutDto, MeActionDto, MeDto, MePatchDto, TeamDto, UserDto};
 use api_types::waiting::{
     WaitingBlockerDto, WaitingDto, WaitingItemDto, WaitingLeftTeamDto, WaitingRowDto, WaitingRowKindDto,
     WaitingStuckDto,
@@ -23,6 +23,7 @@ use api_types::waiting::{
 use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapsDto, AgentsDto};
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use domain::due::{describe_ago, describe_date};
 use domain::item::Item;
 use domain::run::RunReached;
@@ -53,6 +54,7 @@ use crate::{ApiError, AppState};
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_me, update_me))
+        .routes(routes!(set_item_opening))
         .routes(routes!(get_waiting))
         .routes(routes!(get_agent_heaps))
         .routes(routes!(get_agents))
@@ -94,6 +96,7 @@ fn to_me_dto(me: MeView, can_sign_out: bool) -> MeDto {
         allowed_actions,
         operator: me.operator,
         default_heap: me.default_heap.map(|id| *id.as_uuid()),
+        item_opening: me.item_opening.into(),
     }
 }
 
@@ -138,6 +141,27 @@ async fn update_me(
         .update_display_name(principal, display_name, expected)
         .await?;
     Ok(Json(UserDto::from(&user)))
+}
+
+/// Sets how the signed-in user opens items from a list on a tablet or a wide screen. No `If-Match`: the request says
+/// what the setting should end up as, so repeating it is safe. Setting the way the user already has succeeds.
+#[utoipa::path(put, path = "/me/item-opening", tag = "me", security(("session" = [])),
+    request_body = ItemOpeningPutDto,
+    responses(
+        (status = 204),
+        (status = 400, description = "`invalid_body`, such as an unknown way to open items", body = Problem),
+        (status = 401, description = "`unauthenticated`", body = Problem),
+    ))]
+async fn set_item_opening(
+    State(state): State<AppState>,
+    CurrentUser(principal): CurrentUser,
+    ApiJson(body): ApiJson<ItemOpeningPutDto>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .services
+        .set_item_opening(principal, body.item_opening.into())
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn to_waiting_row_dto(row: WaitingRow, as_of: Timestamp, tz: &TimeZone) -> WaitingRowDto {

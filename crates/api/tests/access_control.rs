@@ -249,6 +249,8 @@ enum RequestBody {
     AddMember,
     Promote,
     DisplayName,
+    /// The way to open items.
+    ItemOpening,
     /// The password of the account from [`Target::OwnAccount`], as both the current and the new one.
     ChangePassword,
     /// The new password for the account of [`Target::ResetLink`].
@@ -426,6 +428,14 @@ fn endpoints() -> Vec<Endpoint> {
             Target::Me,
             RequestBody::DisplayName,
             StatusCode::OK,
+        ),
+        row(
+            Method::PUT,
+            "/me/item-opening",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::ItemOpening,
+            StatusCode::NO_CONTENT,
         ),
         row(
             Method::GET,
@@ -2257,6 +2267,7 @@ impl World {
             RequestBody::RankingPreview => Some(json!({})),
             RequestBody::AddMember => Some(json!({ "user_id": user })),
             RequestBody::Promote => Some(json!({ "role": "admin" })),
+            RequestBody::ItemOpening => Some(json!({ "item_opening": "full_screen" })),
             RequestBody::DisplayName => Some(json!({ "display_name": self.unique_name("Name") })),
             RequestBody::NewParameter => Some(json!({ "name": self.unique_name("parameter") })),
             RequestBody::NewOption => Some(json!({ "label": "Middle" })),
