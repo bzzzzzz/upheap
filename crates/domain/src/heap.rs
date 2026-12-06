@@ -6,7 +6,7 @@ use crate::run::RunLink;
 use crate::text::{Context, Name, parse_required};
 use crate::validation::{Field, ValidationError};
 use crate::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The heap's ranking weights. Each weight scales one factor's influence relative to the others; `0` turns the
 /// factor off. The custom parameters' weights count next to these.
@@ -89,6 +89,15 @@ impl HeapPolicyPatch {
     }
 }
 
+/// The most levels a team's heap tree may have, counting the root heap as level 1. A size assumption: a team's whole
+/// tree is read into memory and walked, and nothing real comes near this. Trees already deeper keep working; only
+/// making one deeper is refused.
+pub const MAX_TREE_LEVELS: usize = 16;
+
+/// The most heaps a team may have, archived ones and the root counted. A size assumption, like [`MAX_TREE_LEVELS`]:
+/// a team's heaps are read together. A team already over it keeps working; only making another heap is refused.
+pub const MAX_TEAM_HEAPS: usize = 1_000;
+
 /// Why a heap can't sit under a parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum HeapParentError {
@@ -98,73 +107,105 @@ pub enum HeapParentError {
     Cycle,
     #[error("Every heap sits under the team's root heap")]
     Missing,
+    #[error("the heap tree would be deeper than {} levels", MAX_TREE_LEVELS)]
+    TooDeep,
 }
 
 /// Whether `parent` may be the parent of the heap `heap_id` (`None` for a heap not made yet): not the heap itself or
-/// one below it, and active. `team_heaps` are all the heaps of the team.
+/// one below it, active, and not taking the heap's subtree below [`MAX_TREE_LEVELS`]. A tree already deeper than that
+/// may still be rearranged, as long as the move doesn't put the heap deeper than it is. `team_heaps` are all the
+/// heaps of the team.
 pub fn check_parent(heap_id: Option<HeapId>, parent: &Heap, team_heaps: &[Heap]) -> Result<(), HeapParentError> {
+    let below = heap_id.map(|heap_id| walk(heap_id, team_heaps, &|_| true));
     if let Some(heap_id) = heap_id
-        && (parent.id == heap_id
-            || descendants(heap_id, team_heaps)
-                .iter()
-                .any(|below| below.id == parent.id))
+        && (parent.id == heap_id || below.iter().flatten().any(|(heap, _)| heap.id == parent.id))
     {
         return Err(HeapParentError::Cycle);
     }
     if parent.is_archived() {
         return Err(HeapParentError::Archived);
     }
+    let height = below.iter().flatten().map(|(_, depth)| *depth).max().unwrap_or(0);
+    let parent_level = level(parent.id, team_heaps);
+    if parent_level + 1 + height > MAX_TREE_LEVELS
+        && heap_id.is_none_or(|heap_id| parent_level >= level(heap_id, team_heaps))
+    {
+        return Err(HeapParentError::TooDeep);
+    }
     Ok(())
+}
+
+/// The heap's level in its team's tree: 1 for the root, one more for each heap above it. A chain that repeats a heap
+/// ends there, and so does one that leaves `team_heaps`.
+fn level(heap_id: HeapId, team_heaps: &[Heap]) -> usize {
+    let by_id: HashMap<HeapId, &Heap> = team_heaps.iter().map(|heap| (heap.id, heap)).collect();
+    let mut seen = HashSet::from([heap_id]);
+    let mut level = 1;
+    let mut parent = by_id.get(&heap_id).and_then(|heap| heap.parent_id);
+    while let Some(id) = parent
+        && seen.insert(id)
+    {
+        level += 1;
+        parent = by_id.get(&id).and_then(|heap| heap.parent_id);
+    }
+    level
 }
 
 /// The heaps below `heap_id`, at every depth, depth-first: each heap before its own children, children by name.
 pub fn descendants(heap_id: HeapId, team_heaps: &[Heap]) -> Vec<&Heap> {
-    let mut found = Vec::new();
-    walk(
-        heap_id,
-        team_heaps,
-        &|_| true,
-        &mut BTreeSet::from([heap_id]),
-        &mut found,
-    );
-    found
+    walk(heap_id, team_heaps, &|_| true)
+        .into_iter()
+        .map(|(heap, _)| heap)
+        .collect()
 }
 
 /// The heaps that went into the archive with `heap_id` and come back with it: those below it, reached through heaps
 /// whose `archived_with_id` is `heap_id`. A heap archived on its own earlier is left out, and so is what is under it.
 pub fn archived_with(heap_id: HeapId, team_heaps: &[Heap]) -> Vec<&Heap> {
-    let mut found = Vec::new();
-    let with_it = |heap: &Heap| heap.archived_with_id == Some(heap_id);
-    walk(
-        heap_id,
-        team_heaps,
-        &with_it,
-        &mut BTreeSet::from([heap_id]),
-        &mut found,
-    );
-    found
+    walk(heap_id, team_heaps, &|heap| heap.archived_with_id == Some(heap_id))
+        .into_iter()
+        .map(|(heap, _)| heap)
+        .collect()
 }
 
-/// Adds the children of `parent` that `enter` accepts to `found`, each followed by its own. The rules prevent a cycle
-/// in the stored parents; `seen` only keeps the walk from looping forever if one got in anyway.
-fn walk<'a>(
-    parent: HeapId,
-    team_heaps: &'a [Heap],
-    enter: &impl Fn(&Heap) -> bool,
-    seen: &mut BTreeSet<HeapId>,
-    found: &mut Vec<&'a Heap>,
-) {
-    let mut children: Vec<&Heap> = team_heaps
-        .iter()
-        .filter(|heap| heap.parent_id == Some(parent) && enter(heap))
-        .collect();
-    children.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()).then(a.id.cmp(&b.id)));
-    for child in children {
-        if seen.insert(child.id) {
-            found.push(child);
-            walk(child.id, team_heaps, enter, seen, found);
+/// The children of `start` that `enter` accepts, each followed by its own, with how far below `start` each is (1 for
+/// a child). It keeps its own stack, not the call stack, so a tree of any depth is walked; the children are grouped by
+/// parent once, so the walk reads each heap once. The rules prevent a cycle in the stored parents; `seen` only keeps
+/// the walk from looping forever if one got in anyway.
+fn walk<'a>(start: HeapId, team_heaps: &'a [Heap], enter: &impl Fn(&Heap) -> bool) -> Vec<(&'a Heap, usize)> {
+    let mut children: HashMap<HeapId, Vec<&Heap>> = HashMap::new();
+    for heap in team_heaps.iter().filter(|heap| enter(heap)) {
+        if let Some(parent) = heap.parent_id {
+            children.entry(parent).or_default().push(heap);
         }
     }
+    for siblings in children.values_mut() {
+        siblings.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()).then(a.id.cmp(&b.id)));
+    }
+    let mut found = Vec::new();
+    let mut seen = HashSet::from([start]);
+    // Children go on the stack last first, so they come off first to last.
+    let mut stack: Vec<(&Heap, usize)> = children
+        .get(&start)
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|child| (*child, 1))
+        .collect();
+    while let Some((heap, depth)) = stack.pop() {
+        if seen.insert(heap.id) {
+            found.push((heap, depth));
+            stack.extend(
+                children
+                    .get(&heap.id)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .map(|child| (*child, depth + 1)),
+            );
+        }
+    }
+    found
 }
 
 /// A named place that may be useful for the heap's work, such as its repository or a dashboard: a one-line name of 1
@@ -424,6 +465,49 @@ mod tests {
         heaps.push(heap(6, "D", Some(2)));
         heaps[5].archived_with_id = Some(id(1));
         expect_that!(ids(&archived_with(id(1), &heaps)), elements_are![eq(&3), eq(&4)]);
+    }
+
+    /// A chain of `len` heaps: 1 is the root, and heap n sits under n-1.
+    fn chain(len: u128) -> Vec<Heap> {
+        (1..=len).map(|n| heap(n, "H", (n > 1).then(|| n - 1))).collect()
+    }
+
+    #[gtest]
+    fn descendants_of_a_very_deep_chain_do_not_overflow_the_stack() {
+        let heaps = chain(100_001);
+
+        expect_that!(descendants(id(1), &heaps).len(), eq(100_000));
+    }
+
+    #[gtest]
+    fn a_heap_may_not_go_below_the_last_level() {
+        let heaps = chain(16);
+
+        expect_that!(
+            check_parent(None, &heaps[15], &heaps),
+            err(eq(HeapParentError::TooDeep))
+        );
+        expect_that!(check_parent(None, &heaps[14], &heaps), ok(eq(())));
+    }
+
+    #[gtest]
+    fn a_tree_past_the_last_level_may_be_rearranged_but_not_deepened() {
+        // 1..=20 in a chain, and 21 under 1.
+        let mut heaps = chain(20);
+        heaps.push(heap(21, "Side", Some(1)));
+
+        // The leaf (level 20) moves up to level 19, still past the cap.
+        expect_that!(check_parent(Some(id(20)), &heaps[17], &heaps), ok(eq(())));
+        // The side heap moves from level 2 to under the leaf: deeper, and past the cap.
+        expect_that!(
+            check_parent(Some(id(21)), &heaps[19], &heaps),
+            err(eq(HeapParentError::TooDeep))
+        );
+        // Heap 2 and the 18 levels below it move from level 2 to level 3, under the side heap.
+        expect_that!(
+            check_parent(Some(id(2)), &heaps[20], &heaps),
+            err(eq(HeapParentError::TooDeep))
+        );
     }
 }
 

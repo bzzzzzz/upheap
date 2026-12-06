@@ -7,8 +7,8 @@
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
 use domain::heap::{
-    Heap, HeapLink, HeapParentError, HeapPolicy, HeapPolicyPatch, HeapPriority, archived_with, check_parent,
-    descendants,
+    Heap, HeapLink, HeapParentError, HeapPolicy, HeapPolicyPatch, HeapPriority, MAX_TEAM_HEAPS, archived_with,
+    check_parent, descendants,
 };
 use domain::item::{Item, Kind};
 use domain::parameter::{ParameterPatch, Weight};
@@ -87,7 +87,9 @@ impl Services {
     ///
     /// With a `parent_id`, the heap sits under that heap, which must be an active heap of this team
     /// ([`ServiceError::NotFound`] otherwise, [`HeapParentError::Archived`] if archived). Without one it sits under
-    /// the team's root heap, with the same checks.
+    /// the team's root heap, with the same checks. A heap that would sit below [`domain::heap::MAX_TREE_LEVELS`]
+    /// fails with [`HeapParentError::TooDeep`], and a team with [`MAX_TEAM_HEAPS`] heaps already, archived ones
+    /// counted, with [`ServiceError::TooManyHeaps`].
     ///
     /// In a run the heap must be made from the run's item, with a context, and the run must be live; it goes on
     /// afterwards. Without an origin that is [`RunForbidden::Person`], without a context
@@ -164,6 +166,7 @@ impl Services {
             .collect();
         ids.sort();
         ids.dedup();
+        let mut parent = None;
         for heap_id in ids {
             let locked = store::heaps::lock_heap(&txn, heap_id)
                 .await?
@@ -172,9 +175,18 @@ impl Services {
                 if locked.team_id != team_id {
                     return Err(ServiceError::NotFound);
                 }
-                check_parent(None, &locked, &[])?;
+                parent = Some(locked);
             }
         }
+        let parent = parent.ok_or(ServiceError::NotFound)?;
+        // Only the parent is locked, not the team, and the team's heaps are read without a lock: two creates at 999
+        // heaps can both succeed, and a create racing a parent change of an ancestor can end a level past the cap.
+        // The caps bound size, which a few extra heaps don't threaten, so this doesn't lock the team.
+        let team_heaps = store::heaps::list_heaps_for_teams(&txn, &[team_id]).await?;
+        if team_heaps.len() >= MAX_TEAM_HEAPS {
+            return Err(ServiceError::TooManyHeaps);
+        }
+        check_parent(None, &parent, &team_heaps)?;
         // The note was found before the lock: read it again under it, refused if it moved meanwhile, and check it is
         // still an open note. Making a heap from a note changes what a run's `became` counts, so it is the holder's to
         // do.
@@ -281,7 +293,9 @@ impl Services {
     /// heap of the team has fails with [`ServiceError::HandleTaken`].
     ///
     /// A new parent must be a heap of the same team ([`ServiceError::NotFound`] otherwise), active, and not the heap or
-    /// one under it ([`HeapParentError`]). A parent change reads the whole tree, so it locks every heap of the team.
+    /// one under it ([`HeapParentError`]). A parent change that takes the heap and what is under it below
+    /// [`domain::heap::MAX_TREE_LEVELS`], and deeper than they are now, fails with [`HeapParentError::TooDeep`]. A
+    /// parent change reads the whole tree, so it locks every heap of the team.
     /// Only the team's root heap has no parent: clearing another heap's fails with [`HeapParentError::Missing`], and
     /// the root, which has every other heap below it, can't take one. The root follows the team's name and slug, so a
     /// new name or slug on it fails with [`ServiceError::RootHeapFixed`]; its context and prepare setting change as

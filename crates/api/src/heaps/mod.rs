@@ -151,7 +151,7 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle` or `heap_needs_parent`", body = Problem),
+        (status = 409, description = "`version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle`, `heap_needs_parent` or `heap_tree_too_deep`", body = Problem),
         (status = 422, description = "Invalid fields, or `invalid_handle` with a `hint`", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]
