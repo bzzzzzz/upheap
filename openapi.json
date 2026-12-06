@@ -639,7 +639,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Changes the account's email address to the one the link was mailed to, and mails a notice to the old address. The\nlink works once, for a day. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is\nignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner that\nopens the link changes nothing.",
+        "summary": "Changes the account's email address to the one the link was mailed to, and mails a notice to the old address. The\nlink works once, for a day. A newer ask cancels it, and so do a password change or reset and the operator turning\nthe account off. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is\nignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner that\nopens the link changes nothing.",
         "description": "The account's sessions and tokens are left alone. Its working password reset link is cancelled, since one mailed\nto the old address must not keep working. Not rate limited, as a token can't be guessed.",
         "operationId": "apply_email_change",
         "parameters": [
@@ -702,7 +702,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The\nlink works once, for a day, and a newer one for the account cancels it. Anyone holding the token may; a session\ncookie or bearer token is ignored, and the answer's cookie replaces any session cookie the browser had. There is\nno read of a link: confirming is a `POST`, so a mail scanner that opens the link confirms nothing.",
+        "summary": "Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The\nlink works once, for a day. A newer one for the account cancels it, and so do a password change or reset, a change\nof address, the operator confirming the address and turning the account off. Anyone holding the token may; a\nsession cookie or bearer token is ignored, and the answer's cookie replaces any session cookie the browser had. There is\nno read of a link: confirming is a `POST`, so a mail scanner that opens the link confirms nothing.",
         "description": "Works whether the server has mail set up or not. Not rate limited, as a token can't be guessed.",
         "operationId": "confirm_email",
         "parameters": [

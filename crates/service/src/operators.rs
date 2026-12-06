@@ -199,8 +199,9 @@ impl Services {
         })
     }
 
-    /// Turns a local account off: it can't sign in, and every sign-in it has ends, in one transaction with the entry
-    /// that records it. The account, its items, teams and memberships stay. An account that is off already answers
+    /// Turns a local account off: it can't sign in, every sign-in it has ends, and its working email change and
+    /// confirmation links are cancelled, so none works once it is back on, in one transaction with the entry that
+    /// records it. The account, its items, teams and memberships stay. An account that is off already answers
     /// [`Deactivation::AlreadyOff`] and records nothing.
     ///
     /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account, whose state the provider owns, and
@@ -223,6 +224,7 @@ impl Services {
             return Ok(Deactivation::AlreadyOff);
         }
         let ended_sign_ins = self.end_sign_ins(&txn, user.id, None, None, now).await?;
+        crate::email_change::cancel_address_links(&txn, user.id, now).await?;
         self.release_lost_access(&txn, user.id, None, Self::actor_of(by, user.id), now)
             .await?;
         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "operator" });

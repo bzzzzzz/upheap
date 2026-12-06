@@ -27,7 +27,8 @@ pub(crate) struct EmailChangeTokenParams {
 }
 
 /// Changes the account's email address to the one the link was mailed to, and mails a notice to the old address. The
-/// link works once, for a day. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is
+/// link works once, for a day. A newer ask cancels it, and so do a password change or reset and the operator turning
+/// the account off. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is
 /// ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner that
 /// opens the link changes nothing.
 ///

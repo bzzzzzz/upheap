@@ -30,8 +30,9 @@ pub(crate) struct ConfirmationTokenParams {
 }
 
 /// Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The
-/// link works once, for a day, and a newer one for the account cancels it. Anyone holding the token may; a session
-/// cookie or bearer token is ignored, and the answer's cookie replaces any session cookie the browser had. There is
+/// link works once, for a day. A newer one for the account cancels it, and so do a password change or reset, a change
+/// of address, the operator confirming the address and turning the account off. Anyone holding the token may; a
+/// session cookie or bearer token is ignored, and the answer's cookie replaces any session cookie the browser had. There is
 /// no read of a link: confirming is a `POST`, so a mail scanner that opens the link confirms nothing.
 ///
 /// Works whether the server has mail set up or not. Not rate limited, as a token can't be guessed.
