@@ -10,8 +10,8 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::AuditAction;
-use domain::comment::CommentBody;
-use domain::handle::Handle;
+use domain::comment::{Comment, CommentBody};
+use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, Kind, NewItem, Stage, StateKind};
 use domain::list_view::ListView;
@@ -20,7 +20,7 @@ use domain::permission::Permission;
 use domain::question::QuestionState;
 use domain::run::{
     LAPSE_FAILURE, MAX_QUEUE_HEAPS, PullRequestLink, Run, RunEnd, RunError, RunForbidden, RunLink, RunReached,
-    RunResult, STARTED_BOOST, default_failure, reached_check, reported_goal,
+    RunResult, STARTED_BOOST, UnshownComments, default_failure, reached_check, reported_goal,
 };
 use domain::step::StepState;
 use domain::team::Team;
@@ -32,7 +32,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in};
 use crate::agent_heaps::{holder_takes_work_from, with_made_heaps, working_set};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
-use crate::items::{OpenRanking, rank_open_items};
+use crate::items::{CommentView, OpenRanking, build_comment_views, rank_open_items};
 use crate::waiting::list_gone_blockers;
 use crate::{Principal, ServiceError, Services};
 
@@ -96,6 +96,18 @@ pub struct WatchView {
 pub struct RunView {
     pub run: Run,
     pub work: WorkItem,
+}
+
+/// What a run is shown of the person's comments: the item's key, and the comments with their authors.
+#[derive(Debug)]
+pub struct NewCommentsView {
+    pub key: ItemKey,
+    pub comments: Vec<CommentView>,
+}
+
+/// Whether `comment` is the person's own (not an agent's in a run) and newer than what `run` has been shown.
+fn is_unshown_by(run: &Run, comment: &Comment) -> bool {
+    comment.number.get() > run.comments_shown && comment.created_by == run.user_id && comment.run_id.is_none()
 }
 
 /// The result of a claim: a run, or `None` when the queue was empty.
@@ -329,8 +341,13 @@ impl Services {
                 waiting: queue.waiting,
             });
         };
+        let comments_shown = store::comments::list_comments_locking(&txn, work.item.id)
+            .await?
+            .last()
+            .map_or(0, |comment| comment.number.get());
         let run = Run {
             agent_id,
+            comments_shown,
             ..Run::start(
                 RunId::from_uuid(self.new_id(now)),
                 &work.item,
@@ -386,6 +403,18 @@ impl Services {
         links: Vec<RunLink>,
         stage: Option<Stage>,
     ) -> Result<RunView, ServiceError> {
+        let ended = self.reached_in_txn(principal, run_id, result, links, stage).await;
+        self.show_unshown_comments(principal, run_id, ended).await
+    }
+
+    async fn reached_in_txn(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        result: RunResult,
+        links: Vec<RunLink>,
+        stage: Option<Stage>,
+    ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (run, heap) = self.lock_run(&txn, principal, run_id).await?;
         // A run that already ended as reached, as `item became` ends it, has nothing more to do.
@@ -395,6 +424,7 @@ impl Services {
         }
         let now = self.now();
         let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
         let goal = reported_goal(turn.goal, stage)?;
         let item = store::items::find_item_locking(&txn, run.item_id)
             .await?
@@ -500,10 +530,21 @@ impl Services {
         run_id: RunId,
         reason: RunResult,
     ) -> Result<RunView, ServiceError> {
+        let ended = self.hand_back_in_txn(principal, run_id, reason).await;
+        self.show_unshown_comments(principal, run_id, ended).await
+    }
+
+    async fn hand_back_in_txn(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        reason: RunResult,
+    ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (run, heap) = self.lock_run(&txn, principal, run_id).await?;
         let now = self.now();
         let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
 
         let ended_run = run.ended_as(RunEnd::HandedBack, now, Some(reason.clone()), Vec::new(), None);
         store::runs::end_run(&txn, &ended_run).await?;
@@ -549,10 +590,21 @@ impl Services {
         run_id: RunId,
         url: PullRequestLink,
     ) -> Result<RunView, ServiceError> {
+        let ended = self.watch_in_txn(principal, run_id, url).await;
+        self.show_unshown_comments(principal, run_id, ended).await
+    }
+
+    async fn watch_in_txn(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        url: PullRequestLink,
+    ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (run, heap) = self.lock_run(&txn, principal, run_id).await?;
         let now = self.now();
         let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
         let asking = store::questions::list_questions_locking(&txn, run.item_id)
             .await?
             .iter()
@@ -755,6 +807,91 @@ impl Services {
             "run finished"
         );
         Ok(view)
+    }
+
+    /// The person's comments on the run `run_id`'s item that it has not been shown, in number order, marked shown:
+    /// the run's `comments_shown` becomes the item's highest comment number. A run that has ended or lapsed, or whose
+    /// turn isn't open, gets none and nothing changes. Fails with [`ServiceError::NotFound`] unless the run is the
+    /// caller's.
+    pub async fn new_comments(&self, principal: Principal, run_id: RunId) -> Result<NewCommentsView, ServiceError> {
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let (run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let item = store::items::find_item(&txn, run.item_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let mut shown = Vec::new();
+        match self.ensure_live(&txn, &run, self.now()).await {
+            Ok(_) => {
+                let comments = store::comments::list_comments_locking(&txn, run.item_id).await?;
+                let highest = comments.last().map_or(0, |comment| comment.number.get());
+                let unshown: Vec<Comment> = comments
+                    .into_iter()
+                    .filter(|comment| is_unshown_by(&run, comment))
+                    .collect();
+                shown = build_comment_views(&txn, unshown).await?;
+                if highest > run.comments_shown {
+                    store::runs::set_run_comments_shown(&txn, run.id, highest).await?;
+                }
+            }
+            Err(ServiceError::Run(RunError::Over)) => {}
+            Err(other) => return Err(other),
+        }
+        txn.commit().await.map_err(StoreError::from)?;
+        Ok(NewCommentsView {
+            key: item.key,
+            comments: shown,
+        })
+    }
+
+    /// Fails with [`RunError::UnshownComments`], with no comments, when `run` has a comment of the person it has not
+    /// been shown. An end write calls it inside its transaction; [`Self::show_unshown_comments`] fills the refusal in
+    /// once that has rolled back.
+    pub(crate) async fn ensure_comments_shown(
+        &self,
+        txn: &impl ConnectionTrait,
+        run: &Run,
+    ) -> Result<(), ServiceError> {
+        let comments = store::comments::list_comments_locking(txn, run.item_id).await?;
+        if comments.iter().any(|comment| is_unshown_by(run, comment)) {
+            let item = store::items::find_item(txn, run.item_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+            return Err(RunError::UnshownComments(UnshownComments {
+                key: item.key,
+                comments: Vec::new(),
+            })
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Passes `result`, an end write's, on; except when it was refused for unshown comments, which it replaces with
+    /// the same refusal carrying them, after marking them shown in a transaction of their own, so the run's next try
+    /// goes through.
+    pub(crate) async fn show_unshown_comments<T>(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        result: Result<T, ServiceError>,
+    ) -> Result<T, ServiceError> {
+        if !matches!(result, Err(ServiceError::Run(RunError::UnshownComments(_)))) {
+            return result;
+        }
+        let shown = self.new_comments(principal, run_id).await?;
+        Err(RunError::UnshownComments(UnshownComments {
+            key: shown.key,
+            comments: shown
+                .comments
+                .into_iter()
+                .map(|view| {
+                    let author = view
+                        .created_by
+                        .map_or_else(|| "Someone".to_owned(), |user| user.display_name.as_str().to_owned());
+                    (view.comment.number, author, view.comment.body.as_str().to_owned())
+                })
+                .collect(),
+        })
+        .into())
     }
 
     /// Checks that a write made in the run `principal` carries may go on, and tells the run it was heard from. The

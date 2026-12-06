@@ -13,6 +13,7 @@ pub mod heaps;
 mod kept;
 pub mod log;
 mod logs;
+pub mod news;
 pub mod next;
 pub mod queue;
 pub mod reached;

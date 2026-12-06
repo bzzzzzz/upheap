@@ -1,28 +1,64 @@
 # Upheap
 
-A ranked todo list for people with more work than they can keep track of. Add items as they come up with how much
-they're needed and a rough size, impact and due date; Upheap ranks everything, says why each item is where it is,
-and keeps the ranking current as time passes. Part of the work can be handed to AI agents, which pick up what the
-ranking puts first and ask when they need you. One binary serves the API and the web app, on SQLite, MySQL or
-Postgres, and the `upheap` command-line client does everything the web app does.
+A shared context for people, teams and AI agents with more work than they can keep track of. People and agents both
+lose the details: a person forgets, and an agent starts each session knowing nothing. Upheap is where the work is
+written down. A project is a heap with its own context, heaps nest into a tree of subprojects, and each item says
+what it is and what it waits for.
+
+- **For people** it is structured reminders. The tree shows how the work is grouped, blockers show what depends on
+  what, and the ranking shows what is really a priority: an item goes in with how much it's needed and a rough size,
+  impact and due date, and Upheap ranks everything, says why each item is where it is, and keeps the ranking current
+  as time passes.
+- **For agents** it is focus with a direction. An agent takes one item at a time, the highest-ranked of those you
+  handed it, with the context of its heap and of the heaps above it. So it works on one small problem, knows what
+  surrounds it, and knows what done means. When it needs you it leaves a question on the item, and it asks for a
+  review instead of closing its own work.
+
+One binary serves the API and the web app, on SQLite, MySQL or Postgres, and the `upheap` command-line client does
+everything the web app does.
 
 ## Try it
 
-With Docker, on SQLite kept on a volume:
+Four steps take you from nothing to an agent working your list. It takes some setup: a server to run, and a context
+to write for each project. What you put in is what you get back. The more of your work is written down, the more
+the ranking and the agents have to go on.
+
+**1. Start a local server.** With Docker, on SQLite kept on a volume:
 
 ```sh
 docker compose up --build
 # open http://localhost:8080 and create an account
 ```
 
-Then, with the command-line client (`brew install bzzzzzz/tap/upheap` on macOS with Apple silicon):
+**2. Sign in** with the command-line client (`brew install bzzzzzz/tap/upheap` on macOS with Apple silicon; Linux is
+in the user's guide):
 
 ```sh
 upheap auth login --server http://localhost:8080
 upheap heap use personal        # your first heap
-upheap item add "Rotate the staging certs" --need expected --effort s --due next-week
-upheap item list
 ```
+
+**3. Start an AI worker.** It runs an agent tool you already have, signed in, on your own machine: Claude Code
+(`--tool claude`) or GitHub Copilot CLI (`--tool copilot`). Leave it running in its own terminal:
+
+```sh
+upheap work run --tool claude --root ~/agent-runs
+```
+
+**4. Add things,** in the web app or from the command line, and send them to the agent:
+
+```sh
+upheap item add "Rotate the staging certs" --need expected --effort s --due next-week --send
+upheap item list                # the ranking, with why each item is where it is
+```
+
+The worker picks the item up, and the list shows that the agent has it. When it has a question, or work for you to
+review, it shows under Waiting for me in the web app. In the web app, "Send to an agent" on an item does what
+`--send` does.
+
+For real work, give the heap a context first: where the repository is, how work is done and reviewed there, and
+what finishing a piece means. That and the rest of the agent setup are in
+[Working with agents](https://github.com/bzzzzzz/upheap/blob/main/docs/user/agents.md).
 
 ## Where to go next
 

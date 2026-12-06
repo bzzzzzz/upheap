@@ -6,6 +6,7 @@
 
 use api_types::comments::AddCommentDto;
 use api_types::common::ItemDto;
+use api_types::turns::AgentStateDto;
 use clap::Args;
 
 use crate::commands::heap_api::{HeapApi, read_text_file};
@@ -51,11 +52,11 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         heap: &heap,
     };
     let added = api.post_comment(&args.item, &at.key, &AddCommentDto { body }).await?;
-    report(&added.value, &added.body, out)
+    report(&added.value, &added.body, app.env.run.is_none(), out)
 }
 
 /// Says what was added: human output names the comment, `--quiet` prints its name and `--json` the item.
-fn report(item: &ItemDto, body: &str, out: &mut Output) -> Result<(), CliError> {
+fn report(item: &ItemDto, body: &str, by_person: bool, out: &mut Output) -> Result<(), CliError> {
     // Numbers only grow, so the comment just added has the highest.
     let comment = item.comments.iter().flatten().max_by_key(|comment| comment.number);
     match (out.mode(), comment) {
@@ -66,6 +67,9 @@ fn report(item: &ItemDto, body: &str, out: &mut Output) -> Result<(), CliError> 
                 "Commented on {} ({}.c{}).",
                 item.key, item.key, comment.number
             ))?;
+            if by_person && item.agent_state == AgentStateDto::Running {
+                out.line("The agent working on it sees this at its next upheap command.")?;
+            }
         }
         (Mode::Quiet | Mode::Human, None) => {}
     }

@@ -24,6 +24,7 @@ pub struct Model {
     pub agent_tool: Option<String>,
     pub agent_model: Option<String>,
     pub agent_id: Option<String>,
+    pub comments_shown: i32,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

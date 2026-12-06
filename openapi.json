@@ -7304,7 +7304,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12998,7 +12998,7 @@
             }
           },
           "409": {
-            "description": "`run_over`: the run has ended or lapsed, or its turn was taken back",
+            "description": "`run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`",
             "content": {
               "application/json": {
                 "schema": {
@@ -13081,6 +13081,68 @@
         ]
       }
     },
+    "/api/v1/work/runs/{run}/new-comments": {
+      "post": {
+        "tags": [
+          "work"
+        ],
+        "summary": "The comments the run's person wrote on its item since the run was last shown any, in number order, marked shown:\neach is returned once. The person is whoever the run belongs to; comments an agent wrote in a run are never\nreturned. A run that has ended or lapsed gets none. A run starts having been shown the comments its item had at\nthe claim. An end write (`reached`, `hand-back`, `watch`, a question) made in the run is refused as\n`unshown_comments` while a comment is unshown, and the refusal shows it.",
+        "operationId": "new_comments",
+        "parameters": [
+          {
+            "name": "run",
+            "in": "path",
+            "description": "The run's ID, from the claim.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewComments"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run, or not the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/work/runs/{run}/reached": {
       "post": {
         "tags": [
@@ -13141,7 +13203,7 @@
             }
           },
           "409": {
-            "description": "`run_over`: the run has ended or lapsed, or its turn was taken back",
+            "description": "`run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`: the person commented while the run worked, and the refusal's title shows it",
             "content": {
               "application/json": {
                 "schema": {
@@ -13231,7 +13293,7 @@
             }
           },
           "409": {
-            "description": "`run_over`: the run has ended or lapsed, or its turn was taken back; or `watch_while_asking`",
+            "description": "`run_over`: the run has ended or lapsed, or its turn was taken back; `watch_while_asking`; or `unshown_comments`",
             "content": {
               "application/json": {
                 "schema": {
@@ -18199,6 +18261,27 @@
           "expected",
           "critical"
         ]
+      },
+      "NewComments": {
+        "type": "object",
+        "description": "The person's comments a run has not been shown yet.",
+        "required": [
+          "key",
+          "comments"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            },
+            "description": "The comments the item's person wrote since the run last was shown any, in number order. Each is returned once."
+          },
+          "key": {
+            "type": "string",
+            "description": "The key of the run's item."
+          }
+        }
       },
       "NewStepRequest": {
         "type": "object",
