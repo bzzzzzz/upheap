@@ -7753,8 +7753,8 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `invalid_body`, such as an unknown way to open items */
-            400: {
+            /** @description `unauthenticated` */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7762,8 +7762,8 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unauthenticated` */
-            401: {
+            /** @description `value_unknown`: a way to open items this server doesn't know */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

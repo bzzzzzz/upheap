@@ -149,8 +149,8 @@ async fn update_me(
     request_body = ItemOpeningPutDto,
     responses(
         (status = 204),
-        (status = 400, description = "`invalid_body`, such as an unknown way to open items", body = Problem),
         (status = 401, description = "`unauthenticated`", body = Problem),
+        (status = 422, description = "`value_unknown`: a way to open items this server doesn't know", body = Problem),
     ))]
 async fn set_item_opening(
     State(state): State<AppState>,
@@ -159,7 +159,7 @@ async fn set_item_opening(
 ) -> Result<StatusCode, ApiError> {
     state
         .services
-        .set_item_opening(principal, body.item_opening.into())
+        .set_item_opening(principal, body.item_opening.try_into().map_err(ServiceError::from)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

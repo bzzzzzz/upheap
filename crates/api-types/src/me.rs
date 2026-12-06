@@ -2,6 +2,7 @@
 
 use domain::personal_token::TokenExpiry;
 use domain::user::{ItemOpening, User};
+use domain::validation::{Field, ValidationError};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -333,6 +334,10 @@ pub enum ItemOpeningDto {
     Pane,
     /// Full screen.
     FullScreen,
+    /// A way this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
+    /// schema.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 impl From<ItemOpening> for ItemOpeningDto {
@@ -344,11 +349,17 @@ impl From<ItemOpening> for ItemOpeningDto {
     }
 }
 
-impl From<ItemOpeningDto> for ItemOpening {
-    fn from(item_opening: ItemOpeningDto) -> Self {
+impl TryFrom<ItemOpeningDto> for ItemOpening {
+    type Error = ValidationError;
+
+    /// Fails on a way this server doesn't know, which a request can carry.
+    fn try_from(item_opening: ItemOpeningDto) -> Result<Self, Self::Error> {
         match item_opening {
-            ItemOpeningDto::Pane => Self::Pane,
-            ItemOpeningDto::FullScreen => Self::FullScreen,
+            ItemOpeningDto::Pane => Ok(Self::Pane),
+            ItemOpeningDto::FullScreen => Ok(Self::FullScreen),
+            ItemOpeningDto::Unknown => Err(ValidationError::ValueUnknown {
+                field: Field::ItemOpening,
+            }),
         }
     }
 }

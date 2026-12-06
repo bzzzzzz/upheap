@@ -114,7 +114,7 @@ async fn the_entry_is_in_the_personal_teams_log() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn an_unknown_value_is_a_bad_request_and_signed_out_is_unauthenticated() -> Result<()> {
+async fn an_unknown_value_is_refused_and_signed_out_is_unauthenticated() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
@@ -124,7 +124,8 @@ async fn an_unknown_value_is_a_bad_request_and_signed_out_is_unauthenticated() -
     let signed_out = put(&app, None, json!({ "item_opening": "pane" })).await?;
 
     // Assert
-    expect_that!(unknown.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(unknown.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(unknown.body["code"], eq(&json!("value_unknown")));
     expect_that!(signed_out.status, eq(StatusCode::UNAUTHORIZED));
     Ok(())
 }

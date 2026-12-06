@@ -1588,8 +1588,8 @@
           "204": {
             "description": ""
           },
-          "400": {
-            "description": "`invalid_body`, such as an unknown way to open items",
+          "401": {
+            "description": "`unauthenticated`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1598,8 +1598,8 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthenticated`",
+          "422": {
+            "description": "`value_unknown`: a way to open items this server doesn't know",
             "content": {
               "application/json": {
                 "schema": {
