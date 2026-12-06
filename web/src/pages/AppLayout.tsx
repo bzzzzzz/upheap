@@ -47,6 +47,7 @@ import { KeysHelp } from "../components/KeysHelp";
 import { ConnectionBanner } from "../components/ConnectionBanner";
 import { readRecentHeaps, recordRecentHeap } from "../components/heapSwitcherStorage";
 import { acrossLabel, useAcrossHeaps } from "../components/acrossHeaps";
+import { HeapContextLink } from "../components/HeapContextLink";
 import { HeapPath } from "../components/HeapPath";
 import { HeapSwitcher, openItemCount } from "../components/HeapSwitcher";
 import { useListSearch, ListSearchProvider } from "../components/listSearch";
@@ -483,6 +484,7 @@ function PhoneTopBar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undef
           </button>
         )}
       </HeapSwitcher>
+      <PhoneContextLink heapRef={heapRef} />
       <div className="ml-auto flex shrink-0 items-center">
         <button
           type="button"
@@ -520,6 +522,18 @@ function PhoneBack({ me }: { me: Me }) {
     >
       <ChevronLeft aria-hidden="true" className="size-6" />
     </button>
+  );
+}
+
+/** The heap's context, after the heap name on the phone's top bar, on the heap's list (ux.md, The list). */
+function PhoneContextLink({ heapRef }: { heapRef: HeapRef | undefined }) {
+  const onList = useMatch({ from: "/app/teams/$team/heaps/$heap", shouldThrow: false }) !== undefined;
+  if (!onList || !heapRef) return null;
+  return (
+    <HeapContextLink
+      heapRef={heapRef}
+      className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none focus-visible:outline-2 focus-visible:outline-accent"
+    />
   );
 }
 
