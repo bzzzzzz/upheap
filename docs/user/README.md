@@ -50,7 +50,8 @@ upheap heap use website          # the default for the commands that follow
 That default is the command line's own. The web app has its own default heap, which you set in the heap's Settings.
 
 Every team has one root heap, named after the team (your personal team's is the personal one), and every other heap
-sits under it, down to 16 levels, and a team has up to 1,000 heaps, archived ones counted. A new heap goes under the root unless you name a parent:
+sits under it, down to 16 levels; a team has up to 1,000 heaps, archived ones counted. A new heap goes under the root
+unless you name a parent:
 `upheap heap add "Runbooks" --parent infra/ops`, or `upheap heap edit infra/runbooks --parent infra/ops` for one that
 exists. Renaming the team renames its root, which can't be renamed, archived or put under another heap.
 `upheap heap list` shows each heap under its parent and marks the root, and `upheap heap show` names its parent and the

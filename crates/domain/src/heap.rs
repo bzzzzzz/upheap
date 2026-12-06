@@ -336,6 +336,10 @@ mod tests {
             check_parent(None, &heaps[4], &heaps),
             err(eq(HeapParentError::Archived))
         );
+        expect_that!(
+            check_parent(Some(id(2)), &heaps[4], &heaps),
+            err(eq(HeapParentError::Archived))
+        );
     }
 
     #[gtest]
@@ -396,9 +400,10 @@ mod tests {
             check_parent(Some(id(21)), &heaps[19], &heaps),
             err(eq(HeapParentError::TooDeep))
         );
+        // Heap 2 and the 18 levels below it move from level 2 to level 3, under the side heap.
         expect_that!(
             check_parent(Some(id(2)), &heaps[20], &heaps),
-            err(eq(HeapParentError::Cycle).or(eq(HeapParentError::TooDeep)))
+            err(eq(HeapParentError::TooDeep))
         );
     }
 }

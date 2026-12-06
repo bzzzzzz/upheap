@@ -85,9 +85,9 @@ impl Services {
     ///
     /// With a `parent_id`, the heap sits under that heap, which must be an active heap of this team
     /// ([`ServiceError::NotFound`] otherwise, [`HeapParentError::Archived`] if archived). Without one it sits under
-    /// the team's root heap, with the same checks. A heap that would sit below [`domain::heap::MAX_TREE_LEVELS`] fails with
-    /// [`HeapParentError::TooDeep`], and a team with [`MAX_TEAM_HEAPS`] heaps already, archived ones counted, with
-    /// [`ServiceError::TooManyHeaps`].
+    /// the team's root heap, with the same checks. A heap that would sit below [`domain::heap::MAX_TREE_LEVELS`]
+    /// fails with [`HeapParentError::TooDeep`], and a team with [`MAX_TEAM_HEAPS`] heaps already, archived ones
+    /// counted, with [`ServiceError::TooManyHeaps`].
     ///
     /// In a run the heap must be made from the run's item, with a context, and the run must be live; it goes on
     /// afterwards. Without an origin that is [`RunForbidden::Person`], without a context
@@ -291,7 +291,8 @@ impl Services {
     ///
     /// A new parent must be a heap of the same team ([`ServiceError::NotFound`] otherwise), active, and not the heap or
     /// one under it ([`HeapParentError`]). A parent change that takes the heap and what is under it below
-    /// [`domain::heap::MAX_TREE_LEVELS`], and deeper than they are now, fails with [`HeapParentError::TooDeep`]. A parent change reads the whole tree, so it locks every heap of the team.
+    /// [`domain::heap::MAX_TREE_LEVELS`], and deeper than they are now, fails with [`HeapParentError::TooDeep`]. A
+    /// parent change reads the whole tree, so it locks every heap of the team.
     /// Only the team's root heap has no parent: clearing another heap's fails with [`HeapParentError::Missing`], and
     /// the root, which has every other heap below it, can't take one. The root follows the team's name and slug, so a
     /// new name or slug on it fails with [`ServiceError::RootHeapFixed`]; its context and prepare setting change as

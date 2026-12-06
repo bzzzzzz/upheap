@@ -77,9 +77,10 @@ The tables and columns are in the migrations. These are the conventions they fol
   A team's **root heap** is its heap with `parent_id` NULL: no column or flag marks it. The service keeps exactly one
   per team: `create_team` makes it, no write clears a parent, and the root can't take one (every other heap is below
   it). A team rename carries its name and slug to the root.
-  A team's tree is at most `MAX_TREE_LEVELS` deep and a team has at most `MAX_TEAM_HEAPS` heaps, archived ones counted
-  (`crates/domain/src/heap.rs`): size assumptions behind reading a team's whole tree into memory. Older trees past
-  them keep working; only growing past them is refused.
+  A team's tree is at most 16 levels deep, the root counted, and a team has at most 1,000 heaps, archived ones
+  counted (`MAX_TREE_LEVELS` and `MAX_TEAM_HEAPS` in `crates/domain/src/heap.rs`): the size assumptions behind
+  reading a team's whole tree into memory and walking it. Older trees past them keep working; only growing past them
+  is refused.
 - **Archiving** is a nullable `archived_at`. There are no hard deletes, and foreign keys use `ON DELETE RESTRICT`,
   so even an accidental `DELETE` fails instead of removing related rows. Relationship rows follow the same rule:
   taking a tag off an item sets `item_tags.removed_at`, and clearing a parameter value sets its `option_id` to
