@@ -86,9 +86,8 @@ impl Services {
         let Some(user) = store::users::find_user_by_email(&self.db, &email).await? else {
             return Ok(());
         };
-        match self.refuse_provider_account(user.id).await {
-            Err(ServiceError::AccountProviderManaged) => return Ok(()),
-            other => other?,
+        if self.is_provider_account(user.id).await? {
+            return Ok(());
         }
         let actor = user.id;
         let made = self.make_reset_link(user, "mail", actor).await?;
@@ -159,8 +158,9 @@ impl Services {
     ///
     /// The link must work: an unknown token fails with [`ServiceError::NotFound`], and a used, cancelled or ended
     /// link with [`ServiceError::ResetLink`], before the password is looked at. So does an account with an identity at
-    /// the configured provider, with [`ServiceError::AccountProviderManaged`]: a link made before the account got its
-    /// identity mustn't give it a password. Then an empty or unacceptable password fails with [`ValidationError`] and
+    /// the configured provider, with [`ServiceError::AccountProviderManaged`], and its working links are cancelled, so
+    /// opening the link again says it no longer works: a link made while the server had no provider, or by mail before
+    /// the request refused such accounts, mustn't give it a password. Then an empty or unacceptable password fails with [`ValidationError`] and
     /// leaves the link working. The new password may equal the old one.
     ///
     /// Setting it marks the link used (a conditional update, so of two requests racing for one link exactly one wins
@@ -179,7 +179,10 @@ impl Services {
             return Err(error.into());
         }
         let user = self.load_reset_link_user(&link).await?;
-        self.refuse_provider_account(user.id).await?;
+        if self.is_provider_account(user.id).await? {
+            store::password_resets::cancel_working_reset_links(&self.db, user.id, self.now()).await?;
+            return Err(ServiceError::AccountProviderManaged);
+        }
         if new.is_empty() {
             return Err(ValidationError::Empty { field: Field::Password }.into());
         }

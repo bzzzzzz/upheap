@@ -10,8 +10,8 @@ With mail set up, a user who forgot their password asks for a reset link on the 
 mail, or when the mail doesn't come, whoever runs the server makes a one-time reset link for them with a command; the
 command works with mail too. The user opens the link, sets a new password and is signed in. Someone who signs in
 through the provider has no password in Upheap and can't get one this way: asking by mail sends nothing (the page
-answers as for any address), the command refuses them, and a link made before they first signed in through the
-provider stops working.
+answers as for any address), the command refuses them, and a link made for them earlier (while the server had no
+provider, say) is cancelled when they try to use it.
 The command takes the same environment variables as the server (at least `DATABASE_URL` and `BASE_URL`):
 
 ```sh

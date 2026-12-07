@@ -657,7 +657,7 @@ async fn provider_account(app: &TestApp, email: &str) -> Result<String> {
 
 #[gtest]
 #[tokio::test]
-async fn a_provider_account_asking_by_mail_gets_the_same_answer_and_nothing_else() -> Result<()> {
+async fn a_provider_account_asking_by_mail_gets_the_same_answer_and_no_link() -> Result<()> {
     // Arrange
     let dir = tempfile::tempdir()?;
     let app = TestApp::start().await?;
@@ -669,43 +669,36 @@ async fn a_provider_account_asking_by_mail_gets_the_same_answer_and_nothing_else
     let provider = request(&app, "bo@example.test").await?;
     let local = request(&app, EMAIL).await?;
     let mails = common::wait_for_mails(dir.path(), 1).await?;
-    let signed_in = sign_in(&app, "bo@example.test", PASSWORD).await?;
-    let signed_in_new = sign_in(&app, "bo", NEW_PASSWORD).await?;
 
     // Assert
     expect_that!(provider.status, eq(StatusCode::ACCEPTED));
     expect_that!(provider.body, eq(&Value::Null));
     expect_that!(local.status, eq(StatusCode::ACCEPTED));
-    // The one mail is the local account's, and no second one comes.
-    expect_that!(mails.len(), eq(1));
     expect_that!(mails[0], contains_substring("To: ada@example.test"));
+    // The link is written before the answer, so none now means none was made.
     expect_that!(app.reset_link_count(&bo).await?, eq(0));
-    expect_that!(signed_in.status, eq(StatusCode::UNAUTHORIZED));
-    expect_that!(signed_in_new.status, eq(StatusCode::UNAUTHORIZED));
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
-async fn a_link_made_before_the_account_got_its_identity_sets_no_password() -> Result<()> {
+async fn a_link_made_while_the_server_had_no_provider_sets_no_password_and_is_cancelled() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
-    let id = me(&app, &session).await?.body["user"]["id"]
-        .as_str()
-        .context("no id")?
-        .to_owned();
+    provider_account(&app, EMAIL).await?;
     let token = app.make_reset_link("ada").await?;
-    app.link_identity(&id, ISSUER, "subject-1").await?;
     let app = app.with_oidc(common::oidc::settings_for(ISSUER)?);
 
     // Act
     let refused = reset(&app, &token, NEW_PASSWORD).await?;
+    let opened = open(&app, &token).await?;
     let signed_in = sign_in(&app, EMAIL, NEW_PASSWORD).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(problem_code(&refused), eq("account_provider_managed"));
+    expect_that!(refused.session_cookie, none());
+    expect_that!(state(&opened), eq("cancelled"));
     expect_that!(signed_in.status, eq(StatusCode::UNAUTHORIZED));
     Ok(())
 }

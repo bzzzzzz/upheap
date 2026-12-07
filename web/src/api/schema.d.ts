@@ -8843,7 +8843,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted; if an account has the address, a link is on its way */
+            /** @description Accepted; if an account has the address and doesn't sign in through the sign-in provider, a link is on its way */
             202: {
                 headers: {
                     [name: string]: unknown;

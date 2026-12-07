@@ -74,7 +74,7 @@ async fn password_reset_options(State(state): State<AppState>) -> Json<PasswordR
 /// is needed, and a session cookie or bearer token is ignored.
 #[utoipa::path(post, path = "/password-resets", tag = "auth", request_body = RequestPasswordResetDto,
     responses(
-        (status = 202, description = "Accepted; if an account has the address, a link is on its way"),
+        (status = 202, description = "Accepted; if an account has the address and doesn't sign in through the sign-in provider, a link is on its way"),
         (status = 403, description = "`csrf_header_missing`, or `password_sign_in_off`", body = Problem),
         (status = 404, description = "`not_found`: the server has no mail set up", body = Problem),
         (status = 422, description = "`email_invalid` (`field` `email`)", body = Problem),

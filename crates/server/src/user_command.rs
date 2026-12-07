@@ -189,9 +189,7 @@ fn failure(error: &ServiceError, login: &str, what: &str) -> (String, u8) {
     match error {
         ServiceError::NotFound => (format!("No user is called {login:?}."), EXIT_NO_SUCH_USER),
         ServiceError::AccountProviderManaged => (
-            format!(
-                "{login:?} signs in through the sign-in provider, which owns the account: whether it is on, and that it has no password in Upheap."
-            ),
+            format!("{login:?} signs in through the sign-in provider, which manages the account."),
             EXIT_PROVIDER_MANAGED,
         ),
         other => (format!("can't {what}: {other}"), EXIT_UNEXPECTED),
@@ -602,7 +600,7 @@ mod tests {
         expect_that!(
             failure(&error, "sam", "make a reset link"),
             eq(&(
-                "\"sam\" signs in through the sign-in provider, which owns the account: whether it is on, and that it has no password in Upheap.".to_owned(),
+                "\"sam\" signs in through the sign-in provider, which manages the account.".to_owned(),
                 EXIT_PROVIDER_MANAGED
             ))
         );
