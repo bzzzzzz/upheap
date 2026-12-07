@@ -268,14 +268,12 @@ impl Services {
             // that turn.
             // Only where the holder's agent takes work from the note's heap.
             if holder_takes_work_from(&txn, scope.turn.opened_by, heap.id).await? {
-                // The send began with its first turn, on the note: an all-the-way send's later stages copy its ID.
-                let send_opened_at = if scope.turn.send_id == scope.turn.id {
-                    scope.turn.opened_at
-                } else {
-                    store::turns::find_turn(&txn, scope.turn.send_id)
-                        .await?
-                        .map_or(scope.turn.opened_at, |first| first.opened_at)
-                };
+                // The send began with its first turn: for a note, the turn itself, but an earlier stage of an
+                // all-the-way send may have run on it, and those stages copy the first turn's ID.
+                let send_opened_at = store::turns::find_turn(&txn, scope.turn.send_id)
+                    .await?
+                    .ok_or(ServiceError::NotFound)?
+                    .opened_at;
                 for task in made.iter().filter(|item| {
                     open_task_in(item, heap.id)
                         && item.state.kind() != StateKind::InProgress
@@ -288,10 +286,10 @@ impl Services {
                     // A task someone else had a turn on while the note was sent may hold their text, which the
                     // holder's agent mustn't take over: it stays as it is, unsent.
                     let turns = store::turns::list_turns_for_item(&txn, task.id).await?;
-                    if turns.iter().any(|turn| {
-                        turn.opened_by != scope.turn.opened_by
-                            && turn.ended.is_none_or(|ended| ended.at >= send_opened_at)
-                    }) {
+                    if turns
+                        .iter()
+                        .any(|turn| turn.was_held_by_another_since(scope.turn.opened_by, send_opened_at))
+                    {
                         continue;
                     }
                     let task = Item {
