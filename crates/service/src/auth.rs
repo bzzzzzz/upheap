@@ -125,7 +125,9 @@ impl Services {
     /// do it as late as they can.
     pub(crate) async fn hash_registration(&self, valid: ValidRegistration) -> Result<NewAccount, ServiceError> {
         let password = valid.password;
-        let password_hash = self.run_blocking(move || hash_password(&password)).await?;
+        let password_hash = self
+            .run_blocking(&self.hash_permits, move || hash_password(&password))
+            .await?;
         Ok(NewAccount {
             email: valid.email,
             username: valid.username,
@@ -263,7 +265,7 @@ impl Services {
         let password = password.to_owned();
         // The dummy hash is made on first use, so that is inside the limit too.
         let verified = self
-            .run_blocking(move || {
+            .run_blocking(&self.hash_permits, move || {
                 let hash = stored_hash
                     .or_else(|| DUMMY_HASH.clone())
                     .ok_or_else(|| ServiceError::PasswordHashing("no dummy hash".into()))?;
@@ -389,7 +391,9 @@ impl Services {
         let current = current.to_owned();
         let verified_hash = stored_hash.clone();
         if !self
-            .run_blocking(move || Ok(verify_password(&current, &verified_hash)))
+            .run_blocking(&self.hash_permits, move || {
+                Ok(verify_password(&current, &verified_hash))
+            })
             .await?
         {
             self.add_to_sign_in_count(&account_key).await?;
@@ -397,7 +401,9 @@ impl Services {
             return Err(ServiceError::WrongPassword);
         }
         let new = new.to_owned();
-        let new_hash = self.run_blocking(move || hash_password(&new)).await?;
+        let new_hash = self
+            .run_blocking(&self.hash_permits, move || hash_password(&new))
+            .await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();
@@ -606,7 +612,7 @@ pub(crate) fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
-/// How long a request waits for a hash permit. Well under the 30 s request timeout, and long enough to ride out a
+/// How long a request waits for a permit. Well under the 30 s request timeout, and long enough to ride out a
 /// burst.
 const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// What `Retry-After` says when no permit came: as long as the wait.
@@ -618,16 +624,17 @@ pub(crate) fn hash_permits(limit: NonZeroUsize) -> Arc<Semaphore> {
 }
 
 impl Services {
-    /// Runs CPU-heavy work (argon2) off the async workers, one of at most `password_hash_limit` at a time. Waits up
+    /// Runs CPU-heavy work off the async workers, one of at most `permits` at a time. Waits up
     /// to [`HASH_WAIT`] for its turn, and fails with [`ServiceError::Busy`] when it doesn't come.
     ///
     /// The permit is taken here and moves into the blocking task, so a request dropped while the work runs doesn't
     /// free it early.
     pub(crate) async fn run_blocking<T: Send + 'static>(
         &self,
+        permits: &Arc<Semaphore>,
         work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
     ) -> Result<T, ServiceError> {
-        let permit = tokio::time::timeout(HASH_WAIT, Arc::clone(&self.hash_permits).acquire_owned())
+        let permit = tokio::time::timeout(HASH_WAIT, Arc::clone(permits).acquire_owned())
             .await
             .map_err(|_| ServiceError::Busy {
                 retry_after: HASH_RETRY_AFTER,
@@ -638,7 +645,7 @@ impl Services {
             work()
         })
         .await
-        .map_err(|e| ServiceError::PasswordHashing(e.to_string()))?
+        .map_err(|e| ServiceError::BlockingTask(e.to_string()))?
     }
 }
 
@@ -681,7 +688,7 @@ mod tests {
                 let (running, most) = (running.clone(), most.clone());
                 tokio::spawn(async move {
                     services
-                        .run_blocking(move || {
+                        .run_blocking(&services.hash_permits, move || {
                             let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                             most.fetch_max(now, Ordering::SeqCst);
                             std::thread::sleep(StdDuration::from_millis(50));
@@ -709,7 +716,7 @@ mod tests {
         let _held = Arc::clone(&services.hash_permits).acquire_owned().await?;
 
         // Act
-        let result = services.run_blocking(|| Ok(())).await;
+        let result = services.run_blocking(&services.hash_permits, || Ok(())).await;
 
         // Assert
         expect_that!(result, err(matches_pattern!(ServiceError::Busy { .. })));

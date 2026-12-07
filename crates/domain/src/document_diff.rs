@@ -4,15 +4,17 @@
 //! block. The `-2`, `-3` of a repeat is left out, since it moves when a copy is added or removed earlier. Between two
 //! matched blocks, the removed and the added ones are paired in order as changed blocks.
 
-use similar::{Algorithm, DiffTag, capture_diff_slices};
+use std::time::Instant;
+
+use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 
 use crate::document::{BlockKey, BlockKind};
 use crate::text::Context;
 use crate::text_diff::{WordDiff, diff_words};
 
 /// The longest text, in characters, a word diff is made of: a version may be 1 MB, so the diff is made per block and
-/// only for blocks within this. It has no deadline, so a block this long with its words reordered can take up to about
-/// a second (see `diff_words`).
+/// only for blocks within this. A block this long with its words reordered can take about a second (see `diff_words`),
+/// so the diff's deadline bounds the words too.
 const MAX_WORD_DIFF_CHARS: usize = Context::MAX_CHARS;
 
 /// What happened to a block between the two versions.
@@ -47,19 +49,21 @@ pub struct DiffBlock {
 /// The blocks of the new version in reading order, each with what happened to it, and the removed ones where they
 /// were. In a gap between matched blocks the changed pairs come first, then the removed ones left over, then the added.
 ///
-/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is cheap at that size. Each
-/// changed text block's word diff runs with no deadline, at the cost [`MAX_WORD_DIFF_CHARS`] gives.
-pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
+/// Versions are capped in blocks when published, but older ones may have far more, and the diff of their keys is
+/// quadratic. `deadline` bounds the block diff and each changed text block's word diff: past it, what is left of the
+/// block diff comes back as removed and added, and a word diff is coarser or dropped, so the result is still a true
+/// diff, only less fine.
+pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide], deadline: Instant) -> Vec<DiffBlock> {
     let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
     let new_keys: Vec<&str> = new.iter().map(|block| block.key.text_hash()).collect();
     let mut blocks = Vec::with_capacity(new.len());
     // The gap being collected: unmatched old and new blocks since the last matched one.
     let mut removed: Vec<&BlockSide> = Vec::new();
     let mut added: Vec<&BlockSide> = Vec::new();
-    for op in capture_diff_slices(Algorithm::Myers, &old_keys, &new_keys) {
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_keys, &new_keys, Some(deadline)) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if tag == DiffTag::Equal {
-            flush_gap(&mut blocks, &mut removed, &mut added);
+            flush_gap(&mut blocks, &mut removed, &mut added, deadline);
             blocks.extend(new[new_range].iter().map(|block| DiffBlock {
                 change: BlockChange::Same,
                 block: block.clone(),
@@ -71,18 +75,23 @@ pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
             added.extend(&new[new_range]);
         }
     }
-    flush_gap(&mut blocks, &mut removed, &mut added);
+    flush_gap(&mut blocks, &mut removed, &mut added, deadline);
     blocks
 }
 
-fn flush_gap(blocks: &mut Vec<DiffBlock>, removed: &mut Vec<&BlockSide>, added: &mut Vec<&BlockSide>) {
+fn flush_gap(
+    blocks: &mut Vec<DiffBlock>,
+    removed: &mut Vec<&BlockSide>,
+    added: &mut Vec<&BlockSide>,
+    deadline: Instant,
+) {
     let paired = removed.len().min(added.len());
     for (old, new) in removed.iter().zip(added.iter()) {
         blocks.push(DiffBlock {
             change: BlockChange::Changed,
             block: (*new).clone(),
             old: Some((*old).clone()),
-            words: words_of(old, new),
+            words: words_of(old, new, deadline),
         });
     }
     for old in removed.iter().skip(paired) {
@@ -105,13 +114,13 @@ fn flush_gap(blocks: &mut Vec<DiffBlock>, removed: &mut Vec<&BlockSide>, added: 
     added.clear();
 }
 
-fn words_of(old: &BlockSide, new: &BlockSide) -> Option<WordDiff> {
+fn words_of(old: &BlockSide, new: &BlockSide, deadline: Instant) -> Option<WordDiff> {
     let is_text = |side: &BlockSide| {
         !matches!(side.kind, BlockKind::Mermaid | BlockKind::Chart | BlockKind::Frame)
             && side.text.chars().count() <= MAX_WORD_DIFF_CHARS
     };
     if is_text(old) && is_text(new) {
-        diff_words(&old.text, &new.text, None)
+        diff_words(&old.text, &new.text, Some(deadline))
     } else {
         None
     }
@@ -119,10 +128,16 @@ fn words_of(old: &BlockSide, new: &BlockSide) -> Option<WordDiff> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use googletest::prelude::*;
 
     use super::BlockChange::{Added, Changed, Removed, Same};
     use super::*;
+
+    fn later() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
 
     fn side(key: &str, kind: BlockKind, text: &str) -> BlockSide {
         BlockSide {
@@ -144,7 +159,7 @@ mod tests {
     fn equal_versions_are_all_same() {
         let blocks = [para("a", "One."), para("b", "Two.")];
 
-        let diff = diff_blocks(&blocks, &blocks);
+        let diff = diff_blocks(&blocks, &blocks, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Same)]);
         expect_that!(diff[1].block.text, eq("Two."));
@@ -170,7 +185,7 @@ mod tests {
             rule("r-3"),
         ];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(
             changes(&diff),
@@ -192,7 +207,7 @@ mod tests {
         let old = [para("a", "One."), para("c", "Three.")];
         let new = [para("a", "One."), para("b", "Two."), para("c", "Three.")];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Added), eq(&Same)]);
         expect_that!(diff[1].block.key.as_str(), eq("b"));
@@ -204,7 +219,7 @@ mod tests {
         let old = [para("a", "One."), para("b", "Two."), para("c", "Three.")];
         let new = [para("a", "One."), para("c", "Three.")];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Removed), eq(&Same)]);
         expect_that!(diff[1].block.text, eq("Two."));
@@ -215,7 +230,7 @@ mod tests {
         let old = [para("a", "One."), para("b", "Ship the web app on Friday")];
         let new = [para("a", "One."), para("b2", "Ship the web app on Monday")];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Same), eq(&Changed)]);
         expect_that!(diff[1].block.key.as_str(), eq("b2"));
@@ -236,7 +251,7 @@ mod tests {
             para("y3", "Newer."),
         ];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(
             changes(&diff),
@@ -251,7 +266,7 @@ mod tests {
         let old = [para("x1", "Alpha beta gamma delta"), para("x2", "Gone.")];
         let new = [para("y1", "Alpha beta gamma epsilon")];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Changed), eq(&Removed)]);
         expect_that!(diff[1].block.key.as_str(), eq("x2"));
@@ -263,7 +278,7 @@ mod tests {
             let old = [side("a", kind, "graph TD; A-->B and more words")];
             let new = [side("b", kind, "graph TD; A-->C and more words")];
 
-            let diff = diff_blocks(&old, &new);
+            let diff = diff_blocks(&old, &new, later());
 
             expect_that!(changes(&diff), elements_are![eq(&Changed)]);
             expect_that!(diff[0].words, none());
@@ -276,7 +291,7 @@ mod tests {
         let old = [para("a", "graph TD; A-->B and more words")];
         let new = [side("b", BlockKind::Mermaid, "graph TD; A-->C and more words")];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Changed)]);
         expect_that!(diff[0].words, none());
@@ -288,7 +303,7 @@ mod tests {
         let old = [para("a", &long)];
         let new = [para("b", &format!("{long} more"))];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Changed)]);
         expect_that!(diff[0].words, none());
@@ -300,9 +315,44 @@ mod tests {
         let old = [para("a", "The quick brown fox jumps")];
         let new = [para("b", "Entirely different sentence appears")];
 
-        let diff = diff_blocks(&old, &new);
+        let diff = diff_blocks(&old, &new, later());
 
         expect_that!(changes(&diff), elements_are![eq(&Changed)]);
         expect_that!(diff[0].words, none());
+    }
+
+    fn distinct(prefix: &str, count: usize) -> Vec<BlockSide> {
+        (0..count)
+            .map(|n| para(&format!("{prefix}{n}"), &format!("{prefix} paragraph {n}")))
+            .collect()
+    }
+
+    #[gtest]
+    fn a_diff_of_two_disjoint_versions_at_the_cap_ends_in_time() {
+        let started = Instant::now();
+
+        let diff = diff_blocks(
+            &distinct("o", 2_000),
+            &distinct("n", 2_000),
+            started + Duration::from_secs(1),
+        );
+
+        expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
+        expect_that!(diff.len(), eq(2_000));
+        expect_that!(diff.iter().all(|block| block.change == Changed), eq(true));
+    }
+
+    #[gtest]
+    fn a_diff_of_two_older_versions_above_the_cap_stops_at_its_deadline() {
+        let started = Instant::now();
+
+        let diff = diff_blocks(
+            &distinct("o", 50_000),
+            &distinct("n", 50_000),
+            started + Duration::from_millis(100),
+        );
+
+        expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
+        expect_that!(diff.len(), eq(50_000));
     }
 }
