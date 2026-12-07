@@ -118,6 +118,9 @@ const SESSION_ONLY_PATHS: &[&str] = &[
     "/api/v1/me/password",
     "/api/v1/me/personal-tokens",
     "/api/v1/me/personal-tokens/{id}",
+    "/api/v1/operator/accounts/{user_id}/deactivate",
+    "/api/v1/operator/accounts/{user_id}/reactivate",
+    "/api/v1/operator/accounts/{user_id}/reset-link",
 ];
 
 /// Declares the bearer scheme, and offers it beside the session cookie wherever an operation takes the cookie,

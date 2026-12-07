@@ -483,6 +483,54 @@ async fn the_cli_header_alone_makes_no_personal_token() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn the_cli_header_alone_makes_no_operator_write() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);
+    let own = token(&h, sam())?;
+    register(&app, &own).await?;
+    h.base.services.grant_operator("sam").await?;
+    let (bo, _) = h.base.register_as("bo@example.test", "Bo Park").await?;
+    let bo_me = h.base.send(Method::GET, "/api/v1/me", Some(&bo), None).await?;
+    let bo_id = bo_me.body["user"]["id"].as_str().context("no user id")?;
+    let base = format!("/api/v1/operator/accounts/{bo_id}");
+    let mut for_cli = sam();
+    for_cli.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = token(&h, for_cli)?;
+
+    let mut refused = Vec::new();
+    for action in ["reset-link", "deactivate", "reactivate"] {
+        refused.push(
+            app.send_with(
+                Method::POST,
+                &format!("{base}/{action}"),
+                None,
+                None,
+                &[CSRF, ("x-cli-id-token", &cli)],
+            )
+            .await?,
+        );
+    }
+    let listed = app
+        .send_with(
+            Method::GET,
+            "/api/v1/operator/accounts",
+            None,
+            None,
+            &[CSRF, ("x-cli-id-token", &cli)],
+        )
+        .await?;
+    let by_proxy = call(&app, Method::POST, &format!("{base}/reactivate"), Some(&own), None).await?;
+
+    for response in &refused {
+        expect_that!(response.status, eq(StatusCode::UNAUTHORIZED));
+    }
+    expect_that!(listed.status, eq(StatusCode::OK));
+    expect_that!(by_proxy.status, eq(StatusCode::NO_CONTENT));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_blank_proxy_header_falls_through_to_the_cli_header() -> Result<()> {
     let h = harness().await?;
     let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);

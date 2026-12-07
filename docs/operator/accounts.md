@@ -47,8 +47,10 @@ back on, or rejoining the team, restores neither.
 ## Operators and accounts
 
 An operator of the server has the **Accounts** page in the web app: every account with its state and last sign-in, and
-for a local account Deactivate, Reactivate and Make reset link, and each account's History. Only the server's shell
-makes an operator, so nobody can grant the role from the web:
+for a local account Deactivate, Reactivate and Make reset link, and each account's History. Those three take the
+browser sign-in only: a personal token or a command-line sign-in can read the list but not change an account or make a
+reset link, so a token in CI or an agent on the operator's machine can't take over another account. Only the server's
+shell makes an operator, so nobody can grant the role from the web:
 
 ```sh
 upheap-server user make-operator sam          # a username or an email address

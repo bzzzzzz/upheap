@@ -80,6 +80,52 @@ async fn a_caller_who_is_no_operator_gets_not_found_from_every_operator_endpoint
 
 #[gtest]
 #[tokio::test]
+async fn an_operators_bearer_token_makes_no_reset_link_and_turns_nothing_off() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    app.services.grant_operator("ada").await?;
+    let (bo, _) = app.register_as("bo@example.test", "Bo Park").await?;
+    let base = format!("/api/v1/operator/accounts/{}", user_id(&app, &bo).await?);
+    let (access, _) = app.sign_in_cli(&ada).await?;
+    let made = app.make_personal_token(&ada, "ci", None).await?;
+    let personal = made.body["secret"].as_str().context("no secret")?.to_owned();
+    let writes = ["reset-link", "deactivate", "reactivate"].map(|action| format!("{base}/{action}"));
+
+    // Act
+    let mut refused = Vec::new();
+    for token in [&access, &personal] {
+        for path in &writes {
+            refused.push(app.send_bearer(Method::POST, path, token, None).await?);
+        }
+    }
+    let listed = app
+        .send_bearer(Method::GET, "/api/v1/operator/accounts", &personal, None)
+        .await?;
+    let bo_after = get(&app, &bo, "/me").await?;
+    let history = app
+        .send(Method::GET, &format!("{base}/history"), Some(&ada), None)
+        .await?;
+    let by_session = app
+        .send(Method::POST, &format!("{base}/reset-link"), Some(&ada), None)
+        .await?;
+
+    // Assert
+    expect_that!(refused.len(), eq(6));
+    for response in &refused {
+        expect_that!(response.status, eq(StatusCode::UNAUTHORIZED));
+        expect_that!(response.body.get("url"), none());
+    }
+    expect_that!(listed.status, eq(StatusCode::OK));
+    expect_that!(bo_after.status, eq(StatusCode::OK));
+    expect_that!(descriptions(&history), is_empty());
+    expect_that!(by_session.status, eq(StatusCode::OK));
+    expect_that!(by_session.body["url"].as_str(), some(contains_substring("/reset/")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_operator_lists_every_account_and_losing_the_role_ends_it_at_once() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
