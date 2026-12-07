@@ -46,7 +46,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 /// item except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items
 /// keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date. With
 /// `children=direct` the list also holds the items of the heap's active direct child heaps, merged by your heap
-/// priorities, and `child_heaps` names those heaps.
+/// priorities, and `child_heaps` names those heaps. At most 200 heaps are ranked, this one and the 199 children
+/// with your highest heap priority; `heaps_left_out` says how many children were left out.
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items", tag = "items", security(("session" = [])),
     params(HeapParams, RankedQuery, TimeZoneHeader),
     responses((status = 200, body = RankedListDto), (status = 400, description = "`invalid_query`", body = Problem), (status = 404, body = Problem), (status = 422, description = "`tag_not_in_heap` (`field` `tag`), `option_not_in_heap` (`param`), `parameter_not_in_heap` or `sort_parameter_mismatch` (`sort_parameter`)", body = Problem)))]
@@ -91,6 +92,7 @@ async fn list_ranked(
         hidden_count: list.hidden_count,
         unfiltered_count: list.unfiltered_count,
         in_progress_count: list.in_progress_count,
+        heaps_left_out: list.heaps_left_out,
     }))
 }
 

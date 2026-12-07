@@ -51,6 +51,7 @@ pub mod work;
 
 use std::sync::{Arc, Mutex};
 
+use across_heaps::MAX_HEAPS_PER_REQUEST;
 use domain::item::MAX_HEAP_OPEN_ITEMS;
 use domain::sign_in::SignInLimit;
 use domain::{Duration, RunId, Timestamp, UserId};
@@ -167,6 +168,8 @@ pub struct Services {
     random: Arc<dyn RandomSource>,
     /// The most non-closed items a heap may hold.
     max_open_items: usize,
+    /// The most heaps one request ranks.
+    max_heaps_per_request: usize,
     settings: Arc<Settings>,
     /// Where mail goes, when the server has mail set up.
     mail: Option<Arc<MailSettings>>,
@@ -190,6 +193,7 @@ impl Services {
             clock,
             random: Arc::new(SystemRandom),
             max_open_items: MAX_HEAP_OPEN_ITEMS,
+            max_heaps_per_request: MAX_HEAPS_PER_REQUEST,
             settings: Arc::new(settings),
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
@@ -210,6 +214,14 @@ impl Services {
     #[must_use]
     pub fn with_max_open_items(mut self, n: usize) -> Self {
         self.max_open_items = n;
+        self
+    }
+
+    /// Caps the heaps one request ranks at `n` in place of [`MAX_HEAPS_PER_REQUEST`], so the cap can be tested without
+    /// making that many heaps.
+    #[must_use]
+    pub fn with_max_heaps_per_request(mut self, n: usize) -> Self {
+        self.max_heaps_per_request = n;
         self
     }
 

@@ -286,6 +286,12 @@ pub struct AcrossHeapsListDto {
     pub hidden_count: u32,
     /// How many items are in progress, summed over the heaps listed, whatever the view and its filters leave out.
     pub in_progress_count: u32,
+    /// How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub heaps_left_out: u32,
 }
 
 /// A row of the list across heaps.
@@ -398,6 +404,12 @@ pub struct RankedListDto {
     pub unfiltered_count: u32,
     /// How many of the heap's items are in progress, whatever the view and its filters leave out.
     pub in_progress_count: u32,
+    /// How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub heaps_left_out: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]

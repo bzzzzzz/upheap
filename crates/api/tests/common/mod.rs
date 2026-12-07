@@ -143,15 +143,39 @@ impl TestApp {
 
     /// [`TestApp::start`], with item keys drawn from `random`.
     pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
-        Self::start_with(random, domain::item::MAX_HEAP_OPEN_ITEMS).await
+        Self::start_with(
+            random,
+            domain::item::MAX_HEAP_OPEN_ITEMS,
+            service::across_heaps::MAX_HEAPS_PER_REQUEST,
+        )
+        .await
     }
 
     /// [`TestApp::start`], with a heap capped at `max_open_items` non-closed items.
     pub async fn start_with_max_open_items(max_open_items: usize) -> Result<Self> {
-        Self::start_with(Arc::new(SystemRandom), max_open_items).await
+        Self::start_with(
+            Arc::new(SystemRandom),
+            max_open_items,
+            service::across_heaps::MAX_HEAPS_PER_REQUEST,
+        )
+        .await
     }
 
-    async fn start_with(random: Arc<dyn RandomSource>, max_open_items: usize) -> Result<Self> {
+    /// [`TestApp::start`], with a request ranking at most `max_heaps_per_request` heaps.
+    pub async fn start_with_max_heaps_per_request(max_heaps_per_request: usize) -> Result<Self> {
+        Self::start_with(
+            Arc::new(SystemRandom),
+            domain::item::MAX_HEAP_OPEN_ITEMS,
+            max_heaps_per_request,
+        )
+        .await
+    }
+
+    async fn start_with(
+        random: Arc<dyn RandomSource>,
+        max_open_items: usize,
+        max_heaps_per_request: usize,
+    ) -> Result<Self> {
         init_tracing();
         let db = store::testing::fresh_database().await?;
         let clock = Arc::new(ManualClock::new(
@@ -159,7 +183,8 @@ impl TestApp {
         ));
         let services = Services::new(db.clone(), clock.clone(), test_settings(true))
             .with_random(random)
-            .with_max_open_items(max_open_items);
+            .with_max_open_items(max_open_items)
+            .with_max_heaps_per_request(max_heaps_per_request);
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),

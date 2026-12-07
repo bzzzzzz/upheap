@@ -296,6 +296,9 @@ pub struct RankedList {
     pub unfiltered_count: u32,
     /// Items of the heap in progress, whatever the view and its filters leave out.
     pub in_progress_count: u32,
+    /// How many child heaps over [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) were left out
+    /// of `child_heaps`, those with the caller's lowest heap priority. Always 0 without child heaps.
+    pub heaps_left_out: u32,
 }
 
 /// Weights to rank a heap with instead of the stored ones, without saving them. Weights left out keep their stored
@@ -654,6 +657,7 @@ impl Services {
             hidden_count,
             unfiltered_count,
             in_progress_count,
+            heaps_left_out: 0,
         })
     }
 
