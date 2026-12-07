@@ -302,8 +302,7 @@ impl Services {
             self.mail_new_confirmation_link(mail, &user).await?;
             return Err(ServiceError::EmailNotConfirmed);
         }
-        // The personal team's lock puts the session in turn with a provider deactivating the person, as for a
-        // provider sign-in.
+        // The personal team's lock puts the session in turn with an operator turning the account off.
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         store::teams::lock_team(&txn, personal_team).await?;

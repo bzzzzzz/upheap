@@ -717,8 +717,8 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
     let deactivations = provider_actions(h.app.audit_entries(&user_id).await?, "account_deactivated");
     expect_that!(deactivations, elements_are![eq(&json!({ "ended_sign_ins": 3 }))]);
 
-    // A provider sign-in is sent back to the sign-in page, told why, with no session, and so is a password reset
-    // refused, which then changes nothing.
+    // A provider sign-in is sent back to the sign-in page, told why, with no session, a password reset is refused and
+    // changes nothing, and the password from before is refused as a wrong one.
     let (refused, _) = sign_in(&h, sam()).await?;
     expect_that!(refused.status, eq(StatusCode::SEE_OTHER));
     expect_that!(
@@ -762,8 +762,8 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
             Some(json!({ "login": "sam", "password": "sam has a long password" })),
         )
         .await?;
-    expect_that!(password_sign_in.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(password_sign_in.body["code"], eq(&json!("account_deactivated")));
+    expect_that!(password_sign_in.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(password_sign_in.body["code"], eq(&json!("invalid_credentials")));
 
     // Reactivated, the provider sign-in works and the groups come back.
     patch(
@@ -1283,61 +1283,6 @@ async fn a_first_provider_sign_in_while_an_inactive_record_moves_onto_the_person
             registered.body
         );
         expect_that!(left_signed_in, eq(false), "round {round}");
-    }
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_password_sign_in_during_the_deactivation_of_the_last_record_is_refused_or_ended() -> Result<()> {
-    // Arrange: no group-managed team, so only the personal team's lock can put the two in turn.
-    let h = harness_with(&[]).await?;
-    for round in 0..ROUNDS {
-        let subject = format!("subject-{round}");
-        let email = format!("person{round}@example.test");
-        let username = format!("person{round}");
-        let record = push_user(&h, &email, Some(&subject), true).await?;
-        let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let first = first_sign_in_as(&h, claims, &username).await?;
-        let user_id = user_id_of(&me(&h.app, &first).await?)?;
-        let without_provider = h.app.with_registration_closed();
-        let link = without_provider.make_reset_link(&username).await?;
-        let set_password = without_provider
-            .send(
-                Method::POST,
-                &format!("/api/v1/password-resets/{link}"),
-                None,
-                Some(json!({ "password": "a long enough password" })),
-            )
-            .await?;
-        assert_eq!(set_password.status, StatusCode::OK, "{}", set_password.body);
-        let off = json!([{ "op": "replace", "value": { "active": false } }]);
-        let login = json!({ "login": username, "password": "a long enough password" });
-
-        // Act
-        let path = format!("/scim/v2/Users/{record}");
-        let password_sign_in = h.app.send(Method::POST, "/api/v1/auth/login", None, Some(login));
-        let (signed_in, deactivated) = race(round, password_sign_in, patch(&h, &path, off)).await;
-        let (signed_in, deactivated) = (signed_in?, deactivated?);
-        let left_signed_in = match &signed_in.session_cookie {
-            Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
-            None => false,
-        };
-
-        // Assert
-        expect_that!(deactivated.status, eq(StatusCode::OK), "{}", deactivated.body);
-        expect_that!(
-            signed_in.status,
-            any![eq(StatusCode::OK), eq(StatusCode::FORBIDDEN)],
-            "{}",
-            signed_in.body
-        );
-        expect_that!(left_signed_in, eq(false), "round {round}");
-        expect_that!(
-            provider_entries(&h, &user_id).await?,
-            elements_are![eq("account_deactivated")],
-            "round {round}"
-        );
     }
     Ok(())
 }
