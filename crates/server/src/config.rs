@@ -1062,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_header_that_lets_one_audience_pass_as_the_other() {
+    fn refuses_authorization_or_cookie_as_a_token_header() {
         for header in ["Authorization", "cookie"] {
             let message = format!(
                 "{:#}",
@@ -1071,14 +1071,24 @@ mod tests {
             assert!(message.contains("UPHEAP_PROXY_AUTH_HEADER"), "{message}");
             assert!(message.contains("Authorization or Cookie"), "{message}");
         }
-        for header in ["Authorization", "Cookie", "x-authn-id-token"] {
+        for header in ["Authorization", "Cookie"] {
             let message = format!(
                 "{:#}",
                 cli(&[("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER", header)]).expect_err(header)
             );
             assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER"), "{message}");
-            assert!(!message.contains("not a valid header name"), "{message}");
+            assert!(message.contains("Authorization or Cookie"), "{message}");
         }
+    }
+
+    #[test]
+    fn refuses_a_cli_id_token_header_named_as_the_proxys() {
+        let message = format!(
+            "{:#}",
+            cli(&[("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER", "x-authn-id-token")]).expect_err("the proxy's header")
+        );
+        assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER"), "{message}");
+        assert!(message.contains("must differ from the proxy's"), "{message}");
     }
 
     #[test]
