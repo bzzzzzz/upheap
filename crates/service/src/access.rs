@@ -227,9 +227,10 @@ pub(crate) async fn authorize_heap_write_under_team(
 /// Refuses a write to `item` when another person's agent has it: its open turn was opened by someone other than the
 /// caller ([`ServiceError::ItemHeld`], naming them).
 ///
-/// An open item split from a note is held with the note: when the item itself isn't held by another, the open turn
-/// of its origin is checked the same way. The holder's agent acts on what the holder sent, and its `became` may pass
-/// the turn on to the items made from the note. An item added without a split, or a closed one, isn't held through
+/// An item split from a note that has no open turn of its own is held with the note: the open turn of its origin is
+/// checked the same way. The holder's agent acts on what the holder sent, and its `became` may pass the turn on to
+/// the items made from the note. An item with an open turn of its own is held by that turn alone, so whoever holds
+/// it keeps working on it; `became` leaves such an item as it is. An item added without a split isn't held through
 /// its origin.
 ///
 /// The turns are read with locking reads, and this must run after the heap lock: several writes read before taking
@@ -241,23 +242,14 @@ pub(crate) async fn ensure_not_held(
     principal: Principal,
     item: &Item,
 ) -> Result<(), ServiceError> {
-    refuse_if_held_by_another(db, principal, item, item.id).await?;
-    match item.origin_id {
-        Some(origin) if item.made_in_split && !item.is_closed() => {
-            refuse_if_held_by_another(db, principal, item, origin).await
-        }
-        _ => Ok(()),
+    let mut turn = store::turns::find_open_turn_locking(db, item.id).await?;
+    if turn.is_none()
+        && item.made_in_split
+        && let Some(origin) = item.origin_id
+    {
+        turn = store::turns::find_open_turn_locking(db, origin).await?;
     }
-}
-
-/// Refuses with [`ServiceError::ItemHeld`] for `item` when the open turn of `holding_id` is held by another.
-async fn refuse_if_held_by_another(
-    db: &impl ConnectionTrait,
-    principal: Principal,
-    item: &Item,
-    holding_id: ItemId,
-) -> Result<(), ServiceError> {
-    let Some(turn) = store::turns::find_open_turn_locking(db, holding_id).await? else {
+    let Some(turn) = turn else {
         return Ok(());
     };
     let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(principal.user_id)) else {

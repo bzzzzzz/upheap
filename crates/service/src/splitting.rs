@@ -126,6 +126,7 @@ impl Services {
         let mut turns_taken_back = 0_usize;
         let mut questions_withdrawn = 0_usize;
         let mut defined: Vec<&Item> = Vec::new();
+        let mut tasks_defined = 0_usize;
         let mut turns_opened = 0_usize;
         let mut turns_ended = 0_usize;
         let mut sent_on: Vec<ItemId> = Vec::new();
@@ -168,6 +169,7 @@ impl Services {
                 {
                     continue;
                 }
+                tasks_defined += 1;
                 let edited = Item {
                     stage: Stage::Defined,
                     ..(*task).clone()
@@ -306,7 +308,7 @@ impl Services {
             item_id = %item_id,
             user_id = %principal.user_id,
             made = made.len(),
-            tasks_defined = defined.len(),
+            tasks_defined,
             turns_taken_back,
             turns_ended,
             turns_opened,

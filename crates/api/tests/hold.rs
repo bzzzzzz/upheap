@@ -719,12 +719,41 @@ async fn became_leaves_a_made_task_another_person_holds_as_it_is() -> Result<()>
     let run = w.claim_for_ada().await?;
 
     // Act
+    let carls_edit = w.comment(&carl, &task).await?;
     let became = w.ada_became_in_run(&run, &note).await?;
 
-    // Assert: the task keeps its stage and Carl's open turn.
+    // Assert: Carl keeps working on the task he holds, and it keeps its stage and his open turn.
     let item = w.get(&w.ada, &task).await?;
+    expect_that!(carls_edit.status, eq(StatusCode::CREATED), "{}", carls_edit.body);
     expect_that!(became.status, eq(StatusCode::OK), "{}", became.body);
     expect_that!(item["stage"], eq(&stage));
     expect_that!(item["turn"]["opened_by"]["id"], eq(&json!(carl_id)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_closed_task_split_from_a_held_note_cant_be_reopened_and_rewritten_by_a_teammate() -> Result<()> {
+    // Arrange: Ben splits a task from Ada's note and closes it, then Ada sends the note.
+    let w = world().await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let task = w.split_task(&w.ben, &note, "Rotate the certs").await?;
+    let closed = w.edit(&w.ben, &task, json!({ "state": "wont_do" })).await?;
+    anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+    let sent = w.send(&w.ada, &note, json!({ "reach": "all_the_way" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let reopened = w
+        .edit(
+            &w.ben,
+            &task,
+            json!({ "state": "open", "title": "Rotate all the certs" }),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(reopened.status, eq(StatusCode::CONFLICT), "{}", reopened.body);
+    expect_that!(code(&reopened), some(eq("item_held")));
     Ok(())
 }
