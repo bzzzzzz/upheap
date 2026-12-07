@@ -31,7 +31,7 @@ pub struct SendArgs {
     pub accept_heap: bool,
     /// When you read the item, as `item show` prints it: the send is refused if someone else changed the item since
     #[arg(long, value_name = "MILLIS")]
-    pub as_of: Option<i64>,
+    pub changed_at: Option<i64>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -55,7 +55,7 @@ pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(),
         goal: None,
         line,
         accept_heap: args.accept_heap,
-        as_of: args.as_of,
+        changed_at: args.changed_at,
     };
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;

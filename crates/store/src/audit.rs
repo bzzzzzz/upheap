@@ -211,19 +211,17 @@ pub async fn find_latest_entry_time(
     .transpose()
 }
 
-/// The entries about `entity_id` made after `after` by someone other than `not_actor`, newest first, as a locking read
+/// The entries about `entity_id` made after `after`, by anyone, newest first, as a locking read
 /// (`FOR SHARE` on MySQL and Postgres): a plain read on MySQL would see the snapshot fixed by the transaction's first
 /// read, not what committed while it waited for a lock.
 pub async fn list_entries_after_locking(
     db: &impl ConnectionTrait,
     entity_id: Uuid,
     after: Timestamp,
-    not_actor: UserId,
 ) -> Result<Vec<AuditEntry>, StoreError> {
     let query = audit_log::Entity::find()
         .filter(audit_log::Column::EntityId.eq(id_to_db(&entity_id)))
         .filter(audit_log::Column::CreatedAt.gt(after.as_millis()))
-        .filter(audit_log::Column::ActorUserId.ne(id_to_db(not_actor.as_uuid())))
         .order_by_desc(audit_log::Column::CreatedAt)
         .order_by_desc(audit_log::Column::Id);
     crate::items::shared_if(query, true)

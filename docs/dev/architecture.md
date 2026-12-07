@@ -662,12 +662,12 @@ and not on what a teammate added while it worked.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
    knowing the rule.
-5. **A send and a redo may carry `as_of`,** the time of the newest history entry of the item the client read. The hold
+5. **A send and a redo may carry `changed_at`,** the time of the newest history entry of the item the client read. The hold
    starts only when the turn is written, so what a teammate added between the read and the send is not yet held back:
    under the heap lock, a later entry by someone else (read with a locking read, for the reason in point 2) refuses
    with `item_changed`, so an agent never works on what its sender didn't see. Comments and steps don't change the
    item's `version`, so `If-Match` can't catch them; the audit log records every write about the item. Without
-   `as_of` the send goes on, so older clients and the list's quick send keep working.
+   `changed_at` the send goes on, so older clients and the list's quick send keep working.
 6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
    hold, and what nobody holds.

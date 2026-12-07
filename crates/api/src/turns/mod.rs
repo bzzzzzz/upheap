@@ -28,7 +28,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 /// item. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
 /// a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
 /// `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-/// `version` doesn't change. It takes an `as_of` instead: the `as_of` of the item as the sender read it, and the send is refused as `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with an open question may be sent: the turn opens, and the item waits as before.
+/// `version` doesn't change. It takes an `changed_at` instead: the `changed_at` of the item as the sender read it, and the send is refused as `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with an open question may be sent: the turn opens, and the item waits as before.
 /// A blocked item can't be sent until it is unblocked.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/items/{item}/turn", tag = "items", security(("session" = [])),
     params(ItemParams, TimeZoneHeader), request_body = SendToAgentDto,
@@ -36,7 +36,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `as_of`; the title says what, and the `hint` is the item's `as_of` now)", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `changed_at`; the title says what, and the `hint` is the item's `changed_at` now)", body = Problem),
         (status = 422, description = "Invalid fields: a `line` over 2,000 characters, a `reach` or `goal` this server doesn't know, or a `goal` the item can't be sent to", body = Problem),
     ))]
 async fn send_to_agent(
@@ -46,10 +46,10 @@ async fn send_to_agent(
     ApiJson(body): ApiJson<SendToAgentDto>,
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let send = body.to_turn_fields().map_err(ServiceError::from)?;
-    let as_of = to_as_of(body.as_of)?;
+    let changed_at = to_changed_at(body.changed_at)?;
     let view = state
         .services
-        .send_to_agent(path.principal, path.item_id, send, as_of)
+        .send_to_agent(path.principal, path.item_id, send, changed_at)
         .await?;
     Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
 }
@@ -98,7 +98,7 @@ async fn retry_turn(
 /// stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
 /// stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
 /// member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-/// only when the stage does. It takes an `as_of` as the send does, and is refused as `item_changed` the same way. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
+/// only when the stage does. It takes an `changed_at` as the send does, and is refused as `item_changed` the same way. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
 /// back or was redone already, or a reminder) is `nothing_to_redo`.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/items/{item}/turn/redo", tag = "items", security(("session" = [])),
     params(ItemParams, TimeZoneHeader), request_body = RedoTurnDto,
@@ -106,7 +106,7 @@ async fn retry_turn(
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `as_of`; the `hint` is the item's `as_of` now)", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `changed_at`; the `hint` is the item's `changed_at` now)", body = Problem),
         (status = 422, description = "A `line` that is blank or over 2,000 characters", body = Problem),
     ))]
 async fn redo_turn(
@@ -116,16 +116,16 @@ async fn redo_turn(
     ApiJson(body): ApiJson<RedoTurnDto>,
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let line = body.to_line().map_err(ServiceError::from)?;
-    let as_of = to_as_of(body.as_of)?;
+    let changed_at = to_changed_at(body.changed_at)?;
     let view = state
         .services
-        .redo_turn(path.principal, path.item_id, line, body.accept_heap, as_of)
+        .redo_turn(path.principal, path.item_id, line, body.accept_heap, changed_at)
         .await?;
     Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
 }
 
-/// The request's `as_of` as a time; one outside the range of times is invalid.
-fn to_as_of(millis: Option<i64>) -> Result<Option<Timestamp>, ServiceError> {
+/// The request's `changed_at` as a time; one outside the range of times is invalid.
+fn to_changed_at(millis: Option<i64>) -> Result<Option<Timestamp>, ServiceError> {
     millis
         .map(|ms| Timestamp::from_millis(ms).ok_or(ValidationError::TimestampOutOfRange))
         .transpose()

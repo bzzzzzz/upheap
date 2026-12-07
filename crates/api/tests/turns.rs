@@ -1197,14 +1197,14 @@ async fn a_send_is_refused_when_someone_else_changed_the_item_since_it_was_read(
     // Arrange
     let (app, ada, bo, heap, key) = two_members().await?;
     let read = get(&app, &ada, &heap, &key).await?;
-    let old = read["as_of"].clone();
+    let old = read["changed_at"].clone();
     comment_on(&app, &bo, &heap, &key, "Check the cookie too.").await?;
     comment_on(&app, &bo, &heap, &key, "And the redirect.").await?;
-    let now = get(&app, &ada, &heap, &key).await?["as_of"].clone();
+    let now = get(&app, &ada, &heap, &key).await?["changed_at"].clone();
 
     // Act
-    let refused = send(&app, &ada, &heap, &key, json!({ "reach": "one", "as_of": old })).await?;
-    let again = send(&app, &ada, &heap, &key, json!({ "reach": "one", "as_of": now })).await?;
+    let refused = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": old })).await?;
+    let again = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": now })).await?;
 
     // Assert
     expect_that!(old.is_i64(), eq(true));
@@ -1216,10 +1216,10 @@ async fn a_send_is_refused_when_someone_else_changed_the_item_since_it_was_read(
             "Bo Kim commented on \"Fix the login\" since you read it, and 1 more change"
         ))
     );
-    expect_that!(refused.body["field"], eq(&json!("as_of")));
+    expect_that!(refused.body["field"], eq(&json!("changed_at")));
     expect_that!(
         refused.body["hint"],
-        eq(&json!(now.as_i64().context("as_of")?.to_string()))
+        eq(&json!(now.as_i64().context("changed_at")?.to_string()))
     );
     expect_that!(again.status, eq(StatusCode::CREATED));
     Ok(())
@@ -1227,18 +1227,18 @@ async fn a_send_is_refused_when_someone_else_changed_the_item_since_it_was_read(
 
 #[gtest]
 #[tokio::test]
-async fn the_senders_own_changes_and_a_send_without_as_of_do_not_refuse() -> Result<()> {
+async fn the_senders_own_changes_and_a_send_without_changed_at_do_not_refuse() -> Result<()> {
     // Arrange
     let (app, ada, bo, heap, key) = two_members().await?;
     let other = add(&app, &ada, &heap, "Another").await?;
     app.clock.advance(Duration::from_minutes(1));
-    let old = get(&app, &ada, &heap, &key).await?["as_of"].clone();
+    let old = get(&app, &ada, &heap, &key).await?["changed_at"].clone();
     comment_on(&app, &ada, &heap, &key, "Mine.").await?;
-    let old_other = get(&app, &ada, &heap, &other).await?["as_of"].clone();
+    let old_other = get(&app, &ada, &heap, &other).await?["changed_at"].clone();
     comment_on(&app, &bo, &heap, &other, "Theirs.").await?;
 
     // Act
-    let own = send(&app, &ada, &heap, &key, json!({ "reach": "one", "as_of": old })).await?;
+    let own = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": old })).await?;
     let without = send(&app, &ada, &heap, &other, json!({ "reach": "one" })).await?;
 
     // Assert

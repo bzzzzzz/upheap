@@ -857,7 +857,7 @@ async fn asking_for_changes_is_refused_when_someone_else_changed_the_item_since_
     let team = heap.body["team_id"].as_str().context("team id")?.to_owned();
     w.app.add_member(&team, &bo_id, Role::Member).await?;
     w.app.clock.advance(Duration::from_minutes(1));
-    let old = w.get(&key).await?["as_of"].clone();
+    let old = w.get(&key).await?["changed_at"].clone();
     w.app.clock.advance(Duration::from_minutes(1));
     let comment = w
         .app
@@ -868,7 +868,7 @@ async fn asking_for_changes_is_refused_when_someone_else_changed_the_item_since_
             Some(json!({ "body": "Check the chain." })),
         )
         .await?;
-    let now = w.get(&key).await?["as_of"].clone();
+    let now = w.get(&key).await?["changed_at"].clone();
 
     // Act
     let refused = w
@@ -877,7 +877,7 @@ async fn asking_for_changes_is_refused_when_someone_else_changed_the_item_since_
             Method::POST,
             &format!("{}/turn/redo", w.item_path(&key).await?),
             Some(&w.session),
-            Some(json!({ "line": "Use the new CA.", "as_of": old })),
+            Some(json!({ "line": "Use the new CA.", "changed_at": old })),
         )
         .await?;
     let again = w
@@ -886,7 +886,7 @@ async fn asking_for_changes_is_refused_when_someone_else_changed_the_item_since_
             Method::POST,
             &format!("{}/turn/redo", w.item_path(&key).await?),
             Some(&w.session),
-            Some(json!({ "line": "Use the new CA.", "as_of": now })),
+            Some(json!({ "line": "Use the new CA.", "changed_at": now })),
         )
         .await?;
 
@@ -897,7 +897,7 @@ async fn asking_for_changes_is_refused_when_someone_else_changed_the_item_since_
     expect_that!(title(&refused), contains_substring("Bo Kim commented on"));
     expect_that!(
         refused.body["hint"],
-        eq(&json!(now.as_i64().context("as_of")?.to_string()))
+        eq(&json!(now.as_i64().context("changed_at")?.to_string()))
     );
     expect_that!(again.status, eq(StatusCode::CREATED));
     Ok(())

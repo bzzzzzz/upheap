@@ -87,15 +87,16 @@ A heap set so agents prepare new notes prepares only what you add when your agen
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you
 ask for changes to an agent's work, the new turn is yours and follows the same rule.
 
-A send can be refused when someone else changed the item after you read it, so your agent doesn't work on text you
-never saw. The web app does this for you: the refusal names the change, the item reloads, and sending again goes
-through. On the command line, `upheap item show` prints `As of` with the time you read; pass it to `upheap item send
---as-of`, and a send refused as changed prints the value to use next. A send without `--as-of` is never refused for
-this.
-
 In the web app, a send in such a heap (the item's Send to an agent form, or the robot on a row) says your agent doesn't
 take work from the heap and offers "Add <heap> and send". An add in a heap that prepares says the item was not sent
 and offers the same.
+
+A send can be refused when someone else changed the item after you read it, so your agent doesn't work on text you
+never saw. The item's Send to an agent and Changes asked forms in the web app do this for you: the refusal names the
+change, the item reloads, and sending again goes through. The robot on a list row and the bulk send don't check. On the
+command line, `upheap item show` prints `Changed at`, the time of the newest change to the item; pass it to `upheap
+item send --changed-at`, and a send refused as changed prints the value to use next. A send without `--changed-at` is
+never refused for this.
 
 A blocked item can be sent too. The agent holds it but doesn't start: `item send` says the turn waits until the item
 is unblocked, and the list and the item say "waits until unblocked". When its blocker is closed as done, the item is

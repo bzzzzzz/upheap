@@ -402,10 +402,10 @@ impl CliError {
         }
         if let Some(problem) = self.problem()
             && problem.code == "item_changed"
-            && let Some(as_of) = &problem.hint
+            && let Some(changed_at) = &problem.hint
         {
             return Some(format!(
-                "read the item with `upheap item show`, then run the same command again with --as-of {as_of}"
+                "read the item with `upheap item show`, then run the same command again with --changed-at {changed_at}"
             ));
         }
         if let Some(hint) = self.problem().and_then(run_hint) {
@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[gtest]
-    fn a_send_refused_as_changed_says_to_read_the_item_and_repeat_with_the_new_as_of() {
+    fn a_send_refused_as_changed_says_to_read_the_item_and_repeat_with_the_new_changed_at() {
         let ClientError::Problem { mut problem, body } = problem(409, "item_changed") else {
             unreachable!()
         };
@@ -723,7 +723,7 @@ mod tests {
         expect_that!(
             error.to_message().last(),
             some(eq(
-                "hint: read the item with `upheap item show`, then run the same command again with --as-of 1798804800000"
+                "hint: read the item with `upheap item show`, then run the same command again with --changed-at 1798804800000"
             ))
         );
     }

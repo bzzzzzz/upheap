@@ -362,11 +362,11 @@ pub struct RedoTurnDto {
     /// such a heap are `heap_not_agents`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accept_heap: bool,
-    /// The item's `as_of` as the client read it, UTC milliseconds. If someone other than the caller changed the item
+    /// The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the item
     /// (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its
-    /// `hint` is the item's `as_of` now. Absent or `null`: no check.
+    /// `hint` is the item's `changed_at` now. Absent or `null`: no check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub as_of: Option<i64>,
+    pub changed_at: Option<i64>,
 }
 
 impl RedoTurnDto {
@@ -396,11 +396,11 @@ pub struct SendToAgentDto {
     /// heap is `heap_not_agents`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accept_heap: bool,
-    /// The item's `as_of` as the client read it, UTC milliseconds. If someone other than the caller changed the item
+    /// The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the item
     /// (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its
-    /// `hint` is the item's `as_of` now. Absent or `null`: no check.
+    /// `hint` is the item's `changed_at` now. Absent or `null`: no check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub as_of: Option<i64>,
+    pub changed_at: Option<i64>,
 }
 
 impl SendToAgentDto {

@@ -262,9 +262,9 @@ fn classify_service(err: &ServiceError) -> Classified {
             item_key: Some(key.to_string()),
             ..simple(StatusCode::CONFLICT, "item_held", Category::Conflict)
         },
-        ServiceError::ItemChanged { as_of, .. } => Classified {
-            field: Some("as_of"),
-            hint: Some(as_of.as_millis().to_string()),
+        ServiceError::ItemChanged { changed_at, .. } => Classified {
+            field: Some("changed_at"),
+            hint: Some(changed_at.as_millis().to_string()),
             ..simple(StatusCode::CONFLICT, "item_changed", Category::Conflict)
         },
         ServiceError::HeapParent(HeapParentError::Archived) => {

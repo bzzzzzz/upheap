@@ -187,7 +187,7 @@ async fn a_teammates_edit_of_an_item_another_person_sent_is_refused_with_the_tak
 
 #[gtest]
 #[tokio::test]
-async fn a_send_with_an_old_as_of_is_refused_with_the_new_one_in_the_hint() -> Result<()> {
+async fn a_send_with_an_old_changed_at_is_refused_with_the_new_one_in_the_hint() -> Result<()> {
     // Arrange: Ada and Ben share a heap; Ben reads an item, then Ada comments on it.
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
@@ -211,7 +211,7 @@ async fn a_send_with_an_old_as_of_is_refused_with_the_new_one_in_the_hint() -> R
     cli.env.heap = Some("crew/work".to_owned());
     server.advance(domain::Duration::from_minutes(1));
     let shown = cli.run(&["item", "show", key]).await;
-    let old = server.read_item(&ben, "crew/work", key).await?["as_of"]
+    let old = server.read_item(&ben, "crew/work", key).await?["changed_at"]
         .as_i64()
         .unwrap_or_default();
     server.advance(domain::Duration::from_minutes(1));
@@ -223,21 +223,21 @@ async fn a_send_with_an_old_as_of_is_refused_with_the_new_one_in_the_hint() -> R
             Some(json!({ "body": "Check the chain." })),
         )
         .await?;
-    let new = server.read_item(&ben, "crew/work", key).await?["as_of"]
+    let new = server.read_item(&ben, "crew/work", key).await?["changed_at"]
         .as_i64()
         .unwrap_or_default();
 
     // Act
-    let refused = cli.run(&["item", "send", key, "--as-of", &old.to_string()]).await;
-    let sent = cli.run(&["item", "send", key, "--as-of", &new.to_string()]).await;
+    let refused = cli.run(&["item", "send", key, "--changed-at", &old.to_string()]).await;
+    let sent = cli.run(&["item", "send", key, "--changed-at", &new.to_string()]).await;
 
     // Assert
-    expect_that!(shown.stdout, contains_substring(format!("As of    {old}")));
+    expect_that!(shown.stdout, contains_substring(format!("Changed at    {old}")));
     expect_that!(refused.exited(3), eq(true));
     expect_that!(
         refused.stderr,
         eq(&format!(
-            "error: Ada commented on \"Rotate the certs\" since you read it (item_changed)\nhint: read the item with `upheap item show`, then run the same command again with --as-of {new}\n"
+            "error: Ada commented on \"Rotate the certs\" since you read it (item_changed)\nhint: read the item with `upheap item show`, then run the same command again with --changed-at {new}\n"
         ))
     );
     expect_that!(sent.exited(0), eq(true));
