@@ -29,15 +29,20 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// How long a ping may go unanswered before the connection is closed.
 const PING_ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// How long a shutdown waits for open connections before closing them. As long as the request timeout, so a request
+/// in flight finishes, while a connection that is only idle, or trickling a next request, can't hold the shutdown for
+/// the whole idle limit.
+const DRAIN_WITHIN: Duration = Duration::from_secs(30);
 
 /// The limits on a client: how long it may be slow, and how many may be connected.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// How long a new connection has to send its first request's headers, which includes the protocol detection that
-    /// comes before them. A TLS handshake has the same limit.
+    /// comes before them. A TLS handshake has the same limit, counted before the first request's.
     pub first_request: Duration,
     /// How long an HTTP/1 connection may wait for its next request, or for the rest of a request's headers, before it
-    /// is closed. Longer than any proxy keeps an idle upstream connection, or the proxy would race the close.
+    /// is closed. Longer than any proxy keeps an idle upstream connection, or the proxy would race the close. So after
+    /// its first request a slow client can hold a connection this long; the cap and a proxy bound that.
     pub idle: Duration,
     /// The most connections served at once, counted from accept; one past it is closed at once.
     pub max_connections: usize,
@@ -60,7 +65,7 @@ pub async fn serve(
     let signalled = handle.clone();
     tokio::spawn(async move {
         shutdown.await;
-        signalled.graceful_shutdown(None);
+        signalled.graceful_shutdown(Some(DRAIN_WITHIN));
     });
     let permits = Arc::new(Semaphore::new(limits.max_connections));
     match tls {
@@ -69,7 +74,7 @@ pub async fn serve(
             limit_slow_clients(server, limits)
                 .handle(handle)
                 .map(|acceptor| Capped {
-                    inner: acceptor,
+                    inner: acceptor.handshake_timeout(limits.first_request),
                     permits,
                 })
                 .serve(app.into_make_service())
@@ -271,7 +276,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn plain_closes_an_idle_connection_and_a_half_sent_next_request() -> anyhow::Result<()> {
+    async fn plain_closes_a_half_sent_next_request_after_the_idle_limit() -> anyhow::Result<()> {
         // Arrange
         let (addr, _stop, _task) = start(None, limits(LONG, Duration::from_millis(200))).await?;
         let mut client = TcpStream::connect(addr).await?;
@@ -326,6 +331,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tls_closes_a_stalled_handshake() -> anyhow::Result<()> {
+        // Arrange
+        let a = pair()?;
+        let config = RustlsConfig::from_pem(a.cert.into_bytes(), a.key.into_bytes()).await?;
+        let (addr, _stop, _task) = start(Some(config), limits(Duration::from_millis(200), LONG)).await?;
+        let mut client = TcpStream::connect(addr).await?;
+
+        // Act
+        let closed = read_until_closed(&mut client).await;
+
+        // Assert
+        assert_that!(closed, ok(anything()));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn refuses_connections_past_the_cap_and_serves_the_others() -> anyhow::Result<()> {
         // Arrange
         let (addr, _stop, _task) = start(
@@ -343,7 +364,10 @@ mod tests {
 
         // Act
         let mut refused = Vec::new();
-        tokio::time::timeout(BOUND, b.read_to_end(&mut refused)).await?.ok();
+        let started = tokio::time::Instant::now();
+        // A refusal is a close with nothing sent, or a reset.
+        let refusal = tokio::time::timeout(BOUND, b.read_to_end(&mut refused)).await?;
+        let refused_within = started.elapsed();
         a.write_all(HEALTHZ.as_bytes()).await?;
         let from_a = read_response(&mut a).await?;
         let mut from_c = String::new();
@@ -364,7 +388,9 @@ mod tests {
         }
 
         // Assert
-        assert_that!(refused, is_empty());
+        assert_that!(refusal.is_err() || refused.is_empty(), eq(true));
+        // Well under the 5 s timeouts, so a close by a timeout can't pass for a refusal.
+        assert_that!(refused_within, lt(Duration::from_secs(1)));
         assert_that!(from_a, starts_with("HTTP/1.1 200"));
         assert_that!(from_c, starts_with("HTTP/1.1 200"));
         Ok(())
