@@ -91,6 +91,8 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
             documents: service::DocumentLimits {
                 image_max_bytes: config.document_image_max_bytes,
                 max_images: config.document_max_images,
+                item_max_images: config.item_max_images,
+                item_images_max_bytes: config.item_images_max_bytes,
             },
             password_hash_limit: config.password_hash_limit,
         },

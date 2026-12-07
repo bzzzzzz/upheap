@@ -228,6 +228,13 @@ impl NewDocumentVersion {
 /// The most bytes a version's source may have.
 pub const MAX_SOURCE_BYTES: usize = 1_048_576;
 
+/// The most documents an item may have. Listing an item's documents reads every one with every version summary.
+pub const MAX_DOCUMENTS: usize = 50;
+
+/// The most versions a document may have. Nothing is deleted, so this bounds what one document stores, and what
+/// listing an item's documents reads.
+pub const MAX_VERSIONS: usize = 500;
+
 /// The most top-level blocks a version may have. The diff between two versions is quadratic in their blocks, and every
 /// block is a row written per version.
 pub const MAX_BLOCKS: usize = 2_000;

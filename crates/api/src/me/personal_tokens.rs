@@ -82,6 +82,7 @@ async fn list_personal_tokens(
         (status = 201, body = PersonalTokenMadeDto),
         (status = 401, description = "`unauthenticated`: no session cookie, or the request carried a bearer token", body = Problem),
         (status = 403, description = "`csrf_header_missing`", body = Problem),
+        (status = 409, description = "`too_many_personal_tokens`: the user has 50 live tokens; revoke one first", body = Problem),
         (status = 422, description = "`field_empty` or `invalid_fields` (`field` `name`)", body = Problem),
     ))]
 async fn make_personal_token(
