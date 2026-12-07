@@ -12,7 +12,7 @@ use api_types::common::{QuestionDto, QuestionStateDto};
 use api_types::questions::{QuestionPatchDto, ReplyDto};
 use clap::Args;
 
-use crate::commands::heap_api::{HeapApi, read_context, read_text_flag};
+use crate::commands::heap_api::{HeapApi, read_text_file, read_text_flag};
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs, UsageError};
 use crate::error::QuestionRefusal;
@@ -53,7 +53,7 @@ pub async fn run_reply(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(
     }
     let comment = match (&args.comment, &args.comment_file) {
         (Some(text), _) => Some(read_text_flag(text, "--comment", app).await?),
-        (None, Some(path)) => Some(read_context(path, app).await?),
+        (None, Some(path)) => Some(read_text_file(path, "--comment-file", app).await?),
         (None, None) => None,
     };
     let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;

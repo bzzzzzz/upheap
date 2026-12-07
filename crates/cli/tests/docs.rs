@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_a_run, cli_in_heap, key};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -561,5 +561,77 @@ async fn doc_diff_refuses_a_first_version_and_names_a_missing_one() -> Result<()
     );
     expect_that!(missing.exited(4), eq(true));
     expect_that!(missing.stderr, contains_substring(format!("{name} v7")));
+    Ok(())
+}
+
+/// A server with Ada, her CLI in a run on an item, with `work` as its working directory, and the item's key.
+async fn with_item_in_a_run(work: &std::path::Path) -> Result<(TestServer, TestCli, String)> {
+    let server = TestServer::start().await?;
+    let (ada, items) = ada_with_items(&server).await?;
+    let item = key(&items[0])?.to_owned();
+    let cli = cli_in_a_run(&server, &ada, &item, work).await?;
+    Ok((server, cli, item))
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_doc_add_and_revise_read_only_a_file_under_the_working_directory() -> Result<()> {
+    // Arrange
+    let work = tempfile::tempdir()?;
+    let elsewhere = tempfile::tempdir()?;
+    let outside = file(&elsewhere, "plan.md", FIRST)?;
+    std::fs::write(work.path().join("plan.md"), FIRST)?;
+    let inside = "plan.md";
+    let (_server, cli, item) = with_item_in_a_run(work.path()).await?;
+
+    // Act
+    let refused_add = cli.run(&["doc", "add", &item, "--file", &outside]).await;
+    let added = cli.run(&["doc", "add", &item, "--file", inside]).await;
+    let refused_revise = cli
+        .run(&["doc", "revise", &format!("{item}.d1"), "--file", &outside])
+        .await;
+
+    // Assert
+    expect_that!(refused_add.exited(2), eq(true));
+    expect_that!(refused_add.stderr, contains_substring("working directory"));
+    expect_that!(added.exited(0), eq(true));
+    expect_that!(refused_revise.exited(2), eq(true));
+    expect_that!(refused_revise.stderr, contains_substring("working directory"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_run_an_image_outside_the_working_directory_is_refused_and_one_inside_is_uploaded() -> Result<()> {
+    // Arrange
+    let outer = tempfile::tempdir()?;
+    let work = outer.path().join("work");
+    std::fs::create_dir(&work)?;
+    std::fs::write(outer.path().join("secret.png"), PNG)?;
+    std::fs::write(work.join("mockup.png"), PNG)?;
+    let absolute = outer.path().join("secret.png").display().to_string();
+    let (_server, cli, item) = with_item_in_a_run(&work).await?;
+    let escaping = work.join("escaping.md");
+    std::fs::write(&escaping, "# Plan\n\n![a](../secret.png)\n")?;
+    let named = work.join("named.md");
+    std::fs::write(&named, format!("# Plan\n\n![a]({absolute})\n"))?;
+    let fine = work.join("fine.md");
+    std::fs::write(&fine, "# Plan\n\n![a](mockup.png)\n")?;
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+
+    // Act
+    let by_parent = cli.run(&["doc", "add", &item, "--file", &path(&escaping)]).await;
+    let by_absolute = cli.run(&["doc", "add", &item, "--file", &path(&named)]).await;
+    let listed = cli.run(&["doc", "list", &item, "--quiet"]).await;
+    let inside = cli.run(&["doc", "add", &item, "--file", &path(&fine)]).await;
+
+    // Assert
+    expect_that!(by_parent.exited(2), eq(true));
+    expect_that!(by_parent.stderr, contains_substring("../secret.png"));
+    expect_that!(by_parent.stderr, contains_substring("working directory"));
+    expect_that!(by_absolute.exited(2), eq(true));
+    expect_that!(by_absolute.stderr, contains_substring(absolute.clone()));
+    expect_that!(listed.stdout, eq(""));
+    expect_that!(inside.exited(0), eq(true));
     Ok(())
 }

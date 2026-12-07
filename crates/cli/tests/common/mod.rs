@@ -93,6 +93,29 @@ pub async fn cli_in_heap(server: &TestServer, user: &TestUser) -> Result<TestCli
     Ok(cli)
 }
 
+/// A CLI in a run claimed on `item`, with `working_dir` as its working directory.
+pub async fn cli_in_a_run(
+    server: &TestServer,
+    user: &TestUser,
+    item: &str,
+    working_dir: &std::path::Path,
+) -> Result<TestCli> {
+    server
+        .send(
+            user,
+            "POST",
+            &format!("/teams/ada/heaps/personal/items/{item}/turn"),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
+        )
+        .await?;
+    let mut cli = cli_in_heap(server, user).await?;
+    cli.run(&["work", "accept", HEAP]).await;
+    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
+    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.env.working_dir = Some(working_dir.to_path_buf());
+    Ok(cli)
+}
+
 pub fn lines_with<'a>(text: &'a str, needle: &str) -> Vec<&'a str> {
     text.lines().filter(|line| line.contains(needle)).collect()
 }
@@ -566,6 +589,7 @@ impl TestCli {
                 time_zone: Some("Europe/Berlin".to_owned()),
                 config_dir: Some(config_dir.path().to_path_buf()),
                 hostname: Some("ada-laptop".to_owned()),
+                working_dir: None,
                 now: jiff::Timestamp::now(),
             },
             config_dir,

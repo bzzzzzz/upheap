@@ -1089,8 +1089,9 @@ async fn question_list_with_a_heap_keeps_only_that_heaps_questions() -> Result<(
 #[tokio::test]
 async fn a_document_review_is_asked_commented_on_and_answered_with_changes_requested() -> Result<()> {
     // Arrange
-    let (server, ada, cli, task) = task_in_a_done_run().await?;
+    let (server, ada, mut cli, task) = task_in_a_done_run().await?;
     let dir = tempfile::tempdir()?;
+    cli.env.working_dir = Some(dir.path().to_path_buf());
     let path = dir.path().join("plan.md");
     std::fs::write(&path, "# The plan\n\nPaint the fence.\n")?;
     let path = path.to_string_lossy().into_owned();
