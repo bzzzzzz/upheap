@@ -114,8 +114,8 @@ pub enum ServiceError {
     /// A write to an item whose open turn another person opened: it is theirs until the turn ends.
     #[error("{}'s agent has this item", .holder.display_name.as_str())]
     ItemHeld { key: ItemKey, holder: Box<User> },
-    /// A send, or a request for changes, with an `changed_at` older than someone else's change to the item. The message is
-    /// the newest such change, and how many more there were; `changed_at` is the item's newest entry now.
+    /// A send, or a request for changes, with a `changed_at` older than someone else's change to the item. The message
+    /// is the newest such change, and how many more there were; `changed_at` is the item's newest entry now.
     #[error("{title}")]
     ItemChanged { title: String, changed_at: Timestamp },
     /// The heap asked to be a parent can't be one.

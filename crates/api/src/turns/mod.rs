@@ -28,7 +28,9 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 /// item. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
 /// a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
 /// `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-/// `version` doesn't change. It takes an `changed_at` instead: the `changed_at` of the item as the sender read it, and the send is refused as `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with an open question may be sent: the turn opens, and the item waits as before.
+/// `version` doesn't change. It takes a `changed_at` instead, the item's as the sender read it: the send is refused as
+/// `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with
+/// an open question may be sent: the turn opens, and the item waits as before.
 /// A blocked item can't be sent until it is unblocked.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/items/{item}/turn", tag = "items", security(("session" = [])),
     params(ItemParams, TimeZoneHeader), request_body = SendToAgentDto,
@@ -98,8 +100,9 @@ async fn retry_turn(
 /// stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
 /// stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
 /// member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-/// only when the stage does. It takes an `changed_at` as the send does, and is refused as `item_changed` the same way. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
-/// back or was redone already, or a reminder) is `nothing_to_redo`.
+/// only when the stage does. It takes a `changed_at` as the send does, and is refused as `item_changed` the same way.
+/// An item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,
+/// or a reminder) is `nothing_to_redo`.
 #[utoipa::path(post, path = "/teams/{team}/heaps/{heap}/items/{item}/turn/redo", tag = "items", security(("session" = [])),
     params(ItemParams, TimeZoneHeader), request_body = RedoTurnDto,
     responses(

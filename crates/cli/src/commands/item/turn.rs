@@ -29,7 +29,7 @@ pub struct SendArgs {
     /// Add the item's heap to your default heaps if no agent of yours takes work from it
     #[arg(long)]
     pub accept_heap: bool,
-    /// When you read the item, as `item show` prints it: the send is refused if someone else changed the item since
+    /// The item's Changed at, as `item show` prints it: the send is refused if someone else changed the item since
     #[arg(long, value_name = "MILLIS")]
     pub changed_at: Option<i64>,
     #[command(flatten)]

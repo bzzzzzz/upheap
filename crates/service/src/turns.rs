@@ -28,9 +28,10 @@ use crate::items::{ItemChildren, ItemView, build_item_view};
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
-    /// Sends an item to an agent, `send` being its `reach`, `goal`, `line` and `accept_heap` as [`Self::create_item`] takes them: opens a turn of `reach` with an optional `line` from the person, going to the
-    /// next stable state, or to the `goal` the person picked (see [`pick_goal`]: a note as written may go straight to
-    /// defined, and opens there when sent all the way). Any member may.
+    /// Sends an item to an agent, `send` being its `reach`, `goal`, `line` and `accept_heap` as [`Self::create_item`]
+    /// takes them: opens a turn of `reach` with an optional `line` from the person, going to the next stable state, or
+    /// to the `goal` the person picked (see [`pick_goal`]: a note as written may go straight to defined, and opens
+    /// there when sent all the way). Any member may.
     ///
     /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::NeedsNoteOrTask`] on a reminder, to come or
     /// not (it must become a task first),
@@ -39,9 +40,9 @@ impl Services {
     /// with `accept_heap`, is added to the sender's agent heaps in the same transaction. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
     /// item can't be sent to fails with a validation error on the goal, after those refusals.
     ///
-    /// With `changed_at`, the time of the newest history entry of the item the sender read, a later entry by someone else
-    /// fails with [`ServiceError::ItemChanged`], after those refusals and before anything is written. Without it the
-    /// send goes on whatever changed.
+    /// With `changed_at`, the time of the newest history entry of the item the sender read, a later entry by someone
+    /// else fails with [`ServiceError::ItemChanged`], after those refusals and before anything is written. Without it
+    /// the send goes on whatever changed.
     pub async fn send_to_agent(
         &self,
         principal: Principal,
@@ -229,8 +230,8 @@ impl Services {
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::NothingToRedo`] when the item is a
     /// reminder, has an open turn, or its latest turn wasn't reached or is redone already. As for
     /// [`Self::send_to_agent`], a heap the asker's agent doesn't take work from fails with
-    /// [`ServiceError::HeapNotAgents`] unless `accept_heap` adds it. `changed_at` is checked as for [`Self::send_to_agent`],
-    /// after the refusals of the item and its turn.
+    /// [`ServiceError::HeapNotAgents`] unless `accept_heap` adds it. `changed_at` is checked as for
+    /// [`Self::send_to_agent`], after the refusals of the item and its turn.
     pub async fn redo_turn(
         &self,
         principal: Principal,
@@ -481,10 +482,11 @@ impl Services {
     }
 }
 
-/// Refuses with [`ServiceError::ItemChanged`] when `changed_at` is given and someone other than the caller made an entry about
-/// `item` after it, naming the newest such entry and counting the rest. Run it under the heap lock: the read is a
-/// locking one, so it sees what committed while this waited. The one read gets every entry after `changed_at`, the
-/// caller's own included, so the newest of them is the value to repeat with, and a read of its own couldn't be stale.
+/// Refuses with [`ServiceError::ItemChanged`] when `changed_at` is given and someone other than the caller made an
+/// entry about `item` after it, naming the newest such entry and counting the rest. Run it under the heap lock: the
+/// read is a locking one, so it sees what committed while this waited. The one read gets every entry after
+/// `changed_at`, the caller's own included, so the newest of them is the value to repeat with, and a read of its own
+/// couldn't be stale.
 async fn ensure_unchanged_since(
     db: &impl ConnectionTrait,
     principal: Principal,

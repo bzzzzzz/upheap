@@ -1741,7 +1741,9 @@ export interface paths {
          *     item. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
          *     a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
          *     `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-         *     `version` doesn't change. It takes an `changed_at` instead: the `changed_at` of the item as the sender read it, and the send is refused as `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with an open question may be sent: the turn opens, and the item waits as before.
+         *     `version` doesn't change. It takes a `changed_at` instead, the item's as the sender read it: the send is refused as
+         *     `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with
+         *     an open question may be sent: the turn opens, and the item waits as before.
          *     A blocked item can't be sent until it is unblocked.
          */
         post: operations["send_to_agent"];
@@ -1771,8 +1773,9 @@ export interface paths {
          *     stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
          *     stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
          *     member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-         *     only when the stage does. It takes an `changed_at` as the send does, and is refused as `item_changed` the same way. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
-         *     back or was redone already, or a reminder) is `nothing_to_redo`.
+         *     only when the stage does. It takes a `changed_at` as the send does, and is refused as `item_changed` the same way.
+         *     An item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,
+         *     or a reminder) is `nothing_to_redo`.
          */
         post: operations["redo_turn"];
         delete?: never;
@@ -5526,9 +5529,9 @@ export interface components {
             accept_heap?: boolean;
             /**
              * Format: int64
-             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the item
-             *     (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its
-             *     `hint` is the item's `changed_at` now. Absent or `null`: no check.
+             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
+             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
+             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
              */
             changed_at?: number | null;
             /** @description What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required. */
@@ -5770,9 +5773,9 @@ export interface components {
             accept_heap?: boolean;
             /**
              * Format: int64
-             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the item
-             *     (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its
-             *     `hint` is the item's `changed_at` now. Absent or `null`: no check.
+             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
+             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
+             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
              */
             changed_at?: number | null;
             goal?: null | components["schemas"]["Goal"];
