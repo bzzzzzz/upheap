@@ -114,7 +114,7 @@ async fn nothing_waiting_is_an_empty_list() -> Result<()> {
     let waiting = waiting(&app, &session).await?;
 
     // Assert
-    expect_that!(waiting, eq(&json!({ "count": 0, "rows": [] })));
+    expect_that!(waiting, eq(&json!({ "count": 0, "rows": [], "heaps_left_out": 0 })));
     Ok(())
 }
 
