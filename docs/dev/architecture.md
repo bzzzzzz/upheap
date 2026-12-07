@@ -530,8 +530,10 @@ registration and on every request.
    - **Start and callback.** The start keeps the nonce and verifier on a row keyed by the hash of a random `state`,
      and puts the `state` in a cookie, so the callback accepts an answer only from the browser that started, and only
      for a few minutes.
-   - **Discovery is fetched on every start and callback,** not cached and not at startup: sign-ins are rare, keys
-     rotate, and a provider that is down never stops the server or local sign-in.
+   - **Discovery is kept for a few minutes,** behind one lock, so starts that arrive together cause one fetch and
+     anonymous starts can't make the server flood the provider. Keys rotate, so a token signed by a key we don't have
+     fetches it again, at most once a minute. It isn't fetched at startup, and a failed fetch fails only that
+     sign-in, so a provider that is down never stops the server or local sign-in.
    - **Matching is by `(issuer, subject)`, never by email.** The issuer is the string as configured, and the subject
      is the claim the operator names. A new identity needs a verified email that no account has: an email that
      matches a local account is refused rather than linked ([decisions.md](decisions.md) §38). The person then picks

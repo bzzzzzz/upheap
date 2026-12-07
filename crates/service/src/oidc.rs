@@ -3,8 +3,13 @@
 //! A sign-in starts with a row in `oidc_sign_ins` holding the nonce and PKCE verifier, keyed by the hash of the
 //! `state` the browser carries in a cookie and to the provider. The callback finds the row by it, has openidconnect
 //! exchange the code and check the ID token, and then either opens a session for a known identity or keeps the
-//! verified name and email on the row for the username step. Discovery is fetched on every start and callback, so a
-//! provider that is down never stops the server.
+//! verified name and email on the row for the username step.
+//!
+//! The provider's discovery document and keys are fetched on the first start or callback that needs them, never at
+//! startup, and kept for [`DISCOVERY_LIFETIME`]. One lock covers the fetch, so starts that arrive together cause one
+//! fetch, and anonymous starts can't make the server hit the provider at their own rate. A failed fetch isn't kept:
+//! it fails that sign-in only, so a provider that is down never stops the server. Keys rotate, so an ID token signed
+//! by a key the kept ones don't have fetches discovery again, at most once per [`KEY_REFETCH_AFTER`].
 //!
 //! With provider logout on, the ID token is kept with the session, and signing out fetches discovery again to build
 //! the provider's logout URL from it (RP-initiated logout). Any failure there leaves a plain sign-out of Upheap.
@@ -14,23 +19,26 @@
 //! Nothing here logs a token, a code, the client secret, the state or the verifier.
 
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use domain::Timestamp;
 use domain::handle::Handle;
 use domain::oidc::{choose_display_name, is_app_path, pending_sign_in_ends_at};
 use domain::text::Name;
 use domain::user::{DisplayName, Email};
 use domain::validation::Field;
+use domain::{Duration, Timestamp};
 use openidconnect::core::{CoreClient, CoreIdToken, CoreIdTokenClaims, CoreResponseType};
 use openidconnect::{
-    AuthenticationFlow, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
-    EndpointSet, IssuerUrl, LogoutRequest, Nonce, PkceCodeChallenge, PkceCodeVerifier, PostLogoutRedirectUrl,
-    ProviderMetadataWithLogout, RedirectUrl, Scope, TokenResponse,
+    AuthenticationFlow, AuthorizationCode, ClaimsVerificationError, ClientId, ClientSecret, CsrfToken,
+    EndpointMaybeSet, EndpointNotSet, EndpointSet, IssuerUrl, LogoutRequest, Nonce, PkceCodeChallenge,
+    PkceCodeVerifier, PostLogoutRedirectUrl, ProviderMetadataWithLogout, RedirectUrl, Scope,
+    SignatureVerificationError, TokenResponse,
 };
 use serde_json::Value;
 use store::oidc_sign_ins::{NewOidcSignIn, OidcSignIn, VerifiedIdentity};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
+use tokio::sync::Mutex;
 
 use crate::auth::{SessionGrant, random_token, sha256_hex};
 use crate::group_teams::{Groups, read_groups, token_payload};
@@ -39,6 +47,12 @@ use crate::{ServiceError, Services};
 
 /// The path the provider sends the person back to, after `BASE_URL`.
 const CALLBACK_PATH: &str = "/api/v1/auth/oidc/callback";
+
+/// How long the provider's discovery document and keys are kept.
+const DISCOVERY_LIFETIME: Duration = Duration::from_minutes(5);
+
+/// An ID token signed by a key we don't have fetches discovery again only when it was fetched at least this long ago.
+const KEY_REFETCH_AFTER: Duration = Duration::from_minutes(1);
 
 /// The provider's answers are awaited this long.
 const HTTP_TIMEOUT: StdDuration = StdDuration::from_secs(10);
@@ -76,6 +90,9 @@ pub struct OidcSettings {
     /// Follows no redirects, which would open the server to SSRF through a provider's answers, and gives up after
     /// [`HTTP_TIMEOUT`].
     http: reqwest::Client,
+    /// The provider's discovery document and keys with when they were fetched, shared by every clone. The lock is held
+    /// through a fetch, so requests that arrive together cause one.
+    discovered: Arc<Mutex<Option<(ProviderMetadataWithLogout, Timestamp)>>>,
 }
 
 /// The client for the provider's answers: no redirects, which would open the server to SSRF, and [`HTTP_TIMEOUT`].
@@ -132,6 +149,7 @@ impl OidcSettings {
             redirect_uri: RedirectUrl::new(format!("{app_url}{CALLBACK_PATH}"))
                 .map_err(OidcSettingsError::RedirectUri)?,
             http,
+            discovered: Arc::default(),
         })
     }
 
@@ -308,7 +326,7 @@ impl Services {
         if let Err(error) = store::oidc_sign_ins::delete_ended_oidc_sign_ins(&self.db, now, HOUSEKEEPING_BATCH).await {
             tracing::warn!(?error, "can't delete ended provider sign-ins");
         }
-        let client = match discover(oidc).await {
+        let client = match discover(oidc, now, false).await {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!(
@@ -406,7 +424,7 @@ impl Services {
 
         // Groups matter only when a team is mapped to them.
         let groups_claim = (!self.settings.group_teams.is_empty()).then_some(oidc.groups_claim());
-        let claims = match verify_code(oidc, groups_claim, code, current).await {
+        let claims = match verify_code(oidc, groups_claim, code, current, now).await {
             Ok(claims) => claims,
             Err(failure) => return refuse(failure.reason(), failure.log(), None).await,
         };
@@ -623,9 +641,29 @@ async fn discover_metadata(oidc: &OidcSettings) -> Result<ProviderMetadataWithLo
     ProviderMetadataWithLogout::discover_async(oidc.issuer.clone(), &oidc.http).await
 }
 
-/// Fetches the provider's discovery document and keys, and makes the client for them.
-async fn discover(oidc: &OidcSettings) -> Result<ProviderClient, DiscoveryFailure> {
+/// The provider's discovery document and keys: those kept while they are younger than [`DISCOVERY_LIFETIME`], else
+/// fetched. With `refetch`, fetched again unless those kept are younger than [`KEY_REFETCH_AFTER`]. A failed fetch
+/// leaves what was kept.
+async fn provider_metadata(
+    oidc: &OidcSettings,
+    now: Timestamp,
+    refetch: bool,
+) -> Result<ProviderMetadataWithLogout, DiscoveryFailure> {
+    let mut discovered = oidc.discovered.lock().await;
+    let keep_for = if refetch { KEY_REFETCH_AFTER } else { DISCOVERY_LIFETIME };
+    if let Some((metadata, fetched_at)) = discovered.as_ref()
+        && now.since(*fetched_at) < keep_for
+    {
+        return Ok(metadata.clone());
+    }
     let metadata = discover_metadata(oidc).await?;
+    *discovered = Some((metadata.clone(), now));
+    Ok(metadata)
+}
+
+/// The client for the provider's discovery document and keys, as [`provider_metadata`] gives them.
+async fn discover(oidc: &OidcSettings, now: Timestamp, refetch: bool) -> Result<ProviderClient, DiscoveryFailure> {
+    let metadata = provider_metadata(oidc, now, refetch).await?;
     Ok(
         CoreClient::from_provider_metadata(metadata, oidc.client_id.clone(), Some(oidc.client_secret.clone()))
             .set_redirect_uri(oidc.redirect_uri.clone()),
@@ -748,19 +786,15 @@ impl VerifyFailure {
 /// Exchanges the code with the sign-in's verifier, and checks the ID token's signature, issuer, audience, expiry and
 /// the sign-in's nonce. A network failure is told apart from a provider that answered no.
 /// The subject is read from the claim `oidc.subject_claim()`, and the groups from `groups_claim` when it is given.
+/// An ID token signed by a key we don't have is checked once more against keys fetched again, as `now` allows.
 async fn verify_code(
     oidc: &OidcSettings,
     groups_claim: Option<&str>,
     code: String,
     sign_in: &OidcSignIn,
+    now: Timestamp,
 ) -> Result<IdentityClaims, VerifyFailure> {
-    let client = match discover(oidc).await {
-        Ok(client) => client,
-        Err(error @ openidconnect::DiscoveryError::Request(_)) => {
-            return Err(VerifyFailure::Unreachable(discovery_kind(&error)));
-        }
-        Err(error) => return Err(VerifyFailure::Refused(discovery_kind(&error))),
-    };
+    let client = verify_discover(oidc, now, false).await?;
     let request = client
         .exchange_code(AuthorizationCode::new(code))
         .map_err(|_| VerifyFailure::Refused("no token endpoint"))?
@@ -772,9 +806,24 @@ async fn verify_code(
         openidconnect::RequestTokenError::Other(_) => VerifyFailure::Refused("token request failed"),
     })?;
     let id_token = response.id_token().ok_or(VerifyFailure::Refused("no ID token"))?;
-    let claims = id_token
-        .claims(&client.id_token_verifier(), &Nonce::new(sign_in.nonce.clone()))
-        .map_err(|_| VerifyFailure::Refused("ID token not valid"))?;
+    let nonce = Nonce::new(sign_in.nonce.clone());
+    let refetched;
+    let claims = match id_token.claims(&client.id_token_verifier(), &nonce) {
+        Err(ClaimsVerificationError::SignatureVerification(SignatureVerificationError::NoMatchingKey)) => {
+            refetched = verify_discover(oidc, now, true).await?;
+            id_token.claims(&refetched.id_token_verifier(), &nonce)
+        }
+        checked => checked,
+    }
+    .map_err(|_| VerifyFailure::Refused("ID token not valid"))?;
     IdentityClaims::read(claims, id_token.to_string(), oidc.subject_claim(), groups_claim)
         .ok_or(VerifyFailure::Refused("the ID token has no usable subject claim"))
+}
+
+/// [`discover`], with a network failure told apart from a provider that answered no.
+async fn verify_discover(oidc: &OidcSettings, now: Timestamp, refetch: bool) -> Result<ProviderClient, VerifyFailure> {
+    discover(oidc, now, refetch).await.map_err(|error| match error {
+        openidconnect::DiscoveryError::Request(_) => VerifyFailure::Unreachable(discovery_kind(&error)),
+        _ => VerifyFailure::Refused(discovery_kind(&error)),
+    })
 }
