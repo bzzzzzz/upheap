@@ -161,7 +161,46 @@ async fn a_refused_sign_in_mails_a_new_link_and_cancels_the_earlier_one() -> Res
 
 #[gtest]
 #[tokio::test]
-async fn a_taken_address_is_refused_as_before_and_mails_nothing() -> Result<()> {
+async fn a_taken_address_answers_as_a_free_one_and_mails_its_owner() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    let first = register(&app, EMAIL).await?;
+    common::wait_for_mails(dir.path(), 1).await?;
+    let mut again = body(EMAIL);
+    again["username"] = json!("grace");
+    again["password"] = json!("another long password");
+
+    // Act
+    let taken = app
+        .send(Method::POST, "/api/v1/auth/register", None, Some(again))
+        .await?;
+    let mails = common::wait_for_mails(dir.path(), 2).await?;
+    let signed_in = sign_in(&app, "grace", "another long password").await?;
+
+    // Assert
+    expect_that!(taken.status, eq(StatusCode::ACCEPTED));
+    expect_that!(taken.body, eq(&first.body));
+    expect_that!(taken.body, eq(&json!({ "email": EMAIL })));
+    expect_that!(taken.session_cookie.is_none(), eq(true));
+    expect_that!(std::fs::read_dir(dir.path())?.count(), eq(2));
+    expect_that!(mails[1], contains_substring(format!("To: {EMAIL}")));
+    expect_that!(
+        mails[1],
+        contains_substring("Subject: Someone tried to sign up with your Upheap address")
+    );
+    expect_that!(
+        mails[1],
+        contains_substring(format!("@{}", common::username_for(EMAIL)))
+    );
+    expect_that!(mails[1], not(contains_substring("/confirm/")));
+    expect_that!(signed_in.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_taken_address_with_a_taken_username_is_refused_for_the_username() -> Result<()> {
     // Arrange
     let dir = tempfile::tempdir()?;
     let app = TestApp::start().await?.with_mail(dir.path())?;
@@ -173,7 +212,8 @@ async fn a_taken_address_is_refused_as_before_and_mails_nothing() -> Result<()> 
 
     // Assert
     expect_that!(taken.status, eq(StatusCode::CONFLICT));
-    expect_that!(problem_code(&taken), eq("email_taken"));
+    expect_that!(problem_code(&taken), eq("handle_taken"));
+    expect_that!(taken.body["field"], eq(&json!("username")));
     expect_that!(std::fs::read_dir(dir.path())?.count(), eq(1));
     Ok(())
 }

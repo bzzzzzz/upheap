@@ -45,13 +45,15 @@ async fn registration_options(State(state): State<AppState>) -> Json<Registratio
 }
 
 /// Creates an account with a personal team and heap, and signs in. On a server with mail set up it doesn't sign in:
-/// the account can't sign in until it opens the confirmation link mailed to its address.
+/// the account can't sign in until it opens the confirmation link mailed to its address. With mail set up, an
+/// address another account has answers the same as a free one (`202`), nothing is made, and the owner is mailed a
+/// notice; without mail it is refused with `409 email_taken`.
 #[utoipa::path(post, path = "/auth/register", tag = "auth", request_body = RegisterRequest,
     responses(
         (status = 201, description = "Registered and signed in; sets the session cookie", body = UserDto),
         (status = 202, description = "With mail set up: made, and a confirmation link is mailed; not signed in", body = ConfirmationSentDto),
         (status = 403, description = "`password_sign_in_off`: the server signs in through its provider only", body = Problem),
-        (status = 409, description = "`email_taken` (`field` `email`), or `handle_taken` (`field` `username`)", body = Problem),
+        (status = 409, description = "`email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`)", body = Problem),
         (status = 422, description = "Invalid email, name or password, or `invalid_handle` with a `hint`", body = Problem),
     ))]
 async fn register(
@@ -73,8 +75,8 @@ async fn register(
 
 /// Signs in with an email address or a username, and a password.
 ///
-/// Each account gets a few attempts per time window, counted together whether it's named by email address or by
-/// username, and so does each address or username without an account. Past that, attempts fail with `429` until
+/// Each email address and each username gets a few attempts per time window, counted apart and whether an account
+/// has it or not. Past that, attempts fail with `429` until
 /// the window ends, and a successful sign-in starts the count over.
 ///
 /// On a server with mail set up, the right password for an account that hasn't confirmed its address doesn't sign in:
