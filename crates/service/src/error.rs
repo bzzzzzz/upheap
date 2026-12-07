@@ -4,6 +4,7 @@ use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapParentError, MAX_TEAM_HEAPS};
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
+use domain::item::MAX_HEAP_OPEN_ITEMS;
 use domain::oauth::{AuthorizationError, GrantError, RevokeReason};
 use domain::parameter::ParameterError;
 use domain::password_reset::ResetLinkError;
@@ -125,6 +126,12 @@ pub enum ServiceError {
     /// Making a heap in a team that has the most heaps it may.
     #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
     TooManyHeaps,
+    /// Adding, reopening or moving an item into a heap that has the most non-closed items it may.
+    #[error(
+        "a heap may hold at most {} items that aren't closed; close some first",
+        MAX_HEAP_OPEN_ITEMS
+    )]
+    HeapFull,
     /// Archiving a heap without the request saying its active descendants go with it; `heaps` are those, in the
     /// order of the walk below the heap.
     #[error("This heap has heaps under it; archive them with it or move them first")]

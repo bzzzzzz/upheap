@@ -132,6 +132,7 @@ impl Services {
         {
             return Err(ServiceError::NoteHasHeaps { item_id });
         }
+        self.ensure_heap_has_room(&txn, to_heap).await?;
 
         let source_tags = store::tags::list_tags(&txn, from_heap).await?;
         let source_parameters = store::parameters::list_parameters_locking(&txn, from_heap).await?;

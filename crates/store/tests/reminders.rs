@@ -243,3 +243,36 @@ async fn a_reminder_to_come_is_not_counted_and_one_that_arrived_is() -> Result<(
     expect_that!(after_both, eq(3));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn non_closed_items_are_counted_with_reminders_to_come_and_without_closed_ones() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    w.add("k3x9b", Kind::Note, None).await?;
+    w.add("k3x9c", Kind::Reminder, Some(5_000)).await?;
+    let started = w.add("k3x9d", Kind::Note, None).await?;
+    let blocked = w.add("k3x9e", Kind::Note, None).await?;
+    let done = w.add("k3x9f", Kind::Note, None).await?;
+    for (item, state) in [
+        (&started, StateKind::InProgress),
+        (&blocked, StateKind::Blocked),
+        (&done, StateKind::Done),
+    ] {
+        let patch = ItemPatch {
+            state: Some(state),
+            ..ItemPatch::default()
+        };
+        let changed = item.apply_patch(&patch, w.user, at(1)?)?.context("changed")?;
+        store::items::update_item(&w.db, &changed, item.version, at(1)?)
+            .await?
+            .context("saved")?;
+    }
+
+    // Act
+    let counted = store::items::count_non_closed_items_locking(&w.db, w.heap).await?;
+
+    // Assert
+    expect_that!(counted, eq(4));
+    Ok(())
+}

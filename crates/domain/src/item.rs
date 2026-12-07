@@ -8,6 +8,10 @@ use crate::text::{parse_optional, parse_required};
 use crate::validation::{Field, ValidationError};
 use crate::{Duration, HeapId, ItemId, OptionId, ParameterId, RunId, TagId, Timestamp, UserId, Version};
 
+/// The most items that aren't closed a heap may hold, reminders to come counted. A size assumption: a heap's
+/// non-closed items are read and ranked together. A heap already over it keeps working; only adding to it is refused.
+pub const MAX_HEAP_OPEN_ITEMS: usize = 10_000;
+
 /// A closed item can be reopened for exactly 7 × 24 hours after it was closed, independent of timezones.
 pub const REOPEN_WINDOW: Duration = Duration::from_days(7);
 
