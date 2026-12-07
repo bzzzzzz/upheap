@@ -8,9 +8,10 @@
 //! The provider's discovery document and keys are fetched on the first start or callback that needs them, never at
 //! startup, and kept for [`DISCOVERY_LIFETIME`], so anonymous starts can't make the server hit the provider at their
 //! own rate. One lock covers the fetch, so starts that arrive together cause one fetch, and the fetch runs in its own
-//! task, so a request that goes away can't cancel it and leave nothing kept. A failed fetch fails the sign-ins that
-//! ask within [`RETRY_AFTER`] of it, without asking the provider again, so a provider that throttles or is down isn't
-//! asked again at the rate of the requests, and never stops the server. Keys rotate, so an ID token signed by a key
+//! task, so a request that goes away can't cancel it and leave nothing kept. A failed fetch is logged once, and fails
+//! the sign-ins that ask within [`RETRY_AFTER`] of it and have no fresh discovery to use, without asking the provider
+//! again, so a provider that throttles or is down isn't asked again at the rate of the requests, and never stops the
+//! server. Keys rotate, so an ID token signed by a key
 //! the kept ones don't have fetches discovery again, as long as the last fetch is [`RETRY_AFTER`] old.
 //!
 //! With provider logout on, the ID token is kept with the session, and signing out fetches discovery again to build
@@ -350,7 +351,8 @@ impl Services {
         let client = match discover(oidc, now, false).await {
             Ok(client) => client,
             Err(error) => {
-                tracing::warn!(kind = error.kind, "provider sign-in not started: discovery failed");
+                // The fetch logged the failure, once.
+                tracing::debug!(kind = error.kind, "provider sign-in not started: no discovery");
                 return Ok(OidcStart::Refused(OidcRefused {
                     reason: OidcRefusal::ProviderUnreachable,
                     redirect: redirect.map(str::to_owned),
@@ -693,7 +695,10 @@ async fn provider_metadata(
                     discovered.fetched = Some((metadata.clone(), now));
                     discovered.failed = None;
                 }
-                Err(failed) => discovered.failed = Some((*failed, now)),
+                Err(failed) => {
+                    tracing::warn!(kind = failed.kind, "provider discovery failed");
+                    discovered.failed = Some((*failed, now));
+                }
             }
             fetched
         }

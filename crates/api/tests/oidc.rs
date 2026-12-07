@@ -756,6 +756,24 @@ async fn a_failed_discovery_is_tried_again_only_after_a_minute() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_failed_refetch_for_a_rotated_key_leaves_the_kept_discovery_in_use() -> Result<()> {
+    let h = harness().await?;
+    let started = begin(&h.app, None).await?;
+    h.app.clock.advance(Duration::from_minutes(1));
+    h.provider.rotate_key();
+    h.provider.fail_discovery();
+
+    let callback = finish(&h, &started, sam()).await?;
+    let next = start(&h.app, None).await?;
+
+    expect_that!(location(&callback)?, eq(&refusal_location("provider_refused")));
+    expect_that!(next.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(h.provider.discoveries(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn discovery_is_fetched_again_once_it_is_five_minutes_old() -> Result<()> {
     let h = harness().await?;
     begin(&h.app, None).await?;
