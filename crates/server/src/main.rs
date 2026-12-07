@@ -10,6 +10,7 @@ mod assets;
 mod config;
 mod database;
 mod mail_command;
+mod serve;
 mod team_command;
 mod terminal;
 mod tls;
@@ -32,6 +33,9 @@ use tracing_subscriber::fmt::writer::BoxMakeWriter;
 /// threads on a lock and makes a busy multi-threaded server markedly slower.
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// How long a client has to send a request's headers, or a first request, before the connection is closed.
+const CLIENT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -134,20 +138,23 @@ async fn run(config: Config) -> anyhow::Result<()> {
         );
     }
     tracing::info!(addr = %config.bind_addr, base_url = %config.base_url, tls = tls.is_some(), mail, "listening");
-    match tls {
+    let tls_config = match tls {
         Some((tls_config, files)) => {
             tls::spawn_reload(tls_config.clone(), files);
-            tls::serve(listener.into_std()?, tls_config, app, shutdown_signal())
-                .await
-                .context("server failed")?;
+            Some(tls_config)
         }
-        None => {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await
-                .context("server failed")?;
-        }
-    }
+        None => None,
+    };
+    serve::serve(
+        listener.into_std()?,
+        tls_config,
+        app,
+        shutdown_signal(),
+        CLIENT_TIMEOUT,
+        config.max_connections,
+    )
+    .await
+    .context("server failed")?;
     tracing::info!("shut down cleanly");
     Ok(())
 }

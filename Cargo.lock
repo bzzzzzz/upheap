@@ -4429,6 +4429,7 @@ dependencies = [
  "store",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tower-http",
  "tracing",
