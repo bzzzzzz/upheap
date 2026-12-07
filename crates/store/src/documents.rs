@@ -9,9 +9,10 @@ use domain::document::{
 use domain::document_image::{ImageAddress, ImageType};
 use domain::item::Title;
 use domain::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, JoinType,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 
 use crate::StoreError;
@@ -452,6 +453,43 @@ pub async fn insert_image(
     .exec_without_returning(db)
     .await?;
     Ok(())
+}
+
+/// How many images the item stores and their bytes together, every one counted whether a version names it or not.
+/// Reads each image's length, not its bytes; the count of images per item is capped, so the rows are few. A locking
+/// read (`FOR SHARE`, which Postgres refuses with an aggregate, hence one row per image), so that under the heap's
+/// lock it sees what committed while the caller waited, not an older snapshot.
+pub async fn measure_item_images(db: &impl ConnectionTrait, item_id: ItemId) -> Result<(u64, u64), StoreError> {
+    // The length's SQL type differs by database (Postgres gives int4), and decoding is strict, so it is cast.
+    let length = match db.get_database_backend() {
+        DatabaseBackend::MySql => "CAST(LENGTH(bytes) AS SIGNED)",
+        _ => "CAST(LENGTH(bytes) AS BIGINT)",
+    };
+    let lengths = document_images::Entity::find()
+        .lock_shared()
+        .select_only()
+        .expr(Expr::cust(length))
+        .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .into_tuple::<i64>()
+        .all(db)
+        .await?;
+    let bytes = lengths.iter().map(|length| u64::try_from(*length).unwrap_or(0)).sum();
+    Ok((lengths.len() as u64, bytes))
+}
+
+/// Whether the item has the image with hash `sha`. Reads no bytes. A locking read, as
+/// [`measure_item_images`] is.
+pub async fn has_image(db: &impl ConnectionTrait, item_id: ItemId, sha: &str) -> Result<bool, StoreError> {
+    let found = document_images::Entity::find()
+        .lock_shared()
+        .select_only()
+        .column(document_images::Column::Id)
+        .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(document_images::Column::Sha256.eq(sha))
+        .into_tuple::<String>()
+        .one(db)
+        .await?;
+    Ok(found.is_some())
 }
 
 /// The type and bytes of the image of `item_id` with hash `sha`, if it has one.

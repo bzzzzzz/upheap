@@ -7,6 +7,10 @@ use crate::{Duration, Timestamp};
 /// What a personal token's secret starts with. It tells one from an OAuth token and lets secret scanners find it.
 pub const PERSONAL_TOKEN_PREFIX: &str = "uph_";
 
+/// The most live (not revoked, not expired) personal tokens a user may have. Ended tokens stay in the table and
+/// don't count.
+pub const MAX_LIVE_PERSONAL_TOKENS: u64 = 50;
+
 /// How stale `last_used_at` may get before a use writes it again, so a burst of requests writes once a minute.
 pub const LAST_USED_PRECISION: Duration = Duration::from_minutes(1);
 

@@ -7,7 +7,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use domain::audit::AuditAction;
-use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
+use domain::document::{
+    Block, BlockKey, Document, DocumentNumber, DocumentVersion, MAX_DOCUMENTS, MAX_VERSIONS, NewDocumentVersion,
+    VersionNumber,
+};
 use domain::document_diff::{BlockSide, DiffBlock, diff_blocks};
 use domain::document_image::{ImageAddress, ImageType, image_destinations};
 use domain::heap::Heap;
@@ -160,10 +163,16 @@ impl Services {
                     .await?
                     .ok_or(ServiceError::NotFound)?;
                 let versions = store::documents::list_version_numbers_locking(txn, document.id).await?;
+                if versions.len() >= MAX_VERSIONS {
+                    return Err(ServiceError::TooManyVersions);
+                }
                 (document, VersionNumber::after(versions))
             }
             None => {
                 let documents = store::documents::list_documents_locking(txn, item.id).await?;
+                if documents.len() >= MAX_DOCUMENTS {
+                    return Err(ServiceError::TooManyDocuments);
+                }
                 let document = Document {
                     id: DocumentId::from_uuid(self.new_id(now)),
                     item_id: item.id,
@@ -197,8 +206,8 @@ impl Services {
 
     /// The documents of an item in number order, each with a summary of every version.
     ///
-    /// Size assumption: an item has a few documents and a document a few dozen versions, so this returns every
-    /// document with every version summary, without paging. Revisit if an item ever carries hundreds.
+    /// Size assumption: an item has at most [`MAX_DOCUMENTS`] documents and a document [`MAX_VERSIONS`] versions, so
+    /// this returns every document with every version summary, without paging.
     pub async fn list_documents(
         &self,
         principal: Principal,
@@ -263,7 +272,10 @@ impl Services {
 
     /// Stores `bytes` as an image of the item and gives its address, which is the same when the item has the image
     /// already. The caller checks the size. [`ValidationError::UnsupportedImage`] unless the bytes are a PNG, JPEG,
-    /// GIF or WebP image. Needs the permission publishing a document needs.
+    /// GIF or WebP image. Needs the permission publishing a document needs. For an image the item doesn't have yet,
+    /// fails with [`ServiceError::TooManyItemImages`] when the item stores the most images it may, and with
+    /// [`ServiceError::ItemImagesTooLarge`] when this one would take its images past the most bytes they may take
+    /// together ([`DocumentLimits`](crate::DocumentLimits)); both are read under the heap's lock.
     pub async fn upload_document_image(
         &self,
         principal: Principal,
@@ -276,11 +288,28 @@ impl Services {
         let found = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
+        let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         ensure_not_held(&txn, principal, &found).await?;
+        // Read again under the heap lock, with locking reads as publishing does: on MySQL a plain read would see the
+        // snapshot fixed by the first read above, and two uploads could both pass the caps.
+        find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
+        if !store::documents::has_image(&txn, item_id, address.sha()).await? {
+            let limits = self.document_limits();
+            let (count, stored_bytes) = store::documents::measure_item_images(&txn, item_id).await?;
+            if count >= u64::from(limits.item_max_images) {
+                return Err(ServiceError::TooManyItemImages {
+                    max: limits.item_max_images,
+                });
+            }
+            if stored_bytes.saturating_add(bytes.len() as u64) > limits.item_images_max_bytes {
+                return Err(ServiceError::ItemImagesTooLarge {
+                    max_bytes: limits.item_images_max_bytes,
+                });
+            }
+        }
         let now = self.now();
         store::documents::insert_image(&txn, self.new_id(now), item_id, &address, image_type, bytes, now).await?;
         txn.commit().await.map_err(StoreError::from)?;

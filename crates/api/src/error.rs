@@ -277,6 +277,17 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::CONFLICT, "heap_tree_too_deep", Category::Conflict)
         }
         ServiceError::TooManyHeaps => simple(StatusCode::CONFLICT, "too_many_heaps", Category::Conflict),
+        ServiceError::TooManyDocuments => simple(StatusCode::CONFLICT, "too_many_documents", Category::Conflict),
+        ServiceError::TooManyVersions => simple(StatusCode::CONFLICT, "too_many_versions", Category::Conflict),
+        ServiceError::TooManyItemImages { .. } => {
+            simple(StatusCode::CONFLICT, "too_many_item_images", Category::Conflict)
+        }
+        ServiceError::ItemImagesTooLarge { .. } => {
+            simple(StatusCode::CONFLICT, "item_images_too_large", Category::Conflict)
+        }
+        ServiceError::TooManyPersonalTokens { .. } => {
+            simple(StatusCode::CONFLICT, "too_many_personal_tokens", Category::Conflict)
+        }
         ServiceError::HeapFull => simple(StatusCode::CONFLICT, "heap_full", Category::Conflict),
         ServiceError::HeapParent(HeapParentError::Missing) => {
             simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)

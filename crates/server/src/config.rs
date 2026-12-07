@@ -49,6 +49,10 @@ pub struct Config {
     pub document_image_max_bytes: u64,
     /// `UPHEAP_DOCUMENT_MAX_IMAGES`, default 20: the most distinct images one document version may reference.
     pub document_max_images: u32,
+    /// `UPHEAP_ITEM_MAX_IMAGES`, default 100: the most images one item may store, whether a version names them or not.
+    pub item_max_images: u32,
+    /// `UPHEAP_ITEM_IMAGES_MAX_BYTES`, default 100 MiB: the most bytes the images of one item may take together.
+    pub item_images_max_bytes: u64,
     /// `LOG_FORMAT`: `json` (default) or `pretty`.
     pub log_format: LogFormat,
     /// `UPHEAP_OIDC_ISSUER`, `UPHEAP_OIDC_CLIENT_ID`, `UPHEAP_OIDC_CLIENT_SECRET` and `UPHEAP_OIDC_LABEL`, all or
@@ -158,6 +162,8 @@ impl Config {
         };
         let document_image_max_bytes = positive_number(&lookup, "UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", 5 * 1024 * 1024)?;
         let document_max_images = positive_number(&lookup, "UPHEAP_DOCUMENT_MAX_IMAGES", 20)?;
+        let item_max_images = positive_number(&lookup, "UPHEAP_ITEM_MAX_IMAGES", 100)?;
+        let item_images_max_bytes = positive_number(&lookup, "UPHEAP_ITEM_IMAGES_MAX_BYTES", 100 * 1024 * 1024)?;
         let log_format = match lookup("LOG_FORMAT").as_deref() {
             None | Some("json") => LogFormat::Json,
             Some("pretty") => LogFormat::Pretty,
@@ -240,6 +246,8 @@ impl Config {
             password_hash_limit,
             document_image_max_bytes,
             document_max_images,
+            item_max_images,
+            item_images_max_bytes,
             log_format,
             oidc,
             proxy_auth,
@@ -657,20 +665,30 @@ mod tests {
         let defaults = config(&base)?;
         assert_eq!(defaults.document_image_max_bytes, 5_242_880);
         assert_eq!(defaults.document_max_images, 20);
+        assert_eq!(defaults.item_max_images, 100);
+        assert_eq!(defaults.item_images_max_bytes, 104_857_600);
         let set = config(&[
             base[0],
             base[1],
             ("UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", "1000"),
             ("UPHEAP_DOCUMENT_MAX_IMAGES", "3"),
+            ("UPHEAP_ITEM_MAX_IMAGES", "7"),
+            ("UPHEAP_ITEM_IMAGES_MAX_BYTES", "2000"),
         ])?;
         assert_eq!(set.document_image_max_bytes, 1000);
         assert_eq!(set.document_max_images, 3);
+        assert_eq!(set.item_max_images, 7);
+        assert_eq!(set.item_images_max_bytes, 2000);
         for (name, value) in [
             ("UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", "0"),
             ("UPHEAP_DOCUMENT_IMAGE_MAX_BYTES", "5MB"),
             ("UPHEAP_DOCUMENT_MAX_IMAGES", "0"),
             ("UPHEAP_DOCUMENT_MAX_IMAGES", "-1"),
             ("UPHEAP_DOCUMENT_MAX_IMAGES", "many"),
+            ("UPHEAP_ITEM_MAX_IMAGES", "0"),
+            ("UPHEAP_ITEM_MAX_IMAGES", "many"),
+            ("UPHEAP_ITEM_IMAGES_MAX_BYTES", "0"),
+            ("UPHEAP_ITEM_IMAGES_MAX_BYTES", "100MB"),
         ] {
             let error = config(&[base[0], base[1], (name, value)]).expect_err("refused");
             assert!(error.to_string().contains(name), "{error}");

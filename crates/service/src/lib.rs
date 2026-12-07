@@ -109,14 +109,20 @@ pub struct DocumentLimits {
     pub image_max_bytes: u64,
     /// The most distinct images one version of a document may reference.
     pub max_images: u32,
+    /// The most images one item may store, whether a version names them or not.
+    pub item_max_images: u32,
+    /// The most bytes the images of one item may take together.
+    pub item_images_max_bytes: u64,
 }
 
 impl Default for DocumentLimits {
-    /// 5 MiB an image, 20 images a version.
+    /// 5 MiB an image, 20 images a version, 100 images and 100 MiB an item.
     fn default() -> Self {
         Self {
             image_max_bytes: 5 * 1024 * 1024,
             max_images: 20,
+            item_max_images: 100,
+            item_images_max_bytes: 100 * 1024 * 1024,
         }
     }
 }
