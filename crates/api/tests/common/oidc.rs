@@ -148,6 +148,10 @@ struct Shared {
     end_session: AtomicBool,
     /// Whether discovery answers with an error.
     discovery_fails: AtomicBool,
+    /// How many times the discovery document was asked for.
+    discoveries: AtomicUsize,
+    /// Whether discovery waits a second before it answers.
+    discovery_slow: AtomicBool,
     /// The ID token the token endpoint answered with last.
     last_id_token: Mutex<Option<String>>,
     /// The refresh tokens a public client holds, with what to issue when it refreshes.
@@ -209,6 +213,8 @@ impl FakeProvider {
             grants: Mutex::new(HashMap::new()),
             end_session: AtomicBool::new(false),
             discovery_fails: AtomicBool::new(false),
+            discoveries: AtomicUsize::new(0),
+            discovery_slow: AtomicBool::new(false),
             last_id_token: Mutex::new(None),
             refresh_tokens: Mutex::new(HashMap::new()),
             issued: AtomicUsize::new(0),
@@ -246,6 +252,16 @@ impl FakeProvider {
     /// Makes discovery answer with an error from now on, as a provider that is down does.
     pub fn fail_discovery(&self) {
         self.shared.discovery_fails.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes discovery wait a second before it answers from now on, as a provider that is slow does.
+    pub fn slow_discovery(&self) {
+        self.shared.discovery_slow.store(true, Ordering::SeqCst);
+    }
+
+    /// How many times the discovery document was asked for.
+    pub fn discoveries(&self) -> usize {
+        self.shared.discoveries.load(Ordering::SeqCst)
     }
 
     /// From now on the provider publishes and signs with a second key, under the key ID `rotated-key`.
@@ -399,6 +415,10 @@ pub fn parse_authorization(location: &str) -> Result<AuthorizationRequest> {
 }
 
 async fn discovery(State(shared): State<Arc<Shared>>) -> axum::response::Response {
+    shared.discoveries.fetch_add(1, Ordering::SeqCst);
+    if shared.discovery_slow.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
     if shared.discovery_fails.load(Ordering::SeqCst) {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }

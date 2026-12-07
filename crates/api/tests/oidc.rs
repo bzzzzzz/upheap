@@ -703,6 +703,123 @@ async fn a_provider_that_cant_be_reached_sends_the_person_back_to_sign_in() -> R
 
 #[gtest]
 #[tokio::test]
+async fn starts_together_fetch_discovery_once() -> Result<()> {
+    let h = harness().await?;
+
+    let (first, second) = tokio::join!(start(&h.app, None), start(&h.app, None));
+
+    expect_that!(first?.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(second?.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(h.provider.discoveries(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_start_that_goes_away_mid_fetch_still_keeps_the_discovery() -> Result<()> {
+    let h = harness().await?;
+    h.provider.slow_discovery();
+
+    // Dropped once the provider has been asked, as when the client hangs up.
+    tokio::select! {
+        _ = start(&h.app, None) => anyhow::bail!("the start answered before the provider did"),
+        () = async {
+            while h.provider.discoveries() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let next = start(&h.app, None).await?;
+
+    expect_that!(next.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(h.provider.discoveries(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_failed_discovery_is_tried_again_only_after_a_minute() -> Result<()> {
+    let h = harness().await?;
+    h.provider.fail_discovery();
+    start(&h.app, None).await?;
+
+    let again = start(&h.app, None).await?;
+    let within = h.provider.discoveries();
+    h.app.clock.advance(Duration::from_minutes(1));
+    start(&h.app, None).await?;
+
+    expect_that!(location(&again)?, eq(&refusal_location("provider_unreachable")));
+    expect_that!(within, eq(1));
+    expect_that!(h.provider.discoveries(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_failed_refetch_for_a_rotated_key_leaves_the_kept_discovery_in_use() -> Result<()> {
+    let h = harness().await?;
+    let started = begin(&h.app, None).await?;
+    h.app.clock.advance(Duration::from_minutes(1));
+    h.provider.rotate_key();
+    h.provider.fail_discovery();
+
+    let callback = finish(&h, &started, sam()).await?;
+    let next = start(&h.app, None).await?;
+
+    expect_that!(location(&callback)?, eq(&refusal_location("provider_refused")));
+    expect_that!(next.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(h.provider.discoveries(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn discovery_is_fetched_again_once_it_is_five_minutes_old() -> Result<()> {
+    let h = harness().await?;
+    begin(&h.app, None).await?;
+
+    h.app.clock.advance(Duration::from_minutes(4));
+    begin(&h.app, None).await?;
+    let within = h.provider.discoveries();
+    h.app.clock.advance(Duration::from_minutes(1));
+    begin(&h.app, None).await?;
+
+    expect_that!(within, eq(1));
+    expect_that!(h.provider.discoveries(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_token_signed_by_a_rotated_key_fetches_discovery_again_and_signs_in() -> Result<()> {
+    let h = harness().await?;
+    let started = begin(&h.app, None).await?;
+    h.app.clock.advance(Duration::from_minutes(1));
+    h.provider.rotate_key();
+
+    let callback = finish(&h, &started, sam()).await?;
+
+    expect_that!(location(&callback)?, eq(&format!("{APP_URL}/login/provider")));
+    expect_that!(h.provider.discoveries(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_rotated_key_within_a_minute_of_discovery_is_refused_without_a_fetch() -> Result<()> {
+    let h = harness().await?;
+    let started = begin(&h.app, None).await?;
+    h.provider.rotate_key();
+
+    let callback = finish(&h, &started, sam()).await?;
+
+    expect_that!(location(&callback)?, eq(&refusal_location("provider_refused")));
+    expect_that!(h.provider.discoveries(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn signing_out_a_known_person_goes_on_to_the_provider() -> Result<()> {
     let h = logout_harness(true).await?;
     let session = sign_in_as_sam(&h).await?;
