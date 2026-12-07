@@ -107,9 +107,7 @@ impl Services {
                 return;
             }
         };
-        if let Err(error) = mail.mailer.send(reset_mail(&made.user, mail, &made.token)).await {
-            tracing::warn!(%user_id, kind = "reset", ?error, "can't send mail");
-        }
+        self.send_later(mail, reset_mail(&made.user, mail, &made.token), user_id, "reset");
     }
 
     /// Makes a reset link for `user` that works for an hour, cancels their earlier working one, and records who

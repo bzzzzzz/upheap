@@ -178,12 +178,14 @@ impl Services {
     /// heap is `personal`.
     ///
     /// With mail set up, a taken address answers as a free one does ([`Registered::ConfirmationSent`] with the
-    /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses. A taken
+    /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses. The
+    /// notices are counted per address with the sign-in limit's numbers; past it the answer is the same and no mail
+    /// goes. A taken
     /// username still fails with [`ServiceError::HandleTaken`], and a taken address with no mail set up with
     /// [`ServiceError::EmailTaken`].
     ///
-    /// Unlike every other path that mails, registration has no count: the server has no client to key one by, and a cap
-    /// for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
+    /// Unlike every other path that mails, registering a free address has no count: the server has no client to key one
+    /// by, and a cap for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
     /// registration (docs/operator/mail.md).
     pub async fn register(&self, registration: Registration<'_>) -> Result<Registered, ServiceError> {
         self.ensure_password_sign_in()?;
@@ -204,8 +206,21 @@ impl Services {
                     hint: free_username(&self.db, &account.username).await?,
                 });
             }
-            self.send_later(mail, taken_address_mail(&owner, mail), owner.id, "registration attempt");
-            tracing::info!(user_id = %owner.id, "registration with a taken address; owner mailed");
+            // Counted per address as every other mail is, so repeating this can't flood the owner. Past the limit the
+            // answer stays the same and only the mail is skipped, so the count reveals nothing either.
+            match self
+                .count_sign_in_attempt(&sha256_hex(&format!("taken-registration:{}", owner.email.as_str())))
+                .await
+            {
+                Ok(()) => {
+                    self.send_later(mail, taken_address_mail(&owner, mail), owner.id, "registration attempt");
+                    tracing::info!(user_id = %owner.id, "registration with a taken address; owner mailed");
+                }
+                Err(ServiceError::TooManySignInAttempts { .. }) => {
+                    tracing::info!(user_id = %owner.id, "registration with a taken address; mail limit reached");
+                }
+                Err(error) => return Err(error),
+            }
             return Ok(Registered::ConfirmationSent(owner));
         }
 

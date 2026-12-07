@@ -80,7 +80,8 @@ behind included.
 
 ## Password guessing
 
-The server limits sign-in attempts per account and bounds password hashes (`UPHEAP_PASSWORD_HASH_LIMIT`; a sign-in
-that waits more than 5 s for one gets `503`), but neither stops one client trying a password on many accounts, or crowding out real sign-ins.
+The server limits sign-in attempts per address and per username and bounds password hashes
+(`UPHEAP_PASSWORD_HASH_LIMIT`; a sign-in that waits more than 5 s for one gets `503`), but neither stops one client
+trying a password on many accounts, or crowding out real sign-ins.
 Rate-limit `POST /api/v1/auth/login` and `POST /api/v1/auth/register` per client at the reverse proxy, as in the nginx
 example in [Mail](mail.md#setting-it-up).

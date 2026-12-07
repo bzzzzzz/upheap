@@ -200,6 +200,45 @@ async fn a_taken_address_answers_as_a_free_one_and_mails_its_owner() -> Result<(
 
 #[gtest]
 #[tokio::test]
+async fn the_owner_gets_five_notices_in_a_window_and_the_answer_stays_the_same() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    common::wait_for_mails(dir.path(), 1).await?;
+
+    // Act
+    let mut answers = Vec::new();
+    for n in 0..6 {
+        let mut again = body(EMAIL);
+        again["username"] = json!(format!("grace{n}"));
+        answers.push(
+            app.send(Method::POST, "/api/v1/auth/register", None, Some(again))
+                .await?,
+        );
+    }
+    // A reset mail after them, so that once it is in, any sixth notice would be too.
+    app.send(
+        Method::POST,
+        "/api/v1/password-resets",
+        None,
+        Some(json!({ "email": EMAIL })),
+    )
+    .await?;
+    let mails = common::wait_for_mails(dir.path(), 7).await?;
+
+    // Assert
+    for answer in &answers {
+        expect_that!(answer.status, eq(StatusCode::ACCEPTED));
+        expect_that!(answer.body, eq(&json!({ "email": EMAIL })));
+    }
+    expect_that!(mails.iter().filter(|m| m.contains("/reset/")).count(), eq(1));
+    expect_that!(std::fs::read_dir(dir.path())?.count(), eq(7));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_taken_address_with_a_taken_username_is_refused_for_the_username() -> Result<()> {
     // Arrange
     let dir = tempfile::tempdir()?;
