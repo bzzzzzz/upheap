@@ -1,9 +1,11 @@
 // What the golden-path tests share: a fresh heap per test, and ways to find and add items as a user would.
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
+
+import { expect, test as base } from "./csp";
 
 type Size = "S" | "M" | "L" | "XL";
 
-export const test = base.extend<{ heapPath: string; cspViolations: string[] }>({
+export const test = base.extend<{ heapPath: string }>({
   /**
    * The emulated tablet and phone report a touch point but have no on-screen keyboard. On a touch device React Aria
    * keeps a dialog or popover clipped away until the keyboard its text field may open has opened, and with none to
@@ -15,26 +17,6 @@ export const test = base.extend<{ heapPath: string; cspViolations: string[] }>({
     await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => 0 }));
     await use(context);
   },
-  /**
-   * The console errors about the server's Content-Security-Policy that the test's pages log. The policy is part of the
-   * app, so a test fails if it blocked anything, unless the test provoked it and cleared the list.
-   */
-  cspViolations: [
-    async ({ context }, use) => {
-      const violations: string[] = [];
-      const collect = (page: Page) =>
-        page.on("console", (message) => {
-          if (message.type() === "error" && message.text().includes("Content Security Policy")) {
-            violations.push(message.text());
-          }
-        });
-      context.pages().forEach(collect);
-      context.on("page", collect);
-      await use(violations);
-      expect(violations).toEqual([]);
-    },
-    { auto: true },
-  ],
   /**
    * Opens a heap of the test's own: a new account's personal heap, which registering through the API signs the page
    * in to (the sign-up form has its own test). So tests can run in parallel. Automatic, so a test that doesn't need

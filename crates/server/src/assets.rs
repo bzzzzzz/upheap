@@ -9,8 +9,9 @@
 //! from navigating itself to another site, and so the page showing it does.
 //!
 //! The rest of the policy lets the app load only from its own origin. What isn't `'self'` is the hash of the inline
-//! theme script in `index.html` (computed from the embedded file, so it always matches), inline styles (React's `style`
-//! attributes, and the `<style>` Mermaid injects while rendering) and `data:` images (Mermaid diagrams are shown as
+//! theme script in `index.html` (computed from the embedded file, so it always matches), inline styles (the `<style>`
+//! elements Mermaid and CodeMirror inject, and the `style` attributes Mermaid and d3 set with `setAttribute` while
+//! drawing; styles React sets through the CSSOM need no allowance) and `data:` images (Mermaid diagrams are shown as
 //! `data:image/svg+xml` images).
 
 use std::sync::LazyLock;
@@ -36,16 +37,12 @@ static CONTENT_SECURITY_POLICY: LazyLock<String> = LazyLock::new(|| {
         .and_then(|index| theme_script_source(&String::from_utf8_lossy(&index.data)))
         .map(|source| format!(" {source}"))
         .unwrap_or_default();
-    policy(&theme_script)
-});
-
-fn policy(theme_script: &str) -> String {
     format!(
         "default-src 'self'; script-src 'self'{theme_script}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
          form-action 'self'; frame-src 'self'; frame-ancestors 'none'"
     )
-}
+});
 
 /// The CSP source for the first inline script of `html`, one whose opening tag has no attributes: `'sha256-…'` of the
 /// text between the tags.

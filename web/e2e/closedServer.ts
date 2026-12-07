@@ -5,7 +5,6 @@
 // the server's own command, and the sixth is the account the Accounts spec turns off and on (ux.md,
 // Accounts). The suite's main server (playwright.config.ts) has
 // registration open, and a golden path that must prove an invite link is the only way in needs one that doesn't.
-import { expect, test as base } from "@playwright/test";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -15,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { expect, test as base } from "./csp";
 import { PASSWORD, uniqueUser } from "./fixtures";
 
 /** The contact line the closed server's operator set, which the pages that say to ask whoever runs the server show. */

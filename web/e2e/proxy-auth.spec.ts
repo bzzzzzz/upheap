@@ -2,12 +2,15 @@
 // the proxy forwards, so a browser here is signed in by a header on every request, as the proxy does it.
 import { expect, type Browser, type BrowserContext } from "@playwright/test";
 
+import { watchCsp } from "./csp";
 import { HEAP_URL, uniqueUser } from "./fixtures";
 import { PROXY_HEADER, SIGNED_OUT_PAGE, test, type ProxyServer } from "./proxyServer";
 
 /** A browser context of its own on the proxy server, signed in as nobody until a test gives it a token. */
-async function newContext(browser: Browser, proxyServer: ProxyServer) {
-  return browser.newContext({ baseURL: proxyServer.baseURL, timezoneId: "UTC" });
+async function newContext(browser: Browser, proxyServer: ProxyServer, cspViolations: string[]) {
+  const context = await browser.newContext({ baseURL: proxyServer.baseURL, timezoneId: "UTC" });
+  watchCsp(context, cspViolations);
+  return context;
 }
 
 /** Signs `context` in as a person the issuer names: the proxy puts their token in the header of every request. */
@@ -24,9 +27,10 @@ function newPerson() {
 test("a new person picks a username on the first visit and is signed in by the header after", async ({
   browser,
   proxyServer,
+  cspViolations,
 }) => {
   const person = newPerson();
-  const context = await newContext(browser, proxyServer);
+  const context = await newContext(browser, proxyServer, cspViolations);
   const page = await context.newPage();
   await signInAs(context, proxyServer, person);
 
@@ -47,8 +51,12 @@ test("a new person picks a username on the first visit and is signed in by the h
   await context.close();
 });
 
-test("without the header the sign-in page says so and offers only Try again", async ({ browser, proxyServer }) => {
-  const context = await newContext(browser, proxyServer);
+test("without the header the sign-in page says so and offers only Try again", async ({
+  browser,
+  proxyServer,
+  cspViolations,
+}) => {
+  const context = await newContext(browser, proxyServer, cspViolations);
   const page = await context.newPage();
 
   await page.goto("/");
@@ -65,9 +73,9 @@ test("without the header the sign-in page says so and offers only Try again", as
   await context.close();
 });
 
-test("Try again goes back to the page once the header is there", async ({ browser, proxyServer }) => {
+test("Try again goes back to the page once the header is there", async ({ browser, proxyServer, cspViolations }) => {
   const person = newPerson();
-  const context = await newContext(browser, proxyServer);
+  const context = await newContext(browser, proxyServer, cspViolations);
   const page = await context.newPage();
   await signInAs(context, proxyServer, person);
   await page.goto("/");
@@ -89,9 +97,9 @@ test("Try again goes back to the page once the header is there", async ({ browse
   await context.close();
 });
 
-test("Sign out goes to the proxy's sign-out page", async ({ browser, proxyServer }) => {
+test("Sign out goes to the proxy's sign-out page", async ({ browser, proxyServer, cspViolations }) => {
   const person = newPerson();
-  const context = await newContext(browser, proxyServer);
+  const context = await newContext(browser, proxyServer, cspViolations);
   const page = await context.newPage();
   await signInAs(context, proxyServer, person);
   await page.goto("/");
