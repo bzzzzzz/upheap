@@ -351,7 +351,7 @@ fn to_turn(row: item_turns::Model) -> Result<Turn, StoreError> {
     let watch = match (row.watch_url.as_deref(), row.watch_since) {
         (None, None) => None,
         (Some(url), Some(since)) => Some(Watch {
-            url: PullRequestLink::parse(url).map_err(|e| read.corrupt(e.to_string()))?,
+            url: PullRequestLink::from_stored(url).map_err(|e| read.corrupt(e.to_string()))?,
             since: read.timestamp(since)?,
         }),
         _ => return Err(read.corrupt("watch_url and watch_since disagree".to_owned())),

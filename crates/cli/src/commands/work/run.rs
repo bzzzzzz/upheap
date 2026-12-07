@@ -22,6 +22,7 @@ use api_types::work::{
 };
 use clap::Args;
 use domain::comment::CommentBody;
+use domain::run::PullRequestLink;
 use futures_util::future::join_all;
 use reqwest::Url;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -1004,7 +1005,12 @@ impl Shared<'_> {
     /// Reads one watched pull request with `gh`, and when something came since the watch began, fires the watch. A
     /// pull request `gh` can't read, or a watch the server can't be told of, is left for the next check.
     async fn check_watch(&self, watch: &WatchDto) {
-        let json = match self.pull_requests.view(&watch.url).await {
+        // The address goes to `gh` only once it parses: a watch stored with an `@` in its authority is never read.
+        let link = match PullRequestLink::parse(&watch.url) {
+            Ok(link) => link,
+            Err(err) => return self.note_unreadable(&watch.url, &err.to_string()),
+        };
+        let json = match self.pull_requests.view(link.as_str()).await {
             Ok(json) => json,
             Err(err) => return self.note_unreadable(&watch.url, &err.to_string()),
         };

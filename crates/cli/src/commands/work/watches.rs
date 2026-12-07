@@ -1,6 +1,12 @@
 //! What a watched pull request got since its watch began: reads what `gh pr view --json
 //! state,mergeable,comments,reviews,statusCheckRollup` printed and says what came, one markdown line each.
 //!
+//! Only text from people with write access counts: a public pull request takes comments from anyone, and what a
+//! watch fires is saved as the person's own comment, so an outsider's text must not wake the agent or read as the
+//! person's word. A comment or review counts when `gh` reports its author's association as `OWNER`, `MEMBER` or
+//! `COLLABORATOR`; a comment also counts when the person wrote it. Everything else is dropped without a trace, not
+//! even counted, since a count would invite the run to go read it.
+//!
 //! Pure: no `gh`, no clock. The loop (`run.rs`) runs `gh` and sends what this says to the server.
 
 use serde::Deserialize;
@@ -44,6 +50,12 @@ struct Comment {
     #[serde(rename = "createdAt")]
     created_at: Option<String>,
     url: Option<String>,
+    /// `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE` and others, as GitHub says.
+    #[serde(rename = "authorAssociation")]
+    association: Option<String>,
+    /// Whether the person `gh` is signed in as wrote it.
+    #[serde(default, rename = "viewerDidAuthor")]
+    by_viewer: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +66,8 @@ struct Review {
     submitted_at: Option<String>,
     state: Option<String>,
     url: Option<String>,
+    #[serde(rename = "authorAssociation")]
+    association: Option<String>,
 }
 
 /// A check run or a status context, told apart by `__typename`.
@@ -94,13 +108,25 @@ fn after(text: Option<&str>, since: i64) -> Result<bool, ReadError> {
     Ok(millis(text)?.is_some_and(|at| at > since))
 }
 
+/// Whether an association `gh` printed is write access to the repository.
+fn has_write_access(association: Option<&str>) -> bool {
+    matches!(association, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+}
+
 fn login(author: Option<&Author>) -> &str {
     author.and_then(|author| author.login.as_deref()).unwrap_or("ghost")
 }
 
+/// The association as a line says it: lowercase, `unknown` when `gh` printed none.
+fn association(association: Option<&str>) -> String {
+    association.map_or_else(|| "unknown".to_owned(), str::to_ascii_lowercase)
+}
+
 /// What came to the pull request that `json` describes since `since` (UTC milliseconds), as markdown lines in this
 /// order: merged or closed, or a merge conflict on an open one, then new comments, new reviews and failed checks.
-/// Merged, closed and a conflict are states, not events: they count whenever `since` is. `None` when nothing came.
+/// Merged, closed and a conflict are states, not events: they count whenever `since` is. Comments and reviews count
+/// only from people with write access, and the person's own comments; each line says it is on the pull request and
+/// names the author and their association. `None` when nothing came.
 /// When the lines would pass `limit` characters, the lines that fit, then `- And <n> more.`
 pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<String>, ReadError> {
     let pull: PullRequest = serde_json::from_str(json)?;
@@ -115,10 +141,13 @@ pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<S
         _ => {}
     }
     for comment in &pull.comments {
-        if after(comment.created_at.as_deref(), since)? {
+        if (comment.by_viewer || has_write_access(comment.association.as_deref()))
+            && after(comment.created_at.as_deref(), since)?
+        {
             lines.push(format!(
-                "- A comment by @{}: {}",
+                "- A comment on the pull request by @{} ({}): {}",
                 login(comment.author.as_ref()),
+                association(comment.association.as_deref()),
                 comment.url.as_deref().unwrap_or_default()
             ));
         }
@@ -131,10 +160,11 @@ pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<S
             Some("DISMISSED") => "dismissed",
             _ => continue,
         };
-        if after(review.submitted_at.as_deref(), since)? {
+        if has_write_access(review.association.as_deref()) && after(review.submitted_at.as_deref(), since)? {
             lines.push(format!(
-                "- A review by @{} ({how}): {}",
+                "- A review on the pull request by @{} ({}, {how}): {}",
                 login(review.author.as_ref()),
+                association(review.association.as_deref()),
                 review.url.as_deref().unwrap_or_default()
             ));
         }
@@ -227,11 +257,11 @@ mod tests {
     #[gtest]
     fn a_conflict_comes_before_what_else_came() {
         let json = r#"{"state":"OPEN","mergeable":"CONFLICTING","comments":[
-            {"author":{"login":"bot"},"createdAt":"2026-01-10T10:00:01Z","url":"https://x/c"}]}"#;
+            {"author":{"login":"bot"},"authorAssociation":"MEMBER","createdAt":"2026-01-10T10:00:01Z","url":"https://x/c"}]}"#;
         expect_that!(
             came(json),
             some(eq(
-                "- Merge conflicts with the base branch.\n- A comment by @bot: https://x/c"
+                "- Merge conflicts with the base branch.\n- A comment on the pull request by @bot (member): https://x/c"
             ))
         );
     }
@@ -253,21 +283,24 @@ mod tests {
     #[gtest]
     fn only_a_comment_after_since_counts() {
         let json = r#"{"state":"OPEN","comments":[
-            {"author":{"login":"old"},"createdAt":"2026-01-10T09:59:59Z","url":"https://x/c1"},
-            {"author":{"login":"bot"},"createdAt":"2026-01-10T10:00:01Z","url":"https://x/c2"}]}"#;
-        expect_that!(came(json), some(eq("- A comment by @bot: https://x/c2")));
+            {"author":{"login":"old"},"authorAssociation":"MEMBER","createdAt":"2026-01-10T09:59:59Z","url":"https://x/c1"},
+            {"author":{"login":"bot"},"authorAssociation":"MEMBER","createdAt":"2026-01-10T10:00:01Z","url":"https://x/c2"}]}"#;
+        expect_that!(
+            came(json),
+            some(eq("- A comment on the pull request by @bot (member): https://x/c2"))
+        );
     }
 
     #[gtest]
     fn a_submitted_review_counts_and_a_pending_one_does_not() {
         let json = r#"{"state":"OPEN","reviews":[
-            {"author":{"login":"ann"},"submittedAt":"2026-01-10T11:00:00Z","state":"CHANGES_REQUESTED","url":"https://x/r1"},
-            {"author":{"login":"bob"},"submittedAt":null,"state":"PENDING","url":"https://x/r2"},
-            {"author":{"login":"cy"},"submittedAt":"2026-01-10T11:05:00Z","state":"APPROVED","url":"https://x/r3"}]}"#;
+            {"author":{"login":"ann"},"authorAssociation":"MEMBER","submittedAt":"2026-01-10T11:00:00Z","state":"CHANGES_REQUESTED","url":"https://x/r1"},
+            {"author":{"login":"bob"},"authorAssociation":"MEMBER","submittedAt":null,"state":"PENDING","url":"https://x/r2"},
+            {"author":{"login":"cy"},"authorAssociation":"MEMBER","submittedAt":"2026-01-10T11:05:00Z","state":"APPROVED","url":"https://x/r3"}]}"#;
         expect_that!(
             came(json),
             some(eq(
-                "- A review by @ann (changes requested): https://x/r1\n- A review by @cy (approved): https://x/r3"
+                "- A review on the pull request by @ann (member, changes requested): https://x/r1\n- A review on the pull request by @cy (member, approved): https://x/r3"
             ))
         );
     }
@@ -293,7 +326,7 @@ mod tests {
 
     #[gtest]
     fn nothing_new_is_none() {
-        let json = r#"{"state":"OPEN","comments":[{"author":{"login":"old"},"createdAt":"2026-01-01T00:00:00Z","url":"u"}],
+        let json = r#"{"state":"OPEN","comments":[{"author":{"login":"old"},"authorAssociation":"MEMBER","createdAt":"2026-01-01T00:00:00Z","url":"u"}],
             "reviews":[],"statusCheckRollup":[]}"#;
         expect_that!(came(json), none());
     }
@@ -301,23 +334,75 @@ mod tests {
     #[gtest]
     fn the_lines_come_in_order_and_are_cut_with_a_count_of_the_rest() {
         let json = r#"{"state":"MERGED","comments":[
-            {"author":{"login":"a"},"createdAt":"2026-01-10T10:30:00Z","url":"u1"},
-            {"author":{"login":"b"},"createdAt":"2026-01-10T10:31:00Z","url":"u2"},
-            {"author":{"login":"c"},"createdAt":"2026-01-10T10:32:00Z","url":"u3"}]}"#;
+            {"author":{"login":"a"},"authorAssociation":"MEMBER","createdAt":"2026-01-10T10:30:00Z","url":"u1"},
+            {"author":{"login":"b"},"authorAssociation":"MEMBER","createdAt":"2026-01-10T10:31:00Z","url":"u2"},
+            {"author":{"login":"c"},"authorAssociation":"MEMBER","createdAt":"2026-01-10T10:32:00Z","url":"u3"}]}"#;
         let whole = what_came(json, SINCE, LIMIT).expect("readable");
         expect_that!(
             whole,
             some(eq(
-                "- Merged.\n- A comment by @a: u1\n- A comment by @b: u2\n- A comment by @c: u3"
+                "- Merged.\n- A comment on the pull request by @a (member): u1\n- A comment on the pull request by @b (member): u2\n- A comment on the pull request by @c (member): u3"
             ))
         );
         // Room for two lines and the count.
-        let cut = what_came(json, SINCE, 50).expect("readable");
-        expect_that!(cut, some(eq("- Merged.\n- A comment by @a: u1\n- And 2 more.")));
+        let cut = what_came(json, SINCE, 100).expect("readable");
+        expect_that!(
+            cut,
+            some(eq(
+                "- Merged.\n- A comment on the pull request by @a (member): u1\n- And 2 more."
+            ))
+        );
     }
 
     #[gtest]
     fn what_isnt_json_is_an_error() {
         expect_that!(what_came("not json", SINCE, LIMIT), err(anything()));
+    }
+
+    #[gtest]
+    fn a_comment_counts_only_from_write_access_or_the_person() {
+        let from = |extra: &str| {
+            format!(
+                r#"{{"state":"OPEN","comments":[{{"author":{{"login":"x"}},{extra}"createdAt":"2026-01-10T10:00:01Z","url":"https://x/c"}}]}}"#
+            )
+        };
+        expect_that!(came(&from(r#""authorAssociation":"NONE","#)), none());
+        expect_that!(came(&from("")), none());
+        expect_that!(
+            came(&from(r#""authorAssociation":"COLLABORATOR","#)),
+            some(eq("- A comment on the pull request by @x (collaborator): https://x/c"))
+        );
+        expect_that!(
+            came(&from(r#""authorAssociation":"CONTRIBUTOR","viewerDidAuthor":true,"#)),
+            some(eq("- A comment on the pull request by @x (contributor): https://x/c"))
+        );
+        expect_that!(
+            came(&from(r#""viewerDidAuthor":true,"#)),
+            some(eq("- A comment on the pull request by @x (unknown): https://x/c"))
+        );
+    }
+
+    #[gtest]
+    fn a_review_counts_only_from_write_access() {
+        let from = |association: &str| {
+            format!(
+                r#"{{"state":"OPEN","reviews":[{{"author":{{"login":"x"}},"authorAssociation":"{association}","submittedAt":"2026-01-10T11:00:00Z","state":"APPROVED","url":"https://x/r"}}]}}"#
+            )
+        };
+        expect_that!(came(&from("NONE")), none());
+        expect_that!(came(&from("CONTRIBUTOR")), none());
+        expect_that!(
+            came(&from("MEMBER")),
+            some(eq(
+                "- A review on the pull request by @x (member, approved): https://x/r"
+            ))
+        );
+    }
+
+    #[gtest]
+    fn an_outsider_comment_beside_a_merge_says_only_merged() {
+        let json = r#"{"state":"MERGED","comments":[
+            {"author":{"login":"x"},"authorAssociation":"NONE","createdAt":"2026-01-10T10:00:01Z","url":"https://x/c"}]}"#;
+        expect_that!(came(json), some(eq("- Merged.")));
     }
 }

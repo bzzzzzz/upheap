@@ -107,7 +107,8 @@ impl RunResult {
     }
 }
 
-/// A link a run reached with: an absolute `http` or `https` address of up to 2,000 characters.
+/// A link a run reached with: an absolute `http` or `https` address of up to 2,000 characters, with no `@` before the
+/// host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunLink(String);
 
@@ -122,6 +123,18 @@ impl RunLink {
 
     /// [`Self::parse`] for a link that is another field, such as a review's: the same rule, reported against `field`.
     pub fn parse_as(raw: &str, field: Field) -> Result<Self, ValidationError> {
+        Self::check(raw, field, true)
+    }
+
+    /// A link read back from storage, reported against `field`: every rule of [`Self::parse_as`] but the one on `@` in
+    /// the address's authority, which links stored before it may break. Whoever uses such a link applies the rule.
+    pub fn from_stored(raw: &str, field: Field) -> Result<Self, ValidationError> {
+        Self::check(raw, field, false)
+    }
+
+    /// `refuse_userinfo`: whether an `@` in the authority refuses the link. `https://github.com@evil.example/...` reads
+    /// as github.com and goes to evil.example.
+    fn check(raw: &str, field: Field, refuse_userinfo: bool) -> Result<Self, ValidationError> {
         let text = parse_required(raw, field, Self::MAX_CHARS)?;
         let lowered = text.to_ascii_lowercase();
         let rest = lowered
@@ -129,8 +142,9 @@ impl RunLink {
             .or_else(|| lowered.strip_prefix("http://"))
             .ok_or(ValidationError::FieldInvalid { field })?;
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let clean = !host.is_empty() && !text.chars().any(|c| c.is_whitespace() || c.is_control());
-        if !clean {
+        let userinfo = refuse_userinfo && host.contains('@');
+        let dirty = text.chars().any(|c| c.is_whitespace() || c.is_control());
+        if host.is_empty() || userinfo || dirty {
             return Err(ValidationError::FieldInvalid { field });
         }
         Ok(Self(text))
@@ -150,7 +164,7 @@ impl RunLink {
 }
 
 /// A pull request a run watches: a [`RunLink`] whose path is `/<owner>/<repo>/pull/<number>`, with one trailing `/`
-/// allowed. The host is any: `gh` decides whether it can read it.
+/// allowed. The host is any: `gh` decides whether it can read it. No `@` before the host, as for a [`RunLink`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequestLink {
     link: RunLink,
@@ -159,7 +173,16 @@ pub struct PullRequestLink {
 
 impl PullRequestLink {
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        let link = RunLink::parse_as(raw, Field::Url)?;
+        Self::from_link(RunLink::parse_as(raw, Field::Url)?)
+    }
+
+    /// An address read back from storage: [`Self::parse`] without the rule on `@` in the authority
+    /// ([`RunLink::from_stored`]).
+    pub fn from_stored(raw: &str) -> Result<Self, ValidationError> {
+        Self::from_link(RunLink::from_stored(raw, Field::Url)?)
+    }
+
+    fn from_link(link: RunLink) -> Result<Self, ValidationError> {
         let after_scheme = link.as_str().split_once("://").map_or("", |(_, rest)| rest);
         let path = after_scheme.split_once('/').map_or("", |(_, path)| path);
         let path = path.strip_suffix('/').unwrap_or(path);
@@ -971,5 +994,29 @@ mod tests {
                 err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
             );
         }
+    }
+
+    #[gtest]
+    fn a_link_with_an_at_sign_in_its_authority_is_refused_unless_read_from_storage() {
+        let sneaky = "https://github.com@evil.example/o/r/pull/1";
+        expect_that!(
+            RunLink::parse(sneaky),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Links }))
+        );
+        expect_that!(
+            PullRequestLink::parse(sneaky),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
+        );
+        expect_that!(RunLink::parse("https://example.com/@user"), ok(anything()));
+        expect_that!(RunLink::parse("https://example.com/p?to=a@b#@"), ok(anything()));
+        expect_that!(RunLink::from_stored(sneaky, Field::Links), ok(anything()));
+        expect_that!(
+            PullRequestLink::from_stored(sneaky).map(|link| link.number()),
+            ok(eq(&1))
+        );
+        expect_that!(
+            PullRequestLink::from_stored("https://github.com@evil.example/o/r/issues/1"),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
+        );
     }
 }
