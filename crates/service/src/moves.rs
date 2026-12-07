@@ -125,7 +125,6 @@ impl Services {
         if item.is_closed() {
             return Err(ItemError::Closed { item_id }.into());
         }
-        self.ensure_heap_has_room(&txn, to_heap).await?;
         let across_teams = target.team_id != source.team_id;
         if across_teams
             && item.kind == Kind::Note
@@ -133,6 +132,7 @@ impl Services {
         {
             return Err(ServiceError::NoteHasHeaps { item_id });
         }
+        self.ensure_heap_has_room(&txn, to_heap).await?;
 
         let source_tags = store::tags::list_tags(&txn, from_heap).await?;
         let source_parameters = store::parameters::list_parameters_locking(&txn, from_heap).await?;

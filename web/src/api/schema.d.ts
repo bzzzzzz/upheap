@@ -9910,7 +9910,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `heap_full` (the heap has 10000 open items), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10081,7 +10081,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a heap with 10000 open items), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11095,7 +11095,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap has 10000 open items), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11513,7 +11513,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reopen_window_expired`, `heap_full` (the heap has 10000 open items) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;

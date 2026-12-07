@@ -127,7 +127,10 @@ pub enum ServiceError {
     #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
     TooManyHeaps,
     /// Adding, reopening or moving an item into a heap that has the most non-closed items it may.
-    #[error("a heap may have at most {} open items; close some first", MAX_HEAP_OPEN_ITEMS)]
+    #[error(
+        "a heap may hold at most {} items that aren't closed; close some first",
+        MAX_HEAP_OPEN_ITEMS
+    )]
     HeapFull,
     /// Archiving a heap without the request saying its active descendants go with it; `heaps` are those, in the
     /// order of the walk below the heap.

@@ -362,11 +362,14 @@ async fn read_items_in_states(
     Ok(items)
 }
 
-/// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`].
-pub async fn count_non_closed_items(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
+/// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`]. A locking
+/// read (`FOR SHARE` on MySQL and Postgres), so a write that calls it after [`crate::heaps::lock_heap`] counts the
+/// latest committed rows, not the snapshot an earlier plain read fixed on MySQL, and the cap on a heap's items holds.
+pub async fn count_non_closed_items_locking(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
     Ok(items::Entity::find()
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .filter(items::Column::State.is_in(StateKind::OPEN.iter().map(|s| s.code())))
+        .lock_shared()
         .count(db)
         .await?)
 }

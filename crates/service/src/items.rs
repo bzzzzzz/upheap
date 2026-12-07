@@ -359,13 +359,13 @@ pub struct ClosedPage {
 
 impl Services {
     /// Fails with [`ServiceError::HeapFull`] when `heap_id` already holds the most non-closed items it may. The caller
-    /// holds the heap's lock, so the count can't change before its write.
+    /// holds the heap's lock, and the count is a locking read, so it can't change before the write.
     pub(crate) async fn ensure_heap_has_room(
         &self,
         db: &impl ConnectionTrait,
         heap_id: HeapId,
     ) -> Result<(), ServiceError> {
-        let held = store::items::count_non_closed_items(db, heap_id).await?;
+        let held = store::items::count_non_closed_items_locking(db, heap_id).await?;
         if usize::try_from(held).unwrap_or(usize::MAX) >= self.max_open_items {
             return Err(ServiceError::HeapFull);
         }
@@ -909,7 +909,6 @@ impl Services {
         if let Some(origin) = &origin_item {
             ensure_not_held(&txn, principal, origin).await?;
         }
-        self.ensure_heap_has_room(&txn, heap_id).await?;
         let tags = load_heap_tags(&txn, heap_id, &fields.tags).await?;
         let parameters = store::parameters::list_parameters_locking(&txn, heap_id).await?;
         check_values(&parameters, fields.parameters.iter().map(|(p, o)| (*p, Some(*o))))?;
@@ -958,6 +957,8 @@ impl Services {
                 now,
             ));
         }
+        // Last, so a request that can never succeed hears why before it hears the heap is full.
+        self.ensure_heap_has_room(&txn, heap_id).await?;
         store::items::insert_item(&txn, &item).await?;
         let entry = self.item_audit_entry(
             &access.heap,

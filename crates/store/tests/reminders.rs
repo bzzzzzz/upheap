@@ -270,7 +270,7 @@ async fn non_closed_items_are_counted_with_reminders_to_come_and_without_closed_
     }
 
     // Act
-    let counted = store::items::count_non_closed_items(&w.db, w.heap).await?;
+    let counted = store::items::count_non_closed_items_locking(&w.db, w.heap).await?;
 
     // Assert
     expect_that!(counted, eq(4));
