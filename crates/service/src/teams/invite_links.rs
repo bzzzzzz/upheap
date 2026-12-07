@@ -325,19 +325,22 @@ async fn lock_link_team(
 impl Services {
     /// Revokes every link of the team that works at `now`, each with its own audit entry, when an admin removes a
     /// member: whoever is removed may know any of them, and a link also makes accounts, so the per-person removal
-    /// check alone can't keep them out. The caller has locked the team.
+    /// check alone can't keep them out. The caller has locked the team. Returns how many it revoked.
     pub(super) async fn revoke_working_links(
         &self,
         txn: &impl ConnectionTrait,
         principal: Principal,
         team_id: TeamId,
         now: Timestamp,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<usize, ServiceError> {
         let links = store::invite_links::list_invite_links(txn, team_id).await?;
+        let mut revoked = 0;
         for link in links.into_iter().filter(|link| link.is_working(now)) {
-            self.revoke_working_link(txn, principal, link, now).await?;
+            if self.revoke_working_link(txn, principal, link, now).await?.is_some() {
+                revoked += 1;
+            }
         }
-        Ok(())
+        Ok(revoked)
     }
 
     /// Revokes `link`, which works at `now`, and records it. Returns the link as revoked, or `None` when it changed

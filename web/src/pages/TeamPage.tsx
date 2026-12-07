@@ -573,8 +573,8 @@ function removeQuestion(member: TeamMember, team: Team): string {
   const heaps = team.heaps.filter((heap) => heap.archived_at === null).map((heap) => heap.name);
   const access =
     heaps.length === 0 ? "" : ` They lose access to ${heaps.length > 3 ? `its ${heaps.length} heaps` : listOf(heaps)}.`;
-  // Their groups decide who is in the team, and the server can't say who signs in through the provider. Such a team
-  // has no working invite links to end.
+  // Their groups decide who is in the team, and the server can't say who signs in through the provider. Its invite
+  // links admit nobody, so ending them isn't news.
   const back = team.managed_by_groups
     ? " If their groups still include this team, they come back at their next sign-in."
     : ` ${team.name}'s invite links stop working.`;

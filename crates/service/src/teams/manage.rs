@@ -509,9 +509,11 @@ impl Services {
         self.release_lost_access(&txn, target.user_id, Some(team_id), principal, now)
             .await?;
         // Leaving by choice ends no link; a removal ends them all, so the person can't come back through one.
-        if action == AuditAction::MemberRemoved {
-            self.revoke_working_links(&txn, principal, team_id, now).await?;
-        }
+        let links_revoked = if action == AuditAction::MemberRemoved {
+            self.revoke_working_links(&txn, principal, team_id, now).await?
+        } else {
+            0
+        };
         let entry = self.team_audit_entry(
             principal,
             team_id,
@@ -524,7 +526,7 @@ impl Services {
         store::audit::insert_audit_entry(&txn, &entry).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
-        tracing::info!(%team_id, member_id = %target.user_id, user_id = %principal.user_id, action = action.code(), "membership ended");
+        tracing::info!(%team_id, member_id = %target.user_id, user_id = %principal.user_id, action = action.code(), links_revoked, "membership ended");
         Ok(())
     }
 }

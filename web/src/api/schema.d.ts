@@ -2309,7 +2309,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Takes a user out of the team. Admins only. Removing someone who isn't a member succeeds. */
+        /**
+         * Takes a user out of the team, and revokes every working invite link of the team unless you remove yourself.
+         *     Admins only. Removing someone who isn't a member succeeds.
+         */
         delete: operations["remove_member"];
         options?: never;
         head?: never;

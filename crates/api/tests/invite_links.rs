@@ -847,6 +847,26 @@ async fn a_person_removed_after_the_link_was_made_cannot_join_through_it() -> Re
     Ok(())
 }
 
+/// A link made in the same moment as a removal outlives it, since only links made before are revoked, but the
+/// removed person still can't join through it: a tie goes to the removal.
+#[gtest]
+#[tokio::test]
+async fn a_link_made_in_the_moment_of_a_removal_does_not_admit_the_removed_person() -> Result<()> {
+    // Arrange
+    let setup = setup().await?;
+    let (sam, sam_id) = join(&setup, "sam@example.test", "Sam", Role::Member).await?;
+    remove(&setup, &sam_id).await?;
+    let token = new_token(&setup).await?;
+
+    // Act
+    let refused = join_through(&setup, &token, Some(&sam)).await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(refused.body["code"], eq(&json!("removed_from_team")));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_person_who_left_by_choice_can_join_through_an_older_link() -> Result<()> {
