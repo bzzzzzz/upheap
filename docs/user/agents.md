@@ -168,7 +168,9 @@ comment, a reply, a step, a document, a send or a move, is refused with `item_he
 CLI's hint is the take-back command. In the web app, a change made on a page opened before their agent took the
 item is refused with "Ben Kowalski's agent has this item.", and the item then shows as held.
 
-The items split from a note your teammate's agent has are held with it, while the note's turn is open.
+The items split from a note your teammate's agent has are held with it, while the note's turn is open. When that
+note was sent all the way, its turn goes on to the tasks they made from it, but not to one your own agent had at any
+time while the note was out: that task stays unsent.
 
 Taking it back, placing it by hand, marking another item as blocked by it, renaming its tags and changing the heap's
 context stay open to you, and everything stays readable.
