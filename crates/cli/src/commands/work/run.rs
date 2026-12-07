@@ -43,7 +43,6 @@ use crate::agent::{
     Access, AgentTools, Interrupt, PullRequests, Tool, ToolError, ToolReport, ToolStart, UsageLimit, WorkDeps,
     make_root,
 };
-use crate::auth::login::LoginError;
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::doc::AuthorMarks;
 use crate::commands::heap_api::HeapApi;
@@ -773,7 +772,19 @@ impl Shared<'_> {
             .as_ref()
             .and_then(|turn| turn.opened_by.as_ref())
             .map(|user| user.id);
-        let marker = random_marker().map_err(LoginError::Random)?;
+        let marker = match random_marker() {
+            Ok(marker) => marker,
+            Err(source) => {
+                let err = CliError::NoMarker(source);
+                let request = FinishRequestDto {
+                    cost_usd: None,
+                    failure: Some(format!("Couldn't start: {err}")),
+                    ..Default::default()
+                };
+                self.finish_and_print(&run, &request, None).await?;
+                return Err(err);
+            }
+        };
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,

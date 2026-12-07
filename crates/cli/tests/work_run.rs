@@ -205,8 +205,11 @@ async fn the_agent_gets_the_instructions_the_heap_the_item_the_goal_and_the_pers
     expect_that!(start.brief, contains_substring(format!("{note}  Rotate the certs")));
     expect_that!(
         start.brief,
-        contains_substring("\nThe person said: \"Use the new CA.\"\n<<<end shared-")
+        contains_substring(
+            "\n# This run\n\nGoal: with context.\nThe person said, fenced the same way:\n<<<shared shared-"
+        )
     );
+    expect_that!(start.brief, contains_substring("\nUse the new CA.\n<<<end shared-"));
     let var = |name: &str| {
         start
             .env

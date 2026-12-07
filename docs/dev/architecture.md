@@ -812,10 +812,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    - **The runner's instructions** go in the brief between Upheap's and the heaps' contexts. The heaps' contexts are
      shared and say what the work is; how it is done is the runner's, so theirs wins on how. Each heap's links
      follow its context, as material, not instructions.
-   - **The server's text is fenced.** Heaps' contexts and links, the item and the person's line sit between two
-     lines carrying a marker made at random per run, so a heading in them can't pass for one of the brief's own.
-     Comments and replies in the brief are marked relative to the turn's holder by user ID, since anyone can set
-     their display name to anything.
+   - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
+     made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
+     after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
+     Comments and replies in the brief are marked relative to the turn's holder by user ID, mark first, since anyone
+     can set their display name to anything.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

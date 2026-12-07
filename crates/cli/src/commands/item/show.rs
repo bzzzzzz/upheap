@@ -437,11 +437,11 @@ fn question_lines(key: &str, question: &QuestionDto, marks: AuthorMarks) -> Vec<
             .map(String::as_str)
             .collect();
         let mut arrow = String::from("→");
-        if !picked.is_empty() {
-            arrow.push_str(&format!(" {}", picked.join(", ")));
-        }
         if let Some(mark) = author_mark(reply.replied_by.as_ref(), None, marks) {
             arrow.push_str(&format!(" ({mark})"));
+        }
+        if !picked.is_empty() {
+            arrow.push_str(&format!(" {}", picked.join(", ")));
         }
         let comment_lines: Vec<String> = reply
             .comment
@@ -740,8 +740,8 @@ mod tests {
 
         let lines = |question, marks| question_lines("k3x9a", question, marks);
 
-        verify_that!(lines(&question, marks).last(), some(eq("→ A (a teammate) \"ok\"")))?;
-        verify_that!(lines(&by_holder, marks).last(), some(eq("→ A (the person) \"ok\"")))?;
+        verify_that!(lines(&question, marks).last(), some(eq("→ (a teammate) A \"ok\"")))?;
+        verify_that!(lines(&by_holder, marks).last(), some(eq("→ (the person) A \"ok\"")))?;
         verify_that!(lines(&question, AuthorMarks::Off).last(), some(eq("→ A \"ok\"")))
     }
 }

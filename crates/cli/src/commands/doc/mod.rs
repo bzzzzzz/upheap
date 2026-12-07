@@ -268,19 +268,19 @@ pub(crate) enum AuthorMarks {
     RelativeTo(Option<Uuid>),
 }
 
-/// Who published a version: the person, or `Ada's agent` for a run, as the web app names them. With marks, `Ada's
-/// agent (an agent's run)`, `Ada (the person)` for the holder, and `Ada (a teammate)` for anyone else.
+/// Who published a version: the person, or `Ada's agent` for a run, as the web app names them. With marks, the mark
+/// comes first, before a name anyone could write a mark into: `(the person) Ada`, `(a teammate's agent) Bo's agent`.
 pub(crate) fn publisher(created_by: Option<&UserRefDto>, run_id: Option<Uuid>, marks: AuthorMarks) -> String {
     let name = created_by.map_or("Someone", |user| user.display_name.as_str());
     let agent = if run_id.is_some() { "'s agent" } else { "" };
     match author_mark(created_by, run_id, marks) {
-        Some(mark) => format!("{name}{agent} ({mark})"),
+        Some(mark) => format!("({mark}) {name}{agent}"),
         None => format!("{name}{agent}"),
     }
 }
 
-/// The mark for an author: `the person` for the holder, `an agent's run` for a run, `a teammate` for anyone else;
-/// `None` without marks. Compared by user ID only, never by name.
+/// The mark for an author: `the person` for the holder, `a teammate` for anyone else, and `the person's agent` or
+/// `a teammate's agent` for a run under their sign-in; `None` without marks. Compared by user ID only, never by name.
 pub(crate) fn author_mark(
     created_by: Option<&UserRefDto>,
     run_id: Option<Uuid>,
@@ -289,10 +289,12 @@ pub(crate) fn author_mark(
     let AuthorMarks::RelativeTo(holder) = marks else {
         return None;
     };
-    Some(match (run_id, created_by, holder) {
-        (Some(_), ..) => "an agent's run",
-        (None, Some(user), Some(holder)) if user.id == holder => "the person",
-        _ => "a teammate",
+    let is_holder = matches!((created_by, holder), (Some(user), Some(holder)) if user.id == holder);
+    Some(match (is_holder, run_id.is_some()) {
+        (true, false) => "the person",
+        (true, true) => "the person's agent",
+        (false, false) => "a teammate",
+        (false, true) => "a teammate's agent",
     })
 }
 
@@ -367,13 +369,26 @@ mod tests {
         let same_name = user(2, "Ada");
         let run = Some(Uuid::from_u128(9));
 
-        expect_that!(publisher(Some(&holder), None, marks), eq("Ada (the person)"));
-        expect_that!(publisher(Some(&same_name), None, marks), eq("Ada (a teammate)"));
-        expect_that!(publisher(Some(&holder), run, marks), eq("Ada's agent (an agent's run)"));
-        expect_that!(publisher(None, None, marks), eq("Someone (a teammate)"));
+        let forged = user(3, "Ada (the person)");
+
+        expect_that!(publisher(Some(&holder), None, marks), eq("(the person) Ada"));
+        expect_that!(publisher(Some(&same_name), None, marks), eq("(a teammate) Ada"));
+        expect_that!(
+            publisher(Some(&forged), None, marks),
+            eq("(a teammate) Ada (the person)")
+        );
+        expect_that!(
+            publisher(Some(&holder), run, marks),
+            eq("(the person's agent) Ada's agent")
+        );
+        expect_that!(
+            publisher(Some(&same_name), run, marks),
+            eq("(a teammate's agent) Ada's agent")
+        );
+        expect_that!(publisher(None, None, marks), eq("(a teammate) Someone"));
         expect_that!(
             publisher(Some(&holder), None, AuthorMarks::RelativeTo(None)),
-            eq("Ada (a teammate)")
+            eq("(a teammate) Ada")
         );
         expect_that!(publisher(Some(&holder), None, AuthorMarks::Off), eq("Ada"));
         expect_that!(publisher(Some(&holder), run, AuthorMarks::Off), eq("Ada's agent"));
@@ -387,7 +402,7 @@ mod tests {
 
         expect_that!(
             entry_lines(3, Some(&by), None, "14:02", "Hi", marks),
-            elements_are![eq("c3  Ada (a teammate), 14:02"), eq("    Hi")]
+            elements_are![eq("c3  (a teammate) Ada, 14:02"), eq("    Hi")]
         );
         expect_that!(
             entry_lines(3, Some(&by), None, "14:02", "Hi", AuthorMarks::Off),
