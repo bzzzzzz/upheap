@@ -46,7 +46,8 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         token: &token,
         heap: &heap,
     };
-    publication.source = upload_local_images(&api, &args.item, &at.key, &base_dir, &publication.source).await?;
+    publication.source =
+        upload_local_images(&api, &args.item, &at.key, &base_dir, &app.env, &publication.source).await?;
     let published = api.post_document(&args.item, &at.key, None, &publication).await?;
     let number = published.value.document.number;
     let name = format!("{}.d{number}", at.key);

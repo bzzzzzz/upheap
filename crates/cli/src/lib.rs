@@ -83,6 +83,9 @@ pub struct Environment {
     pub config_dir: Option<PathBuf>,
     /// The machine's hostname, which names the sign-in. `None` when it can't be read, and the sign-in has no name.
     pub hostname: Option<String>,
+    /// The current directory at startup. In a run, file flags and a document's images read only under it. `None`
+    /// when it can't be read, and a run then reads no file but stdin.
+    pub working_dir: Option<PathBuf>,
     /// When the command started.
     pub now: jiff::Timestamp,
 }
@@ -118,6 +121,7 @@ impl Environment {
             time_zone: jiff::tz::TimeZone::system().iana_name().map(str::to_owned),
             config_dir: dirs::config_dir().map(|dir| dir.join("upheap")),
             hostname: whoami::hostname().ok(),
+            working_dir: std::env::current_dir().ok(),
             now: jiff::Timestamp::now(),
         }
     }
