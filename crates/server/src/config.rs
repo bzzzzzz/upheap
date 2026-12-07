@@ -161,6 +161,13 @@ impl Config {
         };
         let oidc = oidc_settings(&lookup, &base_url)?;
         let proxy_auth = proxy_auth_settings(&lookup)?;
+        if let Some(claim) =
+            subject_claim(oidc.as_ref(), proxy_auth.as_ref()).filter(|claim| EDITABLE_CLAIMS.contains(claim))
+        {
+            bail!(
+                "UPHEAP_OIDC_SUBJECT_CLAIM can't be {claim:?}: a person who can change it at the provider would sign in as whoever has that value; use sub, or oid for Microsoft Entra ID (accounts matched on {claim:?} so far won't be found under the new claim)"
+            );
+        }
         if proxy_auth.is_some() {
             if oidc.is_some() {
                 bail!("set either the UPHEAP_OIDC_* provider or UPHEAP_PROXY_AUTH_*, not both");
@@ -238,10 +245,61 @@ impl Config {
         })
     }
 
+    /// What the server logs at startup about settings that work but are unsafe. Each is a separate entry.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let claim = subject_claim(self.oidc.as_ref(), self.proxy_auth.as_ref());
+        if let Some(claim) = claim.filter(|claim| !matches!(*claim, "sub" | "oid")) {
+            warnings.push(format!(
+                "UPHEAP_OIDC_SUBJECT_CLAIM is {claim:?}: if a person can change that claim at the provider they would sign in as someone else; use sub, or oid for Microsoft Entra ID"
+            ));
+        }
+        // Reset, confirmation and email change links are only mailed while passwords can be used.
+        if self.https()
+            && self.password_sign_in
+            && let Some(mail) = self.mail.as_ref().filter(|mail| mail.is_local())
+        {
+            warnings.push(format!(
+                "MAIL_URL is {}: every password reset, address confirmation and email change link is written there, not sent, and anyone who can read it can take over those accounts; set an smtps:// or smtp:// URL",
+                mail.describe()
+            ));
+        }
+        warnings
+    }
+
     /// Whether the base URL is `https://`: cookies are marked secure, and browsers are told to use HTTPS for the host.
     pub fn https(&self) -> bool {
         !self.base_url.starts_with("http://")
     }
+}
+
+/// The claim accounts are matched on: the provider's or the proxy's, whichever is set.
+fn subject_claim<'a>(oidc: Option<&'a OidcSettings>, proxy_auth: Option<&'a ProxyAuth>) -> Option<&'a str> {
+    oidc.map(OidcSettings::subject_claim)
+        .or_else(|| proxy_auth.map(ProxyAuth::subject_claim))
+}
+
+/// Subject claims a person can usually change at the provider: matching an account on one lets them sign in as
+/// whoever has that value.
+const EDITABLE_CLAIMS: [&str; 5] = ["email", "preferred_username", "upn", "name", "nickname"];
+
+/// Refuses an `http://` issuer unless its host is loopback: discovery and the signing keys would be fetched in clear.
+/// Other schemes and values that don't parse are left to the settings constructors.
+fn check_issuer(name: &str, issuer: &str) -> anyhow::Result<()> {
+    let Ok(url) = url::Url::parse(issuer) else {
+        return Ok(());
+    };
+    let loopback = match url.host() {
+        Some(url::Host::Domain(domain)) => domain == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    ensure!(
+        url.scheme() != "http" || loopback,
+        "{name} is {issuer:?}: discovery and the signing keys would be fetched in clear, so someone on the network could supply the keys; use https://"
+    );
+    Ok(())
 }
 
 /// The certificate and key files, trimmed: none when `TLS_CERT_FILE` and `TLS_KEY_FILE` are both unset or blank, and an
@@ -292,6 +350,7 @@ fn oidc_settings(lookup: &impl Fn(&str) -> Option<String>, base_url: &str) -> an
         return Ok(None);
     };
     let scopes = lookup("UPHEAP_OIDC_SCOPES").unwrap_or_else(|| "openid email profile".to_owned());
+    check_issuer("UPHEAP_OIDC_ISSUER", &issuer)?;
     // The issuer is kept as given: the ID token's `iss` must equal it byte for byte.
     let settings = OidcSettings::new(&issuer, &client_id, &client_secret, &label, &scopes, base_url)
         .context("UPHEAP_OIDC_ISSUER, UPHEAP_OIDC_LABEL or BASE_URL is not usable for the OpenID Connect provider")?
@@ -338,6 +397,7 @@ fn proxy_auth_settings(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Resu
     let Some([header, issuer, audience]) = all_or_none(lookup, REQUIRED)? else {
         return Ok(None);
     };
+    check_issuer("UPHEAP_PROXY_AUTH_ISSUER", &issuer)?;
     // The issuer is kept as given: the ID token's `iss` must equal it byte for byte.
     let settings = ProxyAuth::new(&header, &issuer, &audience)
         .context("UPHEAP_PROXY_AUTH_HEADER or UPHEAP_PROXY_AUTH_ISSUER is not usable")?
@@ -836,6 +896,75 @@ mod tests {
             let message = format!("{error:#}");
             assert!(message.contains("UPHEAP_OIDC_GROUP_TEAMS"), "{message}");
         }
+    }
+
+    #[test]
+    fn refuses_a_subject_claim_a_person_can_edit() {
+        for claim in ["email", "preferred_username", "upn", "name", "nickname", " email "] {
+            let vars: Vec<_> = BASE
+                .iter()
+                .chain(&OIDC)
+                .copied()
+                .chain([("UPHEAP_OIDC_SUBJECT_CLAIM", claim)])
+                .collect();
+            let error = format!("{:#}", config(&vars).expect_err("refused"));
+            assert!(error.contains("UPHEAP_OIDC_SUBJECT_CLAIM"), "{error}");
+            assert!(error.contains(claim.trim()), "{error}");
+        }
+    }
+
+    #[test]
+    fn refuses_an_http_issuer_unless_it_is_loopback() -> anyhow::Result<()> {
+        for (name, rest) in [
+            ("UPHEAP_OIDC_ISSUER", OIDC.to_vec()),
+            ("UPHEAP_PROXY_AUTH_ISSUER", PROXY.to_vec()),
+        ] {
+            let vars = |issuer: &'static str| -> Vec<(&'static str, &'static str)> {
+                BASE.iter().chain(&rest).copied().chain([(name, issuer)]).collect()
+            };
+            let error = format!("{:#}", config(&vars("http://idp.example.com/")).expect_err("refused"));
+            assert!(error.contains(name), "{error}");
+            for issuer in ["http://localhost:8080/", "http://[::1]:8080/"] {
+                config(&vars(issuer))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn warns_about_a_subject_claim_that_isnt_sub_or_oid() -> anyhow::Result<()> {
+        let warnings = |claim: Option<&'static str>| -> anyhow::Result<Vec<String>> {
+            let vars: Vec<_> = BASE
+                .iter()
+                .chain(&OIDC)
+                .copied()
+                .chain(claim.map(|c| ("UPHEAP_OIDC_SUBJECT_CLAIM", c)))
+                .collect();
+            Ok(config(&vars)?.warnings())
+        };
+        for claim in [None, Some("sub"), Some("oid")] {
+            assert!(warnings(claim)?.is_empty());
+        }
+        let custom = warnings(Some("custom_id"))?;
+        assert_eq!(custom.len(), 1);
+        assert!(custom[0].contains("UPHEAP_OIDC_SUBJECT_CLAIM"));
+        Ok(())
+    }
+
+    #[test]
+    fn warns_about_local_mail_on_an_https_server_only() -> anyhow::Result<()> {
+        let mail = [("MAIL_URL", "log:"), ("MAIL_FROM", "u@example.com")];
+        let https = config(&[BASE[0], BASE[1], mail[0], mail[1]])?.warnings();
+        assert_eq!(https.len(), 1);
+        assert!(https[0].contains("MAIL_URL"));
+        let http = config(&[BASE[0], ("BASE_URL", "http://x"), mail[0], mail[1]])?;
+        assert!(http.warnings().is_empty());
+        let proxy: Vec<_> = BASE.iter().chain(&PROXY).chain(&mail).copied().collect();
+        assert!(
+            config(&proxy)?.warnings().is_empty(),
+            "no link mail is sent without passwords"
+        );
+        Ok(())
     }
 
     #[test]

@@ -53,6 +53,9 @@ async fn main() -> anyhow::Result<ExitCode> {
 
     let config = Config::from_env().context("invalid configuration")?;
     init_tracing(config.log_format, "info", BoxMakeWriter::new(std::io::stdout));
+    for warning in config.warnings() {
+        tracing::warn!("{warning}");
+    }
     if let Err(err) = run(config).await {
         tracing::error!(error = format!("{err:#}"), "server stopped");
         return Err(err);

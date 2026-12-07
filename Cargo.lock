@@ -2532,7 +2532,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
- "uuid",
  "webpki-roots",
 ]
 
@@ -2689,6 +2688,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
