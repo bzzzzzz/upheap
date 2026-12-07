@@ -1,7 +1,7 @@
 //! What a watched pull request got since its watch began: reads what `gh pr view --json
 //! state,mergeable,comments,reviews,statusCheckRollup` printed and says what came, one markdown line each.
 //!
-//! Only text from people with write access counts: a public pull request takes comments from anyone, and what a
+//! Only text from the repository's own people counts: a public pull request takes comments from anyone, and what a
 //! watch fires is saved as the person's own comment, so an outsider's text must not wake the agent or read as the
 //! person's word. A comment or review counts when `gh` reports its author's association as `OWNER`, `MEMBER` or
 //! `COLLABORATOR`; a comment also counts when the person wrote it. Everything else is dropped without a trace, not
@@ -65,7 +65,6 @@ struct Review {
     #[serde(rename = "submittedAt")]
     submitted_at: Option<String>,
     state: Option<String>,
-    url: Option<String>,
     #[serde(rename = "authorAssociation")]
     association: Option<String>,
 }
@@ -108,8 +107,10 @@ fn after(text: Option<&str>, since: i64) -> Result<bool, ReadError> {
     Ok(millis(text)?.is_some_and(|at| at > since))
 }
 
-/// Whether an association `gh` printed is write access to the repository.
-fn has_write_access(association: Option<&str>) -> bool {
+/// Whether an association `gh` printed is one of the repository's own people: its owner, a member of the
+/// organisation that owns it, or a collaborator. Not quite write access (a collaborator may only read), but never an
+/// outsider.
+fn is_insider(association: Option<&str>) -> bool {
     matches!(association, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
 }
 
@@ -125,7 +126,7 @@ fn association(association: Option<&str>) -> String {
 /// What came to the pull request that `json` describes since `since` (UTC milliseconds), as markdown lines in this
 /// order: merged or closed, or a merge conflict on an open one, then new comments, new reviews and failed checks.
 /// Merged, closed and a conflict are states, not events: they count whenever `since` is. Comments and reviews count
-/// only from people with write access, and the person's own comments; each line says it is on the pull request and
+/// only from the repository's owner, members and collaborators, and the person's own comments; each line says it is on the pull request and
 /// names the author and their association. `None` when nothing came.
 /// When the lines would pass `limit` characters, the lines that fit, then `- And <n> more.`
 pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<String>, ReadError> {
@@ -141,7 +142,7 @@ pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<S
         _ => {}
     }
     for comment in &pull.comments {
-        if (comment.by_viewer || has_write_access(comment.association.as_deref()))
+        if (comment.by_viewer || is_insider(comment.association.as_deref()))
             && after(comment.created_at.as_deref(), since)?
         {
             lines.push(format!(
@@ -160,12 +161,12 @@ pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<S
             Some("DISMISSED") => "dismissed",
             _ => continue,
         };
-        if has_write_access(review.association.as_deref()) && after(review.submitted_at.as_deref(), since)? {
+        if is_insider(review.association.as_deref()) && after(review.submitted_at.as_deref(), since)? {
+            // `gh` gives a review no address: the pull request's own is the pointer.
             lines.push(format!(
-                "- A review on the pull request by @{} ({}, {how}): {}",
+                "- A review on the pull request by @{} ({}, {how})",
                 login(review.author.as_ref()),
                 association(review.association.as_deref()),
-                review.url.as_deref().unwrap_or_default()
             ));
         }
     }
@@ -294,13 +295,13 @@ mod tests {
     #[gtest]
     fn a_submitted_review_counts_and_a_pending_one_does_not() {
         let json = r#"{"state":"OPEN","reviews":[
-            {"author":{"login":"ann"},"authorAssociation":"MEMBER","submittedAt":"2026-01-10T11:00:00Z","state":"CHANGES_REQUESTED","url":"https://x/r1"},
-            {"author":{"login":"bob"},"authorAssociation":"MEMBER","submittedAt":null,"state":"PENDING","url":"https://x/r2"},
-            {"author":{"login":"cy"},"authorAssociation":"MEMBER","submittedAt":"2026-01-10T11:05:00Z","state":"APPROVED","url":"https://x/r3"}]}"#;
+            {"author":{"login":"ann"},"authorAssociation":"MEMBER","submittedAt":"2026-01-10T11:00:00Z","state":"CHANGES_REQUESTED"},
+            {"author":{"login":"bob"},"authorAssociation":"MEMBER","submittedAt":null,"state":"PENDING"},
+            {"author":{"login":"cy"},"authorAssociation":"MEMBER","submittedAt":"2026-01-10T11:05:00Z","state":"APPROVED"}]}"#;
         expect_that!(
             came(json),
             some(eq(
-                "- A review on the pull request by @ann (member, changes requested): https://x/r1\n- A review on the pull request by @cy (member, approved): https://x/r3"
+                "- A review on the pull request by @ann (member, changes requested)\n- A review on the pull request by @cy (member, approved)"
             ))
         );
     }
@@ -360,7 +361,7 @@ mod tests {
     }
 
     #[gtest]
-    fn a_comment_counts_only_from_write_access_or_the_person() {
+    fn a_comment_counts_only_from_an_insider_or_the_person() {
         let from = |extra: &str| {
             format!(
                 r#"{{"state":"OPEN","comments":[{{"author":{{"login":"x"}},{extra}"createdAt":"2026-01-10T10:00:01Z","url":"https://x/c"}}]}}"#
@@ -383,19 +384,17 @@ mod tests {
     }
 
     #[gtest]
-    fn a_review_counts_only_from_write_access() {
+    fn a_review_counts_only_from_an_insider() {
         let from = |association: &str| {
             format!(
-                r#"{{"state":"OPEN","reviews":[{{"author":{{"login":"x"}},"authorAssociation":"{association}","submittedAt":"2026-01-10T11:00:00Z","state":"APPROVED","url":"https://x/r"}}]}}"#
+                r#"{{"state":"OPEN","reviews":[{{"author":{{"login":"x"}},"authorAssociation":"{association}","submittedAt":"2026-01-10T11:00:00Z","state":"APPROVED"}}]}}"#
             )
         };
         expect_that!(came(&from("NONE")), none());
         expect_that!(came(&from("CONTRIBUTOR")), none());
         expect_that!(
             came(&from("MEMBER")),
-            some(eq(
-                "- A review on the pull request by @x (member, approved): https://x/r"
-            ))
+            some(eq("- A review on the pull request by @x (member, approved)"))
         );
     }
 

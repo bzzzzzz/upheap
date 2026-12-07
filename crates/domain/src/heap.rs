@@ -224,7 +224,7 @@ impl HeapLink {
         if name.contains(['\n', '\r']) {
             return Err(ValidationError::MultipleLines { field: Field::LinkName });
         }
-        let url = RunLink::parse_as(url, Field::Url)?.as_str().to_owned();
+        let url = RunLink::parse_with_userinfo(url, Field::Url)?.as_str().to_owned();
         Ok(Self { name, url })
     }
 

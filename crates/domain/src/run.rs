@@ -132,6 +132,12 @@ impl RunLink {
         Self::check(raw, field, false)
     }
 
+    /// [`Self::parse_as`] that lets an `@` in the authority through, for a link the person writes for people to
+    /// open, such as a heap's clone address with a user name in it. Never for a link an agent hands to a tool.
+    pub(crate) fn parse_with_userinfo(raw: &str, field: Field) -> Result<Self, ValidationError> {
+        Self::check(raw, field, false)
+    }
+
     /// `refuse_userinfo`: whether an `@` in the authority refuses the link. `https://github.com@evil.example/...` reads
     /// as github.com and goes to evil.example.
     fn check(raw: &str, field: Field, refuse_userinfo: bool) -> Result<Self, ValidationError> {
@@ -1017,6 +1023,15 @@ mod tests {
         expect_that!(
             PullRequestLink::from_stored("https://github.com@evil.example/o/r/issues/1"),
             err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
+        );
+    }
+
+    #[gtest]
+    fn a_heap_link_may_carry_a_user_name() {
+        let link = crate::heap::HeapLink::parse("Repository", "https://sam@bitbucket.org/acme/app");
+        expect_that!(
+            link.map(|link| link.url().to_owned()),
+            ok(eq("https://sam@bitbucket.org/acme/app"))
         );
     }
 }
