@@ -29,6 +29,9 @@ pub struct SendArgs {
     /// Add the item's heap to your default heaps if no agent of yours takes work from it
     #[arg(long)]
     pub accept_heap: bool,
+    /// When you read the item, as `item show` prints it: the send is refused if someone else changed the item since
+    #[arg(long, value_name = "MILLIS")]
+    pub as_of: Option<i64>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -52,6 +55,7 @@ pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(),
         goal: None,
         line,
         accept_heap: args.accept_heap,
+        as_of: args.as_of,
     };
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;

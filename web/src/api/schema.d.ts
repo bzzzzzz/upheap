@@ -1741,7 +1741,7 @@ export interface paths {
          *     item. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
          *     a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
          *     `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-         *     `version` doesn't change. An item with an open question may be sent: the turn opens, and the item waits as before.
+         *     `version` doesn't change. It takes an `as_of` instead: the `as_of` of the item as the sender read it, and the send is refused as `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with an open question may be sent: the turn opens, and the item waits as before.
          *     A blocked item can't be sent until it is unblocked.
          */
         post: operations["send_to_agent"];
@@ -1771,7 +1771,7 @@ export interface paths {
          *     stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
          *     stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
          *     member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-         *     only when the stage does. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
+         *     only when the stage does. It takes an `as_of` as the send does, and is refused as `item_changed` the same way. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
          *     back or was redone already, or a reminder) is `nothing_to_redo`.
          */
         post: operations["redo_turn"];
@@ -4139,6 +4139,14 @@ export interface components {
              */
             arrives_at?: number | null;
             /**
+             * Format: int64
+             * @description When the item was read: the time of the newest entry of its history, its steps, comments, questions and
+             *     documents included. UTC milliseconds. Send it back as `as_of` when sending the item to an agent or asking for
+             *     changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
+             *     on an item with no history.
+             */
+            as_of: number | null;
+            /**
              * @description The items made from this one, oldest first, in any state and heap. `null` in the ranked list and other lists;
              *     on one item and in the closed list it is a list, empty when nothing was made from it.
              */
@@ -5516,6 +5524,13 @@ export interface components {
              *     such a heap are `heap_not_agents`.
              */
             accept_heap?: boolean;
+            /**
+             * Format: int64
+             * @description The item's `as_of` as the client read it, UTC milliseconds. If someone other than the caller changed the item
+             *     (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its
+             *     `hint` is the item's `as_of` now. Absent or `null`: no check.
+             */
+            as_of?: number | null;
             /** @description What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required. */
             line: string;
         };
@@ -5753,6 +5768,13 @@ export interface components {
              *     heap is `heap_not_agents`.
              */
             accept_heap?: boolean;
+            /**
+             * Format: int64
+             * @description The item's `as_of` as the client read it, UTC milliseconds. If someone other than the caller changed the item
+             *     (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its
+             *     `hint` is the item's `as_of` now. Absent or `null`: no check.
+             */
+            as_of?: number | null;
             goal?: null | components["schemas"]["Goal"];
             /**
              * @description Something to tell the agent: plain text, at most 2,000 characters, line breaks allowed; blank or `null` means
@@ -11796,7 +11818,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `as_of`; the title says what, and the `hint` is the item's `as_of` now) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11928,7 +11950,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
+            /** @description `heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `as_of`; the `hint` is the item's `as_of` now) */
             409: {
                 headers: {
                     [name: string]: unknown;

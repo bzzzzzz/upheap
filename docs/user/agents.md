@@ -87,6 +87,12 @@ A heap set so agents prepare new notes prepares only what you add when your agen
 item is added and not sent, and `upheap item add` says so on stderr (`--json` carries `not_sent` in the item). When you
 ask for changes to an agent's work, the new turn is yours and follows the same rule.
 
+A send can be refused when someone else changed the item after you read it, so your agent doesn't work on text you
+never saw. The web app does this for you: the refusal names the change, the item reloads, and sending again goes
+through. On the command line, `upheap item show` prints `As of` with the time you read; pass it to `upheap item send
+--as-of`, and a send refused as changed prints the value to use next. A send without `--as-of` is never refused for
+this.
+
 In the web app, a send in such a heap (the item's Send to an agent form, or the robot on a row) says your agent doesn't
 take work from the heap and offers "Add <heap> and send". An add in a heap that prepares says the item was not sent
 and offers the same.

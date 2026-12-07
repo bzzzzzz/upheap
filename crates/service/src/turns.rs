@@ -23,11 +23,12 @@ use crate::audit::{
     GoalMetHow, describe_goal_met, describe_new_turn, describe_reached, describe_redone, describe_retry,
     describe_take_back, describe_withdrawal,
 };
+use crate::audit_log::describe_action;
 use crate::items::{ItemChildren, ItemView, build_item_view};
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
-    /// Sends an item to an agent: opens a turn of `reach` with an optional `line` from the person, going to the
+    /// Sends an item to an agent, `send` being its `reach`, `goal`, `line` and `accept_heap` as [`Self::create_item`] takes them: opens a turn of `reach` with an optional `line` from the person, going to the
     /// next stable state, or to the `goal` the person picked (see [`pick_goal`]: a note as written may go straight to
     /// defined, and opens there when sent all the way). Any member may.
     ///
@@ -37,15 +38,18 @@ impl Services {
     /// the item. A blocked item may be sent: the turn opens and waits until the item is unblocked. A heap the sender's agent doesn't take work from fails with [`ServiceError::HeapNotAgents`], or,
     /// with `accept_heap`, is added to the sender's agent heaps in the same transaction. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
     /// item can't be sent to fails with a validation error on the goal, after those refusals.
+    ///
+    /// With `as_of`, the time of the newest history entry of the item the sender read, a later entry by someone else
+    /// fails with [`ServiceError::ItemChanged`], after those refusals and before anything is written. Without it the
+    /// send goes on whatever changed.
     pub async fn send_to_agent(
         &self,
         principal: Principal,
         item_id: ItemId,
-        reach: Reach,
-        goal: Option<Goal>,
-        line: Option<TurnLine>,
-        accept_heap: bool,
+        send: (Reach, Option<Goal>, Option<TurnLine>, bool),
+        as_of: Option<Timestamp>,
     ) -> Result<ItemView, ServiceError> {
+        let (reach, goal, line, accept_heap) = send;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -65,6 +69,7 @@ impl Services {
             return Err(TurnError::AlreadyOpen { item_id: item.id }.into());
         }
         let goal = pick_goal(&item, reach, goal)?;
+        ensure_unchanged_since(&txn, principal, &item, as_of).await?;
 
         let now = self.now();
         self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
@@ -224,13 +229,15 @@ impl Services {
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::NothingToRedo`] when the item is a
     /// reminder, has an open turn, or its latest turn wasn't reached or is redone already. As for
     /// [`Self::send_to_agent`], a heap the asker's agent doesn't take work from fails with
-    /// [`ServiceError::HeapNotAgents`] unless `accept_heap` adds it.
+    /// [`ServiceError::HeapNotAgents`] unless `accept_heap` adds it. `as_of` is checked as for [`Self::send_to_agent`],
+    /// after the refusals of the item and its turn.
     pub async fn redo_turn(
         &self,
         principal: Principal,
         item_id: ItemId,
         line: TurnLine,
         accept_heap: bool,
+        as_of: Option<Timestamp>,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
@@ -243,6 +250,7 @@ impl Services {
             RedoError::Item(error) => ServiceError::Item(error),
             RedoError::Turn(error) => ServiceError::Turn(error),
         })?;
+        ensure_unchanged_since(&txn, principal, &item, as_of).await?;
 
         let now = self.now();
         self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
@@ -471,4 +479,41 @@ impl Services {
         }
         Ok(())
     }
+}
+
+/// Refuses with [`ServiceError::ItemChanged`] when `as_of` is given and someone other than the caller made an entry about
+/// `item` after it, naming the newest such entry and counting the rest. Run it under the heap lock: the read is a
+/// locking one, so it sees what committed while this waited.
+async fn ensure_unchanged_since(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    item: &Item,
+    as_of: Option<Timestamp>,
+) -> Result<(), ServiceError> {
+    let Some(as_of) = as_of else {
+        return Ok(());
+    };
+    let entries = store::audit::list_entries_after_locking(db, *item.id.as_uuid(), as_of, principal.user_id).await?;
+    let Some(newest) = entries.first() else {
+        return Ok(());
+    };
+    let actor = store::users::find_user(db, newest.actor)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    let mut title = format!(
+        "{} {} \"{}\" since you read it",
+        actor.display_name.as_str(),
+        describe_action(newest.action, false).0,
+        item.title.as_str()
+    );
+    match entries.len() - 1 {
+        0 => {}
+        1 => title.push_str(", and 1 more change"),
+        more => title.push_str(&format!(", and {more} more changes")),
+    }
+    // The newest entry about the item now, the value that would be accepted.
+    let latest = store::audit::find_latest_entry_time(db, *item.id.as_uuid())
+        .await?
+        .unwrap_or(newest.created_at);
+    Err(ServiceError::ItemChanged { title, as_of: latest })
 }

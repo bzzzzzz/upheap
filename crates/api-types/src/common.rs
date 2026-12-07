@@ -1071,6 +1071,15 @@ pub struct ItemDto {
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_sent: Option<NotSentDto>,
+    /// When the item was read: the time of the newest entry of its history, its steps, comments, questions and
+    /// documents included. UTC milliseconds. Send it back as `as_of` when sending the item to an agent or asking for
+    /// changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
+    /// on an item with no history.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub as_of: Option<i64>,
     /// Send back in `If-Match` when editing.
     pub version: u32,
     #[serde(deserialize_with = "crate::common::known_values")]

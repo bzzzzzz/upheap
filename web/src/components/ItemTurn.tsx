@@ -275,7 +275,8 @@ export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; i
  * takes the turn back (recorded in the item's history, with no second toast), or an error toast. The one place that
  * builds that toast, for the item's form and the list row's quick send. `sendWithUndo` resolves with the item the
  * server answered, or `undefined` when the send failed. The form says a failure in itself instead (`toastErrors` off),
- * from the returned `error`.
+ * from the returned `error`. The send carries the item's `as_of`, so one made after someone else changed the item is
+ * refused; a list row's item has none, and its send goes on.
  */
 export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
   const send = useSendToAgent();
@@ -293,7 +294,7 @@ export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
       .mutateAsync({
         heap: heapRef,
         item,
-        body: { reach, line, ...(goal && { goal }), ...(acceptHeap && { accept_heap: true }) },
+        body: { reach, line, as_of: item.as_of, ...(goal && { goal }), ...(acceptHeap && { accept_heap: true }) },
       })
       .then(
         (saved) => {
@@ -617,7 +618,7 @@ export function ChangesAskedButton({ heapRef, item, onSent }: { heapRef: HeapRef
   };
   const send = (line: string) => {
     sent.current = false;
-    return redo.mutateAsync({ item, line }).then(
+    return redo.mutateAsync({ item, line, as_of: item.as_of }).then(
       () => {
         sent.current = true;
         setLine("");

@@ -7992,7 +7992,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Sends an open item to an agent: opens a turn with a `reach` and an optional `line`, and answers with the whole\nitem. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks\na `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent\n`all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's\n`version` doesn't change. An item with an open question may be sent: the turn opens, and the item waits as before.\nA blocked item can't be sent until it is unblocked.",
+        "summary": "Sends an open item to an agent: opens a turn with a `reach` and an optional `line`, and answers with the whole\nitem. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks\na `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent\n`all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's\n`version` doesn't change. It takes an `as_of` instead: the `as_of` of the item as the sender read it, and the send is refused as `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with an open question may be sent: the turn opens, and the item waits as before.\nA blocked item can't be sent until it is unblocked.",
         "operationId": "send_to_agent",
         "parameters": [
           {
@@ -8080,7 +8080,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `as_of`; the title says what, and the `hint` is the item's `as_of` now)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8206,7 +8206,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Asks for changes to the work an agent brought to a stable state short of done, and answers with the whole item.\nThe `line` says what is wrong and is required. The latest turn, which reached its goal, is marked redone; the item's\nstage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote\nstays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any\nmember who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes\nonly when the stage does. An item with no reached turn to redo (one with an open turn, whose latest turn was taken\nback or was redone already, or a reminder) is `nothing_to_redo`.",
+        "summary": "Asks for changes to the work an agent brought to a stable state short of done, and answers with the whole item.\nThe `line` says what is wrong and is required. The latest turn, which reached its goal, is marked redone; the item's\nstage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote\nstays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any\nmember who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes\nonly when the stage does. It takes an `as_of` as the send does, and is refused as `item_changed` the same way. An item with no reached turn to redo (one with an open turn, whose latest turn was taken\nback or was redone already, or a reminder) is `nothing_to_redo`.",
         "operationId": "redo_turn",
         "parameters": [
           {
@@ -8294,7 +8294,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)",
+            "description": "`heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `as_of`; the `hint` is the item's `as_of` now)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16701,6 +16701,7 @@
           "holder",
           "origin",
           "added_in_run",
+          "as_of",
           "version",
           "allowed_actions"
         ],
@@ -16726,6 +16727,14 @@
             ],
             "format": "int64",
             "description": "When a reminder joins the list: the start of its date. Before that it's out of the list. UTC milliseconds.\nSet only when `kind` is `reminder`; `null` otherwise, a task that was a reminder included."
+          },
+          "as_of": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the item was read: the time of the newest entry of its history, its steps, comments, questions and\ndocuments included. UTC milliseconds. Send it back as `as_of` when sending the item to an agent or asking for\nchanges, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and\non an item with no history."
           },
           "became": {
             "type": [
@@ -20122,6 +20131,14 @@
             "type": "boolean",
             "description": "Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it changes asked in\nsuch a heap are `heap_not_agents`."
           },
+          "as_of": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The item's `as_of` as the client read it, UTC milliseconds. If someone other than the caller changed the item\n(a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its\n`hint` is the item's `as_of` now. Absent or `null`: no check."
+          },
           "line": {
             "type": "string",
             "description": "What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required."
@@ -20645,6 +20662,14 @@
           "accept_heap": {
             "type": "boolean",
             "description": "Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it a send in such a\nheap is `heap_not_agents`."
+          },
+          "as_of": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The item's `as_of` as the client read it, UTC milliseconds. If someone other than the caller changed the item\n(a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and its\n`hint` is the item's `as_of` now. Absent or `null`: no check."
           },
           "goal": {
             "oneOf": [

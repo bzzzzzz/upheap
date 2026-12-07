@@ -16,7 +16,9 @@ use domain::team::TeamError;
 use domain::turn::TurnError;
 use domain::user::User;
 use domain::validation::Field;
-use domain::{Duration, HeapId, ItemId, OptionId, ParameterId, SavedViewId, TagId, UserId, ValidationError, Version};
+use domain::{
+    Duration, HeapId, ItemId, OptionId, ParameterId, SavedViewId, TagId, Timestamp, UserId, ValidationError, Version,
+};
 use store::StoreError;
 
 use crate::oidc::OidcRefusal;
@@ -112,6 +114,10 @@ pub enum ServiceError {
     /// A write to an item whose open turn another person opened: it is theirs until the turn ends.
     #[error("{}'s agent has this item", .holder.display_name.as_str())]
     ItemHeld { key: ItemKey, holder: Box<User> },
+    /// A send, or a request for changes, with an `as_of` older than someone else's change to the item. The message is
+    /// the newest such change, and how many more there were; `as_of` is the item's newest entry now.
+    #[error("{title}")]
+    ItemChanged { title: String, as_of: Timestamp },
     /// The heap asked to be a parent can't be one.
     #[error(transparent)]
     HeapParent(#[from] HeapParentError),

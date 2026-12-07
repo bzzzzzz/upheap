@@ -117,6 +117,9 @@ pub struct ItemView {
     pub step_origins: HashMap<StepNumber, ItemOrigin>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     pub not_sent: Option<NotSent>,
+    /// The time of the newest entry of the item's history, as a response for one item reads it. `None` in lists, and on
+    /// an item with no history.
+    pub as_of: Option<Timestamp>,
 }
 
 /// Why an item added to a heap that prepares was not sent to an agent.
@@ -544,6 +547,7 @@ impl Services {
                 origin: None,
                 step_origins: HashMap::new(),
                 not_sent: None,
+                as_of: None,
             }
         };
 
@@ -817,6 +821,7 @@ impl Services {
                     origin: None,
                     step_origins: HashMap::new(),
                     not_sent: None,
+                    as_of: None,
                 }
             })
             .collect();
@@ -1071,6 +1076,7 @@ impl Services {
             origin,
             step_origins: HashMap::new(),
             not_sent,
+            as_of: None,
         })
     }
 
@@ -1609,6 +1615,7 @@ pub(crate) async fn build_item_view(
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, membership.user_id, &item).await?;
     let turns = build_item_turn_views(db, item.id).await?;
+    let as_of = store::audit::find_latest_entry_time(db, *item.id.as_uuid()).await?;
     Ok(ItemView {
         origin,
         parameters: describe_values(&item, &parameters),
@@ -1621,6 +1628,7 @@ pub(crate) async fn build_item_view(
         became_heaps: Some(became_heaps),
         step_origins,
         not_sent: None,
+        as_of,
         created_by,
         closed_by,
         allowance,

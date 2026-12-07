@@ -714,7 +714,7 @@ fn is_operators_account_change(action: AuditAction, diff: &Value) -> bool {
 
 /// What `action` says, read after the actor's name, and whether the entity's name follows it. `about_actor` is
 /// whether the entry is about the actor themselves, such as joining a team on creating it.
-const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static str, bool) {
+pub(crate) const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static str, bool) {
     match (action, about_actor) {
         (AuditAction::UserRegistered, _) => ("signed up", false),
         (AuditAction::UserUpdated, true) => ("updated their profile", false),
