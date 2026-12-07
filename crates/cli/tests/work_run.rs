@@ -205,7 +205,7 @@ async fn the_agent_gets_the_instructions_the_heap_the_item_the_goal_and_the_pers
     expect_that!(start.brief, contains_substring(format!("{note}  Rotate the certs")));
     expect_that!(
         start.brief,
-        ends_with("# This run\n\nGoal: with context.\nThe person said: \"Use the new CA.\"\n")
+        contains_substring("\nThe person said: \"Use the new CA.\"\n<<<end shared-")
     );
     let var = |name: &str| {
         start
@@ -278,7 +278,7 @@ async fn the_agent_gets_the_contexts_of_the_heaps_above_root_first_without_those
     expect_that!(
         brief,
         contains_substring(
-            "\n\n# Above the item's heap: Personal (ada/personal)\n\nAda's projects.\n\n# The heap: Acme (ada/acme)\n\nThe heaps above"
+            "\n# Above the item's heap: Personal (ada/personal)\n\nAda's projects.\n\n# The heap: Acme (ada/acme)\n\nThe heaps above"
         )
     );
     expect_that!(
@@ -1927,7 +1927,7 @@ async fn with_instructions_every_run_is_told_them_before_the_heap() -> Result<()
     assert_that!(starts.len(), eq(2));
     let told = starts[0].brief.find("Use the implement skill for code changes.");
     expect_that!(told, some(anything()));
-    expect_that!(told < starts[0].brief.find("# The heap:"), eq(true));
+    expect_that!(told < starts[0].brief.find("# Shared text"), eq(true));
     expect_that!(starts[1].brief, not(contains_substring("The runner's instructions")));
     Ok(())
 }
@@ -1973,7 +1973,7 @@ async fn with_several_instructions_every_run_is_told_them_all_in_order_without_t
     expect_that!(
         starts[0].brief,
         contains_substring(
-            "Use the implement skill for code changes.\n\nOn this machine, run the e2e tests too.\n\n# The heap:"
+            "Use the implement skill for code changes.\n\nOn this machine, run the e2e tests too.\n\n# Shared text"
         )
     );
     Ok(())
