@@ -1,6 +1,8 @@
 //! What an operator does about accounts: list them, turn a local one off and on, make a reset link and read an
 //! account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the pages don't
-//! show that operators exist (architecture.md, Authentication and authorization).
+//! show that operators exist (architecture.md, Authentication and authorization). The writes take the session alone,
+//! never a bearer token: a reset link is a credential for someone else's account, so a token left in CI or held by
+//! an agent can't make one.
 
 use api_types::me::{AccountHistoryDto, AccountHistoryQueryDto};
 use api_types::operator::{
@@ -22,7 +24,7 @@ use uuid::Uuid;
 
 use crate::audit::parse_cursor;
 use crate::error::Problem;
-use crate::extract::{ApiPath, ApiQuery, ClientTimeZone, CurrentUser, TimeZoneHeader};
+use crate::extract::{ApiPath, ApiQuery, ClientTimeZone, CurrentUser, SessionUser, TimeZoneHeader};
 use crate::me::history::to_account_history_dto;
 use crate::{ApiError, AppState};
 
@@ -132,7 +134,7 @@ async fn count_sign_ins(
     ))]
 async fn deactivate_account(
     State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
+    SessionUser(principal, _): SessionUser,
     ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
 ) -> Result<Json<AccountDeactivatedDto>, ApiError> {
     let done = state
@@ -159,7 +161,7 @@ async fn deactivate_account(
     ))]
 async fn reactivate_account(
     State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
+    SessionUser(principal, _): SessionUser,
     ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
 ) -> Result<StatusCode, ApiError> {
     state
@@ -182,7 +184,7 @@ async fn reactivate_account(
     ))]
 async fn make_reset_link(
     State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
+    SessionUser(principal, _): SessionUser,
     ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
 ) -> Result<Json<OperatorResetLinkDto>, ApiError> {
     let made = state

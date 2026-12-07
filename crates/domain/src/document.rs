@@ -202,7 +202,7 @@ pub struct NewDocumentVersion {
 }
 
 impl NewDocumentVersion {
-    /// Checks the title, then the source's length and blocks ([`split_blocks`]), then its charts and HTML blocks. The source is kept exactly as sent.
+    /// Checks the title, then the source's length, then its blocks ([`split_blocks`]) and their number, then its charts and HTML blocks. The source is kept exactly as sent.
     pub fn parse(title: &str, source: &str) -> Result<Self, ValidationError> {
         let title = Title::parse(title)?;
         if source.len() > MAX_SOURCE_BYTES {
@@ -212,6 +212,9 @@ impl NewDocumentVersion {
             });
         }
         let blocks = split_blocks(source)?;
+        if blocks.len() > MAX_BLOCKS {
+            return Err(ValidationError::TooManyBlocks { max: MAX_BLOCKS });
+        }
         check_charts(source, &blocks)?;
         check_html_sizes(source, &blocks)?;
         Ok(Self {
@@ -224,6 +227,10 @@ impl NewDocumentVersion {
 
 /// The most bytes a version's source may have.
 pub const MAX_SOURCE_BYTES: usize = 1_048_576;
+
+/// The most top-level blocks a version may have. The diff between two versions is quadratic in their blocks, and every
+/// block is a row written per version.
+pub const MAX_BLOCKS: usize = 2_000;
 
 const KEY_HEX_CHARS: usize = 12;
 
@@ -565,6 +572,17 @@ mod tests {
         expect_that!(
             found.iter().map(|block| block.kind).collect::<Vec<_>>(),
             elements_are![eq(&BlockKind::Paragraph), eq(&BlockKind::List)]
+        );
+    }
+
+    #[gtest]
+    fn a_source_over_the_block_cap_is_refused() {
+        let paragraphs = |count: usize| (0..count).map(|n| format!("word{n}")).collect::<Vec<_>>().join("\n\n");
+
+        expect_that!(NewDocumentVersion::parse("T", &paragraphs(MAX_BLOCKS)), ok(anything()));
+        expect_that!(
+            NewDocumentVersion::parse("T", &paragraphs(MAX_BLOCKS + 1)),
+            err(eq(&ValidationError::TooManyBlocks { max: MAX_BLOCKS }))
         );
     }
 

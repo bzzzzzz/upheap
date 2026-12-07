@@ -125,7 +125,9 @@ What it is not:
    stay.
 4. A person joins through a working link as a member, never as an admin: a signed-in user by confirming, and a
    person without an account by creating one, whether registration is open or closed.
-5. A person an admin removed from the team can't come back through a link made before the removal.
+5. A person an admin removed from the team can't come back through a link made before the removal, under their
+   own account or a new one: removing a member revokes every working link of the team. Leaving by choice revokes
+   none.
 6. Links are never deleted. Making one, revoking one and each join through one are in the audit log.
 
 ## Heaps

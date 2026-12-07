@@ -191,7 +191,7 @@ test("a link that isn't one says so, and Open Upheap leads on", async ({ page })
   await expect(page.getByRole("heading", { name: /Acme/ })).toHaveCount(0);
 });
 
-test("someone removed from the team is told this link can't add them back", async ({
+test("removing someone revokes the link they could come back through", async ({
   page,
   browser,
   cspViolations,
@@ -208,8 +208,8 @@ test("someone removed from the team is told this link can't add them back", asyn
     expect(removed.ok()).toBe(true);
 
     await sam.page.goto(acme.path);
-    await expect(sam.page.getByRole("heading", { name: "You were removed from Acme." })).toBeVisible();
-    await expect(sam.page.getByText("This link can't add you back. Ask one of the team's admins.")).toBeVisible();
+    await expect(sam.page.getByRole("heading", { name: "This invite link was revoked." })).toBeVisible();
+    await expect(sam.page.getByText("Ask the team for a new one.")).toBeVisible();
     await expect(sam.page.getByRole("link", { name: "Open Upheap" })).toBeVisible();
   } finally {
     await sam.context.close();
