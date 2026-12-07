@@ -45,8 +45,10 @@ impl Services {
     /// heaps are locked with the note's, in heap ID order. Otherwise each of those tasks becomes
     /// defined, the note closes as became, and the run and the turn end as reached; no next turn opens on the note.
     /// Each of those tasks with an open turn that defined meets has it ended as reached, as a person's stage edit
-    /// would ([`Services::end_met_turn`], how `became`). When the note's turn was sent all the way, each of those
-    /// tasks that isn't started and has no open turn gets one of its own ([`domain::turn::Turn::passed_on`]),
+    /// would ([`Services::end_met_turn`], how `became`); one whose open turn someone else holds is left as it is,
+    /// its stage and its turn. When the note's turn was sent all the way, each of those
+    /// tasks that the holder made, isn't started and has no open turn gets one of its own
+    /// ([`domain::turn::Turn::passed_on`]),
     /// including one whose ended turn was the heap's prepare turn, which the person didn't send; one whose ended
     /// turn the person sent on stays as they left it, with no turn or with that turn's own follow-on.
     pub async fn became_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
@@ -158,6 +160,14 @@ impl Services {
                     .filter(|item| to_define(item, &defining) && item.stage != Stage::Defined),
             );
             for task in &defined {
+                let open_turn = store::turns::find_open_turn_locking(&txn, task.id).await?;
+                // A task another person's agent holds is left as it is: its stage, its turn.
+                if open_turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.is_held_by_another(principal.user_id))
+                {
+                    continue;
+                }
                 let edited = Item {
                     stage: Stage::Defined,
                     ..(*task).clone()
@@ -178,9 +188,7 @@ impl Services {
                     now,
                 );
                 store::audit::insert_audit_entry(&txn, &entry).await?;
-                let met = store::turns::find_open_turn_locking(&txn, saved.id)
-                    .await?
-                    .filter(|turn| turn.goal_met_by(saved.stage));
+                let met = open_turn.filter(|turn| turn.goal_met_by(saved.stage));
                 if let Some(turn) = met {
                     if turn.source == TurnSource::GoAhead {
                         sent_on.push(saved.id);
@@ -261,6 +269,7 @@ impl Services {
                     open_task_in(item, heap.id)
                         && item.state.kind() != StateKind::InProgress
                         && !sent_on.contains(&item.id)
+                        && item.created_by == scope.turn.opened_by
                 }) {
                     if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
                         continue;
