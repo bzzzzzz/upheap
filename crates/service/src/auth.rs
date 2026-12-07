@@ -322,7 +322,8 @@ impl Services {
     /// for a sign-in or a call that takes the same credentials. Returns the account and the key it was counted under.
     ///
     /// Unknown logins and wrong passwords fail the same way, with [`ServiceError::InvalidCredentials`], after the
-    /// same amount of work, and the attempt stays counted. One past the limit fails with
+    /// same amount of work, and the attempt stays counted. So does the right password of a provider account
+    /// ([`Services::is_provider_account`]), which can only have one from before resets refused it. One past the limit fails with
     /// [`ServiceError::TooManySignInAttempts`] before the password is checked. A login that can't name an account
     /// fails at once, without the work. If the server is too busy to check the password it fails with
     /// [`ServiceError::Busy`], and the attempt stays counted.
@@ -349,7 +350,13 @@ impl Services {
             })
             .await?;
 
-        match user.filter(|_| known && verified) {
+        // A provider account has no password in Upheap, but one may have got one before resets refused it. Checked
+        // after the hash, so the answer and the time it takes don't tell it from a wrong password.
+        let user = match user.filter(|_| known && verified) {
+            Some(user) if self.is_provider_account(user.id).await? => None,
+            user => user,
+        };
+        match user {
             Some(user) => Ok((user, attempts_key)),
             None => {
                 tracing::info!("sign-in rejected");
