@@ -2466,6 +2466,23 @@ async fn ask_in_house(server: &TestServer, ada: &TestUser, item: &str) -> Result
     Ok(())
 }
 
+/// Moves `item` from Personal to `ada/house` in one call, with its questions.
+async fn move_to_house(server: &TestServer, ada: &TestUser, item: &str) -> Result<()> {
+    let house = server.send(ada, "GET", "/teams/ada/heaps/house", None).await?;
+    let path = format!("/teams/ada/heaps/personal/items/{item}");
+    let version = server.send(ada, "GET", &path, None).await?["version"].to_string();
+    server
+        .send_with(
+            ada,
+            "POST",
+            &format!("{path}/move"),
+            Some(json!({ "heap_id": house["id"] })),
+            &[("if-match", &version)],
+        )
+        .await?;
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_run_line_and_the_started_note_name_the_heap() -> Result<()> {
@@ -2648,27 +2665,23 @@ async fn the_idle_line_is_said_again_when_the_split_changes_and_the_total_does_n
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
     add_house(&server, &ada).await?;
-    let in_personal = add_note(&server, &ada, "Rotate the certs").await?;
-    let in_house = server
-        .add_item(&ada, "ada/house", json!({ "title": "Fix the gutter" }))
-        .await?;
-    let in_house = key(&in_house)?.to_owned();
+    let note = add_note(&server, &ada, "Rotate the certs").await?;
     let cli = cli_in_heap(&server, &ada).await?;
-    cli.run(&["question", "ask", &in_personal, "Which CA?"]).await;
+    cli.run(&["question", "ask", &note, "Which CA?"]).await;
     let tool = idle_agent(None);
     let (interrupt, interrupts) = unbounded_channel();
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let args = [LOOP, &["--heap", HEAP, "--heap", "ada/house"]].concat();
 
-    // Act: once the first idle line is shown, the note in Personal is answered and one in House is asked about.
+    // Act: once the first idle line is shown, the note moves to House with its question, in one call, so no poll can
+    // see a total other than 1.
     let looping = cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr);
     let changing = async {
         wait_until("the first idle line", || {
             stdout.contents().contains("1 item waits for you: 1 in Personal.")
         })
         .await?;
-        reply(&server, &ada, &in_personal, 1, json!({ "comment": "Let's Encrypt" })).await?;
-        ask_in_house(&server, &ada, &in_house).await?;
+        move_to_house(&server, &ada, &note).await?;
         wait_until("the second idle line", || {
             stdout.contents().contains("1 item waits for you: 1 in House.")
         })
