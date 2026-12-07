@@ -3,8 +3,8 @@
 #   - put a TLS-terminating reverse proxy in front (on the same host it reaches 127.0.0.1:8080),
 #   - set BASE_URL to the proxy's https:// address,
 #   - set ALLOW_REGISTRATION to "false" once your team has registered (registration is open by default).
-# To try it from another machine without a proxy, change the port line to "127.0.0.1:8080:8080": that publishes it on every
-# interface over plain http.
+# To try it from another machine without a proxy, change the port line to "8080:8080" and BASE_URL to this host's
+# address: that publishes it on every interface over plain http.
 services:
   upheap:
     build: .

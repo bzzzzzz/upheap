@@ -49,8 +49,8 @@ jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 # The CLI's refresh token: the Windows credential manager, or the Secret Service on Linux and the BSDs over zbus,
 # which is pure Rust, so building needs no libdbus. On macOS the CLI runs the system's `security` tool instead.
 keyring = "4"
-# The `mail` crate's SMTP client and message builder: rustls with ring and the bundled webpki roots, files for
-# development, no connection pool.
+# The `mail` crate's SMTP client and message builder: rustls with ring and the bundled webpki roots, no connection
+# pool. The crate writes development mail to files itself, so it can set their mode.
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls-tls"] }
 mime_guess = "2"
 # OIDC sign-in: discovery, PKCE, nonce and ID token checks are security code, so the maintained crate does them.
