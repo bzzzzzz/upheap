@@ -358,6 +358,20 @@ pub struct ClosedPage {
 }
 
 impl Services {
+    /// Fails with [`ServiceError::HeapFull`] when `heap_id` already holds the most non-closed items it may. The caller
+    /// holds the heap's lock, so the count can't change before its write.
+    pub(crate) async fn ensure_heap_has_room(
+        &self,
+        db: &impl ConnectionTrait,
+        heap_id: HeapId,
+    ) -> Result<(), ServiceError> {
+        let held = store::items::count_non_closed_items(db, heap_id).await?;
+        if usize::try_from(held).unwrap_or(usize::MAX) >= self.max_open_items {
+            return Err(ServiceError::HeapFull);
+        }
+        Ok(())
+    }
+
     /// Ranks every non-closed item of the heap except its reminders to come, then shows them as `view` says.
     ///
     /// `requested_as_of` freezes the time input so the order stays stable within a session. It's ignored when
@@ -895,6 +909,7 @@ impl Services {
         if let Some(origin) = &origin_item {
             ensure_not_held(&txn, principal, origin).await?;
         }
+        self.ensure_heap_has_room(&txn, heap_id).await?;
         let tags = load_heap_tags(&txn, heap_id, &fields.tags).await?;
         let parameters = store::parameters::list_parameters_locking(&txn, heap_id).await?;
         check_values(&parameters, fields.parameters.iter().map(|(p, o)| (*p, Some(*o))))?;
@@ -1191,6 +1206,7 @@ impl Services {
         }
         // A reopened item gets the values archiving would have given it had it been open.
         if let Some(reopened) = edited.as_mut().filter(|e| current.is_closed() && !e.is_closed()) {
+            self.ensure_heap_has_room(&txn, current.heap_id).await?;
             reopened.parameters = current_values(&parameters, &reopened.parameters);
         }
         // Checked after the patch, so an item that doesn't end up blocked gets `item_not_blocked` first.

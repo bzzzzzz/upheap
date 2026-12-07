@@ -14,7 +14,8 @@ use domain::item::{
 use domain::{HeapId, ItemId, OptionId, ParameterId, RunId, TagId, Timestamp, UserId, Version};
 use sea_orm::sea_query::{BinOper, Condition, Expr, ExprTrait, Func, Order};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, Iterable, QueryFilter, QueryOrder, QuerySelect, Select,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, Iterable, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 
 use crate::StoreError;
@@ -359,6 +360,15 @@ async fn read_items_in_states(
     attach_tags(db, &mut items).await?;
     attach_values(db, &mut items).await?;
     Ok(items)
+}
+
+/// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`].
+pub async fn count_non_closed_items(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
+    Ok(items::Entity::find()
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::State.is_in(StateKind::OPEN.iter().map(|s| s.code())))
+        .count(db)
+        .await?)
 }
 
 /// How many items each of `heap_ids` has in one of `states`, in one query per [`IN_LIST_CHUNK`] heaps. Heaps with

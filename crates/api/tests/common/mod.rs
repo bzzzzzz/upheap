@@ -143,12 +143,23 @@ impl TestApp {
 
     /// [`TestApp::start`], with item keys drawn from `random`.
     pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
+        Self::start_with(random, domain::item::MAX_HEAP_OPEN_ITEMS).await
+    }
+
+    /// [`TestApp::start`], with a heap capped at `max_open_items` non-closed items.
+    pub async fn start_with_max_open_items(max_open_items: usize) -> Result<Self> {
+        Self::start_with(Arc::new(SystemRandom), max_open_items).await
+    }
+
+    async fn start_with(random: Arc<dyn RandomSource>, max_open_items: usize) -> Result<Self> {
         init_tracing();
         let db = store::testing::fresh_database().await?;
         let clock = Arc::new(ManualClock::new(
             Timestamp::from_millis(START).context("start in range")?,
         ));
-        let services = Services::new(db.clone(), clock.clone(), test_settings(true)).with_random(random);
+        let services = Services::new(db.clone(), clock.clone(), test_settings(true))
+            .with_random(random)
+            .with_max_open_items(max_open_items);
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),

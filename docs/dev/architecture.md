@@ -316,8 +316,9 @@ Ranking is a pure function in `domain`: the heap's policy, its non-closed items 
 blocking edges, and an `as_of` time go in; positions, contributors and held-back entries come out. Nothing about
 scores is stored. The module doc of `domain::ranking` explains the formula.
 
-1. The service loads everything the heap needs and ranks in memory on each request. Heaps are expected to hold at
-   most a few thousand open items, so this is cheap. A per-heap cache invalidated on write can be added if
+1. The service loads everything the heap needs and ranks in memory on each request. A heap holds at most 10,000
+   non-closed items (`MAX_HEAP_OPEN_ITEMS` in `crates/domain/src/item.rs`), and adding past it is refused with
+   `heap_full`, so this stays cheap. A per-heap cache invalidated on write can be added if
    measurements call for it.
 2. Each factor produces a weighted component, and the score combines them. The formula is a named version behind
    one function, set in code rather than stored per heap: tests pin orderings per version, so a formula change is an
