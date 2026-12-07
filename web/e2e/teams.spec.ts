@@ -187,7 +187,8 @@ test("a member is added from the search with the keyboard, and removing one says
   await expect(page.getByText("No one matches.")).toBeVisible();
   await search.fill("");
 
-  const question = "Remove Sam Ortiz from Acme? They lose access to Acme and Launch. Their items stay.";
+  const question =
+    "Remove Sam Ortiz from Acme? They lose access to Acme and Launch. Their items stay. Acme's invite links stop working.";
   if (isPhone(page)) {
     // On a phone the row's actions are in a sheet, which asks there.
     await members(page).getByRole("button", { name: "Actions for Sam Ortiz" }).click();

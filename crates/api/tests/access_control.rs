@@ -1722,13 +1722,22 @@ impl World {
 
     /// Creates an item as the admin, closing it when `closed`, and returns its key and version.
     async fn create_item(&self, closed: bool) -> Result<(String, String)> {
+        self.create_item_from(closed, None).await
+    }
+
+    /// As [`Self::create_item`]; with `note_id` the item is a task split from that note.
+    async fn create_item_from(&self, closed: bool, note_id: Option<&Value>) -> Result<(String, String)> {
+        let mut body = json!({ "need": "expected", "title": "Target" });
+        if let Some(note_id) = note_id {
+            body["origin"] = json!({ "item_id": note_id, "age": "keep" });
+        }
         let created = self
             .app
             .send(
                 Method::POST,
                 &format!("{}/items", self.heap_path()),
                 Some(&self.admin.session),
-                Some(json!({ "need": "expected", "title": "Target" })),
+                Some(body),
             )
             .await?;
         let key = created.body["key"].as_str().context("item has no key")?.to_owned();
@@ -1752,8 +1761,8 @@ impl World {
     }
 
     /// Creates a task with one step as the admin and returns the task's key and the step's version.
-    async fn create_task_with_step(&self) -> Result<(String, String)> {
-        let (key, version) = self.create_item(false).await?;
+    async fn create_task_with_step(&self, note_id: Option<&Value>) -> Result<(String, String)> {
+        let (key, version) = self.create_item_from(false, note_id).await?;
         let item_path = format!("{}/items/{key}", self.heap_path());
         let admin = &self.admin.session;
         let task = self
@@ -2311,17 +2320,21 @@ impl World {
 
     /// Prepares what `endpoint` needs, then calls it as `caller`, with the heap archived for the call when asked.
     async fn call(&self, endpoint: &Endpoint, caller: Caller, archived: bool) -> Result<TestResponse> {
-        self.call_with(endpoint, caller, archived, None).await
+        self.call_with(endpoint, caller, archived, None, false).await
     }
 
     /// As [`Self::call`], and when `held` names a caller, the target item is first made theirs: they send it to their
     /// agent, so they hold it and the others are teammates. A target that is no open item is left alone.
+    ///
+    /// With `split_from_note`, an open item or a task with a step is made as a task split from a fresh note, and
+    /// `held` sends that note instead of the target.
     async fn call_with(
         &self,
         endpoint: &Endpoint,
         caller: Caller,
         archived: bool,
         held: Option<Caller>,
+        split_from_note: bool,
     ) -> Result<TestResponse> {
         // A send is refused in a heap outside the sender's agent heaps, and an earlier call may have taken it out.
         for session in [&self.admin.session, &self.member.session] {
@@ -2339,6 +2352,22 @@ impl World {
         let mut code = None;
         // The key of the open item the request writes to, to hold it when asked.
         let mut target_key: Option<String> = None;
+        let mut note_id = None;
+        let mut note_key = None;
+        if split_from_note && matches!(endpoint.target, Target::OpenItem | Target::TaskWithStep) {
+            let (key, _) = self.create_item(false).await?;
+            let note = self
+                .app
+                .send(
+                    Method::GET,
+                    &format!("{}/items/{key}", self.heap_path()),
+                    Some(&self.admin.session),
+                    None,
+                )
+                .await?;
+            note_id = Some(note.body["id"].clone());
+            note_key = Some(key);
+        }
         match endpoint.target {
             Target::Nothing | Target::Heap => {}
             Target::Search => path.push_str("?q=rotate"),
@@ -2475,7 +2504,8 @@ impl World {
                 path = path.replace("{run}", &run);
             }
             Target::OpenItem | Target::ClosedItem => {
-                let (key, version) = self.create_item(matches!(endpoint.target, Target::ClosedItem)).await?;
+                let closed = matches!(endpoint.target, Target::ClosedItem);
+                let (key, version) = self.create_item_from(closed, note_id.as_ref()).await?;
                 path = path.replace("{item}", &key);
                 if_match = Some(version);
                 if matches!(endpoint.target, Target::OpenItem) {
@@ -2515,7 +2545,7 @@ impl World {
                 parameter = json!({ "heap_id": heap["id"], "items": [{ "id": item.body["id"], "version": item.body["version"] }] });
             }
             Target::TaskWithStep => {
-                let (key, version) = self.create_task_with_step().await?;
+                let (key, version) = self.create_task_with_step(note_id.as_ref()).await?;
                 path = path.replace("{item}", &key).replace("{step}", "1");
                 target_key = Some(key);
                 if_match = Some(version);
@@ -2718,7 +2748,8 @@ impl World {
                 };
             }
         }
-        if let (Some(holder), Some(key)) = (held.and_then(|holder| self.account(holder)), &target_key) {
+        let held_key = note_key.or(target_key);
+        if let (Some(holder), Some(key)) = (held.and_then(|holder| self.account(holder)), &held_key) {
             let sent = self
                 .app
                 .send(
@@ -2886,7 +2917,9 @@ async fn held_items_refuse_writes_by_everyone_but_the_holder() -> Result<()> {
             (Caller::Admin, Caller::Member, "Ada")
         };
         let name = format!("{} {}", endpoint.method, endpoint.path);
-        let refused = world.call_with(endpoint, teammate_caller, false, Some(holder)).await?;
+        let refused = world
+            .call_with(endpoint, teammate_caller, false, Some(holder), false)
+            .await?;
         match teammate {
             Teammate::Refused => {
                 let bulk = matches!(endpoint.target, Target::ItemsAndSecondHeap);
@@ -2917,7 +2950,7 @@ async fn held_items_refuse_writes_by_everyone_but_the_holder() -> Result<()> {
         }
         // The holder, on a fresh item, does what the row does, and a send finds the turn open.
         let own = world
-            .call_with(endpoint, Caller::Admin, false, Some(Caller::Admin))
+            .call_with(endpoint, Caller::Admin, false, Some(Caller::Admin), false)
             .await?;
         let wanted = if endpoint.path.ends_with("/items/{item}/turn") && endpoint.method == Method::POST {
             Outcome::problem(StatusCode::CONFLICT, "turn_open")
@@ -2930,6 +2963,49 @@ async fn held_items_refuse_writes_by_everyone_but_the_holder() -> Result<()> {
     }
 
     // Assert
+    expect_that!(mismatches, is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn items_split_from_a_held_note_refuse_writes_by_everyone_but_the_holder() -> Result<()> {
+    // Arrange: the rows that write to one open item, made as a task split from a note the admin sends.
+    let world = World::build().await?;
+    let rows: Vec<Endpoint> = endpoints()
+        .into_iter()
+        .filter(|endpoint| {
+            matches!(endpoint.target, Target::OpenItem | Target::TaskWithStep)
+                && endpoint.method != Method::GET
+                && !endpoint.path.ends_with("/place")
+                && !(endpoint.method == Method::DELETE && endpoint.path.ends_with("/turn"))
+                // Redo is refused unless no turn is open, so its item is never held.
+                && !endpoint.path.ends_with("/turn/redo")
+        })
+        .collect();
+    let mut mismatches = Vec::new();
+
+    // Act
+    for endpoint in &rows {
+        let refused = world
+            .call_with(endpoint, Caller::Member, false, Some(Caller::Admin), true)
+            .await?;
+
+        // Assert
+        let ok = refused.status == StatusCode::CONFLICT
+            && refused.body["code"] == "item_held"
+            && refused.body["title"]
+                .as_str()
+                .is_some_and(|title| title.contains("Ada"))
+            && refused.body["item_key"].is_string();
+        if !ok {
+            mismatches.push(format!(
+                "{} {} as the teammate: got {} {}",
+                endpoint.method, endpoint.path, refused.status, refused.body
+            ));
+        }
+    }
+    expect_that!(rows.is_empty(), eq(false));
     expect_that!(mismatches, is_empty());
     Ok(())
 }

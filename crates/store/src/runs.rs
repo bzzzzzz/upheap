@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use domain::item::Stage;
 use domain::run::{Run, RunEnd, RunEnded, RunLink, RunReached, RunResult};
 use domain::turn::Goal;
+use domain::validation::Field;
 use domain::{AgentId, HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
 use sea_orm::{
     ActiveValue::{NotSet, Set},
@@ -562,7 +563,11 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
                 Some(raw) => {
                     let links: Vec<String> =
                         serde_json::from_str(raw).map_err(|e| read.corrupt(format!("links are not a list: {e}")))?;
-                    RunLink::parse_all(&links).map_err(|e| read.corrupt(e.to_string()))?
+                    links
+                        .iter()
+                        .map(|link| RunLink::from_stored(link, Field::Links))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| read.corrupt(e.to_string()))?
                 }
                 None => Vec::new(),
             };

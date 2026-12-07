@@ -256,8 +256,23 @@ impl TestApp {
     /// The same server, with mail set up: a second router over the same database and clock, whose mail is written
     /// as files to `dir` (see [`wait_for_mails`]).
     pub fn with_mail(&self, dir: &std::path::Path) -> Result<TestApp> {
+        self.with_mail_and(dir, test_settings(true))
+    }
+
+    /// [`TestApp::with_mail`], with passwords on beside `oidc` as the provider.
+    pub fn with_mail_and_oidc(&self, dir: &std::path::Path, oidc: service::oidc::OidcSettings) -> Result<TestApp> {
+        self.with_mail_and(
+            dir,
+            Settings {
+                oidc: Some(oidc),
+                ..test_settings(true)
+            },
+        )
+    }
+
+    fn with_mail_and(&self, dir: &std::path::Path, settings: Settings) -> Result<TestApp> {
         let mailer = mail::Mailer::new(&format!("file://{}", dir.display()), "Upheap <upheap@example.com>")?;
-        let services = Services::new(self.db.clone(), self.clock.clone(), test_settings(true))
+        let services = Services::new(self.db.clone(), self.clock.clone(), settings)
             .with_mail(Arc::new(mailer), MAIL_BASE_URL.to_owned());
         Ok(TestApp {
             router: api::router(AppState {
@@ -917,6 +932,27 @@ impl TestApp {
         let now = Timestamp::from_millis(START).context("start in range")?;
         store::identities::insert_identity(&self.db, user_id, issuer, subject, now).await?;
         Ok(())
+    }
+
+    /// Takes the password of the user `user_id` away, as for an account a provider sign-in made, which never had one.
+    pub async fn remove_password(&self, user_id: &str) -> Result<()> {
+        let id: uuid::Uuid = user_id.parse()?;
+        self.db
+            .execute_unprepared(&format!("DELETE FROM password_credentials WHERE user_id = '{id}'"))
+            .await?;
+        Ok(())
+    }
+
+    /// How many password reset links the user `user_id` has, in any state.
+    pub async fn reset_link_count(&self, user_id: &str) -> Result<i64> {
+        let id: uuid::Uuid = user_id.parse()?;
+        let sql = format!("SELECT COUNT(*) AS n FROM password_reset_links WHERE user_id = '{id}'");
+        let row = self
+            .db
+            .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
+            .await?
+            .context("no count row")?;
+        Ok(row.try_get("", "n")?)
     }
 
     /// A new password reset link for the account `login` names, as the operator's command makes it, and returns its

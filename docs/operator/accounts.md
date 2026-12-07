@@ -8,7 +8,10 @@ Accounts page and the commands behind it. Every command here takes the same envi
 
 With mail set up, a user who forgot their password asks for a reset link on the sign-in page and gets it by mail. Without
 mail, or when the mail doesn't come, whoever runs the server makes a one-time reset link for them with a command; the
-command works with mail too. The user opens the link, sets a new password and is signed in.
+command works with mail too. The user opens the link, sets a new password and is signed in. Someone who signs in
+through the provider has no password in Upheap and can't get one this way: asking by mail sends nothing (the page
+answers as for any address), the command refuses them, and a link made for them earlier (while the server had no
+provider, say) is cancelled when they try to use it.
 The command takes the same environment variables as the server (at least `DATABASE_URL` and `BASE_URL`):
 
 ```sh
@@ -19,7 +22,7 @@ docker compose exec upheap upheap-server user reset-link sam
 It prints the link, `{BASE_URL}/reset/…`, alone on stdout, and on stderr whom it is for and when it ends (it works
 once, for 60 minutes). A newer link for the same user cancels the earlier one. It runs no migrations and starts no
 server, so run it once the server of the same version has started. Exit codes: `0` made, `2` wrong arguments, `3` no
-such user, `5` the database can't be reached, `1` anything else, a database a version behind included.
+such user, `4` the account signs in through the provider, `5` the database can't be reached, `1` anything else, a database a version behind included.
 
 ## Making a team admin
 
@@ -47,8 +50,10 @@ back on, or rejoining the team, restores neither.
 ## Operators and accounts
 
 An operator of the server has the **Accounts** page in the web app: every account with its state and last sign-in, and
-for a local account Deactivate, Reactivate and Make reset link, and each account's History. Only the server's shell
-makes an operator, so nobody can grant the role from the web:
+for a local account Deactivate, Reactivate and Make reset link, and each account's History. Those three take the
+browser sign-in only: a personal token or a command-line sign-in can read the list but not change an account or make a
+reset link, so a token in CI or an agent on the operator's machine can't take over another account. Only the server's
+shell makes an operator, so nobody can grant the role from the web:
 
 ```sh
 upheap-server user make-operator sam          # a username or an email address

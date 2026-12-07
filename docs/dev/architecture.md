@@ -120,8 +120,10 @@ The tables and columns are in the migrations. These are the conventions they fol
   `version` nor the document.
   A diff between two versions is made on the server from the stored blocks, matched by the hash in their keys: a
   removed and an added block in the same stretch between matched blocks are paired as changed. A word diff is made
-  only inside a changed text block, one block at a time, since a version may be 1 MB. A block's word diff has no
-  deadline, unlike history's, so a long block with its words reordered can take about a second.
+  only inside a changed text block, one block at a time, since a version may be 1 MB and 2,000 blocks.
+  The whole diff, blocks and words, runs off the async workers with a deadline, past which what is left of the block
+  diff counts as removed and added and a late word diff is left out, so versions published before the block cap still
+  diff in bounded time; a few run at once.
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
   `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
@@ -140,7 +142,7 @@ The tables and columns are in the migrations. These are the conventions they fol
   any site, which no sandbox stops. A block opened full width is a page of the web app that frames it. The page ends
   with a script that posts its height to the window around it, and the app's own CSP says `frame-src 'self'`, because the
   page's policy can't stop a frame from navigating itself to another site and the embedding page's can. The limits on an image's size and a version's images
-  are settings; a version's source is at most 1 MB, under the request body limit.
+  are settings; a version's source is at most 1 MB and 2,000 blocks, under the request body limit.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,
@@ -214,7 +216,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   **A watch** lets a run wait on a pull request without holding a claim: the run ends, and the turn stays open with
   the address on it, out of the queue but not waiting for the person. The server never reaches GitHub: the loop that
   runs the agents reads each watched pull request with the person's own `gh`, and fires the watch when something
-  came, which adds a comment and puts the item back in the queue.
+  came, which adds a comment and puts the item back in the queue. A comment or review counts only from the repository's
+  owner, members and collaborators (or a comment by the person), since anyone can comment on a public pull request
+  and the fired comment is the person's own; a merge, a close, a conflict or a failed check always counts.
 - **State and `closed_at`:** in the database, `closed_at` and `closed_by` are set exactly when the state is closed
   (done, won't do or became). In `domain`, the state is an enum where only the closed variants carry them, so an
   open item with a close time can't be built. The store converts between the two and rejects rows that break the
@@ -593,7 +597,10 @@ registration and on every request.
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
      exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
      of its accounts. Turning an account off keeps everything it owns, and ends its sign-ins and cancels its email
-     change and confirmation links in one transaction, so none works once it is back on.
+     change and confirmation links in one transaction, so none works once it is back on. The operator's writes
+     (turning an account off or on, making a reset link) take the browser session only, never a bearer token or the
+     command-line client's ID token: a reset link is a credential for someone else's account, so a token left in CI
+     or held by an agent mustn't make one. The reads take either.
 6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and
    the service layer enforces access ([Access control](#access-control)).
 
@@ -671,6 +678,16 @@ and not on what a teammate added while it worked.
 6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
    hold, and what nobody holds.
+6. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
+   of its own: `ensure_not_held` then reads the origin's open turn the same way. The holder's agent acts on what the
+   holder sent, and its `became` may pass the turn on to the items made from the note, so a teammate can't rewrite
+   one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
+   item added without a split isn't held through its origin, and the items are open to everyone again once the
+   note's turn ends. The origin may be in another heap, whose lock isn't taken, so a note sent in the same instant
+   may be missed.
+7. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
+   tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
+   someone else holds is left as it is: its stage and its turn.
 
 ### Non-web client tokens
 
@@ -818,6 +835,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    - **The runner's instructions** go in the brief between Upheap's and the heaps' contexts. The heaps' contexts are
      shared and say what the work is; how it is done is the runner's, so theirs wins on how. Each heap's links
      follow its context, as material, not instructions.
+   - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
+     made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
+     after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
+     Comments and replies in the brief are marked relative to the turn's holder by user ID, mark first, since anyone
+     can set their display name to anything.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

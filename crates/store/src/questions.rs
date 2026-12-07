@@ -345,7 +345,7 @@ fn to_question(row: item_questions::Model) -> Result<Question, StoreError> {
         row.review_round,
     ) {
         (QuestionKind::Review | QuestionKind::DocumentReview, Some(link), Some(piece), Some(round)) => Some(ReviewOf {
-            link: RunLink::parse_as(link, Field::Link).map_err(|e| read.corrupt(e.to_string()))?,
+            link: RunLink::from_stored(link, Field::Link).map_err(|e| read.corrupt(e.to_string()))?,
             piece: ReviewPiece::parse(piece)
                 .map_err(|e| read.corrupt(e.to_string()))?
                 .ok_or_else(|| read.corrupt("the review's piece is blank".to_owned()))?,

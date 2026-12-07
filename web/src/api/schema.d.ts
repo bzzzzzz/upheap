@@ -2312,7 +2312,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Takes a user out of the team. Admins only. Removing someone who isn't a member succeeds. */
+        /**
+         * Takes a user out of the team, and revokes every working invite link of the team unless you remove yourself.
+         *     Admins only. Removing someone who isn't a member succeeds.
+         */
         delete: operations["remove_member"];
         options?: never;
         head?: never;
@@ -8868,7 +8871,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted; if an account has the address, a link is on its way */
+            /** @description Accepted; if an account has the address and doesn't sign in through the sign-in provider, a link is on its way */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -8988,7 +8991,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reset_link_used`, `reset_link_cancelled` or `reset_link_ended` */
+            /** @description `reset_link_used`, `reset_link_cancelled` or `reset_link_ended`; `account_provider_managed`: the account signs in through the sign-in provider and can't have a password */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10363,7 +10366,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10823,7 +10826,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;

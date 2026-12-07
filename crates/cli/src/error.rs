@@ -110,6 +110,9 @@ pub enum CliError {
     TokenStore(#[from] TokenStoreError),
     #[error("can't write the output")]
     Output(#[from] std::io::Error),
+    /// `work run` couldn't make the random marker that fences the server's text in a brief.
+    #[error("couldn't make a random marker for the run's brief")]
+    NoMarker(#[source] getrandom::Error),
     /// A `/work` route answered `404`: an older server without the `/work` routes.
     #[error("This server doesn't run agents.")]
     NoAgents,
@@ -210,7 +213,7 @@ impl CliError {
             Self::Login(LoginError::Loopback(LoopbackError::TimedOut(_)) | LoginError::Cancelled) => 4,
             Self::Login(LoginError::Refused { .. } | LoginError::DeviceCodeExpired) => 4,
             Self::Login(LoginError::Random(_) | LoginError::NoCode) => 1,
-            Self::Output(_) => 1,
+            Self::Output(_) | Self::NoMarker(_) => 1,
             Self::Reported { exit_code } => *exit_code,
         }
     }
