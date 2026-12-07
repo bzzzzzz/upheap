@@ -75,6 +75,9 @@ pub enum ServiceError {
     /// was mailed.
     #[error("Confirm your address first: we mailed you a new link.")]
     EmailNotConfirmed,
+    /// The account whose address was to change is in a team, so the address it has is the one the team trusted.
+    #[error("Confirm your address first: your account is already in a team.")]
+    UnconfirmedTeamMember,
     /// The current password given to change the password is not the user's.
     #[error("the current password is wrong")]
     WrongPassword,
@@ -215,6 +218,9 @@ pub enum ServiceError {
     /// The user to add to a team doesn't exist.
     #[error("there is no user {user_id}")]
     UserNotFound { user_id: UserId },
+    /// The user to add to a team hasn't confirmed their address.
+    #[error("user {user_id} hasn't confirmed their address")]
+    UserUnconfirmed { user_id: UserId },
     /// An archived saved view can't be changed.
     #[error("saved view {view_id} is archived")]
     SavedViewArchived { view_id: SavedViewId },

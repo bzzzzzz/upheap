@@ -227,6 +227,9 @@ fn classify_service(err: &ServiceError) -> Classified {
         ),
         ServiceError::ProxySignInRefused(reason) => simple(StatusCode::FORBIDDEN, reason.code(), Category::Permission),
         ServiceError::EmailNotConfirmed => simple(StatusCode::FORBIDDEN, "email_not_confirmed", Category::Permission),
+        ServiceError::UnconfirmedTeamMember => {
+            simple(StatusCode::CONFLICT, "unconfirmed_team_member", Category::Conflict)
+        }
         ServiceError::InvalidCredentials => {
             simple(StatusCode::UNAUTHORIZED, "invalid_credentials", Category::Permission)
         }
@@ -512,6 +515,10 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::ConfirmationLink(EmailChangeLinkError::Ended) => {
             simple(StatusCode::CONFLICT, "confirmation_link_ended", Category::Conflict)
         }
+        ServiceError::UserUnconfirmed { .. } => Classified {
+            field: Some("user_id"),
+            ..simple(StatusCode::CONFLICT, "user_unconfirmed", Category::Conflict)
+        },
         ServiceError::UserNotFound { .. } => Classified {
             field: Some("user_id"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "user_not_found", Category::Caller)

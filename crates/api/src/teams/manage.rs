@@ -92,7 +92,7 @@ pub(super) async fn update_team(
         (status = 200, description = "Already a member", body = TeamDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`personal_team` or `team_group_managed`", body = Problem),
+        (status = 409, description = "`personal_team`, `team_group_managed` or `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address", body = Problem),
         (status = 422, description = "`user_not_found`", body = Problem),
     ))]
 async fn add_member(

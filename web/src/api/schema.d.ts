@@ -20,7 +20,8 @@ export interface paths {
          *     `POST /me/email-changes`: a changed address doesn't start that count over, so it limits the addresses an account
          *     mails.
          * @description Only for a server with mail set up, and only for an account that hasn't confirmed its address: a confirmed
-         *     account fails as a wrong password does. The earlier confirmation link and any password reset link stop working.
+         *     account fails as a wrong password does. An account that is in a team fails with `unconfirmed_team_member`, since
+         *     the team trusted the address it had. The earlier confirmation link and any password reset link stop working.
          *     An address another account has answers the same as a free one, and nothing changes.
          */
         post: operations["change_confirmation_address"];
@@ -2502,7 +2503,7 @@ export interface paths {
         /**
          * The user whose username is `query`, users with a word of their display name starting with `query`, or, when `query` is the start of an email address
          *     with at least its local part, `@` and one character of the domain, users whose email starts with it. Only for
-         *     admins of some team, to add members.
+         *     admins of some team, to add members. Users who haven't confirmed their address aren't found.
          */
         get: operations["find_users"];
         put?: never;
@@ -6734,6 +6735,15 @@ export interface operations {
             };
             /** @description The server has no mail set up */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unconfirmed_team_member`: the account is in a team */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13855,7 +13865,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `personal_team` or `team_group_managed` */
+            /** @description `personal_team`, `team_group_managed` or `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address */
             409: {
                 headers: {
                     [name: string]: unknown;

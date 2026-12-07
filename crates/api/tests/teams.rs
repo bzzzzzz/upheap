@@ -508,6 +508,87 @@ async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()>
     Ok(())
 }
 
+/// An admin on a server with mail, and an account of `grace@navy.test` that hasn't confirmed its address.
+async fn admin_and_unconfirmed_account(dir: &std::path::Path) -> Result<(TestApp, String, String)> {
+    let plain = TestApp::start().await?;
+    let (ada, _) = plain.register_as("ada@example.test", "Ada Lovelace").await?;
+    plain.shared_heap(&ada).await?;
+    let app = plain.with_mail(dir)?;
+    let registered = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({
+                "email": "grace@navy.test",
+                "username": "grace",
+                "display_name": "Grace Hopper",
+                "password": "a long test password",
+            })),
+        )
+        .await?;
+    anyhow::ensure!(
+        registered.status == StatusCode::ACCEPTED,
+        "register failed: {}",
+        registered.body
+    );
+    Ok((app, ada, "grace".to_owned()))
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_with_an_unconfirmed_address_is_not_found_until_it_confirms() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, ada, grace) = admin_and_unconfirmed_account(dir.path()).await?;
+    let find = |query: &str| {
+        let path = format!("/api/v1/users?query={query}");
+        let session = ada.clone();
+        let app = &app;
+        async move { app.send(Method::GET, &path, Some(&session), None).await }
+    };
+
+    // Act
+    let by_email = find("grace@navy").await?;
+    let by_name = find("hopper").await?;
+    let by_username = find(&grace).await?;
+    app.services.confirm_email_by_operator(&grace).await?;
+    let confirmed_by_email = find("grace@navy").await?;
+    let confirmed_by_name = find("hopper").await?;
+    let confirmed_by_username = find(&grace).await?;
+
+    // Assert
+    expect_that!(found(&by_email), is_empty());
+    expect_that!(found(&by_name), is_empty());
+    expect_that!(found(&by_username), is_empty());
+    expect_that!(found(&confirmed_by_email), len(eq(1)));
+    expect_that!(found(&confirmed_by_name), len(eq(1)));
+    expect_that!(found(&confirmed_by_username), len(eq(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn adding_an_account_with_an_unconfirmed_address_is_refused() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, ada, grace) = admin_and_unconfirmed_account(dir.path()).await?;
+    let grace_id = app.services.find_account_by_login(&grace).await?.id.to_string();
+    let team = create_team(&app, &ada, "Platform").await?;
+    let team = team["id"].as_str().context("no id")?;
+
+    // Act
+    let added = add_member(&app, &ada, team, &grace_id).await?;
+    let after = get_team(&app, &ada, team).await?;
+
+    // Assert
+    expect_that!(added.status, eq(StatusCode::CONFLICT), "{}", added.body);
+    expect_that!(added.body["code"], eq(&json!("user_unconfirmed")));
+    expect_that!(added.body["field"], eq(&json!("user_id")));
+    expect_that!(after.body["members"].as_array().map(Vec::len), some(eq(1)));
+    Ok(())
+}
+
 /// SQLite lowercases ASCII only and Postgres all of Unicode, so letters outside ASCII are where the backends could
 /// disagree. On every backend, they match as typed and ASCII letters in any case.
 #[gtest]

@@ -467,6 +467,50 @@ async fn an_unconfirmed_account_changes_its_address_and_confirms_the_new_link() 
 
 #[gtest]
 #[tokio::test]
+async fn an_unconfirmed_member_of_a_team_cant_change_its_address() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let plain = TestApp::start().await?;
+    let (ana, _) = plain.register_as("ana@example.test", "Ana").await?;
+    let app = plain.with_mail(dir.path())?;
+    let created = app
+        .send(
+            Method::POST,
+            "/api/v1/teams",
+            Some(&ana),
+            Some(json!({ "name": "Ops" })),
+        )
+        .await?;
+    let team_id = created.body["id"].as_str().context("team has no id")?.to_owned();
+    let team_url = app.team_url(&team_id).await?;
+    let link = app
+        .send(Method::POST, &format!("{team_url}/invite-links"), Some(&ana), None)
+        .await?;
+    let invite = link.body["token"].as_str().context("link has no token")?.to_owned();
+    app.send(
+        Method::POST,
+        &format!("/api/v1/invites/{invite}/register"),
+        None,
+        Some(body(EMAIL)),
+    )
+    .await?;
+    let first = token_of_mail(dir.path(), 1).await?;
+
+    // Act
+    let changed = change_address(&app, "ada", PASSWORD, "grace@example.test").await?;
+    let confirmed = confirm(&app, &first).await?;
+    let mails = common::wait_for_mails(dir.path(), 1).await?;
+
+    // Assert
+    expect_that!(changed.status, eq(StatusCode::CONFLICT), "{}", changed.body);
+    expect_that!(problem_code(&changed), eq("unconfirmed_team_member"));
+    expect_that!(confirmed.status, eq(StatusCode::OK), "{}", confirmed.body);
+    expect_that!(mails, len(eq(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_taken_address_answers_the_same_and_changes_nothing() -> Result<()> {
     // Arrange
     let dir = tempfile::tempdir()?;

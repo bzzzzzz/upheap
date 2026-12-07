@@ -15,6 +15,9 @@ impl Services {
     /// their display name starting with `query`, and, when `query` has an email's local part, `@` and part of its domain, those whose email starts
     /// with it. Up to [`USER_LOOKUP_LIMIT`], by display name.
     ///
+    /// Accounts whose address isn't confirmed are never found, by any of these: an admin who adds someone means the
+    /// owner of the address, and an unconfirmed account may still be moved to another one.
+    ///
     /// A match shows the email only when the caller typed that much of it, so a lookup by name can't be used to
     /// collect addresses.
     ///
@@ -38,7 +41,10 @@ impl Services {
             Vec::new()
         };
         let by_username = match Handle::parse(query.as_str(), Field::Username) {
-            Ok(username) => store::users::find_user_by_username(&self.db, &username).await?,
+            Ok(username) => match store::users::find_user_by_username(&self.db, &username).await? {
+                Some(user) if store::users::is_email_confirmed(&self.db, user.id).await? => Some(user),
+                _ => None,
+            },
             Err(_) => None,
         };
 

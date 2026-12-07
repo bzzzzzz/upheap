@@ -145,6 +145,11 @@ impl Services {
     /// confirmation link is made, cancelling the earlier one, and the change is recorded in the personal team with
     /// the address before and after. After it commits the link is mailed, in a task of its own.
     ///
+    /// An account that is a member of a team other than its personal one fails with
+    /// [`ServiceError::UnconfirmedTeamMember`] before anything changes: the admins who let it in meant the address it
+    /// had, and moving it would hand the membership to another mailbox. This holds for a confirmed account too, since
+    /// the caller has proved the password.
+    ///
     /// An address another account has answers as a success, with nothing changed, mailed or recorded, so it
     /// reveals nothing about accounts.
     pub async fn change_unconfirmed_address(
@@ -171,6 +176,10 @@ impl Services {
 
         let (user, _) = self.verify_login(login, password).await?;
         self.count_address_change(user.id).await?;
+        let teams = store::teams::list_teams_for_user(&self.db, user.id).await?;
+        if teams.iter().any(|(team, _)| !team.is_personal()) {
+            return Err(ServiceError::UnconfirmedTeamMember);
+        }
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
