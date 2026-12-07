@@ -51,7 +51,7 @@ jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 keyring = "4"
 # The `mail` crate's SMTP client and message builder: rustls with ring and the bundled webpki roots, files for
 # development, no connection pool.
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls-tls", "file-transport"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls-tls"] }
 mime_guess = "2"
 # OIDC sign-in: discovery, PKCE, nonce and ID token checks are security code, so the maintained crate does them.
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }

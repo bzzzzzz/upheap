@@ -28,8 +28,10 @@ It takes the same environment variables as the server, and prints `Sent a test m
 codes: `0` sent, `2` wrong arguments or not an email address, `6` mail isn't set up or the send failed, `1` anything
 else.
 
-For development, `MAIL_URL=log:` writes each mail to the server's log, and `MAIL_URL=file:///tmp/upheap-mail` writes
-each as an `.eml` file in that directory, which must exist. Nothing is sent.
+For development, `MAIL_URL=log:` writes each mail to the server's log, and `MAIL_URL=file:///var/lib/upheap/mail` writes
+each as an `.eml` file in that directory, which must exist and should be one only the server's user can read, not
+`/tmp`. The files have mode 0600. Nothing is sent. On a server with an `https://` `BASE_URL`, either logs a warning at
+startup: the reset, confirmation and email change links in them let anyone who reads them into the account.
 
 With mail set up, users can ask for a password reset link on the sign-in page ([accounts.md](accounts.md#resetting-a-password)), and a new account (open registration, or Create account through an invite link)
 confirms its address before it can sign in: a link is mailed to it, and it works for a day. Signing in again with the
