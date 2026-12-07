@@ -10341,7 +10341,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10801,7 +10801,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;

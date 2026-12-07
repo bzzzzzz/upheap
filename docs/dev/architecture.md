@@ -120,8 +120,10 @@ The tables and columns are in the migrations. These are the conventions they fol
   `version` nor the document.
   A diff between two versions is made on the server from the stored blocks, matched by the hash in their keys: a
   removed and an added block in the same stretch between matched blocks are paired as changed. A word diff is made
-  only inside a changed text block, one block at a time, since a version may be 1 MB. A block's word diff has no
-  deadline, unlike history's, so a long block with its words reordered can take about a second.
+  only inside a changed text block, one block at a time, since a version may be 1 MB and 2,000 blocks.
+  The whole diff, blocks and words, runs off the async workers with a deadline, past which what is left of the block
+  diff counts as removed and added and a late word diff is left out, so versions published before the block cap still
+  diff in bounded time; a few run at once.
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
   `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
@@ -140,7 +142,7 @@ The tables and columns are in the migrations. These are the conventions they fol
   any site, which no sandbox stops. A block opened full width is a page of the web app that frames it. The page ends
   with a script that posts its height to the window around it, and the app's own CSP says `frame-src 'self'`, because the
   page's policy can't stop a frame from navigating itself to another site and the embedding page's can. The limits on an image's size and a version's images
-  are settings; a version's source is at most 1 MB, under the request body limit.
+  are settings; a version's source is at most 1 MB and 2,000 blocks, under the request body limit.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,

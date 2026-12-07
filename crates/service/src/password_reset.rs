@@ -189,7 +189,9 @@ impl Services {
         validate_new_password(new)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let new = new.to_owned();
-        let new_hash = self.run_blocking(move || hash_password(&new)).await?;
+        let new_hash = self
+            .run_blocking(&self.hash_permits, move || hash_password(&new))
+            .await?;
 
         // After the hashing, which takes a while.
         let now = self.now();

@@ -85,7 +85,7 @@ pub enum ServiceError {
     /// The account used up its address changes for now, which each mail a link.
     #[error("too many address changes for this account; try again in {}", in_minutes(*retry_after))]
     TooManyAddressChanges { retry_after: Duration },
-    /// Too many password hashes are running; try again.
+    /// Too many password hashes or diffs are running; try again.
     #[error("the server is busy; try again shortly")]
     Busy { retry_after: Duration },
     #[error("an account with this email already exists")]
@@ -244,6 +244,8 @@ pub enum ServiceError {
     RandomSource(String),
     #[error("password hashing failed: {0}")]
     PasswordHashing(String),
+    #[error("a blocking task failed: {0}")]
+    BlockingTask(String),
     #[error("storage failed")]
     Store(#[from] StoreError),
 }

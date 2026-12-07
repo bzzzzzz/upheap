@@ -170,11 +170,17 @@ pub struct Services {
     id_context: Arc<Mutex<uuid::ContextV7>>,
     /// Bounds the password hashes running at once.
     hash_permits: Arc<tokio::sync::Semaphore>,
+    /// Bounds the document diffs running at once. A diff can take its whole deadline, so half the cores leave the rest
+    /// serving.
+    diff_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl Services {
     pub fn new(db: DatabaseConnection, clock: Arc<dyn Clock>, settings: Settings) -> Self {
         let hash_permits = auth::hash_permits(settings.password_hash_limit);
+        let diff_permits = Arc::new(tokio::sync::Semaphore::new(
+            (std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get) / 2).max(1),
+        ));
         Self {
             db,
             clock,
@@ -183,6 +189,7 @@ impl Services {
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
             hash_permits,
+            diff_permits,
         }
     }
 
