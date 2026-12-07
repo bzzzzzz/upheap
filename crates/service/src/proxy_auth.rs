@@ -19,8 +19,9 @@
 //!
 //! The `upheap` command-line client may sign in at the identity provider itself, and then sends its own ID token, whose
 //! audience is the client's public client ID, in its own header. When the operator turns that on ([`CliSignIn`]), such
-//! a token is checked exactly like the proxy's: the same issuer, keys, expiry, cache and account lookup, with the CLI's
-//! client ID accepted as a second audience.
+//! a token is checked like the proxy's: the same issuer, keys, expiry, cache and account lookup. Each header takes
+//! only its own audience: the client's token is accepted only in its header, for the client's ID, and the proxy's only
+//! in the proxy's, for the proxy's, so a token the client holds can't pass as the proxy's.
 //!
 //! Nothing here logs a token.
 
@@ -37,7 +38,7 @@ use domain::validation::Field;
 use domain::{Duration, Timestamp};
 use openidconnect::core::{CoreIdToken, CoreIdTokenVerifier, CoreJsonWebKeySet, CoreProviderMetadata};
 use openidconnect::{ClaimsVerificationError, ClientId, IssuerUrl, Nonce, SignatureVerificationError};
-use reqwest::header::{HeaderMap, HeaderName};
+use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderName};
 use store::oidc_sign_ins::VerifiedIdentity;
 use store::{StoreError, TransactionTrait};
 use tokio::sync::Mutex;
@@ -56,6 +57,15 @@ const DEFAULT_SUBJECT_CLAIM: &str = "sub";
 
 /// How far the proxy's clock and ours may differ, and the least time between two fetches of the issuer's keys.
 const LEEWAY: Duration = Duration::from_minutes(1);
+
+/// Which header a token came in, and so which audience it must have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    /// The proxy's header: the proxy's audience.
+    Proxy,
+    /// The command-line client's ID token header: the client's ID.
+    Cli,
+}
 
 /// The proxy, from the operator's configuration (configuration.md).
 #[derive(Clone)]
@@ -86,7 +96,7 @@ pub struct ProxyAuth {
 /// How the `upheap` command-line client signs in behind the proxy, from the operator's configuration.
 #[derive(Clone, Debug)]
 pub struct CliSignIn {
-    /// The client's public client ID: the `aud` of its ID token, besides the proxy's own.
+    /// The client's public client ID: the `aud` its ID token must have.
     pub client_id: ClientId,
     /// The request header the client puts its ID token in, in lowercase.
     pub id_token_header: HeaderName,
@@ -128,6 +138,8 @@ struct Keys {
 
 /// The claims of a token that passed, until it expires.
 struct Cached {
+    /// The audience it passed for.
+    audience: Audience,
     /// When the token expires, in milliseconds since the Unix epoch.
     expires_at: i64,
     claims: IdentityClaims,
@@ -138,8 +150,14 @@ struct Cached {
 pub enum ProxyAuthSettingsError {
     #[error("the header name is not valid")]
     Header(#[source] reqwest::header::InvalidHeaderName),
+    #[error("the header name can't be Authorization or Cookie")]
+    ReservedHeader,
     #[error("the command-line client's ID token header name is not valid")]
     CliIdTokenHeader(#[source] reqwest::header::InvalidHeaderName),
+    #[error("the command-line client's ID token header name can't be Authorization or Cookie")]
+    CliIdTokenHeaderReserved,
+    #[error("the command-line client's ID token header name must differ from the proxy's")]
+    CliIdTokenHeaderIsProxys,
     #[error("the command-line client's access token header name is not valid")]
     CliAccessTokenHeader(#[source] reqwest::header::InvalidHeaderName),
     #[error("the issuer is not a valid URL")]
@@ -170,8 +188,12 @@ pub enum ProxyAuthError {
 impl ProxyAuth {
     /// Checks the configuration and builds the HTTP client. Makes no request. `issuer` is used exactly as given.
     pub fn new(header: &str, issuer: &str, audience: &str) -> Result<Self, ProxyAuthSettingsError> {
+        let header = HeaderName::from_bytes(header.as_bytes()).map_err(ProxyAuthSettingsError::Header)?;
+        if header == AUTHORIZATION || header == COOKIE {
+            return Err(ProxyAuthSettingsError::ReservedHeader);
+        }
         Ok(Self {
-            header: HeaderName::from_bytes(header.as_bytes()).map_err(ProxyAuthSettingsError::Header)?,
+            header,
             issuer: IssuerUrl::new(issuer.to_owned()).map_err(ProxyAuthSettingsError::Issuer)?,
             audience: ClientId::new(audience.to_owned()),
             groups_claim: DEFAULT_GROUPS_CLAIM.to_owned(),
@@ -209,7 +231,8 @@ impl ProxyAuth {
     }
 
     /// Lets the command-line client sign in with its own ID token, for audience `client_id`, in `id_token_header`.
-    /// `access_token_header` is only published, and must be a header name. The caller passes the scopes ready to publish.
+    /// `id_token_header` can't be Authorization or Cookie, or the proxy's header. `access_token_header` is only
+    /// published, and must be a header name. The caller passes the scopes ready to publish.
     pub fn with_cli(
         mut self,
         client_id: &str,
@@ -220,10 +243,17 @@ impl ProxyAuth {
         let access_token_header = access_token_header
             .map(|name| HeaderName::from_bytes(name.as_bytes()).map_err(ProxyAuthSettingsError::CliAccessTokenHeader))
             .transpose()?;
+        let id_token_header =
+            HeaderName::from_bytes(id_token_header.as_bytes()).map_err(ProxyAuthSettingsError::CliIdTokenHeader)?;
+        if id_token_header == AUTHORIZATION || id_token_header == COOKIE {
+            return Err(ProxyAuthSettingsError::CliIdTokenHeaderReserved);
+        }
+        if id_token_header == self.header {
+            return Err(ProxyAuthSettingsError::CliIdTokenHeaderIsProxys);
+        }
         self.cli = Some(CliSignIn {
             client_id: ClientId::new(client_id.to_owned()),
-            id_token_header: HeaderName::from_bytes(id_token_header.as_bytes())
-                .map_err(ProxyAuthSettingsError::CliIdTokenHeader)?,
+            id_token_header,
             access_token_header,
             scopes: scopes.to_owned(),
         });
@@ -238,11 +268,16 @@ impl ProxyAuth {
         self.cli.as_ref()
     }
 
-    /// The ID token of a request: the proxy's header when it holds text, else, when the command-line client may sign
-    /// in, its header. A blank value is no value, so it falls through; a token that fails the check does not.
-    pub fn token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+    /// The ID token of a request, with the audience its header requires: the proxy's header when it holds text, else,
+    /// when the command-line client may sign in, its header. A blank value is no value, so it falls through; a token
+    /// that fails the check does not.
+    pub fn token<'a>(&self, headers: &'a HeaderMap) -> Option<(&'a str, Audience)> {
         self.own_token(headers)
-            .or_else(|| self.cli.as_ref().and_then(|cli| text(headers, &cli.id_token_header)))
+            .map(|token| (token, Audience::Proxy))
+            .or_else(|| {
+                let cli = self.cli.as_ref()?;
+                text(headers, &cli.id_token_header).map(|token| (token, Audience::Cli))
+            })
     }
 
     /// The ID token in the proxy's own header alone: what the browser-only routes read, so the command-line client's
@@ -268,38 +303,52 @@ impl ProxyAuth {
         self.logout_url.as_deref()
     }
 
-    /// Checks the signature, issuer, audience, expiry and not-before of `token`, as of `now`, and returns what it
-    /// says. A token expired less than a minute ago, or valid from less than a minute from now, passes. The nonce is
-    /// not checked: the proxy's sign-in owned it. `new` says whether the token was checked now, or remembered.
-    pub async fn verify(&self, token: &str, now: Timestamp) -> Result<Verified, ProxyAuthError> {
+    /// Checks the signature, issuer, expiry and not-before of `token`, and that its audience is the one of the header
+    /// it came in (`audience`), as of `now`, and returns what it says. A token remembered for the other audience is
+    /// refused without a second check. A token expired less than a minute ago, or valid from less than a minute from
+    /// now, passes. The nonce is not checked: the proxy's sign-in owned it. `new` says whether the token was checked
+    /// now, or remembered.
+    pub async fn verify(&self, token: &str, audience: Audience, now: Timestamp) -> Result<Verified, ProxyAuthError> {
         let hash = sha256_hex(token);
-        if let Some(claims) = self.cached(&hash, now) {
-            return Ok(Verified { claims, new: false });
+        if let Some((claims, passed_for)) = self.cached(&hash, now) {
+            return if passed_for == audience {
+                Ok(Verified { claims, new: false })
+            } else {
+                Err(Failure::WrongAudience.into_error())
+            };
         }
         let jwks = self.jwks(now, false).await?;
-        let checked = match self.check(token, &jwks, now) {
-            Err(Failure::UnknownKey) => self.check(token, &*self.jwks(now, true).await?, now),
+        let checked = match self.check(token, &jwks, now, audience) {
+            Err(Failure::UnknownKey) => self.check(token, &*self.jwks(now, true).await?, now, audience),
             checked => checked,
         };
         let (expires_at, claims) = checked.map_err(Failure::into_error)?;
-        self.remember(hash, expires_at, claims.clone(), now);
+        self.remember(hash, audience, expires_at, claims.clone(), now);
         Ok(Verified { claims, new: true })
     }
 
-    /// What a token that passed said, while `now` is before its expiry and the leeway.
-    fn cached(&self, hash: &str, now: Timestamp) -> Option<IdentityClaims> {
+    /// What a token that passed said, and the audience it passed for, while `now` is before its expiry and the leeway.
+    fn cached(&self, hash: &str, now: Timestamp) -> Option<(IdentityClaims, Audience)> {
         let cache = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
         cache
             .get(hash)
             .filter(|cached| now.as_millis() < cached.expires_at + LEEWAY.as_millis())
-            .map(|cached| cached.claims.clone())
+            .map(|cached| (cached.claims.clone(), cached.audience))
     }
 
-    /// Keeps `claims` until `expires_at`, and drops what is past its expiry and the leeway.
-    fn remember(&self, hash: String, expires_at: i64, claims: IdentityClaims, now: Timestamp) {
+    /// Keeps `claims`, and the `audience` they passed for, until `expires_at`, and drops what is past its expiry and
+    /// the leeway.
+    fn remember(&self, hash: String, audience: Audience, expires_at: i64, claims: IdentityClaims, now: Timestamp) {
         let mut cache = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
         cache.retain(|_, cached| now.as_millis() < cached.expires_at + LEEWAY.as_millis());
-        cache.insert(hash, Cached { expires_at, claims });
+        cache.insert(
+            hash,
+            Cached {
+                audience,
+                expires_at,
+                claims,
+            },
+        );
     }
 
     /// The issuer's keys, fetched when there are none or when `refetch` asks, and in both cases only when the last
@@ -375,25 +424,21 @@ impl Failure {
 }
 
 impl ProxyAuth {
-    /// Checks `token` against `jwks`, as of `now`, for the proxy's audience, or when the command-line client may sign
-    /// in and the audience is wrong, for the client's. Returns when it expires in milliseconds since the Unix epoch
-    /// with what it says.
-    fn check(&self, token: &str, jwks: &CoreJsonWebKeySet, now: Timestamp) -> Result<(i64, IdentityClaims), Failure> {
-        match (self.check_audience(token, jwks, now, &self.audience), &self.cli) {
-            (Err(Failure::WrongAudience), Some(cli)) => self.check_audience(token, jwks, now, &cli.client_id),
-            (checked, _) => checked,
-        }
-    }
-
-    /// Checks `token` against `jwks` and `audience`, as of `now`. The signature was checked, so the payload can be
-    /// read as it is.
-    fn check_audience(
+    /// Checks `token` against `jwks` and `audience`, as of `now`: the `aud` must be the proxy's for [`Audience::Proxy`]
+    /// and the client's ID for [`Audience::Cli`], which no token has when the client may not sign in. Returns when it
+    /// expires in milliseconds since the Unix epoch with what it says. The signature was checked, so the payload can
+    /// be read as it is.
+    fn check(
         &self,
         token: &str,
         jwks: &CoreJsonWebKeySet,
         now: Timestamp,
-        audience: &ClientId,
+        audience: Audience,
     ) -> Result<(i64, IdentityClaims), Failure> {
+        let audience = match audience {
+            Audience::Proxy => &self.audience,
+            Audience::Cli => &self.cli.as_ref().ok_or(Failure::WrongAudience)?.client_id,
+        };
         let out_of_range = Failure::Refused("time out of range");
         // The crate refuses a token when its clock is at or past `exp`, so a clock a minute behind is the leeway.
         let lagging = now
@@ -437,14 +482,14 @@ impl Services {
         self.proxy_auth().ok_or(ServiceError::NotFound)
     }
 
-    /// Signs in the person the proxy's ID token `token` names, for one request. Fails with
-    /// [`ServiceError::ProxyAuthInvalid`] for a token that isn't good, [`ServiceError::ProxyIssuerUnavailable`] when
-    /// the issuer's keys are needed and can't be had, and [`ServiceError::ProxyAccountNeeded`] when no account has
-    /// the subject. A token seen for the first time syncs the person's groups and sets their last sign-in; every
+    /// Signs in the person the ID token `token` names, which came in the header of `audience`, for one request. Fails
+    /// with [`ServiceError::ProxyAuthInvalid`] for a token that isn't good, [`ServiceError::ProxyIssuerUnavailable`]
+    /// when the issuer's keys are needed and can't be had, and [`ServiceError::ProxyAccountNeeded`] when no account
+    /// has the subject. A token seen for the first time syncs the person's groups and sets their last sign-in; every
     /// request checks that the account isn't turned off or deactivated.
-    pub async fn authenticate_proxy(&self, token: &str) -> Result<Principal, ServiceError> {
+    pub async fn authenticate_proxy(&self, token: &str, audience: Audience) -> Result<Principal, ServiceError> {
         let proxy = self.proxy()?;
-        let Verified { claims, new } = self.verify_proxy(proxy, token).await?;
+        let Verified { claims, new } = self.verify_proxy(proxy, token, audience).await?;
         let (user_id, moved_from) = self
             .find_proxy_account(proxy, &claims)
             .await?
@@ -457,21 +502,27 @@ impl Services {
         Ok(Principal { user_id, run: None })
     }
 
-    /// What the username step shows of the person the proxy's ID token `token` names, who has no account yet.
-    /// [`ServiceError::NotFound`] when proxy mode is off or the person has an account. Fails with
-    /// [`ServiceError::ProxySignInRefused`] when no account can be made for them.
-    pub async fn load_proxy_pending(&self, token: &str) -> Result<OidcPending, ServiceError> {
-        let (_, verified) = self.new_proxy_identity(token).await?;
+    /// What the username step shows of the person the ID token `token` names, which came in the header of `audience`,
+    /// and who has no account yet. [`ServiceError::NotFound`] when proxy mode is off or the person has an account.
+    /// Fails with [`ServiceError::ProxySignInRefused`] when no account can be made for them.
+    pub async fn load_proxy_pending(&self, token: &str, audience: Audience) -> Result<OidcPending, ServiceError> {
+        let (_, verified) = self.new_proxy_identity(token, audience).await?;
         Ok(OidcPending {
             display_name: verified.display_name,
             email: verified.email,
         })
     }
 
-    /// Makes the account of the person the proxy's ID token `token` names, with the username they picked, as
-    /// [`Services::register_oidc_user`] does, but opens no session: the next request is signed in by the header.
-    pub async fn register_proxy_user(&self, token: &str, username: &str) -> Result<User, ServiceError> {
-        let (proxy, verified) = self.new_proxy_identity(token).await?;
+    /// Makes the account of the person the ID token `token` names, which came in the header of `audience`, with the
+    /// username they picked, as [`Services::register_oidc_user`] does, but opens no session: the next request is signed
+    /// in by the header.
+    pub async fn register_proxy_user(
+        &self,
+        token: &str,
+        audience: Audience,
+        username: &str,
+    ) -> Result<User, ServiceError> {
+        let (proxy, verified) = self.new_proxy_identity(token, audience).await?;
         let username = Handle::parse(username, Field::Username)?;
         let team_name = Name::parse(verified.display_name.as_str())?;
 
@@ -489,15 +540,18 @@ impl Services {
         Ok(made.user)
     }
 
-    /// Checks `token`, and logs why when it isn't good.
-    async fn verify_proxy(&self, proxy: &ProxyAuth, token: &str) -> Result<Verified, ServiceError> {
-        proxy.verify(token, self.now()).await.map_err(|error| match error {
-            ProxyAuthError::Invalid(reason) => {
-                tracing::info!(reason, "proxy sign-in refused");
-                ServiceError::ProxyAuthInvalid
-            }
-            ProxyAuthError::IssuerUnavailable(_) => ServiceError::ProxyIssuerUnavailable,
-        })
+    /// Checks `token` for `audience`, and logs why when it isn't good.
+    async fn verify_proxy(&self, proxy: &ProxyAuth, token: &str, audience: Audience) -> Result<Verified, ServiceError> {
+        proxy
+            .verify(token, audience, self.now())
+            .await
+            .map_err(|error| match error {
+                ProxyAuthError::Invalid(reason) => {
+                    tracing::info!(reason, "proxy sign-in refused");
+                    ServiceError::ProxyAuthInvalid
+                }
+                ProxyAuthError::IssuerUnavailable(_) => ServiceError::ProxyIssuerUnavailable,
+            })
     }
 
     /// The account of the person `claims` names, and the previous subject it was found by when the identity still
@@ -569,11 +623,15 @@ impl Services {
         Ok(())
     }
 
-    /// Checks `token` and what the username step needs of a person who has no account: a verified email no account
-    /// has, and a display name.
-    async fn new_proxy_identity(&self, token: &str) -> Result<(&ProxyAuth, VerifiedIdentity), ServiceError> {
+    /// Checks `token` for `audience` and what the username step needs of a person who has no account: a verified email
+    /// no account has, and a display name.
+    async fn new_proxy_identity(
+        &self,
+        token: &str,
+        audience: Audience,
+    ) -> Result<(&ProxyAuth, VerifiedIdentity), ServiceError> {
         let proxy = self.proxy()?;
-        let Verified { claims, .. } = self.verify_proxy(proxy, token).await?;
+        let Verified { claims, .. } = self.verify_proxy(proxy, token, audience).await?;
         if self.find_proxy_account(proxy, &claims).await?.is_some() {
             return Err(ServiceError::NotFound);
         }

@@ -18,7 +18,7 @@ use service::Principal;
 use service::ServiceError;
 use service::auth::SessionToken;
 use service::oauth::OAuthSecret;
-use service::proxy_auth::ProxyAuth;
+use service::proxy_auth::{Audience, ProxyAuth};
 use utoipa::IntoParams;
 
 use crate::CookieSettings;
@@ -182,8 +182,8 @@ impl FromRequestParts<AppState> for CurrentUser {
 /// The caller from the session cookie alone, for what only the user in their browser may do: approving a client's
 /// access. A request with a bearer token is refused, so a client holding a token can't approve more access for
 /// itself, and so the request can't have skipped the CSRF check. Behind a sign-on proxy it is the proxy's header
-/// that signs the person in, in its own header alone, never the command-line client's, and the cookie is never read: the
-/// session is then `None`.
+/// that signs the person in, in its own header alone and only for the proxy's audience, never the command-line
+/// client's, and the cookie is never read: the session is then `None`.
 pub(crate) struct SessionUser(pub Principal, pub Option<SessionToken>);
 
 impl FromRequestParts<AppState> for SessionUser {
@@ -196,7 +196,7 @@ impl FromRequestParts<AppState> for SessionUser {
         let (principal, session) = match state.services.proxy_auth() {
             Some(proxy) => {
                 let token = proxy.own_token(&parts.headers).ok_or(ApiError::ProxyAuthMissing)?;
-                (state.services.authenticate_proxy(token).await?, None)
+                (state.services.authenticate_proxy(token, Audience::Proxy).await?, None)
             }
             None => (session_principal(parts, state).await?, session_token(&parts.headers)),
         };
@@ -240,15 +240,15 @@ async fn session_principal(parts: &Parts, state: &AppState) -> Result<Principal,
     Ok(state.services.authenticate_session(&token).await?)
 }
 
-/// The caller the ID token in the proxy's header, or the command-line client's, signs in. Without either header, or
-/// with a value that isn't text, the request has no credential.
+/// The caller the ID token in the proxy's header, or the command-line client's, signs in, each for its own audience.
+/// Without either header, or with a value that isn't text, the request has no credential.
 pub(crate) async fn proxy_principal(parts: &Parts, state: &AppState, proxy: &ProxyAuth) -> Result<Principal, ApiError> {
-    let token = proxy_token(&parts.headers, proxy)?;
-    Ok(state.services.authenticate_proxy(token).await?)
+    let (token, audience) = proxy_token(&parts.headers, proxy)?;
+    Ok(state.services.authenticate_proxy(token, audience).await?)
 }
 
-/// The ID token the sign-on proxy forwarded, or the command-line client sent.
-pub(crate) fn proxy_token<'a>(headers: &'a HeaderMap, proxy: &ProxyAuth) -> Result<&'a str, ApiError> {
+/// The ID token the sign-on proxy forwarded, or the command-line client sent, with the audience its header requires.
+pub(crate) fn proxy_token<'a>(headers: &'a HeaderMap, proxy: &ProxyAuth) -> Result<(&'a str, Audience), ApiError> {
     proxy.token(headers).ok_or(ApiError::ProxyAuthMissing)
 }
 
