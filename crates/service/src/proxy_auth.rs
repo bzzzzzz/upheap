@@ -305,8 +305,9 @@ impl ProxyAuth {
 
     /// Checks the signature, issuer, expiry and not-before of `token`, and that its audience is the one of the header
     /// it came in (`audience`), as of `now`, and returns what it says. A token remembered for the other audience is
-    /// refused without a second check. A token expired less than a minute ago, or valid from less than a minute from now, passes. The nonce is
-    /// not checked: the proxy's sign-in owned it. `new` says whether the token was checked now, or remembered.
+    /// refused without a second check. A token expired less than a minute ago, or valid from less than a minute from
+    /// now, passes. The nonce is not checked: the proxy's sign-in owned it. `new` says whether the token was checked
+    /// now, or remembered.
     pub async fn verify(&self, token: &str, audience: Audience, now: Timestamp) -> Result<Verified, ProxyAuthError> {
         let hash = sha256_hex(token);
         if let Some((claims, passed_for)) = self.cached(&hash, now) {
@@ -481,10 +482,10 @@ impl Services {
         self.proxy_auth().ok_or(ServiceError::NotFound)
     }
 
-    /// Signs in the person the ID token `token` names, which came in the header of `audience`, for one request. Fails with
-    /// [`ServiceError::ProxyAuthInvalid`] for a token that isn't good, [`ServiceError::ProxyIssuerUnavailable`] when
-    /// the issuer's keys are needed and can't be had, and [`ServiceError::ProxyAccountNeeded`] when no account has
-    /// the subject. A token seen for the first time syncs the person's groups and sets their last sign-in; every
+    /// Signs in the person the ID token `token` names, which came in the header of `audience`, for one request. Fails
+    /// with [`ServiceError::ProxyAuthInvalid`] for a token that isn't good, [`ServiceError::ProxyIssuerUnavailable`]
+    /// when the issuer's keys are needed and can't be had, and [`ServiceError::ProxyAccountNeeded`] when no account
+    /// has the subject. A token seen for the first time syncs the person's groups and sets their last sign-in; every
     /// request checks that the account isn't turned off or deactivated.
     pub async fn authenticate_proxy(&self, token: &str, audience: Audience) -> Result<Principal, ServiceError> {
         let proxy = self.proxy()?;
@@ -502,9 +503,8 @@ impl Services {
     }
 
     /// What the username step shows of the person the ID token `token` names, which came in the header of `audience`,
-    /// and who has no account yet.
-    /// [`ServiceError::NotFound`] when proxy mode is off or the person has an account. Fails with
-    /// [`ServiceError::ProxySignInRefused`] when no account can be made for them.
+    /// and who has no account yet. [`ServiceError::NotFound`] when proxy mode is off or the person has an account.
+    /// Fails with [`ServiceError::ProxySignInRefused`] when no account can be made for them.
     pub async fn load_proxy_pending(&self, token: &str, audience: Audience) -> Result<OidcPending, ServiceError> {
         let (_, verified) = self.new_proxy_identity(token, audience).await?;
         Ok(OidcPending {
@@ -513,8 +513,9 @@ impl Services {
         })
     }
 
-    /// Makes the account of the person the ID token `token` names, which came in the header of `audience`, with the username they picked, as
-    /// [`Services::register_oidc_user`] does, but opens no session: the next request is signed in by the header.
+    /// Makes the account of the person the ID token `token` names, which came in the header of `audience`, with the
+    /// username they picked, as [`Services::register_oidc_user`] does, but opens no session: the next request is signed
+    /// in by the header.
     pub async fn register_proxy_user(
         &self,
         token: &str,
@@ -622,8 +623,8 @@ impl Services {
         Ok(())
     }
 
-    /// Checks `token` for `audience` and what the username step needs of a person who has no account: a verified email no account
-    /// has, and a display name.
+    /// Checks `token` for `audience` and what the username step needs of a person who has no account: a verified email
+    /// no account has, and a display name.
     async fn new_proxy_identity(
         &self,
         token: &str,

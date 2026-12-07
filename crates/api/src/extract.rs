@@ -182,8 +182,8 @@ impl FromRequestParts<AppState> for CurrentUser {
 /// The caller from the session cookie alone, for what only the user in their browser may do: approving a client's
 /// access. A request with a bearer token is refused, so a client holding a token can't approve more access for
 /// itself, and so the request can't have skipped the CSRF check. Behind a sign-on proxy it is the proxy's header
-/// that signs the person in, in its own header alone, never the command-line client's, and only for the proxy's audience, and the cookie is never read: the
-/// session is then `None`.
+/// that signs the person in, in its own header alone and only for the proxy's audience, never the command-line
+/// client's, and the cookie is never read: the session is then `None`.
 pub(crate) struct SessionUser(pub Principal, pub Option<SessionToken>);
 
 impl FromRequestParts<AppState> for SessionUser {
@@ -241,8 +241,7 @@ async fn session_principal(parts: &Parts, state: &AppState) -> Result<Principal,
 }
 
 /// The caller the ID token in the proxy's header, or the command-line client's, signs in, each for its own audience.
-/// Without either header, or
-/// with a value that isn't text, the request has no credential.
+/// Without either header, or with a value that isn't text, the request has no credential.
 pub(crate) async fn proxy_principal(parts: &Parts, state: &AppState, proxy: &ProxyAuth) -> Result<Principal, ApiError> {
     let (token, audience) = proxy_token(&parts.headers, proxy)?;
     Ok(state.services.authenticate_proxy(token, audience).await?)
