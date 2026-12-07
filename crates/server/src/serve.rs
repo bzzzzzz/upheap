@@ -3,8 +3,9 @@
 //! Without limits a client can open thousands of connections and send nothing, or a byte a minute, and each one holds
 //! a file descriptor and a task until the process runs out of descriptors, stops accepting and fails its readiness
 //! probe. The request timeout starts only once a request is routed, so it doesn't help. This module closes a
-//! connection that is too slow to send a request's headers, to send a first request at all, or to finish a TLS
-//! handshake; it pings HTTP/2 clients and closes the ones that don't answer; and it caps the connections open at once.
+//! connection that is too slow to send a first request or to finish a TLS handshake, and an idle HTTP/1 connection
+//! after a much longer time; it pings HTTP/2 clients (TLS only: the
+//! plain listener speaks HTTP/1 only) and closes the ones that don't answer; and it caps the connections open at once.
 //!
 //! Past the cap a connection is closed at once instead of waiting for a free place: a queued connection would still
 //! hold a descriptor and a task, which is what the cap protects. A refusal is logged at `debug`, because under a flood
@@ -29,19 +30,31 @@ const PING_EVERY: Duration = Duration::from_secs(20);
 /// How long a ping may go unanswered before the connection is closed.
 const PING_ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
+/// The limits on a client: how long it may be slow, and how many may be connected.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// How long a new connection has to send its first request's headers, which includes the protocol detection that
+    /// comes before them. A TLS handshake has the same limit.
+    pub first_request: Duration,
+    /// How long an HTTP/1 connection may wait for its next request, or for the rest of a request's headers, before it
+    /// is closed. Longer than any proxy keeps an idle upstream connection, or the proxy would race the close.
+    pub idle: Duration,
+    /// The most connections served at once, counted from accept; one past it is closed at once.
+    pub max_connections: usize,
+}
+
 /// Serves `app` on `listener` until `shutdown` resolves, then stops accepting and waits for in-flight requests. It
-/// serves HTTPS when `tls` is given and plain HTTP otherwise; the listener must be nonblocking.
+/// serves HTTPS, HTTP/1 and HTTP/2, when `tls` is given, and plain HTTP/1 otherwise; the listener must be
+/// nonblocking.
 ///
-/// A connection that hasn't sent a request's headers, or a first request, within `client_timeout` is closed, and so
-/// is an idle one between requests. At most `max_connections` are served at once, counted from accept; one past that
-/// is closed at once.
+/// The `limits` say how long a connection may be slow, in its first request and between requests, and how many may be
+/// open.
 pub async fn serve(
     listener: std::net::TcpListener,
     tls: Option<RustlsConfig>,
     app: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
-    client_timeout: Duration,
-    max_connections: usize,
+    limits: Limits,
 ) -> std::io::Result<()> {
     let handle = Handle::new();
     let signalled = handle.clone();
@@ -49,11 +62,11 @@ pub async fn serve(
         shutdown.await;
         signalled.graceful_shutdown(None);
     });
-    let permits = Arc::new(Semaphore::new(max_connections));
+    let permits = Arc::new(Semaphore::new(limits.max_connections));
     match tls {
         Some(config) => {
             let server = axum_server::from_tcp_rustls(listener, config)?;
-            limit_slow_clients(server, client_timeout)
+            limit_slow_clients(server, limits)
                 .handle(handle)
                 .map(|acceptor| Capped {
                     inner: acceptor,
@@ -63,8 +76,8 @@ pub async fn serve(
                 .await
         }
         None => {
-            let server = axum_server::from_tcp(listener)?;
-            limit_slow_clients(server, client_timeout)
+            let server = axum_server::from_tcp(listener)?.http1_only();
+            limit_slow_clients(server, limits)
                 .handle(handle)
                 .map(|acceptor| Capped {
                     inner: acceptor,
@@ -77,14 +90,15 @@ pub async fn serve(
 }
 
 /// Sets the first-request and header-read timeouts and the HTTP/2 pings on `server`. The builder already has a timer.
-fn limit_slow_clients<A: Address, Acc>(mut server: Server<A, Acc>, client_timeout: Duration) -> Server<A, Acc> {
+/// `header_read_timeout` also runs while an HTTP/1 connection waits for its next request, so it is the idle limit.
+fn limit_slow_clients<A: Address, Acc>(mut server: Server<A, Acc>, limits: Limits) -> Server<A, Acc> {
     let builder = server.http_builder();
-    builder.http1().header_read_timeout(client_timeout);
+    builder.http1().header_read_timeout(limits.idle);
     builder
         .http2()
         .keep_alive_interval(Some(PING_EVERY))
         .keep_alive_timeout(PING_ANSWER_WITHIN);
-    server.first_request_timeout(client_timeout)
+    server.first_request_timeout(limits.first_request)
 }
 
 /// An acceptor that refuses a connection when `permits` has none left, and otherwise ties a permit to the
@@ -184,16 +198,24 @@ mod tests {
 
     /// The longest any test waits for a close or a response, so a regression fails instead of hanging.
     const BOUND: Duration = Duration::from_secs(3);
+    const KEEP_ALIVE_HEALTHZ: &str = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
     const HEALTHZ: &str = "GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+
+    /// A timeout no test reaches.
+    const LONG: Duration = Duration::from_secs(5);
+
+    fn limits(first_request: Duration, idle: Duration) -> Limits {
+        Limits {
+            first_request,
+            idle,
+            max_connections: 512,
+        }
+    }
 
     type Running = (SocketAddr, oneshot::Sender<()>, tokio::task::JoinHandle<io::Result<()>>);
 
     /// A server with one route on a free port; `stop` ends it.
-    async fn start(
-        tls: Option<RustlsConfig>,
-        client_timeout: Duration,
-        max_connections: usize,
-    ) -> anyhow::Result<Running> {
+    async fn start(tls: Option<RustlsConfig>, limits: Limits) -> anyhow::Result<Running> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let app = Router::new().route("/healthz", axum::routing::get(|| async { "ok" }));
@@ -205,8 +227,7 @@ mod tests {
             async {
                 stopped.await.ok();
             },
-            client_timeout,
-            max_connections,
+            limits,
         ));
         Ok((addr, stop, task))
     }
@@ -237,8 +258,36 @@ mod tests {
     #[tokio::test]
     async fn plain_closes_a_half_sent_request() -> anyhow::Result<()> {
         // Arrange
-        let (addr, _stop, _task) = start(None, Duration::from_millis(200), 512).await?;
+        let (addr, _stop, _task) = start(None, limits(Duration::from_millis(200), LONG)).await?;
         let mut client = TcpStream::connect(addr).await?;
+        client.write_all(b"GET / HT").await?;
+
+        // Act
+        let closed = read_until_closed(&mut client).await;
+
+        // Assert
+        assert_that!(closed, ok(anything()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn plain_closes_an_idle_connection_and_a_half_sent_next_request() -> anyhow::Result<()> {
+        // Arrange
+        let (addr, _stop, _task) = start(None, limits(LONG, Duration::from_millis(200))).await?;
+        let mut client = TcpStream::connect(addr).await?;
+        client.write_all(KEEP_ALIVE_HEALTHZ.as_bytes()).await?;
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 1024];
+        tokio::time::timeout(BOUND, async {
+            while !seen.ends_with(b"ok") {
+                match client.read(&mut buf).await? {
+                    0 => anyhow::bail!("closed before the response ended"),
+                    n => seen.extend_from_slice(&buf[..n]),
+                }
+            }
+            Ok(())
+        })
+        .await??;
         client.write_all(b"GET / HT").await?;
 
         // Act
@@ -254,7 +303,7 @@ mod tests {
         // Arrange
         let a = pair()?;
         let config = RustlsConfig::from_pem(a.cert.clone().into_bytes(), a.key.into_bytes()).await?;
-        let (addr, _stop, _task) = start(Some(config), Duration::from_millis(200), 512).await?;
+        let (addr, _stop, _task) = start(Some(config), limits(Duration::from_millis(200), LONG)).await?;
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from_pem_slice(a.cert.as_bytes())?)?;
         let client_config =
@@ -279,7 +328,14 @@ mod tests {
     #[tokio::test]
     async fn refuses_connections_past_the_cap_and_serves_the_others() -> anyhow::Result<()> {
         // Arrange
-        let (addr, _stop, _task) = start(None, Duration::from_secs(5), 1).await?;
+        let (addr, _stop, _task) = start(
+            None,
+            Limits {
+                max_connections: 1,
+                ..limits(LONG, LONG)
+            },
+        )
+        .await?;
         let mut a = TcpStream::connect(addr).await?;
         // The permit is taken when the server accepts, so let A be accepted before B arrives.
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -292,11 +348,17 @@ mod tests {
         let from_a = read_response(&mut a).await?;
         let mut from_c = String::new();
         for _ in 0..10 {
+            // A refused connection is reset, so a failed write or read is another refusal, not a test failure.
             let mut c = TcpStream::connect(addr).await?;
-            c.write_all(HEALTHZ.as_bytes()).await?;
-            from_c = read_response(&mut c).await?;
-            if from_c.starts_with("HTTP/1.1 200") {
-                break;
+            let answered = match c.write_all(HEALTHZ.as_bytes()).await {
+                Ok(()) => read_response(&mut c).await,
+                Err(error) => Err(error.into()),
+            };
+            if let Ok(response) = answered {
+                from_c = response;
+                if from_c.starts_with("HTTP/1.1 200") {
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -311,7 +373,7 @@ mod tests {
     #[tokio::test]
     async fn serve_returns_once_shutdown_resolves() -> anyhow::Result<()> {
         // Arrange
-        let (_addr, stop, task) = start(None, Duration::from_secs(10), 512).await?;
+        let (_addr, stop, task) = start(None, limits(LONG, LONG)).await?;
 
         // Act
         stop.send(()).ok();

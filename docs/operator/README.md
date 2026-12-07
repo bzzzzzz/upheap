@@ -78,12 +78,13 @@ first heap.
    logging (`binlog_format`, ROW by default), because SCIM user writes run at READ COMMITTED. On Postgres and
    MySQL you can run several servers against one database: servers starting together take turns applying the
    migrations. Run one server on SQLite.
-3. **A proxy in front.** The server protects itself from slow clients: it closes a connection that hasn't sent a
-   request's headers within 10 s, hasn't finished a TLS handshake in 10 s, or sits idle for 10 s between requests; it
-   pings HTTP/2 clients and closes the ones that don't answer; and it serves at most `UPHEAP_MAX_CONNECTIONS` connections
-   at once ([configuration.md](configuration.md)), closing any past that. Per-IP connection and request limits, and
-   buffering slow uploads, are the proxy's job. Without one, a flood of connections from a single address can fill the
-   cap and lock everyone else out.
+3. **A proxy in front.** The server protects itself from slow clients: it closes a connection that hasn't sent its
+   first request within 10 s, or hasn't finished a TLS handshake in 10 s. An idle HTTP/1 connection is closed 620 s
+   after its last request, longer than the 600 s Google's load balancers keep an idle connection.
+   HTTP/2 clients (TLS mode only) are pinged and closed when they stop answering. It serves at most
+   `UPHEAP_MAX_CONNECTIONS` connections at once ([configuration.md](configuration.md)), closing any past that.
+   Per-IP connection and request limits, and buffering slow uploads, are the proxy's job. Without one, a flood of
+   connections from a single address can fill the cap and lock everyone else out.
 4. **Sign-ups.** Registration is open by default. Set `ALLOW_REGISTRATION=false` once your people are in; a team
    admin's invite link still lets a new person create an account.
 

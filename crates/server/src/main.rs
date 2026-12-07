@@ -34,8 +34,12 @@ use tracing_subscriber::fmt::writer::BoxMakeWriter;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// How long a client has to send a request's headers, or a first request, before the connection is closed.
-const CLIENT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+/// How long a new connection has to send its first request, or finish a TLS handshake, before it is closed.
+const FIRST_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+/// How long an idle HTTP/1 connection is kept open for its next request. Longer than the 600 s Google's load balancers
+/// keep an idle connection to a backend, so a proxy never sends a request down a connection the server has just
+/// closed; nginx, ALB and Caddy keep theirs for less.
+const IDLE_TIMEOUT: StdDuration = StdDuration::from_secs(620);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -150,8 +154,11 @@ async fn run(config: Config) -> anyhow::Result<()> {
         tls_config,
         app,
         shutdown_signal(),
-        CLIENT_TIMEOUT,
-        config.max_connections,
+        serve::Limits {
+            first_request: FIRST_REQUEST_TIMEOUT,
+            idle: IDLE_TIMEOUT,
+            max_connections: config.max_connections,
+        },
     )
     .await
     .context("server failed")?;

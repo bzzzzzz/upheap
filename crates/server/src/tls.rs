@@ -125,8 +125,11 @@ mod tests {
             async {
                 stopped.await.ok();
             },
-            Duration::from_secs(10),
-            512,
+            crate::serve::Limits {
+                first_request: Duration::from_secs(10),
+                idle: Duration::from_secs(10),
+                max_connections: 512,
+            },
         ));
         Ok((addr, stop, task))
     }
