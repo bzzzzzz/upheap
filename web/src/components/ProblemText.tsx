@@ -23,8 +23,6 @@ const MESSAGES: Record<string, string> = {
   version_conflict: "Someone else changed this. It now shows their version.",
   user_not_found: "That user no longer exists.",
   user_unconfirmed: "This person hasn't confirmed their address yet. Send them an invite link instead.",
-  unconfirmed_team_member:
-    "Your account is already in a team, so its address can't change before you confirm it. Confirm it from the mail we sent.",
   heap_archived: "This heap is archived, so it can't be changed. Unarchive it first.",
   field_empty: "A name can't be empty.",
   saved_view_archived: "Someone archived this view, so it can't be changed.",

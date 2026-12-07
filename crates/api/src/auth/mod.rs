@@ -104,14 +104,12 @@ async fn sign_in(State(state): State<AppState>, ApiJson(body): ApiJson<SignInReq
 /// mails.
 ///
 /// Only for a server with mail set up, and only for an account that hasn't confirmed its address: a confirmed
-/// account fails as a wrong password does. An account that is in a team fails with `unconfirmed_team_member`, since
-/// the team trusted the address it had. The earlier confirmation link and any password reset link stop working.
+/// account fails as a wrong password does. The earlier confirmation link and any password reset link stop working.
 /// An address another account has answers the same as a free one, and nothing changes.
 #[utoipa::path(post, path = "/auth/confirmation-address", tag = "auth", request_body = ChangeConfirmationAddressRequest,
     responses(
         (status = 202, description = "The address is set and a link is mailed to it, or another account has the address and nothing changed", body = ConfirmationAddressDto),
         (status = 401, description = "`invalid_credentials`: no such account, a wrong password, or an account that is confirmed", body = Problem),
-        (status = 409, description = "`unconfirmed_team_member`: the account is in a team", body = Problem),
         (status = 403, description = "`csrf_header_missing`, or `password_sign_in_off`: the server signs in through its provider only", body = Problem),
         (status = 404, description = "The server has no mail set up", body = Problem),
         (status = 422, description = "`field_empty` (`field` `login`, `password` or `email`), or `email_invalid`; not counted as an attempt", body = Problem),

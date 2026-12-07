@@ -227,9 +227,6 @@ fn classify_service(err: &ServiceError) -> Classified {
         ),
         ServiceError::ProxySignInRefused(reason) => simple(StatusCode::FORBIDDEN, reason.code(), Category::Permission),
         ServiceError::EmailNotConfirmed => simple(StatusCode::FORBIDDEN, "email_not_confirmed", Category::Permission),
-        ServiceError::UnconfirmedTeamMember => {
-            simple(StatusCode::CONFLICT, "unconfirmed_team_member", Category::Conflict)
-        }
         ServiceError::InvalidCredentials => {
             simple(StatusCode::UNAUTHORIZED, "invalid_credentials", Category::Permission)
         }

@@ -20,8 +20,7 @@ export interface paths {
          *     `POST /me/email-changes`: a changed address doesn't start that count over, so it limits the addresses an account
          *     mails.
          * @description Only for a server with mail set up, and only for an account that hasn't confirmed its address: a confirmed
-         *     account fails as a wrong password does. An account that is in a team fails with `unconfirmed_team_member`, since
-         *     the team trusted the address it had. The earlier confirmation link and any password reset link stop working.
+         *     account fails as a wrong password does. The earlier confirmation link and any password reset link stop working.
          *     An address another account has answers the same as a free one, and nothing changes.
          */
         post: operations["change_confirmation_address"];
@@ -6735,15 +6734,6 @@ export interface operations {
             };
             /** @description The server has no mail set up */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `unconfirmed_team_member`: the account is in a team */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

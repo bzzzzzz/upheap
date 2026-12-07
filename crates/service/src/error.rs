@@ -75,9 +75,6 @@ pub enum ServiceError {
     /// was mailed.
     #[error("Confirm your address first: we mailed you a new link.")]
     EmailNotConfirmed,
-    /// The account whose address was to change is in a team, so the address it has is the one the team trusted.
-    #[error("Confirm your address first: your account is already in a team.")]
-    UnconfirmedTeamMember,
     /// The current password given to change the password is not the user's.
     #[error("the current password is wrong")]
     WrongPassword,
