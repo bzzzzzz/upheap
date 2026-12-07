@@ -118,12 +118,10 @@ impl UserQuery {
         self.0.chars().count() >= USER_QUERY_MIN_CHARS
     }
 
-    /// The query as the start of an email address, when it has the whole local part, the `@` and at least one
-    /// character of the domain. Emails match only then, so a lookup can't collect addresses by guessing a few
-    /// letters (`com`, `@gm`).
-    pub fn as_email_prefix(&self) -> Option<&str> {
-        let (local, domain) = self.0.split_once('@')?;
-        (!local.is_empty() && !domain.is_empty()).then_some(self.0.as_str())
+    /// The query as a whole email address, when it is one. Emails match only typed in full, so a lookup can't
+    /// collect addresses by guessing their start (`info@g`).
+    pub fn as_email(&self) -> Option<Email> {
+        Email::parse(&self.0).ok()
     }
 }
 
@@ -182,17 +180,16 @@ mod tests {
     }
 
     #[gtest]
-    fn only_a_local_part_and_some_domain_match_emails() {
-        let prefix = |raw: &str| {
+    fn only_a_whole_address_is_an_email() {
+        let email = |raw: &str| {
             UserQuery::parse(raw)
                 .ok()
-                .and_then(|q| q.as_email_prefix().map(str::to_owned))
+                .and_then(|q| q.as_email().map(|e| e.as_str().to_owned()))
         };
-        expect_that!(prefix("ada@e"), some(eq("ada@e")));
-        expect_that!(prefix("Ada@Example.test"), some(eq("ada@example.test")));
-        expect_that!(prefix("@gmail"), none());
-        expect_that!(prefix("ada@"), none());
-        expect_that!(prefix("com"), none());
+        expect_that!(email("Ada@Example.test"), some(eq("ada@example.test")));
+        expect_that!(email("@gmail"), none());
+        expect_that!(email("ada@"), none());
+        expect_that!(email("com"), none());
     }
 
     #[gtest]

@@ -154,8 +154,7 @@ export function isUserQuery(query: string): boolean {
 }
 
 /**
- * Users with a word of their name starting with `query`, or whose email starts with it once it has an `@` and part of
- * the domain. Runs once `query` has the 3 characters the server needs.
+ * Users with a word of their name starting with `query`, or whose email is `query` in full. Runs once `query` has the 3 characters the server needs.
  */
 export function useFindUsers(query: string) {
   const text = query.trim();

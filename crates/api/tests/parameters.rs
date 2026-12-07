@@ -197,6 +197,36 @@ async fn members_set_values_but_only_admins_change_parameters() -> Result<()> {
     Ok(())
 }
 
+/// The permission is checked before the option is looked up, so a member who may not configure the heap can't
+/// tell which option IDs exist, here or in another team.
+#[gtest]
+#[tokio::test]
+async fn a_member_gets_the_same_answer_for_a_real_and_an_unknown_option() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register("ada@example.test").await?;
+    let (member, _) = app.register("bob@example.test").await?;
+    let (other, other_heap) = app.register("grace@example.test").await?;
+    let (team, heap) = app.shared_heap(&admin).await?;
+    let member_me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
+    let member_id = member_me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    app.add_member(&team, &member_id, Role::Member).await?;
+    let customer = new_parameter(&app, &admin, &heap, "Customer", &["Enterprise", "Free"]).await?;
+    let elsewhere = new_parameter(&app, &other, &other_heap, "Area", &["Infra", "Web"]).await?;
+    let free = option_id(&customer, "Free");
+
+    // Act
+    let here = archive_option(&app, &member, &heap, &option_id(&customer, "Enterprise"), Some(&free)).await?;
+    let in_another_team = archive_option(&app, &member, &heap, &option_id(&elsewhere, "Infra"), Some(&free)).await?;
+    let unknown = archive_option(&app, &member, &heap, &uuid::Uuid::new_v4().to_string(), Some(&free)).await?;
+
+    // Assert
+    for response in [&here, &in_another_team, &unknown] {
+        expect_that!(response.status, eq(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_patch_sets_and_clears_values_and_refuses_foreign_ones() -> Result<()> {

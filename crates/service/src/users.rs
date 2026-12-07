@@ -12,11 +12,10 @@ pub const USER_LOOKUP_LIMIT: u64 = 10;
 
 impl Services {
     /// Users for an admin picking someone to add to a team: the one whose username is `query`, those with a word of
-    /// their display name starting with `query`, and, when `query` has an email's local part, `@` and part of its domain, those whose email starts
-    /// with it. Up to [`USER_LOOKUP_LIMIT`], by display name.
+    /// their display name starting with `query`, and the one whose email is `query`. Up to [`USER_LOOKUP_LIMIT`], by
+    /// display name.
     ///
-    /// A match shows the email only when the caller typed that much of it, so a lookup by name can't be used to
-    /// collect addresses.
+    /// A match shows the email only when the caller typed all of it, so a lookup can't be used to collect addresses.
     ///
     /// Only admins of some shared team may look users up ([`Permission::ManageTeam`]), since nobody joins a personal
     /// team; everyone else gets [`ServiceError::Forbidden`].
@@ -28,9 +27,9 @@ impl Services {
         if !is_admin {
             return Err(ServiceError::Forbidden(Permission::ManageTeam));
         }
-        let by_email = match query.as_email_prefix() {
-            Some(prefix) => store::users::find_users_by_email_prefix(&self.db, prefix, USER_LOOKUP_LIMIT).await?,
-            None => Vec::new(),
+        let by_email = match query.as_email() {
+            Some(email) => store::users::find_user_by_email(&self.db, &email).await?,
+            None => None,
         };
         let by_name = if query.matches_names() {
             store::users::find_users_by_name(&self.db, &query, USER_LOOKUP_LIMIT).await?
@@ -68,6 +67,6 @@ impl Services {
 #[derive(Debug)]
 pub struct UserMatch {
     pub user: User,
-    /// Whether the query matched the start of their email, which the caller may then be shown.
+    /// Whether the query was their email, which the caller may then be shown.
     pub email_matched: bool,
 }
