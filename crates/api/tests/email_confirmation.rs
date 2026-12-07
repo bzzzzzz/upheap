@@ -854,3 +854,69 @@ async fn an_account_stays_while_its_link_works() -> Result<()> {
     expect_that!(app.count_rows("users").await?, eq(2));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_turned_off_account_stays_when_its_link_has_ended() -> Result<()> {
+    // Arrange: Bo is an operator, made on the same database without mail so his account needs no confirming.
+    let dir = tempfile::tempdir()?;
+    let plain = TestApp::start().await?;
+    let (operator, _) = plain.register("bo@example.test").await?;
+    plain.services.grant_operator("bo").await?;
+    let app = plain.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let accounts = app
+        .send(Method::GET, "/api/v1/operator/accounts", Some(&operator), None)
+        .await?;
+    let ada_id = accounts.body["accounts"]
+        .as_array()
+        .context("no accounts")?
+        .iter()
+        .find(|account| account["email"] == json!(EMAIL))
+        .and_then(|account| account["id"].as_str())
+        .context("no ada")?
+        .to_owned();
+    app.send(
+        Method::POST,
+        &format!("/api/v1/operator/accounts/{ada_id}/deactivate"),
+        Some(&operator),
+        None,
+    )
+    .await?;
+    app.clock.advance(domain::Duration::from_hours(25));
+
+    // Act
+    register(&app, OTHER_EMAIL).await?;
+
+    // Assert: Bo, Ada and Grace.
+    expect_that!(app.count_rows("users").await?, eq(3));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_stays_while_its_reset_link_works() -> Result<()> {
+    // Arrange: the reset link, made 30 minutes before the confirmation link ends, works for an hour.
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    app.clock.advance(domain::Duration::from_minutes(23 * 60 + 30));
+    let reset = app.make_reset_link("ada").await?;
+    app.clock.advance(domain::Duration::from_minutes(40));
+
+    // Act
+    register(&app, OTHER_EMAIL).await?;
+    let used = app
+        .send(
+            Method::POST,
+            &format!("/api/v1/password-resets/{reset}"),
+            None,
+            Some(json!({ "password": "another long password" })),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(used.status, eq(StatusCode::OK), "{}", used.body);
+    expect_that!(app.count_rows("users").await?, eq(2));
+    Ok(())
+}

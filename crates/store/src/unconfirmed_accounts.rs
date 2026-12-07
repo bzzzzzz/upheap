@@ -1,8 +1,6 @@
 //! Accounts that never confirmed their address, never signed in and have no working link left, and their deletion.
 //!
-//! The `DELETE` here is allowed by [Nothing is deleted](../../../docs/dev/engineering-principles.md): an account like
-//! this is a sign-up in flight, not domain data. Nobody proved the address or signed in, so nothing in it was made by
-//! a person, and keeping it would let anyone fill the database and hold an address or username they don't own.
+//! The `DELETE` is allowed by [Principles §4](../../../docs/dev/architecture.md#principles).
 
 use domain::{TeamId, Timestamp, UserId};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
@@ -18,48 +16,55 @@ use crate::entities::{
 
 /// The personal teams of the accounts that are ended unconfirmed at `now`, joined to their users.
 ///
-/// An account is ended unconfirmed when its address was never confirmed, it never signed in, it has no working
-/// email confirmation link and no working password reset link (as `cancel_working_confirmation_links` and
-/// `cancel_working_reset_links` define working), and it is a member of exactly one team, its personal team.
+/// An account is ended unconfirmed when its address was never confirmed, it never signed in, it is neither turned off
+/// nor an operator, it has no working email confirmation link and no working password reset link (as
+/// `cancel_working_confirmation_links` and `cancel_working_reset_links` define working), and it is a member of no team
+/// but its own personal one.
 fn ended_unconfirmed(now: Timestamp) -> Select<teams::Entity> {
     let now = now.as_millis();
     let confirming = Query::select()
-        .column(email_confirmation_links::Column::UserId)
+        .expr(Expr::val(1))
         .from(email_confirmation_links::Entity)
+        .and_where(
+            Expr::col((
+                email_confirmation_links::Entity,
+                email_confirmation_links::Column::UserId,
+            ))
+            .equals((users::Entity, users::Column::Id)),
+        )
         .and_where(email_confirmation_links::Column::UsedAt.is_null())
         .and_where(email_confirmation_links::Column::CancelledAt.is_null())
         .and_where(email_confirmation_links::Column::ExpiresAt.gt(now))
         .to_owned();
     let resetting = Query::select()
-        .column(password_reset_links::Column::UserId)
+        .expr(Expr::val(1))
         .from(password_reset_links::Entity)
+        .and_where(
+            Expr::col((password_reset_links::Entity, password_reset_links::Column::UserId))
+                .equals((users::Entity, users::Column::Id)),
+        )
         .and_where(password_reset_links::Column::UsedAt.is_null())
         .and_where(password_reset_links::Column::CancelledAt.is_null())
         .and_where(password_reset_links::Column::ExpiresAt.gt(now))
         .to_owned();
     let in_another_team = Query::select()
-        .column(team_members::Column::UserId)
+        .expr(Expr::val(1))
         .from(team_members::Entity)
         .join(
             JoinType::InnerJoin,
             teams::Entity,
-            Expr::col(teams::Column::Id).equals(team_members::Column::TeamId),
+            Expr::col((teams::Entity, teams::Column::Id)).equals((team_members::Entity, team_members::Column::TeamId)),
+        )
+        .and_where(
+            Expr::col((team_members::Entity, team_members::Column::UserId)).equals((users::Entity, users::Column::Id)),
         )
         .cond_where(
             Condition::any()
-                .add(teams::Column::PersonalUserId.is_null())
-                .add(Expr::col(teams::Column::PersonalUserId).ne(Expr::col(team_members::Column::UserId))),
-        )
-        .to_owned();
-    let in_own_team = Query::select()
-        .column(team_members::Column::UserId)
-        .from(team_members::Entity)
-        .join(
-            JoinType::InnerJoin,
-            teams::Entity,
-            Expr::col(teams::Column::Id)
-                .equals(team_members::Column::TeamId)
-                .and(Expr::col(teams::Column::PersonalUserId).equals(team_members::Column::UserId)),
+                .add(Expr::col((teams::Entity, teams::Column::PersonalUserId)).is_null())
+                .add(
+                    Expr::col((teams::Entity, teams::Column::PersonalUserId))
+                        .ne(Expr::col((team_members::Entity, team_members::Column::UserId))),
+                ),
         )
         .to_owned();
     teams::Entity::find()
@@ -72,10 +77,11 @@ fn ended_unconfirmed(now: Timestamp) -> Select<teams::Entity> {
         )
         .filter(users::Column::UnconfirmedSince.is_not_null())
         .filter(users::Column::LastSignInAt.is_null())
-        .filter(users::Column::Id.not_in_subquery(confirming))
-        .filter(users::Column::Id.not_in_subquery(resetting))
-        .filter(users::Column::Id.not_in_subquery(in_another_team))
-        .filter(users::Column::Id.in_subquery(in_own_team))
+        .filter(users::Column::DeactivatedAt.is_null())
+        .filter(users::Column::OperatorSince.is_null())
+        .filter(Expr::exists(confirming).not())
+        .filter(Expr::exists(resetting).not())
+        .filter(Expr::exists(in_another_team).not())
 }
 
 /// Lists up to `limit` accounts that are ended unconfirmed at `now`, oldest `unconfirmed_since` first, each with its
