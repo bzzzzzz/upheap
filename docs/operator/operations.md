@@ -110,6 +110,75 @@ docker run --rm -e DATABASE_URL="$(gcloud secrets versions access latest --secre
 It prints the link on stdout; give it to the person yourself. `BASE_URL` has to be the address people open, or the
 link points elsewhere.
 
+## Request logs hold sign-in links
+
+Reset, confirmation, email-change and invite links carry their token in the URL's path, and so do the API calls the
+web app makes for them. Upheap's own log records the route with `{token}` in place of the token, but whatever sits
+in front of it (Cloud Run, nginx, a load balancer) logs the whole path. Anyone who can read those logs can use a link
+that is still valid: an unused reset link is the account, an invite link is a way into the team until it expires.
+The token also reaches the log in the `Referer` of the requests a link's page makes (its scripts, its API calls),
+since the pages send no `Referrer-Policy`.
+
+The paths, each followed by the token:
+
+| Pages | API |
+| --- | --- |
+| `/reset/` | `/api/v1/password-resets/` |
+| `/confirm/` | `/api/v1/email-confirmations/` |
+| `/change-email/` | `/api/v1/email-changes/` |
+| `/invite/` | `/api/v1/invites/` (and `.../join`, `.../register` after the token) |
+
+So treat the proxy's request log as holding credentials:
+
+- **Limit who can read it** to the people who could make these links anyway: whoever runs the server.
+- **Keep the token out of it where the proxy can.** Mask it, or leave these requests out, in both the path and the
+  `Referer`. With nginx, log a masked copy:
+
+  ```nginx
+  map $request_uri $masked_uri {
+      "~^(?<head>/(reset|confirm|change-email|invite)/|/api/v1/(password-resets|email-confirmations|email-changes|invites)/)[^/?]+(?<tail>.*)$" "${head}TOKEN${tail}";
+      default $request_uri;
+  }
+  map $http_referer $masked_referer {
+      "~^(?<head>[^?#]*/(reset|confirm|change-email|invite)/)[^/?#]+(?<tail>.*)$" "${head}TOKEN${tail}";
+      default $http_referer;
+  }
+  log_format masked '$remote_addr - $remote_user [$time_local] "$request_method $masked_uri $server_protocol" '
+                    '$status $body_bytes_sent "$masked_referer" "$http_user_agent"';
+  access_log /var/log/nginx/upheap.log masked;
+  ```
+
+A link stays valid only until it is used or expires, so an old log holds less than a new one, but an unused invite
+link stays good for days. Moving the token out of the path, into the URL's fragment for the pages
+(`/reset#<token>`) and the request body for the API calls, would keep it out of every log. It changes the format of
+links already mailed and pasted around, so Upheap doesn't do it yet.
+
+### In production
+
+Checked 2026-12-07. Cloud Run writes every request, path and `Referer` included, to the log
+`run.googleapis.com/requests` in the project's `_Default` log bucket, kept 30 days and copied nowhere else (the
+project has only the `_Default` and `_Required` sinks). Cloud Run can't mask a field. Reading the log takes
+`logging.logEntries.list` on the project, and these have it:
+
+| Who | Through |
+| --- | --- |
+| The owner | `roles/owner` on the project, and organization admin above it |
+| The default compute service account, the service's runtime identity | `roles/cloudbuild.builds.builder` on the project |
+| The Cloud Build service account | `roles/cloudbuild.builds.builder` on the project |
+
+Nobody else has a role on the project or the organization, and the log bucket's views have no grants of their own.
+The runtime identity's access means code running in the service can read the log, and so can a change merged to
+`main`, since `github-deploy` may start revisions that run as that account. Removing the role from the compute service
+account, if nothing in the project needs it, closes that. To leave these requests out of the log altogether, exclude
+them from the `_Default` sink:
+
+```sh
+gcloud logging sinks update _Default --add-exclusion=name=sign-in-links,filter='log_id("run.googleapis.com/requests") AND (httpRequest.requestUrl=~"/(reset|confirm|change-email|invite)/|/api/v1/(password-resets|email-confirmations|email-changes|invites)/" OR httpRequest.referer=~"/(reset|confirm|change-email|invite)/")'
+```
+
+Neither is done today. Re-check the list after any change to the project's IAM:
+`gcloud projects get-iam-policy upheap` and `gcloud logging sinks list`.
+
 ## Rolling back
 
 Send traffic to an earlier revision:
