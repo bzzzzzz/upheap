@@ -205,7 +205,11 @@ comment you add after the run ended waits for the item's next turn. Only your ow
    items and a heap made from its note, and say which of the items it made block which. Anything else is refused with
    exit 3. A file flag (`--file`, `--context-file` and the like) and the images a document names read only `-`
    (stdin) or a file under the directory it runs in; a path or a symlink that leads out of it is refused with
-   exit 2.
+   exit 2. That directory is the `upheap` process's own, and stdin is always let through, so two shapes are left
+   to the agent tool to stop: `cd` out of the run's directory before `upheap`, and a file outside it sent in on
+   stdin (`< file`, or `cat file |`). Without `--root`, Claude Code (both kinds of access) and the Copilot CLI
+   refuse both, checked with Claude Code 2.1.337 and Copilot CLI 1.0.119. With `--root`, or an allow rule of yours
+   that lets `cd` or a reading command through, they get through.
 2. **Without `--root`, a run works in the directory the loop was started in.** To prepare an item (give it its
    context, or make it a defined task), `claude` may run the `upheap` commands a run uses (not `auth`), read files
    under that directory and use the web, and nothing else. To do a task, it may also edit files, and run what your
