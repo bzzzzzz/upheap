@@ -8843,7 +8843,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted; if an account has the address, a link is on its way */
+            /** @description Accepted; if an account has the address and doesn't sign in through the sign-in provider, a link is on its way */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -8963,7 +8963,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reset_link_used`, `reset_link_cancelled` or `reset_link_ended` */
+            /** @description `reset_link_used`, `reset_link_cancelled` or `reset_link_ended`; `account_provider_managed`: the account signs in through the sign-in provider and can't have a password */
             409: {
                 headers: {
                     [name: string]: unknown;

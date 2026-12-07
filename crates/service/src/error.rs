@@ -60,7 +60,8 @@ pub enum ServiceError {
     /// The sign-on proxy's token can't make a new account, for the reason given.
     #[error("the sign-on can't make an account: {}", .0.code())]
     ProxySignInRefused(OidcRefusal),
-    /// An operator action on an account whose state the sign-in provider owns.
+    /// An operator action on an account whose state the sign-in provider owns, or a password for such an account,
+    /// which has none in Upheap.
     #[error("the account is managed by the sign-in provider")]
     AccountProviderManaged,
     /// An operator turning off their own account, which would lock them out.

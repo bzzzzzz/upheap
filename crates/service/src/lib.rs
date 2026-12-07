@@ -257,6 +257,25 @@ impl Services {
         }
     }
 
+    /// Whether the user has an identity at the configured issuer, which makes theirs a provider account: the provider
+    /// owns its state, and it has no password in Upheap. No account is one when no provider is configured.
+    pub(crate) async fn is_provider_account(&self, user_id: UserId) -> Result<bool, ServiceError> {
+        let Some(issuer) = self.identity_issuer() else {
+            return Ok(false);
+        };
+        Ok(store::identities::find_identity_subject(&self.db, issuer, user_id)
+            .await?
+            .is_some())
+    }
+
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account ([`Services::is_provider_account`]).
+    pub(crate) async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
+        if self.is_provider_account(user_id).await? {
+            return Err(ServiceError::AccountProviderManaged);
+        }
+        Ok(())
+    }
+
     /// Refuses with [`ServiceError::PasswordSignInOff`] when the provider is the only way in.
     pub(crate) fn ensure_password_sign_in(&self) -> Result<(), ServiceError> {
         if self.settings.password_sign_in {
