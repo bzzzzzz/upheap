@@ -158,7 +158,10 @@ async fn callback(
     ))]
 async fn pending(State(state): State<AppState>, headers: HeaderMap) -> Result<axum::Json<OidcPendingDto>, ApiError> {
     let pending = match state.services.proxy_auth() {
-        Some(proxy) => state.services.load_proxy_pending(proxy_token(&headers, proxy)?).await?,
+        Some(proxy) => {
+            let (token, audience) = proxy_token(&headers, proxy)?;
+            state.services.load_proxy_pending(token, audience).await?
+        }
         None => {
             let sign_in_state = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
             state.services.load_oidc_pending(&sign_in_state).await?
@@ -193,9 +196,10 @@ async fn register(
 ) -> Result<Response, ApiError> {
     let cookies = &state.cookies;
     if let Some(proxy) = state.services.proxy_auth() {
+        let (token, audience) = proxy_token(&headers, proxy)?;
         let user = state
             .services
-            .register_proxy_user(proxy_token(&headers, proxy)?, &body.username)
+            .register_proxy_user(token, audience, &body.username)
             .await?;
         let dto = OidcRegisteredDto {
             user: UserDto::from(&user),
