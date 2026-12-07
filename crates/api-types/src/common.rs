@@ -908,8 +908,8 @@ pub struct ItemDto {
     pub key: String,
     pub heap_id: Uuid,
     pub title: String,
-    /// `null` when unset, and in the ranked list and other lists, which don't carry descriptions; one item and the
-    /// closed list carry it.
+    /// `null` when unset, and in the ranked list, the closed list and every other list: only one item carries its
+    /// description.
     pub description: Option<String>,
     pub kind: KindDto,
     /// How far the item has been prepared. `null` when the item is closed.

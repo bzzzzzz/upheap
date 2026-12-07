@@ -1876,8 +1876,8 @@ pub(crate) struct OpenRanking {
 /// Ranks every open item of the heap that isn't a reminder to come at `now`, at `as_of` and under its stored
 /// weights and tag order, as its list does, and returns the items, parameters and tags with the ranking, and the
 /// reminders left out.
-/// The items have no descriptions, like [`load_open_items`]'s. Every ranked item is ranked, because a blocker
-/// inherits from what it blocks even when that is left out of what a caller shows. The one place that says how a heap's current order is made, so no list drifts from another.
+/// Every ranked item is ranked, because a blocker inherits from what it blocks even when that is left out of what a
+/// caller shows. The one place that says how a heap's current order is made, so no list drifts from another.
 pub(crate) async fn rank_open_items(
     db: &impl ConnectionTrait,
     heap: &Heap,

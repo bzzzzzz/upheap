@@ -4201,8 +4201,8 @@ export interface components {
              */
             created_label: string;
             /**
-             * @description `null` when unset, and in the ranked list and other lists, which don't carry descriptions; one item and the
-             *     closed list carry it.
+             * @description `null` when unset, and in the ranked list, the closed list and every other list: only one item carries its
+             *     description.
              */
             description?: string | null;
             /**

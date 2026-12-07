@@ -128,7 +128,7 @@ async fn item_list_filters_by_agent_state_and_turn_target() -> Result<()> {
 #[tokio::test]
 async fn item_list_text_narrows_by_title_only() -> Result<()> {
     let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
+    let (ada, _) = ada_with_items(&server).await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // The word is only in the first item's description, which lists don't carry.
@@ -137,7 +137,8 @@ async fn item_list_text_narrows_by_title_only() -> Result<()> {
     let nothing = cli.run(&["item", "list", "nothing like this"]).await;
     let with_json = cli.run(&["item", "list", "--json", "wiki"]).await;
 
-    expect_that!(by_description.stdout, not(contains_substring(key(&items[0])?)));
+    expect_that!(by_description.exited(0), eq(true));
+    expect_that!(by_description.stdout, eq(""));
     expect_that!(by_title.stdout.lines().count(), eq(1));
     expect_that!(by_title.stdout, contains_substring("Tidy the wiki"));
     expect_that!(

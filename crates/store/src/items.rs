@@ -210,7 +210,7 @@ pub async fn list_blockers(
     Ok(summaries)
 }
 
-/// Every blocked item of `heap_ids` with a blocker picked, oldest first, without its tags and values. With
+/// Every blocked item of `heap_ids` with a blocker picked, oldest first, without its description, tags and values. With
 /// [`list_blockers`] it finds the items whose blocker is gone ([`Item::blocker_gone`]). A heap blocks tens of items,
 /// so reading them all for Waiting for me and the agents' queue is cheap; a team with thousands would want the
 /// blocker's state in this query instead.
@@ -221,7 +221,7 @@ pub async fn list_blocked_items_with_blocker(
     let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut items = Vec::new();
     for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = items::Entity::find()
+        let rows = find_without_description()
             .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
             .filter(items::Column::State.eq(StateKind::Blocked.code()))
             .filter(items::Column::BlockedByItemId.is_not_null())
@@ -409,7 +409,8 @@ pub async fn list_closed_items(
     list_closed_items_of_heaps(db, &[heap_id], after, limit).await
 }
 
-/// Up to `limit` closed items of `heap_ids` together, most recently closed first, starting after `after`.
+/// Up to `limit` closed items of `heap_ids` together, most recently closed first, starting after `after`, without
+/// their descriptions, like [`list_items_in_states`].
 ///
 /// `heap_ids` go in one `IN` list, as [`search_items`] puts them.
 pub async fn list_closed_items_of_heaps(
@@ -421,7 +422,7 @@ pub async fn list_closed_items_of_heaps(
     if heap_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut query = items::Entity::find()
+    let mut query = find_without_description()
         .filter(items::Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
         .filter(items::Column::ClosedAt.is_not_null());
     if let Some(cursor) = after {
@@ -448,8 +449,8 @@ pub async fn list_closed_items_of_heaps(
     Ok(items)
 }
 
-/// Up to `limit` items of `heap_ids`, in any state and without their descriptions, tags and values, whose title contains `text`
-/// ignoring case, or whose key is `key`. The item with `key` comes first; then open items, newest created first; then
+/// Up to `limit` items of `heap_ids`, in any state and without their descriptions, tags and values, whose title
+/// contains `text` ignoring case, or whose key is `key`. The item with `key` comes first; then open items, newest created first; then
 /// closed ones, most recently closed first.
 ///
 /// The match is `LOWER(title) LIKE LOWER(pattern)`, which scans the heaps' items (the `heap_id` indexes only narrow it
@@ -899,15 +900,16 @@ fn to_item(row: items::Model) -> Result<Item, StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use googletest::prelude::*;
     use sea_orm::{DbBackend, QueryTrait};
 
     use super::*;
 
-    #[test]
+    #[gtest]
     fn the_list_read_does_not_select_the_description_column() {
         let sql = find_without_description().build(DbBackend::Sqlite).to_string();
 
-        assert!(sql.contains("NULL AS \"description\""), "{sql}");
-        assert!(!sql.contains("\"items\".\"description\""), "{sql}");
+        expect_that!(sql, contains_substring("NULL AS \"description\""));
+        expect_that!(sql, not(contains_substring("\"items\".\"description\"")));
     }
 }
