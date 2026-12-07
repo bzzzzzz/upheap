@@ -48,6 +48,7 @@ async fn a_script_that_plays_the_agent_takes_a_note_to_with_context() -> Result<
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     let run = claim.stdout.trim().to_owned();
     cli.env.run = Some(run.clone());
+    cli.env.working_dir = Some(dir.path().to_path_buf());
     let edited = cli
         .run(&["item", "edit", &note, "--context-file", &context, "-q"])
         .await;
@@ -759,6 +760,7 @@ async fn an_end_command_is_refused_with_the_comment_and_goes_through_when_run_ag
     let context = context.to_string_lossy().into_owned();
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
+    cli.env.working_dir = Some(dir.path().to_path_buf());
     let edited = cli
         .run(&["item", "edit", &note, "--context-file", &context, "-q"])
         .await;

@@ -1,6 +1,8 @@
 //! What the commands that work in a heap share: the calls under the heap's path, finding the heap a command names,
 //! and the description and context a flag gives.
 
+use std::path::{Path, PathBuf};
+
 use api_types::me::MeDto;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -10,7 +12,7 @@ use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::config::SettingError;
 use crate::lookup::{HeapHandle, HeapName, LookupError, find_heap, resolve_heap};
-use crate::{App, CliError};
+use crate::{App, CliError, Environment};
 
 /// The calls under one heap's path, as one caller.
 pub(crate) struct HeapApi<'a> {
@@ -268,14 +270,53 @@ pub(crate) async fn read_text_file(path: &str, flag: &'static str, app: &App) ->
     if path == "-" {
         return Ok(app.read_stdin(flag).await?);
     }
-    std::fs::read_to_string(path).map_err(|source| {
-        UsageError::UnreadableFile {
-            flag,
-            path: path.to_owned(),
-            source,
+    let unreadable = |source| UsageError::UnreadableFile {
+        flag,
+        path: path.to_owned(),
+        source,
+    };
+    let readable = match run_readable(Path::new(path), &app.env) {
+        Ok(readable) => readable,
+        Err(RunPathError::Unreadable(source)) => return Err(unreadable(source).into()),
+        Err(RunPathError::Outside { dir }) => {
+            return Err(UsageError::FileOutsideWorkingDir {
+                flag,
+                path: path.to_owned(),
+                dir,
+            }
+            .into());
         }
-        .into()
-    })
+    };
+    std::fs::read_to_string(readable).map_err(|source| unreadable(source).into())
+}
+
+/// Why a run can't read a file.
+pub(crate) enum RunPathError {
+    /// The file is not under the working directory, which is named here.
+    Outside { dir: String },
+    /// The file can't be found.
+    Unreadable(std::io::Error),
+}
+
+/// The path to read for the file `path`. Outside a run, `path` as it is. In a run, the canonical path of `path`
+/// (relative to the working directory), which must be under the working directory: a `..` or a symlink that leads
+/// out of it is refused. Reading the canonical path, not `path`, closes the ordinary symlink case; a file swapped for
+/// a symlink between this check and the read is not handled.
+pub(crate) fn run_readable(path: &Path, env: &Environment) -> Result<PathBuf, RunPathError> {
+    if env.run.is_none() {
+        return Ok(path.to_path_buf());
+    }
+    let dir = env.working_dir.as_deref();
+    let outside = || RunPathError::Outside {
+        dir: dir.map_or_else(|| "the working directory".to_owned(), |dir| dir.display().to_string()),
+    };
+    let root = dir.and_then(|dir| dir.canonicalize().ok()).ok_or_else(outside)?;
+    let canonical = root.join(path).canonicalize().map_err(RunPathError::Unreadable)?;
+    if canonical.starts_with(&root) {
+        Ok(canonical)
+    } else {
+        Err(outside())
+    }
 }
 
 /// A context's lines for printing under a heading, each indented two spaces. One line at a time, so the newlines
