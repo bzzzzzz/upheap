@@ -163,6 +163,7 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         not_sent: view.not_sent.map(|not_sent| match not_sent {
             NotSent::HeapNotAgents => NotSentDto::HeapNotAgents,
         }),
+        changed_at: view.changed_at.map(Timestamp::as_millis),
         version: item.version.get(),
         allowed_actions: allowance.actions.into_iter().map(ItemActionDto::from).collect(),
     }

@@ -591,6 +591,9 @@ fn fields(item: &ItemDto, now: jiff::Timestamp) -> Vec<Vec<Cell>> {
             Cell::new(with_author(label, item.closed_by.as_ref())),
         ]);
     }
+    if let Some(changed_at) = item.changed_at {
+        rows.push(vec![Cell::new("Changed at"), Cell::new(changed_at.to_string())]);
+    }
     rows
 }
 

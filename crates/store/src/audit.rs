@@ -190,6 +190,48 @@ pub async fn list_audit_entries(
         .collect()
 }
 
+/// The time of the newest entry about `entity_id`, or `None` when there is none.
+pub async fn find_latest_entry_time(
+    db: &impl ConnectionTrait,
+    entity_id: Uuid,
+) -> Result<Option<Timestamp>, StoreError> {
+    let row = audit_log::Entity::find()
+        .filter(audit_log::Column::EntityId.eq(id_to_db(&entity_id)))
+        .order_by_desc(audit_log::Column::CreatedAt)
+        .order_by_desc(audit_log::Column::Id)
+        .one(db)
+        .await?;
+    row.map(|row| {
+        RowReader {
+            table: TABLE,
+            id: &row.id,
+        }
+        .timestamp(row.created_at)
+    })
+    .transpose()
+}
+
+/// The entries about `entity_id` made after `after`, by anyone, newest first, as a locking read
+/// (`FOR SHARE` on MySQL and Postgres): a plain read on MySQL would see the snapshot fixed by the transaction's first
+/// read, not what committed while it waited for a lock.
+pub async fn list_entries_after_locking(
+    db: &impl ConnectionTrait,
+    entity_id: Uuid,
+    after: Timestamp,
+) -> Result<Vec<AuditEntry>, StoreError> {
+    let query = audit_log::Entity::find()
+        .filter(audit_log::Column::EntityId.eq(id_to_db(&entity_id)))
+        .filter(audit_log::Column::CreatedAt.gt(after.as_millis()))
+        .order_by_desc(audit_log::Column::CreatedAt)
+        .order_by_desc(audit_log::Column::Id);
+    crate::items::shared_if(query, true)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(to_entry)
+        .collect()
+}
+
 /// The title each of `item_ids` had when it left `team_id`, from the `item_title` its latest `item_moved` entry in that
 /// team recorded. An item that never left the team, or left before the entry recorded it, is absent.
 ///
