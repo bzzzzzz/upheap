@@ -425,7 +425,8 @@ pub async fn list_closed_items(
 /// Up to `limit` closed items of `heap_ids` together, most recently closed first, starting after `after`, without
 /// their descriptions, like [`list_items_in_states`].
 ///
-/// `heap_ids` go in one `IN` list, as [`search_items`] puts them.
+/// `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order and `limit`, and
+/// the rows merged in that order.
 pub async fn list_closed_items_of_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
@@ -435,28 +436,38 @@ pub async fn list_closed_items_of_heaps(
     if heap_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut query = find_without_description()
-        .filter(items::Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
-        .filter(items::Column::ClosedAt.is_not_null());
-    if let Some(cursor) = after {
-        let closed_at = cursor.closed_at.as_millis();
-        query = query.filter(
-            Condition::any().add(items::Column::ClosedAt.lt(closed_at)).add(
-                Condition::all()
-                    .add(items::Column::ClosedAt.eq(closed_at))
-                    .add(items::Column::Id.lt(id_to_db(cursor.id.as_uuid()))),
-            ),
-        );
+    let mut items = Vec::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let mut query = find_without_description()
+            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(items::Column::ClosedAt.is_not_null());
+        if let Some(cursor) = after {
+            let closed_at = cursor.closed_at.as_millis();
+            query = query.filter(
+                Condition::any().add(items::Column::ClosedAt.lt(closed_at)).add(
+                    Condition::all()
+                        .add(items::Column::ClosedAt.eq(closed_at))
+                        .add(items::Column::Id.lt(id_to_db(cursor.id.as_uuid()))),
+                ),
+            );
+        }
+        let rows = query
+            .order_by_desc(items::Column::ClosedAt)
+            .order_by_desc(items::Column::Id)
+            .limit(limit)
+            .all(db)
+            .await?;
+        for row in rows {
+            items.push(to_item(row)?);
+        }
     }
-    let mut items = query
-        .order_by_desc(items::Column::ClosedAt)
-        .order_by_desc(items::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect::<Result<Vec<_>, _>>()?;
+    items.sort_by(|a, b| {
+        b.state
+            .closed_at()
+            .cmp(&a.state.closed_at())
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     attach_tags(db, &mut items).await?;
     attach_values(db, &mut items).await?;
     Ok(items)
@@ -469,8 +480,8 @@ pub async fn list_closed_items_of_heaps(
 /// The match is `LOWER(title) LIKE LOWER(pattern)`, which scans the heaps' items (the `heap_id` indexes only narrow it
 /// to them) and folds case as the database's `LOWER` does: Unicode on Postgres and MySQL, ASCII only on SQLite; on MySQL the column's collation also ignores accents. It
 /// holds while a person sees thousands of items at most; after that it moves to per-database full-text indexes.
-/// `heap_ids` go in one `IN` list, which holds while a person views far fewer heaps than a backend's bound-parameter
-/// limit; chunk it when that stops being true.
+/// `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order and `limit`, and
+/// the rows merged in that order.
 pub async fn search_items(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
@@ -490,27 +501,41 @@ pub async fn search_items(
     if let Some(key) = key {
         matches = matches.add(items::Column::Key.eq(key.as_str()));
     }
-    let mut query = find_without_description()
-        .filter(items::Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
-        .filter(matches);
-    if let Some(key) = key {
-        query = query.order_by_asc(Into::<Expr>::into(
-            Expr::case(items::Column::Key.eq(key.as_str()), 0).finally(1),
-        ));
+    let mut found = Vec::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let mut query = find_without_description()
+            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(matches.clone());
+        if let Some(key) = key {
+            query = query.order_by_asc(Into::<Expr>::into(
+                Expr::case(items::Column::Key.eq(key.as_str()), 0).finally(1),
+            ));
+        }
+        let rows = query
+            .order_by_asc(Into::<Expr>::into(
+                Expr::case(Expr::col(items::Column::ClosedAt).is_null(), 0).finally(1),
+            ))
+            .order_by(items::Column::ClosedAt, Order::Desc)
+            .order_by_desc(items::Column::CreatedAt)
+            .order_by_desc(items::Column::Id)
+            .limit(limit)
+            .all(db)
+            .await?;
+        for row in rows {
+            found.push(to_item(row)?);
+        }
     }
-    query
-        .order_by_asc(Into::<Expr>::into(
-            Expr::case(Expr::col(items::Column::ClosedAt).is_null(), 0).finally(1),
-        ))
-        .order_by(items::Column::ClosedAt, Order::Desc)
-        .order_by_desc(items::Column::CreatedAt)
-        .order_by_desc(items::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect()
+    found.sort_by(|a, b| {
+        let not_key = |item: &Item| key.is_none_or(|key| item.key != key);
+        not_key(a)
+            .cmp(&not_key(b))
+            .then_with(|| a.state.closed_at().is_some().cmp(&b.state.closed_at().is_some()))
+            .then_with(|| b.state.closed_at().cmp(&a.state.closed_at()))
+            .then_with(|| b.created_at.cmp(&a.created_at))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    found.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    Ok(found)
 }
 
 /// `text` as a `LIKE` pattern that contains it, with `!` as the escape character, so `%`, `_` and `!` in `text` match

@@ -20,6 +20,24 @@ use crate::{Principal, ServiceError, Services};
 /// over the merged order.
 pub const MAX_ACROSS_HEAPS_ROWS: usize = 500;
 
+/// Most heaps one request ranks: the list across heaps, Waiting for me, and a heap's list with its child heaps. Each
+/// heap ranked costs about ten queries, run one after another, so a member of very many heaps, or a heap with very
+/// many children, would hold a connection for seconds. Past the cap the heaps with the caller's lowest priority are
+/// left out, and the answer says how many.
+pub const MAX_HEAPS_PER_REQUEST: usize = 200;
+
+/// Which of `candidates` a request ranks, and how many it leaves out. A candidate is the place of a heap in the
+/// store's heap order with the caller's priority for it. Up to `cap` are kept, highest priority first and, among
+/// equal priorities, the earlier in heap order.
+pub(crate) fn heaps_to_rank(candidates: &[(usize, HeapPriority)], cap: usize) -> (HashSet<usize>, u32) {
+    let mut by_priority = candidates.to_vec();
+    // The sort is stable, so equal priorities stay in heap order.
+    by_priority.sort_by_key(|(_, priority)| std::cmp::Reverse(priority.get()));
+    let kept: HashSet<usize> = by_priority.iter().take(cap).map(|(index, _)| *index).collect();
+    let left_out = u32::try_from(candidates.len() - kept.len()).unwrap_or(u32::MAX);
+    (kept, left_out)
+}
+
 /// A row of the merged list: an item as its own heap's list shows it, with the heap and its place in the merge.
 #[derive(Debug)]
 pub struct AcrossHeapsEntry {
@@ -49,6 +67,9 @@ pub struct AcrossHeapsList {
     pub hidden_count: u32,
     /// Items in progress, summed over the heaps listed, whatever the view and its filters leave out.
     pub in_progress_count: u32,
+    /// How many heaps over [`MAX_HEAPS_PER_REQUEST`] were left out, those with the caller's lowest heap priority.
+    /// `count`, `hidden_count` and `in_progress_count` don't cover them.
+    pub heaps_left_out: u32,
 }
 
 /// A closed item of the list across heaps, with the heap it is in.
@@ -159,6 +180,9 @@ impl Services {
     /// With `team`, only that team's heaps are ranked and merged, and the cap applies to them alone. The caller must
     /// be in the team: resolve it with [`resolve_team`](Self::resolve_team) first.
     ///
+    /// At most [`MAX_HEAPS_PER_REQUEST`] heaps are ranked: past that the caller's highest heap priorities are kept,
+    /// ties by heap order, and the answer says how many were left out. The counts cover the ranked heaps only.
+    ///
     /// `requested_as_of` is honoured as [`list_ranked`](Self::list_ranked) honours it. `view` must sort by priority:
     /// the list across heaps has no heap to resolve a sort by parameter against. It filters by tags and options
     /// only with a `team`, which the caller passes; they must be the team's tags and the options of its parameters
@@ -200,12 +224,26 @@ impl Services {
         let with_items = store::items::count_items_by_heap(&self.db, &heap_ids, &StateKind::OPEN, now).await?;
 
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
+        let candidates: Vec<_> = viewable
+            .iter()
+            .enumerate()
+            .filter(|(_, viewable)| {
+                with_items.contains_key(&viewable.heap.id)
+                    && using.as_ref().is_none_or(|using| using.contains(&viewable.heap.id))
+            })
+            .map(|(heap_index, viewable)| {
+                let priority = priorities
+                    .get(&viewable.heap.id)
+                    .copied()
+                    .unwrap_or(HeapPriority::DEFAULT);
+                (heap_index, priority)
+            })
+            .collect();
+        let (kept, heaps_left_out) = heaps_to_rank(&candidates, self.max_heaps_per_request);
         let (mut pinned, mut ranked, mut blocked) = (Vec::new(), Vec::new(), Vec::new());
         let (mut hidden_count, mut in_progress_count) = (0_u32, 0_u32);
         for (heap_index, viewable) in viewable.iter().enumerate() {
-            if !with_items.contains_key(&viewable.heap.id)
-                || using.as_ref().is_some_and(|using| !using.contains(&viewable.heap.id))
-            {
+            if !kept.contains(&heap_index) {
                 continue;
             }
             let RankedList {
@@ -285,6 +323,7 @@ impl Services {
             blocked,
             hidden_count,
             in_progress_count,
+            heaps_left_out,
         })
     }
 }
@@ -361,6 +400,10 @@ impl Services {
     /// ([`ListFilter::can_match_in`](domain::list_view::ListFilter::can_match_in)). Then each merged group is
     /// sorted by the view's sort with `heap`'s parameters. Children share the heap's team, so the caller's role
     /// there is `role`.
+    ///
+    /// The heap is always ranked. Of the children, at most [`MAX_HEAPS_PER_REQUEST`] less one are kept, highest
+    /// priority first, ties by heap order; the others are left out of `child_heaps` and the counts, and
+    /// `heaps_left_out` says how many.
     pub(crate) async fn list_ranked_with_children(
         &self,
         principal: Principal,
@@ -399,6 +442,24 @@ impl Services {
         }
         let heap_ids: Vec<_> = heaps.iter().map(|heap| heap.id).collect();
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
+        let children: Vec<_> = heaps
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| child.id != parent_heap.id)
+            .map(|(heap_index, child)| {
+                (
+                    heap_index,
+                    priorities.get(&child.id).copied().unwrap_or(HeapPriority::DEFAULT),
+                )
+            })
+            .collect();
+        let (kept, heaps_left_out) = heaps_to_rank(&children, self.max_heaps_per_request.saturating_sub(1));
+        let heaps: Vec<Heap> = heaps
+            .into_iter()
+            .enumerate()
+            .filter(|(heap_index, heap)| heap.id == parent_heap.id || kept.contains(heap_index))
+            .map(|(_, heap)| heap)
+            .collect();
 
         let mut lists = HashMap::from([(parent.heap.id, parent)]);
         for child in heaps.iter().filter(|child| child.id != parent_heap.id) {
@@ -460,6 +521,7 @@ impl Services {
             hidden_count,
             unfiltered_count,
             in_progress_count,
+            heaps_left_out,
         })
     }
 }

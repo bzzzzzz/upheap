@@ -80,6 +80,7 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
         waitingKey,
         (waiting) =>
           waiting && {
+            ...waiting,
             // An answered question has no row there: changing its reply leaves the count alone.
             count: question.state === "open" ? Math.max(0, waiting.count - 1) : waiting.count,
             rows: waiting.rows.filter((row) => !(row.item.id === saved.id && row.question?.number === question.number)),

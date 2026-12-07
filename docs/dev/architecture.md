@@ -358,6 +358,11 @@ taken out. Tags and parameters are a team's, so they filter only with a `team`, 
 team's heaps before any is ranked. A team the caller can't see answers as every handle lookup does, so teams can't
 be probed. The list has a cap instead of paging, under the size assumption in `MAX_ACROSS_HEAPS_ROWS`.
 
+Each heap ranked costs about ten queries one after another, so one request ranks at most `MAX_HEAPS_PER_REQUEST` (200)
+heaps: the list across heaps, Waiting for me and a heap's list with its children. Past that it keeps the heaps with the
+caller's highest heap priority, ties by heap order, and the answer says how many it left out (`heaps_left_out`); counts
+cover the ranked heaps only. Search and the closed list read any number of heaps, as one query per chunk of heap IDs.
+
 A heap's own list with `children=direct` uses the same merge for the heap and its active direct children. The heap
 is checked against the view as usual; each child is ranked with the parent's view as given, so a filter on the
 parent's own tags or parameters matches nothing there, and a child that can't hold a filtered option is left out.

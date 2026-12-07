@@ -13,6 +13,7 @@ use domain::turn::{Goal, Turn, with_agent};
 use domain::user::User;
 use domain::{HeapId, ItemId, Timestamp, TurnId, UserId};
 
+use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
 use crate::{Principal, ServiceError, Services};
 
@@ -27,6 +28,9 @@ pub struct WaitingView {
     pub count: u32,
     /// The first [`MAX_WAITING_ROWS`] of them, most important first.
     pub rows: Vec<WaitingRow>,
+    /// How many heaps with something waiting, over [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST), were left out: those with the caller's
+    /// lowest heap priority. Their rows are not in `rows` or `count`.
+    pub heaps_left_out: u32,
 }
 
 /// One thing that waits for the person, with the item and heap it is on.
@@ -157,7 +161,9 @@ impl Services {
     /// An item whose open turn is held by someone other than the caller has no rows, whatever it waits for; an item
     /// with no open turn, or one whose holder can't be traced, waits for every member.
     ///
-    /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked. Any member
+    /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked, and at most
+    /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest heap priorities are kept, ties by heap
+    /// order, and the rows of the others are left out of the list and the count. Any member
     /// may ask; nobody sees a heap outside their teams.
     pub async fn list_waiting(&self, principal: Principal) -> Result<WaitingView, ServiceError> {
         self.list_waiting_capped(principal, MAX_WAITING_ROWS).await
@@ -205,12 +211,34 @@ impl Services {
             return Ok(WaitingView {
                 count: 0,
                 rows: Vec::new(),
+                heaps_left_out: 0,
             });
         }
 
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
+        let with_rows: HashSet<HeapId> = waiting
+            .iter()
+            .map(|(heap_id, _)| *heap_id)
+            .chain(stuck.iter().map(|(heap_id, _)| *heap_id))
+            .chain(gone.iter().map(|(item, ..)| item.heap_id))
+            .collect();
+        let ranked_candidates: Vec<_> = heaps
+            .iter()
+            .enumerate()
+            .filter(|(_, heap)| with_rows.contains(&heap.id))
+            .map(|(heap_index, heap)| {
+                (
+                    heap_index,
+                    priorities.get(&heap.id).copied().unwrap_or(HeapPriority::DEFAULT),
+                )
+            })
+            .collect();
+        let (kept, heaps_left_out) = heaps_to_rank(&ranked_candidates, self.max_heaps_per_request);
         let mut candidates = Vec::with_capacity(waiting.len());
         for (heap_index, heap) in heaps.iter().enumerate() {
+            if !kept.contains(&heap_index) {
+                continue;
+            }
             let priority = priorities.get(&heap.id).copied().unwrap_or(HeapPriority::DEFAULT);
             let (mine, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(id, _)| *id == heap.id);
             waiting = rest;
@@ -469,7 +497,11 @@ impl Services {
             .collect();
 
         tracing::debug!(user_id = %principal.user_id, count, "listed waiting");
-        Ok(WaitingView { count, rows })
+        Ok(WaitingView {
+            count,
+            rows,
+            heaps_left_out,
+        })
     }
 }
 

@@ -557,7 +557,8 @@ export interface paths {
          *     team's heaps, and a team you aren't in is `not_found`. `tag` and `param` filter by that team's tags and its team
          *     parameters' options, and are refused without `team` (`invalid_query`); a heap that doesn't use a team parameter
          *     named has no rows. At most 500 rows come back,
-         *     pinned first; `count` is the true total. Read-only, for any member.
+         *     pinned first; `count` is the true total. At most 200 heaps are ranked, those with your highest heap priority;
+         *     `heaps_left_out` says how many more had items, and `count` leaves them out. Read-only, for any member.
          */
         get: operations["get_items"];
         put?: never;
@@ -762,7 +763,8 @@ export interface paths {
          *     number.
          *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
          *     item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
-         *     is the true total. Read-only, for any member.
+         *     is the true total. At most 200 heaps are ranked, those with your highest heap priority; `heaps_left_out` says how
+         *     many more had something waiting. Read-only, for any member.
          */
         get: operations["get_waiting"];
         put?: never;
@@ -1255,7 +1257,8 @@ export interface paths {
          *     item except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items
          *     keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date. With
          *     `children=direct` the list also holds the items of the heap's active direct child heaps, merged by your heap
-         *     priorities, and `child_heaps` names those heaps.
+         *     priorities, and `child_heaps` names those heaps. At most 200 heaps are ranked, this one and the 199 children
+         *     with your highest heap priority; `heaps_left_out` says how many children were left out.
          */
         get: operations["list_ranked"];
         put?: never;
@@ -2872,6 +2875,11 @@ export interface components {
              * @description How many rows the view lists in all groups, whether or not they all fit under the cap of 500 rows.
              */
             count: number;
+            /**
+             * Format: int32
+             * @description How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+             */
+            heaps_left_out: number;
             /**
              * Format: int32
              * @description How many items the filters keep but are left out because their state is hidden, over all heaps.
@@ -5420,6 +5428,11 @@ export interface components {
             heap: components["schemas"]["HeapSummary"];
             /**
              * Format: int32
+             * @description How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+             */
+            heaps_left_out: number;
+            /**
+             * Format: int32
              * @description How many items the filters keep but are left out because their state is hidden.
              */
             hidden_count: number;
@@ -6206,6 +6219,11 @@ export interface components {
              * @description How many rows wait: questions, stuck turns and gone blockers. At most 500 are in `rows`; this is the true total.
              */
             count: number;
+            /**
+             * Format: int32
+             * @description How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+             */
+            heaps_left_out: number;
             /**
              * @description Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap
              *     name, then the item's position in its heap, a stuck or blocker row before the item's questions, then the

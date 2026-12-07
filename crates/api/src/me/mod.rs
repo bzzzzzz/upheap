@@ -305,7 +305,8 @@ async fn remove_agent(
 /// number.
 /// Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
 /// item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
-/// is the true total. Read-only, for any member.
+/// is the true total. At most 200 heaps are ranked, those with your highest heap priority; `heaps_left_out` says how
+/// many more had something waiting. Read-only, for any member.
 #[utoipa::path(get, path = "/me/waiting", tag = "me", security(("session" = [])),
     params(TimeZoneHeader),
     responses((status = 200, body = WaitingDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
@@ -323,6 +324,7 @@ async fn get_waiting(
             .into_iter()
             .map(|row| to_waiting_row_dto(row, as_of, &tz))
             .collect(),
+        heaps_left_out: waiting.heaps_left_out,
     }))
 }
 
@@ -334,7 +336,8 @@ async fn get_waiting(
 /// team's heaps, and a team you aren't in is `not_found`. `tag` and `param` filter by that team's tags and its team
 /// parameters' options, and are refused without `team` (`invalid_query`); a heap that doesn't use a team parameter
 /// named has no rows. At most 500 rows come back,
-/// pinned first; `count` is the true total. Read-only, for any member.
+/// pinned first; `count` is the true total. At most 200 heaps are ranked, those with your highest heap priority;
+/// `heaps_left_out` says how many more had items, and `count` leaves them out. Read-only, for any member.
 #[utoipa::path(get, path = "/me/items", tag = "me", security(("session" = [])),
     params(AcrossHeapsQuery, TimeZoneHeader),
     responses(
@@ -391,6 +394,7 @@ async fn get_items(
         blocked: group(list.blocked),
         hidden_count: list.hidden_count,
         in_progress_count: list.in_progress_count,
+        heaps_left_out: list.heaps_left_out,
     }))
 }
 

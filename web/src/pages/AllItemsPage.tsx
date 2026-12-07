@@ -241,6 +241,13 @@ export function AllItemsPage({
                   Showing the {listed} most important of {data.count}.
                 </p>
               )}
+
+              {data.heaps_left_out > 0 && (
+                <p className="mt-6 text-[13px] text-muted">
+                  {data.heaps_left_out === 1 ? "1 heap isn't" : `${data.heaps_left_out} heaps aren't`} in this list.
+                  Pick a team to see theirs.
+                </p>
+              )}
             </>
           )}
         </main>
