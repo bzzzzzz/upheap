@@ -232,7 +232,7 @@ async fn a_send_with_an_old_changed_at_is_refused_with_the_new_one_in_the_hint()
     let sent = cli.run(&["item", "send", key, "--changed-at", &new.to_string()]).await;
 
     // Assert
-    expect_that!(shown.stdout, contains_substring(format!("Changed at    {old}")));
+    expect_that!(shown.stdout, contains_substring(format!("Changed at  {old}")));
     expect_that!(refused.exited(3), eq(true));
     expect_that!(
         refused.stderr,

@@ -1108,10 +1108,10 @@ impl Services {
     }
 
     pub async fn find_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
-        // The newest entry's time is read before the item and its children, not after: this read holds no lock and
-        // no snapshot, so a change committing in between is then missing from the value but not from the body or, at
-        // worst, in both. The other order could give a value that covers a change the body lacks, and a send with it
-        // would pass over that change. Here the worst case is one needless refusal.
+        // The newest entry's time is read before the item and its children, not after: these reads hold no lock and
+        // share no snapshot, so a change can commit between them. Read first, the value is then at worst older than
+        // the body, which costs one needless refusal. Read last, it could cover a change the body lacks, and a send
+        // with it would pass over that change. It replaces the value `build_item_view` reads.
         let changed_at = store::audit::find_latest_entry_time(&self.db, *item_id.as_uuid()).await?;
         let item = store::items::find_item(&self.db, item_id)
             .await?
