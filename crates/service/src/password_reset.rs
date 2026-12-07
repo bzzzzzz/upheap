@@ -65,15 +65,16 @@ impl Services {
     /// fails with [`ServiceError::TooManyResetRequests`]. The count is counted for known and unknown addresses
     /// alike, and runs out with its window.
     ///
-    /// For an address an account has, the link is made as the operator's is, and the mail is sent after the
-    /// transaction commits, in a task of its own: the answer never waits for the provider. Nothing is written or
-    /// sent for an address no account has, nor for an account with an identity at the configured provider, which
-    /// gets the same answer: it has no password in Upheap, and a reset would give it one to sign in past the provider.
+    /// Everything after the count happens in a task of its own, after the answer: for an address an account has,
+    /// the link is made as the operator's is and the mail is sent; nothing is written or sent for an address no
+    /// account has, nor for an account with an identity at the configured provider: it has no password in Upheap,
+    /// and a reset would give it one to sign in past the provider. So the answer takes as long for a known address
+    /// as for an unknown one, and never waits for the provider.
     pub async fn request_password_reset(&self, email: &str) -> Result<(), ServiceError> {
         self.ensure_password_sign_in()?;
-        let Some(mail) = &self.mail else {
+        if self.mail.is_none() {
             return Err(ServiceError::NotFound);
-        };
+        }
         let email = Email::parse(email)?;
         self.count_sign_in_attempt(&sha256_hex(&format!("reset:{}", email.as_str())))
             .await
@@ -83,16 +84,42 @@ impl Services {
                 }
                 other => other,
             })?;
-        let Some(user) = store::users::find_user_by_email(&self.db, &email).await? else {
-            return Ok(());
-        };
-        if self.is_provider_account(user.id).await? {
-            return Ok(());
-        }
-        let actor = user.id;
-        let made = self.make_reset_link(user, "mail", actor).await?;
-        self.send_later(mail, reset_mail(&made.user, mail, &made.token), made.user.id, "reset");
+        let services = self.clone();
+        tokio::spawn(async move { services.mail_reset_link(&email).await });
         Ok(())
+    }
+
+    /// Makes a reset link for the account with `email`, if there is one, and mails it. A failure is logged once and
+    /// not retried: the person asks again.
+    async fn mail_reset_link(&self, email: &Email) {
+        let Some(mail) = &self.mail else {
+            return;
+        };
+        let user = match store::users::find_user_by_email(&self.db, email).await {
+            Ok(Some(user)) => user,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(?error, "can't look up the account for a reset request");
+                return;
+            }
+        };
+        let user_id = user.id;
+        match self.is_provider_account(user_id).await {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => {
+                tracing::warn!(%user_id, ?error, "can't check the account's provider for a reset request");
+                return;
+            }
+        }
+        let made = match self.make_reset_link(user, "mail", user_id).await {
+            Ok(made) => made,
+            Err(error) => {
+                tracing::warn!(%user_id, ?error, "can't make a reset link");
+                return;
+            }
+        };
+        self.send_later(mail, reset_mail(&made.user, mail, &made.token), user_id, "reset");
     }
 
     /// Makes a reset link for `user` that works for an hour, cancels their earlier working one, and records who

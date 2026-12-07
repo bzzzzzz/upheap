@@ -41,9 +41,9 @@ export interface paths {
         put?: never;
         /**
          * Signs in with an email address or a username, and a password.
-         * @description Each account gets a few attempts per time window, counted together whether it's named by email address or by
-         *     username, and so does each address or username without an account. Past that, attempts fail with `429` until
-         *     the window ends, and a successful sign-in starts the count over.
+         * @description Each email address and each username gets a few attempts per time window, counted apart and whether an account
+         *     has it or not. Past that, attempts fail with `429` until the window ends, and a successful sign-in starts the
+         *     count over.
          *
          *     On a server with mail set up, the right password for an account that hasn't confirmed its address doesn't sign in:
          *     a new confirmation link is mailed, cancelling the earlier one, and the answer is `403`. The attempt isn't cleared,
@@ -198,7 +198,9 @@ export interface paths {
         put?: never;
         /**
          * Creates an account with a personal team and heap, and signs in. On a server with mail set up it doesn't sign in:
-         *     the account can't sign in until it opens the confirmation link mailed to its address.
+         *     the account can't sign in until it opens the confirmation link mailed to its address. With mail set up, an
+         *     address another account has answers the same as a free one (`202`), nothing is made, and the owner is mailed a
+         *     notice; without mail it is refused with `409 email_taken`.
          */
         post: operations["register"];
         delete?: never;
@@ -7105,7 +7107,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `email_taken` (`field` `email`), or `handle_taken` (`field` `username`) */
+            /** @description `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`) */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -1,5 +1,6 @@
-import { expect, test, type Route } from "@playwright/test";
+import { expect, type Route } from "@playwright/test";
 
+import { test } from "./csp";
 import {
   addDialog,
   addItem,

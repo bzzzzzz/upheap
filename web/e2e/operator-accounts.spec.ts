@@ -4,6 +4,7 @@
 import type { Page } from "@playwright/test";
 
 import { test as closed } from "./closedServer";
+import { watchCsp } from "./csp";
 import { expect, expectFitsWidth, goTo, HEAP_URL, isPhone, PASSWORD } from "./fixtures";
 
 const CSRF = { "x-csrf-protection": "1" };
@@ -19,9 +20,10 @@ async function chooseAction(page: Page, name: string, action: string) {
 
 closed(
   "an operator makes a reset link, turns an account off and on again",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { baseURL, operator } = closedServer;
     const context = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(context, cspViolations);
     try {
       const signedIn = await context.request.post("/api/v1/auth/login", {
         headers: CSRF,
@@ -89,9 +91,10 @@ closed(
 
 closed(
   "someone who isn't an operator has no Accounts entry, and the page is not found",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { baseURL, member } = closedServer;
     const context = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(context, cspViolations);
     try {
       const signedIn = await context.request.post("/api/v1/auth/login", {
         headers: CSRF,

@@ -9,7 +9,8 @@
     <meta name="color-scheme" content="light dark" />
     <!--
       The theme picked on the Account page (src/components/theme.ts, which owns the key), applied before the first
-      paint so a dark choice on a light device doesn't flash light while the app loads.
+      paint so a dark choice on a light device doesn't flash light while the app loads. The server allows this script
+      by its hash (crates/server/src/assets.rs), so it stays inline and any change to it is picked up by the next build.
     -->
     <script>
       try {

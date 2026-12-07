@@ -669,14 +669,18 @@ async fn a_provider_account_asking_by_mail_gets_the_same_answer_and_no_link() ->
     let provider = request(&app, "bo@example.test").await?;
     let local = request(&app, EMAIL).await?;
     let mails = common::wait_for_mails(dir.path(), 1).await?;
+    // The link is made in a task after the answer. The provider account's task started first and has less to do
+    // than the local one's, which has mailed by now; the pause covers a slow scheduler.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let links = app.reset_link_count(&bo).await?;
 
     // Assert
     expect_that!(provider.status, eq(StatusCode::ACCEPTED));
     expect_that!(provider.body, eq(&Value::Null));
     expect_that!(local.status, eq(StatusCode::ACCEPTED));
+    expect_that!(mails.len(), eq(1));
     expect_that!(mails[0], contains_substring("To: ada@example.test"));
-    // The link is written before the answer, so none now means none was made.
-    expect_that!(app.reset_link_count(&bo).await?, eq(0));
+    expect_that!(links, eq(0));
     Ok(())
 }
 

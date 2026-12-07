@@ -3,8 +3,9 @@
 // opened.
 import { createHash, randomBytes } from "node:crypto";
 
-import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { expect, type APIRequestContext, type Page, type Request } from "@playwright/test";
 
+import { test } from "./csp";
 import { PASSWORD as password, registerThroughApi } from "./fixtures";
 
 const REDIRECT_URI = "http://127.0.0.1:53682/callback";

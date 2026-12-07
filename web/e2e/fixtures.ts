@@ -1,5 +1,7 @@
 // What the golden-path tests share: a fresh heap per test, and ways to find and add items as a user would.
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
+
+import { expect, test as base } from "./csp";
 
 type Size = "S" | "M" | "L" | "XL";
 

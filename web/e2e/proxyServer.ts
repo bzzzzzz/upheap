@@ -1,7 +1,6 @@
 // A server behind a sign-on proxy (docs/operator/sign-in.md, Behind a sign-on proxy), with a fake issuer that signs the
 // ID tokens a proxy would forward. The suite's main server signs people in with a session cookie and has no proxy,
 // so a spec of proxy mode needs a server of its own.
-import { test as base } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -11,6 +10,8 @@ import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { test as base } from "./csp";
 
 /** The header the proxy forwards the ID token in. */
 export const PROXY_HEADER = "X-AUTHN-ID-TOKEN";
