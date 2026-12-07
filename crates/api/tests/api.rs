@@ -28,6 +28,23 @@ async fn health_probes_answer_without_a_session() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn api_responses_are_not_cached_or_sniffed() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, _) = app.register("ada@example.test").await?;
+
+    // Act
+    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+
+    // Assert
+    let header = |name: &str| me.headers.get(name).and_then(|v| v.to_str().ok());
+    expect_that!(header("cache-control"), some(eq("no-store")));
+    expect_that!(header("x-content-type-options"), some(eq("nosniff")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn registering_creates_a_personal_heap_and_signs_in() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
@@ -572,28 +589,29 @@ async fn users_sign_in_by_username_or_by_email() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn an_account_has_one_count_of_attempts_by_username_and_email_together() -> Result<()> {
+async fn the_attempts_of_a_username_and_its_address_count_apart() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     app.register("ada@example.test").await?;
-    for _ in 0..3 {
-        sign_in(&app, "ada", "not the password").await?;
-    }
-    for _ in 0..2 {
-        sign_in(&app, "ada@example.test", "not the password").await?;
-    }
+    app.register("bob@example.test").await?;
     for _ in 0..5 {
+        sign_in(&app, "ada", "not the password").await?;
+        sign_in(&app, "bob@example.test", "not the password").await?;
         sign_in(&app, "nobody", "whatever it is").await?;
     }
 
     // Act
-    let by_username = sign_in(&app, "ada", "a long test password").await?;
-    let by_email = sign_in(&app, "ada@example.test", "a long test password").await?;
+    let ada_by_username = sign_in(&app, "ada", "a long test password").await?;
+    let ada_by_email = sign_in(&app, "ada@example.test", "a long test password").await?;
+    let bob_by_email = sign_in(&app, "bob@example.test", "a long test password").await?;
+    let bob_by_username = sign_in(&app, "bob", "a long test password").await?;
     let unknown = sign_in(&app, "nobody", "whatever it is").await?;
 
     // Assert
-    expect_that!(by_username.status, eq(StatusCode::TOO_MANY_REQUESTS));
-    expect_that!(by_email.status, eq(StatusCode::TOO_MANY_REQUESTS));
+    expect_that!(ada_by_username.status, eq(StatusCode::TOO_MANY_REQUESTS));
+    expect_that!(ada_by_email.status, eq(StatusCode::OK));
+    expect_that!(bob_by_email.status, eq(StatusCode::TOO_MANY_REQUESTS));
+    expect_that!(bob_by_username.status, eq(StatusCode::OK));
     expect_that!(unknown.body["code"], eq(&json!("too_many_attempts")));
     Ok(())
 }

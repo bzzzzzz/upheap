@@ -1,13 +1,15 @@
 // The Email card on Account and the change-email page (ux.md, Email and Change-email page): the golden path of
 // a person who changes their address, confirmed by a link mailed to the new one, on a server with mail set up.
 import { test as closed } from "./closedServer";
+import { watchCsp } from "./csp";
 import { expect, expectFitsWidth, goTo, HEAP_URL, PASSWORD, uniqueUser } from "./fixtures";
 
 closed(
   "a user changes their address with a link mailed to the new one",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { baseURL, mover, mailedLink } = closedServer;
     const context = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(context, cspViolations);
     try {
       // Signed in by username, which a change of address leaves as it is.
       const page = await context.newPage();

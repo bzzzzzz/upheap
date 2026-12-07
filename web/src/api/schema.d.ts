@@ -41,9 +41,9 @@ export interface paths {
         put?: never;
         /**
          * Signs in with an email address or a username, and a password.
-         * @description Each account gets a few attempts per time window, counted together whether it's named by email address or by
-         *     username, and so does each address or username without an account. Past that, attempts fail with `429` until
-         *     the window ends, and a successful sign-in starts the count over.
+         * @description Each email address and each username gets a few attempts per time window, counted apart and whether an account
+         *     has it or not. Past that, attempts fail with `429` until the window ends, and a successful sign-in starts the
+         *     count over.
          *
          *     On a server with mail set up, the right password for an account that hasn't confirmed its address doesn't sign in:
          *     a new confirmation link is mailed, cancelling the earlier one, and the answer is `403`. The attempt isn't cleared,
@@ -198,7 +198,9 @@ export interface paths {
         put?: never;
         /**
          * Creates an account with a personal team and heap, and signs in. On a server with mail set up it doesn't sign in:
-         *     the account can't sign in until it opens the confirmation link mailed to its address.
+         *     the account can't sign in until it opens the confirmation link mailed to its address. With mail set up, an
+         *     address another account has answers the same as a free one (`202`), nothing is made, and the owner is mailed a
+         *     notice; without mail it is refused with `409 email_taken`.
          */
         post: operations["register"];
         delete?: never;
@@ -1741,7 +1743,9 @@ export interface paths {
          *     item. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
          *     a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
          *     `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-         *     `version` doesn't change. An item with an open question may be sent: the turn opens, and the item waits as before.
+         *     `version` doesn't change. It takes a `changed_at` instead, the item's as the sender read it: the send is refused as
+         *     `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with
+         *     an open question may be sent: the turn opens, and the item waits as before.
          *     A blocked item can't be sent until it is unblocked.
          */
         post: operations["send_to_agent"];
@@ -1771,8 +1775,9 @@ export interface paths {
          *     stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
          *     stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
          *     member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-         *     only when the stage does. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
-         *     back or was redone already, or a reminder) is `nothing_to_redo`.
+         *     only when the stage does. It takes a `changed_at` as the send does, and is refused as `item_changed` the same way.
+         *     An item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,
+         *     or a reminder) is `nothing_to_redo`.
          */
         post: operations["redo_turn"];
         delete?: never;
@@ -4166,6 +4171,14 @@ export interface components {
             blocker_gone: null | components["schemas"]["BlockerGone"];
             /**
              * Format: int64
+             * @description The time of the newest entry of the item's history, its steps, comments, questions and documents included.
+             *     UTC milliseconds. Send it back as `changed_at` when sending the item to an agent or asking for
+             *     changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
+             *     on an item with no history.
+             */
+            changed_at: number | null;
+            /**
+             * Format: int64
              * @description UTC milliseconds; set exactly when the item is closed.
              */
             closed_at?: number | null;
@@ -5519,6 +5532,13 @@ export interface components {
              *     such a heap are `heap_not_agents`.
              */
             accept_heap?: boolean;
+            /**
+             * Format: int64
+             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
+             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
+             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
+             */
+            changed_at?: number | null;
             /** @description What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required. */
             line: string;
         };
@@ -5756,6 +5776,13 @@ export interface components {
              *     heap is `heap_not_agents`.
              */
             accept_heap?: boolean;
+            /**
+             * Format: int64
+             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
+             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
+             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
+             */
+            changed_at?: number | null;
             goal?: null | components["schemas"]["Goal"];
             /**
              * @description Something to tell the agent: plain text, at most 2,000 characters, line breaks allowed; blank or `null` means
@@ -7076,7 +7103,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `email_taken` (`field` `email`), or `handle_taken` (`field` `username`) */
+            /** @description `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11799,7 +11826,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `changed_at`; the title says what, and the `hint` is the item's `changed_at` now) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11931,7 +11958,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `nothing_to_redo` or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
+            /** @description `heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `changed_at`; the `hint` is the item's `changed_at` now) */
             409: {
                 headers: {
                     [name: string]: unknown;

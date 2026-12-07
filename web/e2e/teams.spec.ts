@@ -2,6 +2,7 @@
 // and members.
 import type { APIRequestContext, Browser, Page, TestInfo } from "@playwright/test";
 
+import { watchCsp } from "./csp";
 import { addItem, createTeam, expect, expectFitsWidth, isPhone, PASSWORD, test, uniqueUser } from "./fixtures";
 
 /** Registers someone else, in a request context of their own so the page stays signed in as itself. */
@@ -499,7 +500,11 @@ test("an admin makes, copies and revokes an invite link", async ({ page, context
   await expect(page.getByText("You revoked Tester's invite link")).toBeVisible();
 });
 
-test("a member sees no invite links, and Activity says who joined through one", async ({ page, browser }, testInfo) => {
+test("a member sees no invite links, and Activity says who joined through one", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   await createTeam(page, "Door");
   const teamPath = new URL(page.url()).pathname;
   await inviteLinkButton(page).click();
@@ -507,6 +512,7 @@ test("a member sees no invite links, and Activity says who joined through one", 
 
   // Someone else joins through the link, in a context of their own.
   const other = await browser.newContext(testInfo.project.use);
+  watchCsp(other, cspViolations);
   try {
     const user = uniqueUser();
     const registered = await other.request.post("/api/v1/auth/register", {

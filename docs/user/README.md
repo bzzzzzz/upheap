@@ -12,14 +12,28 @@ The web app explains itself, so nothing here walks through its screens.
 brew install bzzzzzz/tap/upheap
 ```
 
-On Linux (x86_64 or aarch64), a static binary with no system dependencies:
+On Linux (x86_64 or aarch64), a static binary with no system dependencies. Download it and check that Upheap's
+release workflow built it, from a tag; the check needs the [GitHub CLI](https://cli.github.com) signed in:
 
 ```sh
 arch=$(uname -m)   # x86_64 or aarch64
 base=https://github.com/bzzzzzz/upheap/releases/latest/download
 curl -fsSLO "$base/upheap-$arch-unknown-linux-musl.tar.gz"
+gh attestation verify "upheap-$arch-unknown-linux-musl.tar.gz" -R bzzzzzz/upheap \
+  --cert-identity-regex '^https://github\.com/bzzzzzz/upheap/\.github/workflows/release\.yml@refs/tags/v'
+```
+
+Without `gh`, check it against the release's checksums instead. A published release can't be changed, so this
+catches a damaged download, but it doesn't prove where the archive was built:
+
+```sh
 curl -fsSLO "$base/SHA256SUMS"
 grep " upheap-$arch-unknown-linux-musl.tar.gz\$" SHA256SUMS | sha256sum -c
+```
+
+Once the check passes, unpack it:
+
+```sh
 mkdir -p ~/.local/bin
 tar -xzf "upheap-$arch-unknown-linux-musl.tar.gz" -C ~/.local/bin upheap
 ```

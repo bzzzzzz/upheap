@@ -3,6 +3,7 @@
 // an item an agent already has send it through the API. Server build only.
 import type { Locator, Page } from "@playwright/test";
 
+import { watchCsp } from "./csp";
 import {
   addItem,
   expect,
@@ -364,6 +365,7 @@ test("an admin turns on Agents prepare new notes, and a note added from Add show
 test("a member who is not an admin reads the prepare setting as text, with no switch", async ({
   page,
   browser,
+  cspViolations,
 }, testInfo) => {
   const created = await page.request.post("/api/v1/teams", {
     headers,
@@ -376,6 +378,7 @@ test("a member who is not an admin reads the prepare setting as text, with no sw
   const { slug: heapSlug } = (await heap.json()) as { slug: string };
 
   const context = await browser.newContext(testInfo.project.use);
+  watchCsp(context, cspViolations);
   try {
     const user = uniqueUser();
     const registered = await context.request.post("/api/v1/auth/register", {

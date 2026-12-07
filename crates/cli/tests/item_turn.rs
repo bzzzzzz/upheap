@@ -184,3 +184,62 @@ async fn a_teammates_edit_of_an_item_another_person_sent_is_refused_with_the_tak
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_send_with_an_old_changed_at_is_refused_with_the_new_one_in_the_hint() -> Result<()> {
+    // Arrange: Ada and Ben share a heap; Ben reads an item, then Ada comments on it.
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let ben = server.register("ben", "Ben").await?;
+    server
+        .send(&ada, "POST", "/teams", Some(json!({ "name": "Crew", "slug": "crew" })))
+        .await?;
+    server
+        .send(&ada, "POST", "/teams/crew/heaps", Some(json!({ "name": "Work" })))
+        .await?;
+    let ben_id = server.send(&ben, "GET", "/me", None).await?["user"]["id"].clone();
+    server
+        .send(&ada, "POST", "/teams/crew/members", Some(json!({ "user_id": ben_id })))
+        .await?;
+    server.send(&ben, "PUT", "/teams/crew/heaps/work/agent", None).await?;
+    let item = server
+        .add_item(&ada, "crew/work", json!({ "title": "Rotate the certs" }))
+        .await?;
+    let key = key(&item)?;
+    let mut cli = TestCli::signed_in(&server, &ben).await?;
+    cli.env.heap = Some("crew/work".to_owned());
+    server.advance(domain::Duration::from_minutes(1));
+    let shown = cli.run(&["item", "show", key]).await;
+    let old = server.read_item(&ben, "crew/work", key).await?["changed_at"]
+        .as_i64()
+        .unwrap_or_default();
+    server.advance(domain::Duration::from_minutes(1));
+    server
+        .send(
+            &ada,
+            "POST",
+            &format!("/teams/crew/heaps/work/items/{key}/comments"),
+            Some(json!({ "body": "Check the chain." })),
+        )
+        .await?;
+    let new = server.read_item(&ben, "crew/work", key).await?["changed_at"]
+        .as_i64()
+        .unwrap_or_default();
+
+    // Act
+    let refused = cli.run(&["item", "send", key, "--changed-at", &old.to_string()]).await;
+    let sent = cli.run(&["item", "send", key, "--changed-at", &new.to_string()]).await;
+
+    // Assert
+    expect_that!(shown.stdout, contains_substring(format!("Changed at  {old}")));
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(
+        refused.stderr,
+        eq(&format!(
+            "error: Ada commented on \"Rotate the certs\" since you read it (item_changed)\nhint: read the item with `upheap item show`, then run the same command again with --changed-at {new}\n"
+        ))
+    );
+    expect_that!(sent.exited(0), eq(true));
+    Ok(())
+}

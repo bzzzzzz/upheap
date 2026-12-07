@@ -568,14 +568,16 @@ registration and on every request.
    - The CSRF rule still applies: a browser's proxy adds the header to forged requests too.
    - Accounts match as for the provider, by `(issuer, subject)`, so the same issuer reaches the same accounts.
 5. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
-   - **Attempts are limited per account**, keyed by its address whichever was typed, and per unknown address alike,
-     so a refusal doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the
-     database, so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
+   - **Attempts are limited per address and per username**, each with its own count, known or not, so a refusal
+     doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the database,
+     so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
      addresses, so spraying one password across accounts is left to the proxy.
    - **Mail is limited on every path that sends it**, with the sign-in limit's numbers under a key of its own, so
      that no one address or account can be made to send much mail, and asking for mail never uses up sign-in
-     attempts. Registration is the exception (see `register`). Mail goes out after the transaction commits, so an
-     answer never waits for the mail provider.
+     attempts. Registering a free address is the exception (see `register`). With mail, a taken address answers as a
+     free one and mails its owner (counted), since a refusal would reveal the account; without mail it is refused,
+     since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
+     provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
      attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or
      confirmation link, so a link asked for by someone who knew the old password can't take the account back.
@@ -670,7 +672,13 @@ and not on what a teammate added while it worked.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
    knowing the rule.
-5. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
+5. **A send and a redo may carry `changed_at`,** the time of the newest history entry of the item the client read. The
+   hold starts only when the turn is written, so what a teammate added between the read and the send is not yet held
+   back: under the heap lock, a later entry by someone else (read with a locking read, for the reason in point 2)
+   refuses with `item_changed`, so an agent never works on what its sender didn't see. Comments and steps don't change
+   the item's `version`, so `If-Match` can't catch them; the audit log records every write about the item. Without
+   `changed_at` the send goes on, so older clients and the list's quick send keep working.
+6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
    hold, and what nobody holds.
 6. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn

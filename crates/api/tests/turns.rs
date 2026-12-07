@@ -5,6 +5,7 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{TestApp, TestResponse};
+use domain::Duration;
 use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -1157,5 +1158,92 @@ async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_th
             "turn_opened".to_owned()
         ])
     );
+    Ok(())
+}
+
+/// Two members of one team, `ada` and `bo`, sharing a heap with a note. Returns the app, both sessions, the heap and
+/// the note's key.
+async fn two_members() -> Result<(TestApp, String, String, String, String)> {
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    let (bo, _) = app.register_as("bo@example.test", "Bo Kim").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    app.accept_heap(&ada, &heap).await?;
+    let me = app.send(Method::GET, "/api/v1/me", Some(&bo), None).await?;
+    let bo_id = me.body["user"]["id"].as_str().context("no user id")?.to_owned();
+    app.add_member(&team, &bo_id, Role::Member).await?;
+    let key = add(&app, &ada, &heap, "Fix the login").await?;
+    app.clock.advance(Duration::from_minutes(1));
+    Ok((app, ada, bo, heap, key))
+}
+
+async fn comment_on(app: &TestApp, session: &str, heap: &str, key: &str, body: &str) -> Result<()> {
+    let added = app
+        .send(
+            Method::POST,
+            &format!("{}/comments", item_path(app, heap, key).await?),
+            Some(session),
+            Some(json!({ "body": body })),
+        )
+        .await?;
+    anyhow::ensure!(added.status == StatusCode::CREATED, "comment failed: {}", added.body);
+    app.clock.advance(Duration::from_minutes(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_send_is_refused_when_someone_else_changed_the_item_since_it_was_read() -> Result<()> {
+    // Arrange
+    let (app, ada, bo, heap, key) = two_members().await?;
+    let read = get(&app, &ada, &heap, &key).await?;
+    let old = read["changed_at"].clone();
+    comment_on(&app, &bo, &heap, &key, "Check the cookie too.").await?;
+    comment_on(&app, &bo, &heap, &key, "And the redirect.").await?;
+    let now = get(&app, &ada, &heap, &key).await?["changed_at"].clone();
+
+    // Act
+    let refused = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": old })).await?;
+    let again = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": now })).await?;
+
+    // Assert
+    expect_that!(old.is_i64(), eq(true));
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(refused.body["code"], eq(&json!("item_changed")));
+    expect_that!(
+        refused.body["title"],
+        eq(&json!(
+            "Bo Kim commented on \"Fix the login\" since you read it, and 1 more change"
+        ))
+    );
+    expect_that!(refused.body["field"], eq(&json!("changed_at")));
+    expect_that!(
+        refused.body["hint"],
+        eq(&json!(now.as_i64().context("changed_at")?.to_string()))
+    );
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_senders_own_changes_and_a_send_without_changed_at_do_not_refuse() -> Result<()> {
+    // Arrange
+    let (app, ada, bo, heap, key) = two_members().await?;
+    let other = add(&app, &ada, &heap, "Another").await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let old = get(&app, &ada, &heap, &key).await?["changed_at"].clone();
+    comment_on(&app, &ada, &heap, &key, "Mine.").await?;
+    let old_other = get(&app, &ada, &heap, &other).await?["changed_at"].clone();
+    comment_on(&app, &bo, &heap, &other, "Theirs.").await?;
+
+    // Act
+    let own = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": old })).await?;
+    let without = send(&app, &ada, &heap, &other, json!({ "reach": "one" })).await?;
+
+    // Assert
+    expect_that!(old_other.is_i64(), eq(true));
+    expect_that!(own.status, eq(StatusCode::CREATED));
+    expect_that!(without.status, eq(StatusCode::CREATED));
     Ok(())
 }

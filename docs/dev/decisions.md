@@ -300,6 +300,9 @@ Linux), a GitHub Release, and a cask pushed to `bzzzzzz/homebrew-tap`.
 versioned names; shipping the server binary too, which stays Docker-only.
 
 **Consequences.** A published release's assets are never replaced: a bad release is fixed by a new patch version.
+GitHub enforces it (immutable releases), and each archive carries a build provenance attestation that the install
+commands check against the release workflow run from a `v*` tag, which only the owner can create. So writing to the
+repository isn't enough to change what an install gets.
 The tap needs a write deploy key, kept as a secret ([operations.md](../operator/operations.md#releasing-the-cli-and-the-server)).
 Release builds use no cache, so they take a few minutes longer.
 

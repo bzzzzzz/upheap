@@ -434,6 +434,7 @@ test("the script of an html block can't reach the reader's session, the network 
   page,
   heapPath,
   context,
+  cspViolations,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
   const script = `
@@ -496,12 +497,16 @@ const rejects = (promise) => promise.then(() => false, () => true);
   await expect.poll(() => inner?.url()).toBe("chrome-error://chromewebdata/");
   expect(requests).toBe(0);
   expect(pages).toBe(0);
+  // The frame's own policy and the page's frame-src logged what the script tried: that is the test, not a fault.
+  expect(cspViolations).not.toHaveLength(0);
+  cspViolations.length = 0;
 });
 
 test("an html block is served only to a frame, and shows full width in a sandboxed frame of its own page", async ({
   page,
   heapPath,
   context,
+  cspViolations,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
   const script = `
@@ -553,4 +558,7 @@ document.getElementById("r").textContent = out.join(" ");`;
   expect(page.url()).toBe(url);
   expect(requests).toBe(0);
   expect(opened).toBe(0);
+  // The page's frame-src logged the frame's navigation: that is the test, not a fault.
+  expect(cspViolations).not.toHaveLength(0);
+  cspViolations.length = 0;
 });
