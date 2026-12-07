@@ -227,15 +227,29 @@ pub(crate) async fn authorize_heap_write_under_team(
 /// Refuses a write to `item` when another person's agent has it: its open turn was opened by someone other than the
 /// caller ([`ServiceError::ItemHeld`], naming them).
 ///
-/// The turn is read with a locking read, and this must run after the heap lock: several writes read before taking it,
-/// and on MySQL a plain read fixes the transaction's snapshot, so it could miss a turn opened meanwhile. Under the
-/// lock, a turn opened by the transaction that ended an all-the-way send's previous stage is always seen.
+/// An item split from a note that has no open turn of its own is held with the note: the open turn of its origin is
+/// checked the same way. The holder's agent acts on what the holder sent, and its `became` may pass the turn on to
+/// the items made from the note. An item with an open turn of its own is held by that turn alone, so whoever holds
+/// it keeps working on it; `became` leaves such an item as it is. An item added without a split isn't held through
+/// its origin.
+///
+/// The turns are read with locking reads, and this must run after the heap lock: several writes read before taking
+/// it, and on MySQL a plain read fixes the transaction's snapshot, so it could miss a turn opened meanwhile. Under
+/// the lock, a turn opened by the transaction that ended an all-the-way send's previous stage is always seen. The
+/// origin may be in another heap, whose lock isn't taken: a note sent in the same instant may be missed.
 pub(crate) async fn ensure_not_held(
     db: &impl ConnectionTrait,
     principal: Principal,
     item: &Item,
 ) -> Result<(), ServiceError> {
-    let Some(turn) = store::turns::find_open_turn_locking(db, item.id).await? else {
+    let mut turn = store::turns::find_open_turn_locking(db, item.id).await?;
+    if turn.is_none()
+        && item.made_in_split
+        && let Some(origin) = item.origin_id
+    {
+        turn = store::turns::find_open_turn_locking(db, origin).await?;
+    }
+    let Some(turn) = turn else {
         return Ok(());
     };
     let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(principal.user_id)) else {

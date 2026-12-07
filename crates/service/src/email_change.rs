@@ -82,7 +82,7 @@ impl Services {
             .ok_or(ServiceError::WrongPassword)?;
         let current = current_password.to_owned();
         if !self
-            .run_blocking(move || Ok(verify_password(&current, &stored_hash)))
+            .run_blocking(&self.hash_permits, move || Ok(verify_password(&current, &stored_hash)))
             .await?
         {
             self.add_to_sign_in_count(&sha256_hex(user.email.as_str())).await?;

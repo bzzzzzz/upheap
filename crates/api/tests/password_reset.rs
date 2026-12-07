@@ -639,3 +639,66 @@ async fn the_options_say_who_to_ask_when_the_operator_set_a_contact() -> Result<
     );
     Ok(())
 }
+
+const ISSUER: &str = "https://issuer.example";
+
+/// Registers `email` and makes it an account of the provider at [`ISSUER`] with no password, as a provider sign-in
+/// makes one, and returns its id.
+async fn provider_account(app: &TestApp, email: &str) -> Result<String> {
+    let (session, _) = app.register(email).await?;
+    let id = me(app, &session).await?.body["user"]["id"]
+        .as_str()
+        .context("no id")?
+        .to_owned();
+    app.link_identity(&id, ISSUER, "subject-1").await?;
+    app.remove_password(&id).await?;
+    Ok(id)
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_provider_account_asking_by_mail_gets_the_same_answer_and_no_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?;
+    let bo = provider_account(&app, "bo@example.test").await?;
+    app.register(EMAIL).await?;
+    let app = app.with_mail_and_oidc(dir.path(), common::oidc::settings_for(ISSUER)?)?;
+
+    // Act
+    let provider = request(&app, "bo@example.test").await?;
+    let local = request(&app, EMAIL).await?;
+    let mails = common::wait_for_mails(dir.path(), 1).await?;
+
+    // Assert
+    expect_that!(provider.status, eq(StatusCode::ACCEPTED));
+    expect_that!(provider.body, eq(&Value::Null));
+    expect_that!(local.status, eq(StatusCode::ACCEPTED));
+    expect_that!(mails[0], contains_substring("To: ada@example.test"));
+    // The link is written before the answer, so none now means none was made.
+    expect_that!(app.reset_link_count(&bo).await?, eq(0));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_link_made_while_the_server_had_no_provider_sets_no_password_and_is_cancelled() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    provider_account(&app, EMAIL).await?;
+    let token = app.make_reset_link("ada").await?;
+    let app = app.with_oidc(common::oidc::settings_for(ISSUER)?);
+
+    // Act
+    let refused = reset(&app, &token, NEW_PASSWORD).await?;
+    let opened = open(&app, &token).await?;
+    let signed_in = sign_in(&app, EMAIL, NEW_PASSWORD).await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&refused), eq("account_provider_managed"));
+    expect_that!(refused.session_cookie, none());
+    expect_that!(state(&opened), eq("cancelled"));
+    expect_that!(signed_in.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
