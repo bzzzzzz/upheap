@@ -89,7 +89,8 @@ pub struct RunArgs {
     pub once: bool,
     /// Run each item in a directory of its own under this one, `<team>/<heap>/<key>`, kept for its next run and made
     /// with the tool's instructions and settings for working there. Left out, every run starts in this directory, as
-    /// it is
+    /// it is. With it, the agent may run any command as you, with your sign-ins: read "What a run can reach, and who
+    /// can steer it" in docs/user/agents.md first
     #[arg(long, value_name = "DIR")]
     pub root: Option<PathBuf>,
     /// How many runs to keep going at once, each on its own item. Above 1, needs --root

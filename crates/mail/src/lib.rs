@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use lettre::message::Mailbox;
 use lettre::message::header::ContentType;
 use lettre::transport::smtp::AsyncSmtpTransport;
-use lettre::{AsyncFileTransport, AsyncTransport, Message, Tokio1Executor};
+use lettre::{AsyncTransport, Message, Tokio1Executor};
+use tokio::io::AsyncWriteExt;
 use url::Url;
+use uuid::Uuid;
 
 /// One plain-text mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +42,8 @@ pub enum SendError {
 #[derive(Debug)]
 enum Transport {
     Smtp(AsyncSmtpTransport<Tokio1Executor>),
-    File(AsyncFileTransport<Tokio1Executor>),
+    /// The directory each mail is written into, as its own file.
+    File(PathBuf),
     Log,
 }
 
@@ -63,10 +66,7 @@ impl Mailer {
             if !Path::new(dir).is_dir() {
                 return Err(MailerError::InvalidUrl(format!("directory {dir} doesn't exist")));
             }
-            (
-                Transport::File(AsyncFileTransport::new(PathBuf::from(dir))),
-                url.to_owned(),
-            )
+            (Transport::File(PathBuf::from(dir)), url.to_owned())
         } else if url.starts_with("smtps://") || url.starts_with("smtp://") {
             build_smtp(url)?
         } else {
@@ -95,7 +95,7 @@ impl Mailer {
             .expect("a message with a sender and a recipient builds");
         match &self.transport {
             Transport::Smtp(transport) => transport.send(message).await.map(drop).map_err(boxed),
-            Transport::File(transport) => transport.send(message).await.map(drop).map_err(boxed),
+            Transport::File(dir) => write_mail(dir, &message).await.map_err(boxed),
             Transport::Log => {
                 tracing::info!(to = %mail.to, subject = %mail.subject, body = %mail.body, "mail written to the log");
                 Ok(())
@@ -107,6 +107,11 @@ impl Mailer {
     /// and the test command.
     pub fn describe(&self) -> &str {
         &self.description
+    }
+
+    /// Whether mail is written to the log or to files here instead of being sent.
+    pub fn is_local(&self) -> bool {
+        matches!(self.transport, Transport::Log | Transport::File(_))
     }
 
     /// The sender.
@@ -157,6 +162,18 @@ fn build_smtp(url: &str) -> Result<(Transport, String), MailerError> {
     Ok((Transport::Smtp(transport), description))
 }
 
+/// Writes `message` as a new `<uuid v7>.eml` in `dir`. On Unix the file is made with mode 0600, so it is never
+/// readable by anyone else: it holds links that sign people in.
+async fn write_mail(dir: &Path, message: &Message) -> std::io::Result<()> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(dir.join(format!("{}.eml", Uuid::now_v7()))).await?;
+    file.write_all(&message.formatted()).await?;
+    file.flush().await
+}
+
 fn boxed(error: impl std::error::Error + Send + Sync + 'static) -> SendError {
     SendError::Transport(Box::new(error))
 }
@@ -195,6 +212,7 @@ mod tests {
             ]
         );
         expect_that!(described.concat(), not(contains_substring("s3cret")));
+        expect_that!(Mailer::new(urls[0], FROM).or_fail()?.is_local(), eq(false));
         Ok(())
     }
 
@@ -210,6 +228,7 @@ mod tests {
         // Assert
         expect_that!(file.describe(), eq(&url));
         expect_that!(log.describe(), eq("log:"));
+        expect_that!((file.is_local(), log.is_local()), eq((true, true)));
         Ok(())
     }
 
@@ -282,6 +301,31 @@ mod tests {
         expect_that!(text, contains_substring("Subject: Hello Ana"));
         expect_that!(text, contains_substring("text/plain"));
         expect_that!(text, contains_substring("A line of text."));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[gtest]
+    #[tokio::test]
+    async fn a_file_mailer_writes_files_only_its_user_can_read() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Arrange
+        let dir = tempfile::tempdir().or_fail()?;
+        let mailer = Mailer::new(&format!("file://{}", dir.path().display()), FROM).or_fail()?;
+        let mail = Mail {
+            to: "ana@example.com".into(),
+            subject: "Hello Ana".into(),
+            body: "A line of text.".into(),
+        };
+
+        // Act
+        mailer.send(mail).await.or_fail()?;
+
+        // Assert
+        let file = std::fs::read_dir(dir.path()).or_fail()?.next().or_fail()?.or_fail()?;
+        let mode = file.metadata().or_fail()?.permissions().mode() & 0o777;
+        expect_that!(mode, eq(0o600));
         Ok(())
     }
 

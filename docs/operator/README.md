@@ -72,7 +72,9 @@ first heap.
    `Secure` unless `BASE_URL` starts with `http://`. If the proxy must reach Upheap over TLS too, have the server
    serve HTTPS itself: [Serving HTTPS](configuration.md#serving-https). The proxy must not add `X-Frame-Options: DENY`
    or its own `frame-ancestors` or `Content-Security-Policy` to responses under `/api/v1/`, or the HTML blocks of
-   documents show blank. Nothing else has to be set up for them.
+   documents show blank. Nothing else has to be set up for them. The proxy's request log holds working reset and
+   invite links: limit who reads it, and mask them where it can
+   ([Request logs hold sign-in links](operations.md#request-logs-hold-sign-in-links)).
 2. **The database.** SQLite is enough for a small team. For more, point `DATABASE_URL` at Postgres
    (`postgres://user:pass@host/db`) or MySQL (`mysql://user:pass@host/db`). MySQL needs row-based or mixed binary
    logging (`binlog_format`, ROW by default), because SCIM user writes run at READ COMMITTED. On Postgres and
@@ -81,7 +83,15 @@ first heap.
 3. **Sign-ups.** Registration is open by default. Set `ALLOW_REGISTRATION=false` once your people are in; a team
    admin's invite link still lets a new person create an account.
 
-## 4. Set up what you need
+## 4. Know what agents trust you with
+
+People who run an agent loop (`upheap work run`) let it act on their machine, as them, on what the server sends: the
+heaps' contexts, the items and their comments, and which text is marked as theirs. Whoever controls the server can
+steer every one of those agents, so keep the server, its database and its admin accounts as safe as the machines
+of the people who use it. What a run can reach, and what its owner should do about it, is in
+[What a run can reach, and who can steer it](../user/agents.md#what-a-run-can-reach-and-who-can-steer-it).
+
+## 5. Set up what you need
 
 | To | Read |
 | --- | --- |
