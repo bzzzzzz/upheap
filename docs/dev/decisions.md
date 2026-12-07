@@ -738,11 +738,14 @@ in the children. Heaps further down are left out.
 ## 57. HTML blocks run in an opaque-origin sandbox on the same host, not on a separate origin
 
 **Context.** Agents write mockups and widgets as HTML, and teammates need to use them in the document, with hover, tabs
-and a phone's width. What an agent writes must never act as the reader.
+and a phone's width. What an agent writes must never act as the reader, and a script in it must not send data out: it
+can over WebRTC, and no CSP directive or sandbox flag stops that in any browser tested (Chromium, WebKit).
 
 **Decision.** An `html` fence is served from its own API address with `Content-Security-Policy: sandbox allow-scripts`
 and no loads but `data:` images, and the document page frames it in `<iframe sandbox="allow-scripts">`. The page has an
-opaque origin: no cookies or storage, no calls as the reader, no reach into the app, no network.
+opaque origin: no cookies or storage, no calls as the reader, no reach into the app. The block's own scripts don't
+run: the policy allows only Upheap's height script, by its hash. Interaction comes from CSS only (`:hover`,
+`:checked`, `<details>`).
 
 **Instead of.** A separate origin that the operator sets up, which is stronger against browser bugs and side channels,
 but every operator would need a second DNS name and certificate. `srcdoc`, which has no policy of its own. Serving the
@@ -750,8 +753,9 @@ block's address to a tab as well, which would let the block navigate the tab to 
 the address answers frames only, and the full-width view is a page of the app that frames it.
 
 **Consequences.** Isolation rests on the browser's sandbox and CSP, with no second line of defence behind a flaw in
-either. Nothing to set up, except that a reverse proxy leaves `/api/v1/` headers alone. If that trade turns out
-wrong, moving to a separate origin changes only the address the frame loads.
+either. Mockups lose JavaScript interactivity. Nothing to set up, except that a reverse proxy leaves `/api/v1/` headers
+alone. If scripts are ever wanted back, a separate origin is the answer, with a way to stop WebRTC; moving to it changes
+only the address the frame loads.
 
 ## 58. Every team has one root heap, marked by having no parent
 
