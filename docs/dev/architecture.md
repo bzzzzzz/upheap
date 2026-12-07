@@ -367,9 +367,9 @@ is checked against the view as usual; each child is ranked with the parent's vie
 parent's own tags or parameters matches nothing there, and a child that can't hold a filtered option is left out.
 Then the view's sort applies to the merged groups, with the parent's parameters.
 
-The closed items and the history across the same heaps are not merges of per-heap reads: one query per chunk of heap IDs reads a page
-over all the heaps, paged by the cursor a single heap's read uses, and each row is then built as its own heap builds
-it. The history reads each team's heaps with the actions the caller's role in that team may see.
+The closed items and the history across the same heaps are not merges of per-heap reads. The history is one query
+over all the heaps; the closed items are one query per chunk of heap IDs, with the pages merged. Both are paged by the
+cursor a single heap's read uses, and each row is then built as its own heap builds it. The history reads each team's heaps with the actions the caller's role in that team may see.
 
 ### Session-stable order
 
