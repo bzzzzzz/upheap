@@ -11,7 +11,7 @@ use api_types::common::{ItemDto, QuestionKindDto};
 use api_types::questions::AskQuestionDto;
 use clap::Args;
 
-use crate::commands::heap_api::{HeapApi, read_context};
+use crate::commands::heap_api::{HeapApi, read_text_file};
 use crate::commands::item::common::ItemLocation;
 use crate::commands::item::common::locate_item;
 use crate::commands::step::add::{StepRef, names_item};
@@ -259,7 +259,7 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
         .map(|document| document.number_in(&asking.item, &at))
         .transpose()?;
     let details = match &asking.details_file {
-        Some(path) => Some(read_context(path, app).await?),
+        Some(path) => Some(read_text_file(path, "--details-file", app).await?),
         None => None,
     };
     let server = app.server(&asking.shared)?;

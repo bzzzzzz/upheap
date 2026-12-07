@@ -46,7 +46,15 @@ pub async fn run(args: ReviseArgs, app: &App, out: &mut Output) -> Result<(), Cl
         token: &token,
         heap: &heap,
     };
-    publication.source = upload_local_images(&api, &name.item_typed, &at.key, &base_dir, &publication.source).await?;
+    publication.source = upload_local_images(
+        &api,
+        &name.item_typed,
+        &at.key,
+        &base_dir,
+        &app.env,
+        &publication.source,
+    )
+    .await?;
     let published = api
         .post_document(&name.item_typed, &at.key, Some(name.number), &publication)
         .await?;

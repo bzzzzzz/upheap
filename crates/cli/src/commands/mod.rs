@@ -91,6 +91,14 @@ pub enum UsageError {
         #[source]
         source: std::io::Error,
     },
+    #[error(
+        "{flag} names {path}, which is outside the working directory; in a run (UPHEAP_RUN set), a file flag reads only - (stdin) or a file under {dir}"
+    )]
+    FileOutsideWorkingDir {
+        flag: &'static str,
+        path: String,
+        dir: String,
+    },
     #[error("`{step}` is a step of another item than `{item}`; name a step of {item}, or just its number")]
     StepInOtherItem { step: String, item: String },
     #[error("`{document}` is a document of another item than `{item}`; name a document of {item}, or just its number")]
@@ -114,6 +122,10 @@ pub enum UsageError {
         #[source]
         source: std::io::Error,
     },
+    #[error(
+        "the image `{path}` is outside the working directory; in a run (UPHEAP_RUN set), a document's images are read only from under {dir}"
+    )]
+    ImageOutsideWorkingDir { path: String, dir: String },
     #[error(
         "the image `{path}` is written with an escape or an entity, which can't be replaced safely; write its path as it is"
     )]
