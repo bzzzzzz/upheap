@@ -16,25 +16,31 @@ docker compose up --build
 
 From a release, a static binary with the web app inside. It isn't in Homebrew; `brew install` is for the CLI. Pick
 the target for your platform: `aarch64-apple-darwin` for macOS with Apple silicon, or `x86_64-unknown-linux-musl` or
-`aarch64-unknown-linux-musl` for Linux. The `gh attestation verify` line proves the archive was built by Upheap's
-release workflow, and needs the [GitHub CLI](https://cli.github.com) signed in:
+`aarch64-unknown-linux-musl` for Linux. Download it and check that Upheap's release workflow built it, from a tag;
+the check needs the [GitHub CLI](https://cli.github.com) signed in:
 
 ```sh
 target=x86_64-unknown-linux-musl
 base=https://github.com/bzzzzzz/upheap/releases/latest/download
 curl -fsSLO "$base/upheap-server-$target.tar.gz"
-gh attestation verify "upheap-server-$target.tar.gz" -R bzzzzzz/upheap
-tar -xzf "upheap-server-$target.tar.gz" upheap-server
-./upheap-server --version   # upheap-server <version>
-DATABASE_URL="sqlite://heap.db?mode=rwc" BASE_URL=http://localhost:8080 ./upheap-server
+gh attestation verify "upheap-server-$target.tar.gz" -R bzzzzzz/upheap \
+  --cert-identity-regex '^https://github\.com/bzzzzzz/upheap/\.github/workflows/release\.yml@refs/tags/v'
 ```
 
-Without `gh`, check the archive against the release's checksums before unpacking it. A published release can't be
-changed, so this catches a damaged download, but it doesn't prove where the archive was built:
+Without `gh`, check it against the release's checksums instead. A published release can't be changed, so this
+catches a damaged download, but it doesn't prove where the archive was built:
 
 ```sh
 curl -fsSLO "$base/SHA256SUMS"
 grep " upheap-server-$target.tar.gz\$" SHA256SUMS | sha256sum -c   # on macOS: shasum -a 256 -c
+```
+
+Once the check passes, unpack it and start it:
+
+```sh
+tar -xzf "upheap-server-$target.tar.gz" upheap-server
+./upheap-server --version   # upheap-server <version>
+DATABASE_URL="sqlite://heap.db?mode=rwc" BASE_URL=http://localhost:8080 ./upheap-server
 ```
 
 From source (Rust 1.95+, Node 24+):

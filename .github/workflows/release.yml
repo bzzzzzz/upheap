@@ -13,7 +13,7 @@
 #
 # A published release can't be changed: the repository has immutable releases on (operations.md, one-time setup), and
 # each archive carries a build provenance attestation, which the install commands in the guides check with
-# `gh attestation verify`. The release job fails if either is missing, before the tap is touched.
+# `gh attestation verify`. The check job fails if either is missing, before the tap is touched.
 
 name: Release
 
@@ -353,10 +353,24 @@ jobs:
           dist/upheap-server-aarch64-unknown-linux-musl.tar.gz
           dist/SHA256SUMS
 
-      # Without immutable releases anyone who can write to the repository could swap an archive and SHA256SUMS
-      # together. Failing here keeps the cask on the previous version.
-      - name: Check the release is immutable and attested
+  # Without immutable releases anyone who can write to the repository could swap an archive and SHA256SUMS together.
+  # Failing here keeps the cask on the previous version. Its own job, so a passing failure (the API, Sigstore) is
+  # re-run without trying to create the release again.
+  check:
+    name: Check the release is immutable and attested
+    needs: [release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      # The archives as published, which are what an install downloads.
+      - name: Check the release
         run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz' --dir dist
           immutable=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .immutable)
           if [ "$immutable" != true ]; then
             echo "::error::Release $TAG was published but isn't immutable, so its assets can still be replaced. Turn on immutable releases (operations.md, \"Releasing the CLI and the server\", one-time setup) and publish a new patch version; this one stays as it is and the tap isn't updated."
@@ -371,7 +385,7 @@ jobs:
   # Its own job, so re-running the failed jobs after a tap failure doesn't try to create the release again.
   tap:
     name: Homebrew tap
-    needs: [version, release]
+    needs: [version, check]
     runs-on: ubuntu-24.04
     # Holds the deploy key, and pauses the job until the owner approves it.
     environment: release
@@ -477,7 +491,8 @@ jobs:
           arch=$(uname -m)   # x86_64 or aarch64
           base=https://github.com/bzzzzzz/upheap/releases/latest/download
           curl -fsSLO "$base/upheap-$arch-unknown-linux-musl.tar.gz"
-          gh attestation verify "upheap-$arch-unknown-linux-musl.tar.gz" -R bzzzzzz/upheap
+          gh attestation verify "upheap-$arch-unknown-linux-musl.tar.gz" -R bzzzzzz/upheap \
+            --cert-identity-regex '^https://github\.com/bzzzzzz/upheap/\.github/workflows/release\.yml@refs/tags/v'
           # The guide's fallback for someone without gh.
           curl -fsSLO "$base/SHA256SUMS"
           grep " upheap-$arch-unknown-linux-musl.tar.gz\$" SHA256SUMS | sha256sum -c
