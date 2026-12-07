@@ -122,7 +122,7 @@ async fn open_password_reset(
         (status = 200, description = "Set; the answer is the account, and it sets the session cookie", body = UserDto),
         (status = 403, description = "`csrf_header_missing`, or `password_sign_in_off`", body = Problem),
         (status = 404, description = "No such link", body = Problem),
-        (status = 409, description = "`reset_link_used`, `reset_link_cancelled` or `reset_link_ended`", body = Problem),
+        (status = 409, description = "`reset_link_used`, `reset_link_cancelled` or `reset_link_ended`; `account_provider_managed`: the account signs in through the sign-in provider and can't have a password", body = Problem),
         (status = 422, description = "`field_empty`, `password_too_short` or `password_too_long` (`field` `password`). The link keeps working", body = Problem),
     ))]
 async fn reset_password(

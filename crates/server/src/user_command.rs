@@ -177,21 +177,24 @@ fn finish(written: std::io::Result<()>) -> ExitCode {
     }
 }
 
-/// Says why `login` couldn't be changed, and the exit code for it.
+/// Says on stderr why `login` couldn't be changed, and gives the exit code for it.
 fn fail(error: &ServiceError, login: &str, what: &str) -> ExitCode {
+    let (line, code) = failure(error, login, what);
+    eprintln!("{line}");
+    ExitCode::from(code)
+}
+
+/// Why `login` couldn't be changed, as a line for the operator, and the exit code for it.
+fn failure(error: &ServiceError, login: &str, what: &str) -> (String, u8) {
     match error {
-        ServiceError::NotFound => {
-            eprintln!("No user is called {login:?}.");
-            ExitCode::from(EXIT_NO_SUCH_USER)
-        }
-        ServiceError::AccountProviderManaged => {
-            eprintln!("{login:?} signs in through the sign-in provider, which owns whether the account is on.");
-            ExitCode::from(EXIT_PROVIDER_MANAGED)
-        }
-        other => {
-            eprintln!("can't {what}: {other}");
-            ExitCode::from(EXIT_UNEXPECTED)
-        }
+        ServiceError::NotFound => (format!("No user is called {login:?}."), EXIT_NO_SUCH_USER),
+        ServiceError::AccountProviderManaged => (
+            format!(
+                "{login:?} signs in through the sign-in provider, which owns the account: whether it is on, and that it has no password in Upheap."
+            ),
+            EXIT_PROVIDER_MANAGED,
+        ),
+        other => (format!("can't {what}: {other}"), EXIT_UNEXPECTED),
     }
 }
 
@@ -206,14 +209,7 @@ async fn reset_link(services: &service::Services, login: &str, base_url: &str) -
                 ExitCode::from(EXIT_UNEXPECTED)
             }
         },
-        Err(ServiceError::NotFound) => {
-            eprintln!("No user is called {login:?}.");
-            ExitCode::from(EXIT_NO_SUCH_USER)
-        }
-        Err(error) => {
-            eprintln!("can't make a reset link: {error}");
-            ExitCode::from(EXIT_UNEXPECTED)
-        }
+        Err(error) => fail(&error, login, "make a reset link"),
     }
 }
 
@@ -433,11 +429,19 @@ mod tests {
 
     async fn services_with_sam() -> anyhow::Result<(Services, Timestamp)> {
         let db = store::connect("sqlite::memory:", 1).await?;
+        services_with_sam_on(db, Settings::default()).await
+    }
+
+    /// Services over `db` with `settings` and registration open, after Sam registered.
+    async fn services_with_sam_on(
+        db: store::DatabaseConnection,
+        settings: Settings,
+    ) -> anyhow::Result<(Services, Timestamp)> {
         store::run_migrations(&db).await?;
         let start = Timestamp::from_millis(Duration::from_hours(10).as_millis()).expect("in range");
         let settings = Settings {
             allow_registration: true,
-            ..Settings::default()
+            ..settings
         };
         let services = Services::new(db, Arc::new(ManualClock::new(start)), settings);
         services
@@ -560,6 +564,48 @@ mod tests {
         expect_that!(by_email.user.username.as_str(), eq("sam"));
         expect_that!(unknown, err(matches_pattern!(ServiceError::NotFound)));
         expect_that!(with_at, err(matches_pattern!(ServiceError::NotFound)));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_provider_account_gets_no_link_and_the_refusal_says_why() -> anyhow::Result<()> {
+        // Arrange
+        let issuer = "https://issuer.example";
+        let oidc = service::oidc::OidcSettings::new(
+            issuer,
+            "client",
+            "secret",
+            "Provider",
+            "openid email profile",
+            "https://upheap.example",
+        )?;
+        let db = store::connect("sqlite::memory:", 1).await?;
+        let (services, start) = services_with_sam_on(
+            db.clone(),
+            Settings {
+                oidc: Some(oidc),
+                ..Settings::default()
+            },
+        )
+        .await?;
+        let sam = services.find_account_by_login("sam").await?;
+        store::identities::insert_identity(&db, sam.id, issuer, "subject-1", start).await?;
+
+        // Act
+        let refused = services.create_password_reset_link("sam").await;
+
+        // Assert
+        let Err(error) = refused else {
+            anyhow::bail!("a provider account got a link");
+        };
+        expect_that!(
+            failure(&error, "sam", "make a reset link"),
+            eq(&(
+                "\"sam\" signs in through the sign-in provider, which owns the account: whether it is on, and that it has no password in Upheap.".to_owned(),
+                EXIT_PROVIDER_MANAGED
+            ))
+        );
         Ok(())
     }
 

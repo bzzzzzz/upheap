@@ -3394,7 +3394,7 @@
             }
           },
           "409": {
-            "description": "`reset_link_used`, `reset_link_cancelled` or `reset_link_ended`",
+            "description": "`reset_link_used`, `reset_link_cancelled` or `reset_link_ended`; `account_provider_managed`: the account signs in through the sign-in provider and can't have a password",
             "content": {
               "application/json": {
                 "schema": {

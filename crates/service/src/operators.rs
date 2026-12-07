@@ -351,7 +351,7 @@ impl Services {
 
     /// Fails with [`ServiceError::AccountProviderManaged`] for an account with an identity at the configured
     /// provider.
-    async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
+    pub(crate) async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
         let Some(issuer) = self.identity_issuer() else {
             return Ok(());
         };
