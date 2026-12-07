@@ -531,9 +531,10 @@ registration and on every request.
      and puts the `state` in a cookie, so the callback accepts an answer only from the browser that started, and only
      for a few minutes.
    - **Discovery is kept for a few minutes,** behind one lock, so starts that arrive together cause one fetch and
-     anonymous starts can't make the server flood the provider. Keys rotate, so a token signed by a key we don't have
-     fetches it again, at most once a minute. It isn't fetched at startup, and a failed fetch fails only that
-     sign-in, so a provider that is down never stops the server or local sign-in.
+     anonymous starts can't make the server flood the provider. A failed fetch is tried again after a minute, not at
+     the rate of the requests, and keys rotate, so a token signed by a key we don't have fetches it again, at most
+     once a minute. It isn't fetched at startup, and a failed fetch fails only provider sign-ins, so a provider that
+     is down never stops the server or local sign-in.
    - **Matching is by `(issuer, subject)`, never by email.** The issuer is the string as configured, and the subject
      is the claim the operator names. A new identity needs a verified email that no account has: an email that
      matches a local account is refused rather than linked ([decisions.md](decisions.md) §38). The person then picks

@@ -716,6 +716,46 @@ async fn starts_together_fetch_discovery_once() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_start_that_goes_away_mid_fetch_still_keeps_the_discovery() -> Result<()> {
+    let h = harness().await?;
+    h.provider.slow_discovery();
+
+    // Dropped once the provider has been asked, as when the client hangs up.
+    tokio::select! {
+        _ = start(&h.app, None) => anyhow::bail!("the start answered before the provider did"),
+        () = async {
+            while h.provider.discoveries() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let next = start(&h.app, None).await?;
+
+    expect_that!(next.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(h.provider.discoveries(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_failed_discovery_is_tried_again_only_after_a_minute() -> Result<()> {
+    let h = harness().await?;
+    h.provider.fail_discovery();
+    start(&h.app, None).await?;
+
+    let again = start(&h.app, None).await?;
+    let within = h.provider.discoveries();
+    h.app.clock.advance(Duration::from_minutes(1));
+    start(&h.app, None).await?;
+
+    expect_that!(location(&again)?, eq(&refusal_location("provider_unreachable")));
+    expect_that!(within, eq(1));
+    expect_that!(h.provider.discoveries(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn discovery_is_fetched_again_once_it_is_five_minutes_old() -> Result<()> {
     let h = harness().await?;
     begin(&h.app, None).await?;

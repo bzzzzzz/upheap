@@ -6,10 +6,12 @@
 //! verified name and email on the row for the username step.
 //!
 //! The provider's discovery document and keys are fetched on the first start or callback that needs them, never at
-//! startup, and kept for [`DISCOVERY_LIFETIME`]. One lock covers the fetch, so starts that arrive together cause one
-//! fetch, and anonymous starts can't make the server hit the provider at their own rate. A failed fetch isn't kept:
-//! it fails that sign-in only, so a provider that is down never stops the server. Keys rotate, so an ID token signed
-//! by a key the kept ones don't have fetches discovery again, at most once per [`KEY_REFETCH_AFTER`].
+//! startup, and kept for [`DISCOVERY_LIFETIME`], so anonymous starts can't make the server hit the provider at their
+//! own rate. One lock covers the fetch, so starts that arrive together cause one fetch, and the fetch runs in its own
+//! task, so a request that goes away can't cancel it and leave nothing kept. A failed fetch fails the sign-ins that
+//! ask within [`RETRY_AFTER`] of it, without asking the provider again, so a provider that throttles or is down isn't
+//! asked again at the rate of the requests, and never stops the server. Keys rotate, so an ID token signed by a key
+//! the kept ones don't have fetches discovery again, as long as the last fetch is [`RETRY_AFTER`] old.
 //!
 //! With provider logout on, the ID token is kept with the session, and signing out fetches discovery again to build
 //! the provider's logout URL from it (RP-initiated logout). Any failure there leaves a plain sign-out of Upheap.
@@ -39,6 +41,7 @@ use serde_json::Value;
 use store::oidc_sign_ins::{NewOidcSignIn, OidcSignIn, VerifiedIdentity};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 use tokio::sync::Mutex;
+use tracing::Instrument;
 
 use crate::auth::{SessionGrant, random_token, sha256_hex};
 use crate::group_teams::{Groups, read_groups, token_payload};
@@ -51,8 +54,8 @@ const CALLBACK_PATH: &str = "/api/v1/auth/oidc/callback";
 /// How long the provider's discovery document and keys are kept.
 const DISCOVERY_LIFETIME: Duration = Duration::from_minutes(5);
 
-/// An ID token signed by a key we don't have fetches discovery again only when it was fetched at least this long ago.
-const KEY_REFETCH_AFTER: Duration = Duration::from_minutes(1);
+/// Discovery is fetched again for a rotated key, or after a failed fetch, only when the last fetch is this old.
+const RETRY_AFTER: Duration = Duration::from_minutes(1);
 
 /// The provider's answers are awaited this long.
 const HTTP_TIMEOUT: StdDuration = StdDuration::from_secs(10);
@@ -90,9 +93,27 @@ pub struct OidcSettings {
     /// Follows no redirects, which would open the server to SSRF through a provider's answers, and gives up after
     /// [`HTTP_TIMEOUT`].
     http: reqwest::Client,
-    /// The provider's discovery document and keys with when they were fetched, shared by every clone. The lock is held
-    /// through a fetch, so requests that arrive together cause one.
-    discovered: Arc<Mutex<Option<(ProviderMetadataWithLogout, Timestamp)>>>,
+    /// The provider's discovery, shared by every clone. The lock is held through a fetch, so requests that arrive
+    /// together cause one.
+    discovered: Arc<Mutex<Discovered>>,
+}
+
+/// What the last fetches of the provider's discovery brought.
+#[derive(Debug, Default)]
+struct Discovered {
+    /// The last fetch that succeeded, with when it was made.
+    fetched: Option<(ProviderMetadataWithLogout, Timestamp)>,
+    /// The last fetch, when it failed, with when it was made.
+    failed: Option<(DiscoveryFailed, Timestamp)>,
+}
+
+/// Why discovery couldn't be fetched.
+#[derive(Clone, Copy, Debug)]
+struct DiscoveryFailed {
+    /// For the log, as [`discovery_kind`] says it.
+    kind: &'static str,
+    /// Whether the provider couldn't be reached, rather than answered with something unusable.
+    unreachable: bool,
 }
 
 /// The client for the provider's answers: no redirects, which would open the server to SSRF, and [`HTTP_TIMEOUT`].
@@ -329,10 +350,7 @@ impl Services {
         let client = match discover(oidc, now, false).await {
             Ok(client) => client,
             Err(error) => {
-                tracing::warn!(
-                    kind = discovery_kind(&error),
-                    "provider sign-in not started: discovery failed"
-                );
+                tracing::warn!(kind = error.kind, "provider sign-in not started: discovery failed");
                 return Ok(OidcStart::Refused(OidcRefused {
                     reason: OidcRefusal::ProviderUnreachable,
                     redirect: redirect.map(str::to_owned),
@@ -642,27 +660,56 @@ async fn discover_metadata(oidc: &OidcSettings) -> Result<ProviderMetadataWithLo
 }
 
 /// The provider's discovery document and keys: those kept while they are younger than [`DISCOVERY_LIFETIME`], else
-/// fetched. With `refetch`, fetched again unless those kept are younger than [`KEY_REFETCH_AFTER`]. A failed fetch
-/// leaves what was kept.
+/// fetched. With `refetch`, those kept are used only while they are younger than [`RETRY_AFTER`]. A fetch that failed
+/// within [`RETRY_AFTER`] is answered again instead of a new fetch. A failed fetch leaves what was kept.
 async fn provider_metadata(
     oidc: &OidcSettings,
     now: Timestamp,
     refetch: bool,
-) -> Result<ProviderMetadataWithLogout, DiscoveryFailure> {
-    let mut discovered = oidc.discovered.lock().await;
-    let keep_for = if refetch { KEY_REFETCH_AFTER } else { DISCOVERY_LIFETIME };
-    if let Some((metadata, fetched_at)) = discovered.as_ref()
+) -> Result<ProviderMetadataWithLogout, DiscoveryFailed> {
+    let mut discovered = Arc::clone(&oidc.discovered).lock_owned().await;
+    let keep_for = if refetch { RETRY_AFTER } else { DISCOVERY_LIFETIME };
+    if let Some((metadata, fetched_at)) = &discovered.fetched
         && now.since(*fetched_at) < keep_for
     {
         return Ok(metadata.clone());
     }
-    let metadata = discover_metadata(oidc).await?;
-    *discovered = Some((metadata.clone(), now));
-    Ok(metadata)
+    if let Some((failed, failed_at)) = discovered.failed
+        && now.since(failed_at) < RETRY_AFTER
+    {
+        return Err(failed);
+    }
+    // The fetch runs in its own task, holding the lock, so a request that goes away mid-fetch can't cancel it: its
+    // outcome is always kept, and the next request doesn't fetch again.
+    let oidc = oidc.clone();
+    let fetch = tokio::spawn(
+        async move {
+            let fetched = discover_metadata(&oidc).await.map_err(|error| DiscoveryFailed {
+                kind: discovery_kind(&error),
+                unreachable: matches!(error, openidconnect::DiscoveryError::Request(_)),
+            });
+            match &fetched {
+                Ok(metadata) => {
+                    discovered.fetched = Some((metadata.clone(), now));
+                    discovered.failed = None;
+                }
+                Err(failed) => discovered.failed = Some((*failed, now)),
+            }
+            fetched
+        }
+        .in_current_span(),
+    );
+    fetch.await.unwrap_or_else(|error| {
+        tracing::error!(panicked = error.is_panic(), "provider discovery fetch stopped");
+        Err(DiscoveryFailed {
+            kind: "the fetch stopped",
+            unreachable: true,
+        })
+    })
 }
 
 /// The client for the provider's discovery document and keys, as [`provider_metadata`] gives them.
-async fn discover(oidc: &OidcSettings, now: Timestamp, refetch: bool) -> Result<ProviderClient, DiscoveryFailure> {
+async fn discover(oidc: &OidcSettings, now: Timestamp, refetch: bool) -> Result<ProviderClient, DiscoveryFailed> {
     let metadata = provider_metadata(oidc, now, refetch).await?;
     Ok(
         CoreClient::from_provider_metadata(metadata, oidc.client_id.clone(), Some(oidc.client_secret.clone()))
@@ -822,8 +869,11 @@ async fn verify_code(
 
 /// [`discover`], with a network failure told apart from a provider that answered no.
 async fn verify_discover(oidc: &OidcSettings, now: Timestamp, refetch: bool) -> Result<ProviderClient, VerifyFailure> {
-    discover(oidc, now, refetch).await.map_err(|error| match error {
-        openidconnect::DiscoveryError::Request(_) => VerifyFailure::Unreachable(discovery_kind(&error)),
-        _ => VerifyFailure::Refused(discovery_kind(&error)),
+    discover(oidc, now, refetch).await.map_err(|failed| {
+        if failed.unreachable {
+            VerifyFailure::Unreachable(failed.kind)
+        } else {
+            VerifyFailure::Refused(failed.kind)
+        }
     })
 }
