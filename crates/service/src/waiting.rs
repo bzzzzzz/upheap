@@ -28,7 +28,8 @@ pub struct WaitingView {
     pub count: u32,
     /// The first [`MAX_WAITING_ROWS`] of them, most important first.
     pub rows: Vec<WaitingRow>,
-    /// How many heaps with something waiting, over [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST), were left out: those with the caller's
+    /// How many heaps with something waiting, over
+    /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST), were left out: those with the caller's
     /// lowest heap priority. Their rows are not in `rows` or `count`.
     pub heaps_left_out: u32,
 }
@@ -162,9 +163,9 @@ impl Services {
     /// with no open turn, or one whose holder can't be traced, waits for every member.
     ///
     /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked, and at most
-    /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest heap priorities are kept, ties by heap
-    /// order, and the rows of the others are left out of the list and the count. Any member
-    /// may ask; nobody sees a heap outside their teams.
+    /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest
+    /// heap priorities are kept, ties by heap order, and the rows of the others are left out of the list and the
+    /// count. Any member may ask; nobody sees a heap outside their teams.
     pub async fn list_waiting(&self, principal: Principal) -> Result<WaitingView, ServiceError> {
         self.list_waiting_capped(principal, MAX_WAITING_ROWS).await
     }
