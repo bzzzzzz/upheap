@@ -11,13 +11,10 @@
 //! small files a minute. Rotating the certificate before the key leaves a pair that doesn't match for a moment: that
 //! load fails, the old pair stays, and the next tick finds the matching one.
 
-use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context;
-use axum::Router;
-use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 
 /// How often the files are read again.
@@ -69,48 +66,34 @@ pub fn spawn_reload(config: RustlsConfig, files: TlsFiles) {
     });
 }
 
-/// Serves `app` over HTTPS on `listener` until `shutdown` resolves, then stops accepting and waits for in-flight
-/// requests, as `axum::serve` does. The listener must be nonblocking.
-pub async fn serve(
-    listener: std::net::TcpListener,
-    config: RustlsConfig,
-    app: Router,
-    shutdown: impl Future<Output = ()> + Send + 'static,
-) -> std::io::Result<()> {
-    let handle = Handle::new();
-    let signalled = handle.clone();
-    tokio::spawn(async move {
-        shutdown.await;
-        signalled.graceful_shutdown(None);
-    });
-    axum_server::from_tcp_rustls(listener, config)?
-        .handle(handle)
-        .serve(app.into_make_service())
-        .await
-}
-
+/// A self-signed certificate for `localhost`, shared by the tests that serve TLS.
 #[cfg(test)]
-mod tests {
-    use std::net::SocketAddr;
-
-    use googletest::prelude::*;
-    use tokio::sync::oneshot;
-
-    use super::*;
-
+pub(crate) mod test_pair {
     /// A self-signed certificate for `localhost`, as PEM.
-    struct Pair {
-        cert: String,
-        key: String,
+    pub struct Pair {
+        pub cert: String,
+        pub key: String,
     }
 
-    fn pair() -> anyhow::Result<Pair> {
+    pub fn pair() -> anyhow::Result<Pair> {
         let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
         Ok(Pair {
             cert: generated.cert.pem(),
             key: generated.signing_key.serialize_pem(),
         })
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use axum::Router;
+    use googletest::prelude::*;
+    use tokio::sync::oneshot;
+
+    use super::test_pair::{Pair, pair};
+    use super::*;
 
     /// Writes `pair` into `dir` and names the files.
     fn write(dir: &std::path::Path, pair: &Pair) -> anyhow::Result<TlsFiles> {
@@ -135,9 +118,19 @@ mod tests {
         let addr = listener.local_addr()?;
         let app = Router::new().route("/healthz", axum::routing::get(|| async { "ok" }));
         let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(serve(listener.into_std()?, config, app, async {
-            stopped.await.ok();
-        }));
+        let task = tokio::spawn(crate::serve::serve(
+            listener.into_std()?,
+            Some(config),
+            app,
+            async {
+                stopped.await.ok();
+            },
+            crate::serve::Limits {
+                first_request: Duration::from_secs(10),
+                idle: Duration::from_secs(10),
+                max_connections: 512,
+            },
+        ));
         Ok((addr, stop, task))
     }
 
@@ -224,23 +217,6 @@ mod tests {
         // Assert
         let message = error.map(|error| format!("{error:#}")).unwrap_or_default();
         assert_that!(message, contains_substring(files.key.display().to_string()));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn serve_returns_once_shutdown_resolves() -> anyhow::Result<()> {
-        // Arrange
-        let a = pair()?;
-        let dir = tempfile::tempdir()?;
-        let config = load(&write(dir.path(), &a)?).await?;
-        let (_addr, stop, task) = start(config).await?;
-
-        // Act
-        stop.send(()).ok();
-        let result = task.await?;
-
-        // Assert
-        assert_that!(result, ok(()));
         Ok(())
     }
 }

@@ -28,7 +28,7 @@ mail = { path = "crates/mail" }
 
 anyhow = "1"
 argon2 = "0.5"
-# Without `tokio` and `http1`: `server` and the CLI's tests add them, to serve with `axum::serve`.
+# Without `tokio` and `http1`: the tests of `api` and `cli` add them, to serve with `axum::serve`.
 axum = { version = "0.8", default-features = false, features = ["form", "json", "macros", "matched-path", "original-uri", "query", "tower-log", "tracing"] }
 # The server's HTTPS listener, with certificate reload. rustls with ring, as the rest of the tree uses, so no
 # aws-lc-rs and no C toolchain.

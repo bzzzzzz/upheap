@@ -10,6 +10,7 @@ mod assets;
 mod config;
 mod database;
 mod mail_command;
+mod serve;
 mod team_command;
 mod terminal;
 mod tls;
@@ -32,6 +33,13 @@ use tracing_subscriber::fmt::writer::BoxMakeWriter;
 /// threads on a lock and makes a busy multi-threaded server markedly slower.
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// How long a new connection has to send its first request, or finish a TLS handshake, before it is closed.
+const FIRST_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+/// How long an idle HTTP/1 connection is kept open for its next request. Longer than the 600 s Google's load balancers
+/// keep an idle connection to a backend, so a proxy never sends a request down a connection the server has just
+/// closed; nginx, ALB and Caddy keep theirs for less.
+const IDLE_TIMEOUT: StdDuration = StdDuration::from_secs(620);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -134,20 +142,26 @@ async fn run(config: Config) -> anyhow::Result<()> {
         );
     }
     tracing::info!(addr = %config.bind_addr, base_url = %config.base_url, tls = tls.is_some(), mail, "listening");
-    match tls {
+    let tls_config = match tls {
         Some((tls_config, files)) => {
             tls::spawn_reload(tls_config.clone(), files);
-            tls::serve(listener.into_std()?, tls_config, app, shutdown_signal())
-                .await
-                .context("server failed")?;
+            Some(tls_config)
         }
-        None => {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await
-                .context("server failed")?;
-        }
-    }
+        None => None,
+    };
+    serve::serve(
+        listener.into_std()?,
+        tls_config,
+        app,
+        shutdown_signal(),
+        serve::Limits {
+            first_request: FIRST_REQUEST_TIMEOUT,
+            idle: IDLE_TIMEOUT,
+            max_connections: config.max_connections,
+        },
+    )
+    .await
+    .context("server failed")?;
     tracing::info!("shut down cleanly");
     Ok(())
 }
