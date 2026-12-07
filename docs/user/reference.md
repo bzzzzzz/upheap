@@ -71,11 +71,12 @@ block holds a mockup or widget: HTML with inline CSS and SVG, shown live in a sa
 can't reach your session. Scripts don't run; interaction is CSS only (`:hover`, `:checked`, `<details>`). Every block
 shows who published it above its frame. Images go in only as `data:` URLs, a block holds at most 256 KB (a bigger one
 refuses the version, naming its line), and another info string, such as `text`, shows HTML as code. A ` ```mermaid `
-block is drawn as a diagram in the web app. A ` ```chart ` block holds one JSON object with `type`, `x`, `series`
-and `data` rows, and is drawn as a bar, line or pie chart; a broken one is refused, naming its line. Optional are a
-`title`, `stacked` for bars, a series' `unit`, and `null` in a row for a gap; a chart has 1 to 8 series and 1 to 1,000
-rows, a pie has one series, at most 8 slices and no negative values, and a key it doesn't know is refused. With
-`--quiet`, `add` and
+block is drawn as a diagram in the web app; it can't turn on HTML labels or set its own CSS or fonts, and one that
+loads an image from an address shows as its code. A ` ```chart ` block holds one JSON object with `type`, `x`,
+`series` and `data` rows, and is drawn as a bar, line or pie chart; a broken one is refused, naming its line.
+Optional are a `title`, `stacked` for bars, a series' `unit`, and `null` in a row for a gap; a chart has 1 to 8 series
+and 1 to 1,000 rows, a pie has one series, at most 8 slices and no negative values, and a key it doesn't know is
+refused. With `--quiet`, `add` and
 `revise` print the document's name, and `show` prints the source alone, byte for byte when piped, to use as a script's
 input. `upheap item show` and `doc list` list an item's documents, each with its comments: `3 comments, 1 new`, new
 meaning since its latest version was published. The text of `doc comment` and `doc reply` is an argument or `--file`
