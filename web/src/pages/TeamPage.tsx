@@ -565,17 +565,19 @@ function HeapActions({
 }
 
 /**
- * "Remove Sam Ortiz from Acme? They lose access to Launch and Support. Their items stay." Only the heaps still in use
- * are named, or counted when there are many. Removing a member deletes only their membership.
+ * "Remove Sam Ortiz from Acme? They lose access to Launch and Support. Their items stay. Acme's invite links
+ * stop working." Only the heaps still in use are named, or counted when there are many. Removing a member deletes their
+ * membership and revokes the team's working invite links, so they can't come back through one.
  */
 function removeQuestion(member: TeamMember, team: Team): string {
   const heaps = team.heaps.filter((heap) => heap.archived_at === null).map((heap) => heap.name);
   const access =
     heaps.length === 0 ? "" : ` They lose access to ${heaps.length > 3 ? `its ${heaps.length} heaps` : listOf(heaps)}.`;
-  // Their groups decide who is in the team, and the server can't say who signs in through the provider.
+  // Their groups decide who is in the team, and the server can't say who signs in through the provider. Such a team
+  // has no working invite links to end.
   const back = team.managed_by_groups
     ? " If their groups still include this team, they come back at their next sign-in."
-    : "";
+    : ` ${team.name}'s invite links stop working.`;
   return `Remove ${member.display_name} from ${team.name}?${access} Their items stay.${back}`;
 }
 
