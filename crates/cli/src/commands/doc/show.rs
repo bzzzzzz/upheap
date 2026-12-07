@@ -5,7 +5,7 @@
 use api_types::documents::{DocumentBlockKindDto, DocumentVersionDto};
 use clap::Args;
 
-use super::{document_link, publisher};
+use super::{AuthorMarks, document_link, publisher};
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs};
@@ -56,7 +56,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
                 "v{} of {} · {}, {}",
                 version.number,
                 version.document.versions.len(),
-                publisher(version.created_by.as_ref(), version.run_id),
+                publisher(version.created_by.as_ref(), version.run_id, AuthorMarks::Off),
                 version.created_label
             ))?;
             out.line(&document_link(&server, &heap, &at.key, name.number))?;

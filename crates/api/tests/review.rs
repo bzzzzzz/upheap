@@ -6,6 +6,8 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
+use domain::Duration;
+use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -838,5 +840,65 @@ async fn a_changed_reply_is_marked_for_the_next_run_and_the_mark_goes_when_a_run
         question(&after_second_run, 1)["changed_since_last_run"],
         eq(&json!(false))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn asking_for_changes_is_refused_when_someone_else_changed_the_item_since_it_was_read() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = reached_note(&w).await?;
+    let (bo, _) = w.app.register_as("bo@example.test", "Bo Kim").await?;
+    let me = w.app.send(Method::GET, "/api/v1/me", Some(&bo), None).await?;
+    let bo_id = me.body["user"]["id"].as_str().context("user id")?.to_owned();
+    let url = w.app.heap_url(&w.heap).await?;
+    let heap = w.app.send(Method::GET, &url, Some(&w.session), None).await?;
+    let team = heap.body["team_id"].as_str().context("team id")?.to_owned();
+    w.app.add_member(&team, &bo_id, Role::Member).await?;
+    w.app.clock.advance(Duration::from_minutes(1));
+    let old = w.get(&key).await?["changed_at"].clone();
+    w.app.clock.advance(Duration::from_minutes(1));
+    let comment = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{url}/items/{key}/comments"),
+            Some(&bo),
+            Some(json!({ "body": "Check the chain." })),
+        )
+        .await?;
+    let now = w.get(&key).await?["changed_at"].clone();
+
+    // Act
+    let refused = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/turn/redo", w.item_path(&key).await?),
+            Some(&w.session),
+            Some(json!({ "line": "Use the new CA.", "changed_at": old })),
+        )
+        .await?;
+    let again = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/turn/redo", w.item_path(&key).await?),
+            Some(&w.session),
+            Some(json!({ "line": "Use the new CA.", "changed_at": now })),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(comment.status, eq(StatusCode::CREATED));
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(code(&refused), some(eq("item_changed")));
+    expect_that!(title(&refused), contains_substring("Bo Kim commented on"));
+    expect_that!(
+        refused.body["hint"],
+        eq(&json!(now.as_i64().context("changed_at")?.to_string()))
+    );
+    expect_that!(again.status, eq(StatusCode::CREATED));
     Ok(())
 }

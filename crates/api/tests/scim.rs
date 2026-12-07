@@ -640,13 +640,13 @@ async fn a_group_matches_by_its_external_id_and_unmapped_groups_and_unlinked_peo
 #[gtest]
 #[tokio::test]
 async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_new_ones() -> Result<()> {
-    // Arrange: Sam has a password, and is in Ops through a pushed group, with a session, a CLI sign-in and a
+    // Arrange: Sam has a password, set while the server had no provider, and is in Ops through a pushed group, with a session, a CLI sign-in and a
     // personal token.
     let h = harness().await?;
     first_sign_in(&h, sam()).await?;
-    let link = h.app.make_reset_link("sam").await?;
-    let set_password = h
-        .app
+    let without_provider = h.app.with_registration_closed();
+    let link = without_provider.make_reset_link("sam").await?;
+    let set_password = without_provider
         .send(
             Method::POST,
             &format!("/api/v1/password-resets/{link}"),
@@ -740,7 +740,7 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
         .filter(|value| value.starts_with("upheap_oidc="))
         .collect();
     expect_that!(state_cookies, elements_are![contains_substring("Max-Age=0")]);
-    let link = h.app.make_reset_link("sam").await?;
+    let link = h.app.with_registration_closed().make_reset_link("sam").await?;
     let reset = h
         .app
         .send(
@@ -750,8 +750,8 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
             Some(json!({ "password": "another long password" })),
         )
         .await?;
-    expect_that!(reset.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(reset.body["code"], eq(&json!("account_deactivated")));
+    expect_that!(reset.status, eq(StatusCode::CONFLICT));
+    expect_that!(reset.body["code"], eq(&json!("account_provider_managed")));
     expect_that!(reset.session_cookie, none());
     let password_sign_in = h
         .app
@@ -1300,9 +1300,9 @@ async fn a_password_sign_in_during_the_deactivation_of_the_last_record_is_refuse
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
         let first = first_sign_in_as(&h, claims, &username).await?;
         let user_id = user_id_of(&me(&h.app, &first).await?)?;
-        let link = h.app.make_reset_link(&username).await?;
-        let set_password = h
-            .app
+        let without_provider = h.app.with_registration_closed();
+        let link = without_provider.make_reset_link(&username).await?;
+        let set_password = without_provider
             .send(
                 Method::POST,
                 &format!("/api/v1/password-resets/{link}"),
@@ -1664,13 +1664,13 @@ async fn deactivating_a_linked_person_takes_back_their_turns_and_empties_their_a
 #[gtest]
 #[tokio::test]
 async fn deactivating_a_linked_person_cancels_their_working_email_change_link() -> Result<()> {
-    // Arrange: Sam has a password, and asked, on a server with mail, to change the address.
+    // Arrange: Sam has a password, set while the server had no provider, and asked, on a server with mail, to change the address.
     let h = harness().await?;
     first_sign_in(&h, sam()).await?;
-    let link = h.app.make_reset_link("sam").await?;
+    let without_provider = h.app.with_registration_closed();
+    let link = without_provider.make_reset_link("sam").await?;
     let password = "sam has a long password";
-    let set_password = h
-        .app
+    let set_password = without_provider
         .send(
             Method::POST,
             &format!("/api/v1/password-resets/{link}"),

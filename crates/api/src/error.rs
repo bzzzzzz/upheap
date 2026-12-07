@@ -262,6 +262,11 @@ fn classify_service(err: &ServiceError) -> Classified {
             item_key: Some(key.to_string()),
             ..simple(StatusCode::CONFLICT, "item_held", Category::Conflict)
         },
+        ServiceError::ItemChanged { changed_at, .. } => Classified {
+            field: Some("changed_at"),
+            hint: Some(changed_at.as_millis().to_string()),
+            ..simple(StatusCode::CONFLICT, "item_changed", Category::Conflict)
+        },
         ServiceError::HeapParent(HeapParentError::Archived) => {
             simple(StatusCode::CONFLICT, "parent_archived", Category::Conflict)
         }
@@ -544,7 +549,9 @@ fn classify_service(err: &ServiceError) -> Classified {
             field: Some("param"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "option_not_in_team", Category::Caller)
         },
-        ServiceError::PasswordHashing(_) | ServiceError::RandomSource(_) => unexpected(),
+        ServiceError::PasswordHashing(_) | ServiceError::BlockingTask(_) | ServiceError::RandomSource(_) => {
+            unexpected()
+        }
         ServiceError::Store(store) => match StoreErrorKind::of(store) {
             StoreErrorKind::Unavailable => Classified {
                 status: StatusCode::SERVICE_UNAVAILABLE,
@@ -672,6 +679,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::NotAllowed { field } => ("field_not_allowed", Some(field.as_str())),
         ValidationError::UnsupportedImage => ("unsupported_image", Some(Field::Image.as_str())),
         ValidationError::TooManyImages { .. } => ("too_many_images", Some(Field::Source.as_str())),
+        ValidationError::TooManyBlocks { .. } => ("too_many_blocks", Some(Field::Source.as_str())),
         ValidationError::ChartInvalid { .. } => ("chart_invalid", Some(Field::Source.as_str())),
         ValidationError::HtmlTooLarge { .. } => ("html_too_large", Some(Field::Source.as_str())),
         ValidationError::UnknownVersion => ("unknown_version", Some(Field::Version.as_str())),

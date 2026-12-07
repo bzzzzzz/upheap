@@ -41,7 +41,9 @@ impl Services {
     /// Makes a reset link for the account `login` names: an email address when it has an `@`, a username otherwise.
     /// It works for an hour, and cancels any link of the user that still worked.
     ///
-    /// Fails with [`ServiceError::NotFound`] when no account has that name. There is no caller to authorize: the
+    /// Fails with [`ServiceError::NotFound`] when no account has that name, and with
+    /// [`ServiceError::AccountProviderManaged`] for an account with an identity at the configured provider, which has
+    /// no password in Upheap: a password would let it sign in past the provider. There is no caller to authorize: the
     /// operator runs it on the server, which is the permission. The audit entry is in the user's personal team with
     /// the user as its actor, since an entry needs an account as its actor and the operator has none; its diff says
     /// who made the link.
@@ -49,6 +51,7 @@ impl Services {
         self.ensure_password_sign_in()?;
         let login = Login::parse(login.trim()).ok_or(ServiceError::NotFound)?;
         let user = self.find_user_by_login(&login).await?.ok_or(ServiceError::NotFound)?;
+        self.refuse_provider_account(user.id).await?;
         let actor = user.id;
         self.make_reset_link(user, "operator", actor).await
     }
@@ -64,8 +67,9 @@ impl Services {
     ///
     /// Everything after the count happens in a task of its own, after the answer: for an address an account has,
     /// the link is made as the operator's is and the mail is sent; nothing is written or sent for an address no
-    /// account has. So the answer takes as long for a known address as for an unknown one, and never waits for
-    /// the provider.
+    /// account has, nor for an account with an identity at the configured provider: it has no password in Upheap,
+    /// and a reset would give it one to sign in past the provider. So the answer takes as long for a known address
+    /// as for an unknown one, and never waits for the provider.
     pub async fn request_password_reset(&self, email: &str) -> Result<(), ServiceError> {
         self.ensure_password_sign_in()?;
         if self.mail.is_none() {
@@ -100,6 +104,14 @@ impl Services {
             }
         };
         let user_id = user.id;
+        match self.is_provider_account(user_id).await {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => {
+                tracing::warn!(%user_id, ?error, "can't check the account's provider for a reset request");
+                return;
+            }
+        }
         let made = match self.make_reset_link(user, "mail", user_id).await {
             Ok(made) => made,
             Err(error) => {
@@ -172,8 +184,11 @@ impl Services {
     /// Sets a new password for the link's user, and signs the caller in as them, in one transaction.
     ///
     /// The link must work: an unknown token fails with [`ServiceError::NotFound`], and a used, cancelled or ended
-    /// link with [`ServiceError::ResetLink`], before the password is looked at. Then an empty or unacceptable
-    /// password fails with [`ValidationError`] and leaves the link working. The new password may equal the old one.
+    /// link with [`ServiceError::ResetLink`], before the password is looked at. So does an account with an identity at
+    /// the configured provider, with [`ServiceError::AccountProviderManaged`], and its working links are cancelled, so
+    /// opening the link again says it no longer works: a link made while the server had no provider, or by mail before
+    /// the request refused such accounts, mustn't give it a password. Then an empty or unacceptable password fails with [`ValidationError`] and
+    /// leaves the link working. The new password may equal the old one.
     ///
     /// Setting it marks the link used (a conditional update, so of two requests racing for one link exactly one wins
     /// and the other fails like a used link), and ends every sign-in of the user: their unused authorization codes, web
@@ -190,14 +205,20 @@ impl Services {
         if let Some(error) = link.state(self.now()).error() {
             return Err(error.into());
         }
+        let user = self.load_reset_link_user(&link).await?;
+        if self.is_provider_account(user.id).await? {
+            store::password_resets::cancel_working_reset_links(&self.db, user.id, self.now()).await?;
+            return Err(ServiceError::AccountProviderManaged);
+        }
         if new.is_empty() {
             return Err(ValidationError::Empty { field: Field::Password }.into());
         }
         validate_new_password(new)?;
-        let user = self.load_reset_link_user(&link).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let new = new.to_owned();
-        let new_hash = self.run_blocking(move || hash_password(&new)).await?;
+        let new_hash = self
+            .run_blocking(&self.hash_permits, move || hash_password(&new))
+            .await?;
 
         // After the hashing, which takes a while.
         let now = self.now();

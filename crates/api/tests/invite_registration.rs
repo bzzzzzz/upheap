@@ -362,6 +362,59 @@ async fn a_taken_username_with_an_ended_link_says_the_link_ended() -> Result<()>
     Ok(())
 }
 
+/// A removed member can't come back through a link they know, with their own account or a new one, even when
+/// registration is closed: the removal revoked every working link of the team, each in the team's activity.
+#[gtest]
+#[tokio::test]
+async fn removing_a_member_revokes_every_working_link() -> Result<()> {
+    // Arrange
+    let setup = setup().await?;
+    let closed = setup.app.with_registration_closed();
+    let (joined_id, joined_token) = make_link(&setup).await?;
+    let (other_id, other_token) = make_link(&setup).await?;
+    let eve = register_through(&closed, &joined_token, form("eve")).await?;
+    let eve_cookie = eve.session_cookie.clone().context("no session cookie")?;
+    let eve_id = eve.body["user"]["id"].as_str().context("no user id")?.to_owned();
+    let member_url = setup.app.member_url(&setup.team_id, &eve_id).await?;
+    let removed = setup
+        .app
+        .send(Method::DELETE, &member_url, Some(&setup.ana), None)
+        .await?;
+    anyhow::ensure!(
+        removed.status == StatusCode::NO_CONTENT,
+        "remove failed: {}",
+        removed.body
+    );
+
+    // Act
+    let registered = register_through(&closed, &joined_token, form("mallory")).await?;
+    let through_other = register_through(&closed, &other_token, form("trent")).await?;
+    let joined = closed
+        .send(
+            Method::POST,
+            &format!("/api/v1/invites/{joined_token}/join"),
+            Some(&eve_cookie),
+            None,
+        )
+        .await?;
+
+    // Assert
+    assert_problem(&registered, StatusCode::CONFLICT, "invite_link_revoked").await;
+    assert_problem(&through_other, StatusCode::CONFLICT, "invite_link_revoked").await;
+    assert_problem(&joined, StatusCode::CONFLICT, "invite_link_revoked").await;
+    let revoked: Vec<Value> = team_audit(&setup)
+        .await?
+        .into_iter()
+        .filter(|entry| entry["action"] == json!("invite_link_revoked"))
+        .map(|entry| entry["entity"]["id"].clone())
+        .collect();
+    expect_that!(
+        revoked,
+        unordered_elements_are![eq(&json!(joined_id)), eq(&json!(other_id))]
+    );
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_stranger_removed_after_registering_keeps_their_account() -> Result<()> {

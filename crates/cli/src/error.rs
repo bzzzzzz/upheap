@@ -110,6 +110,9 @@ pub enum CliError {
     TokenStore(#[from] TokenStoreError),
     #[error("can't write the output")]
     Output(#[from] std::io::Error),
+    /// `work run` couldn't make the random marker that fences the server's text in a brief.
+    #[error("couldn't make a random marker for the run's brief")]
+    NoMarker(#[source] getrandom::Error),
     /// A `/work` route answered `404`: an older server without the `/work` routes.
     #[error("This server doesn't run agents.")]
     NoAgents,
@@ -210,7 +213,7 @@ impl CliError {
             Self::Login(LoginError::Loopback(LoopbackError::TimedOut(_)) | LoginError::Cancelled) => 4,
             Self::Login(LoginError::Refused { .. } | LoginError::DeviceCodeExpired) => 4,
             Self::Login(LoginError::Random(_) | LoginError::NoCode) => 1,
-            Self::Output(_) => 1,
+            Self::Output(_) | Self::NoMarker(_) => 1,
             Self::Reported { exit_code } => *exit_code,
         }
     }
@@ -399,6 +402,14 @@ impl CliError {
             && let Some(key) = &problem.item_key
         {
             return Some(format!("upheap item take-back {key}"));
+        }
+        if let Some(problem) = self.problem()
+            && problem.code == "item_changed"
+            && let Some(changed_at) = &problem.hint
+        {
+            return Some(format!(
+                "read the item with `upheap item show`, then run the same command again with --changed-at {changed_at}"
+            ));
         }
         if let Some(hint) = self.problem().and_then(run_hint) {
             return Some(hint);
@@ -702,6 +713,22 @@ mod tests {
             name: "k3x9a".to_owned(),
             source: problem(status, code),
         }
+    }
+
+    #[gtest]
+    fn a_send_refused_as_changed_says_to_read_the_item_and_repeat_with_the_new_changed_at() {
+        let ClientError::Problem { mut problem, body } = problem(409, "item_changed") else {
+            unreachable!()
+        };
+        problem.hint = Some("1798804800000".to_owned());
+        let error = CliError::Client(ClientError::Problem { problem, body });
+
+        expect_that!(
+            error.to_message().last(),
+            some(eq(
+                "hint: read the item with `upheap item show`, then run the same command again with --changed-at 1798804800000"
+            ))
+        );
     }
 
     #[gtest]

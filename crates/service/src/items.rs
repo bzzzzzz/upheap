@@ -117,6 +117,9 @@ pub struct ItemView {
     pub step_origins: HashMap<StepNumber, ItemOrigin>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     pub not_sent: Option<NotSent>,
+    /// The time of the newest entry of the item's history, as a response for one item reads it. `None` in lists, and on
+    /// an item with no history.
+    pub changed_at: Option<Timestamp>,
 }
 
 /// Why an item added to a heap that prepares was not sent to an agent.
@@ -544,6 +547,7 @@ impl Services {
                 origin: None,
                 step_origins: HashMap::new(),
                 not_sent: None,
+                changed_at: None,
             }
         };
 
@@ -817,6 +821,7 @@ impl Services {
                     origin: None,
                     step_origins: HashMap::new(),
                     not_sent: None,
+                    changed_at: None,
                 }
             })
             .collect();
@@ -1071,6 +1076,8 @@ impl Services {
             origin,
             step_origins: HashMap::new(),
             not_sent,
+            // The time of its `item_created` entry.
+            changed_at: Some(now),
         })
     }
 
@@ -1101,6 +1108,11 @@ impl Services {
     }
 
     pub async fn find_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
+        // The newest entry's time is read before the item and its children, not after: these reads hold no lock and
+        // share no snapshot, so a change can commit between them. Read first, the value is then at worst older than
+        // the body, which costs one needless refusal. Read last, it could cover a change the body lacks, and a send
+        // with it would pass over that change. It replaces the value `build_item_view` reads.
+        let changed_at = store::audit::find_latest_entry_time(&self.db, *item_id.as_uuid()).await?;
         let item = store::items::find_item(&self.db, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
@@ -1126,6 +1138,7 @@ impl Services {
             self.now(),
         )
         .await
+        .map(|view| ItemView { changed_at, ..view })
     }
 
     /// Applies a partial edit if the item is still at version `expected`. New tags must belong to the item's
@@ -1609,6 +1622,7 @@ pub(crate) async fn build_item_view(
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, membership.user_id, &item).await?;
     let turns = build_item_turn_views(db, item.id).await?;
+    let changed_at = store::audit::find_latest_entry_time(db, *item.id.as_uuid()).await?;
     Ok(ItemView {
         origin,
         parameters: describe_values(&item, &parameters),
@@ -1621,6 +1635,7 @@ pub(crate) async fn build_item_view(
         became_heaps: Some(became_heaps),
         step_origins,
         not_sent: None,
+        changed_at,
         created_by,
         closed_by,
         allowance,

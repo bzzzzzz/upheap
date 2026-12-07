@@ -126,7 +126,9 @@ Only revisions whose image is still in the repository can start, so a rollback r
 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) builds the `upheap` CLI and the `upheap-server`
 binary (web app embedded) for Apple silicon macOS and x86_64 and aarch64 Linux when a `vX.Y.Z` tag is pushed,
 publishes the six archives and `SHA256SUMS` as a GitHub Release, and updates the cask in `bzzzzzz/homebrew-tap`, which
-installs only the CLI. Why it is built this way is in
+installs only the CLI. Each archive gets a build provenance attestation, and the repository's immutable releases
+setting makes GitHub refuse any change to a published release's assets; the run checks both before it touches the
+tap. Why it is built this way is in
 [decisions.md](../dev/decisions.md#30-the-cli-ships-as-a-homebrew-cask-from-its-own-tap-built-by-a-hand-written-workflow).
 
 To cut a release:
@@ -151,14 +153,18 @@ Recovering from a failed run:
   publishes nothing. When it is in the way of the tag you meant, the owner turns the ruleset "Release tags: never
   moved or deleted" off in the repository's settings, deletes the tag (`git push origin :refs/tags/vX.Y.Z`), and
   turns the ruleset back on.
-- **A bad published release:** publish a new patch version. Never replace its assets.
+- **A bad published release:** publish a new patch version. GitHub refuses to replace its assets.
+- **"Release vX.Y.Z was published but isn't immutable":** immutable releases were off when it was published, and a
+  release doesn't become immutable later. Turn the setting on (one-time setup below), then bump to the next patch
+  version and tag that. The cask stays on the previous version until then.
 
 ### One-time setup
 
-The tap repository, the `release` environment, a deploy key that can write to the tap, and the environment's secret
-that holds the key. `OWNER_ID` is the owner's numeric user ID (`gh api user --jq .id`):
+Immutable releases, the tap repository, the `release` environment, a deploy key that can write to the tap, and the
+environment's secret that holds the key. `OWNER_ID` is the owner's numeric user ID (`gh api user --jq .id`):
 
 ```sh
+gh api -X PUT repos/bzzzzzz/upheap/immutable-releases
 gh repo create bzzzzzz/homebrew-tap --public --add-readme --description "Homebrew tap for Upheap"
 gh api -X PUT repos/bzzzzzz/upheap/environments/release --input - <<EOF
 {"reviewers": [{"type": "User", "id": $OWNER_ID}], "prevent_self_review": false,

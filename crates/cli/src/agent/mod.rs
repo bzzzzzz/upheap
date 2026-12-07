@@ -173,7 +173,8 @@ pub struct PullRequestError(pub String);
 
 /// The pull requests a machine can read, with its own `gh`.
 pub trait PullRequests: Send + Sync {
-    /// What `gh pr view <url> --json state,mergeable,comments,reviews,statusCheckRollup` prints, as JSON text.
+    /// What `gh pr view --json state,mergeable,comments,reviews,statusCheckRollup -- <url>` prints, as JSON text. The
+    /// address comes after `--`, so `gh` never reads it as a flag.
     fn view(&self, url: &str) -> Pin<Box<dyn Future<Output = Result<String, PullRequestError>> + Send + '_>>;
 }
 
@@ -188,9 +189,10 @@ impl PullRequests for SystemPullRequests {
                 .args([
                     "pr",
                     "view",
-                    &url,
                     "--json",
                     "state,mergeable,comments,reviews,statusCheckRollup",
+                    "--",
+                    &url,
                 ])
                 .stdin(std::process::Stdio::null())
                 .output()

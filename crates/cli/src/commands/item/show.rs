@@ -10,7 +10,7 @@ use clap::Args;
 
 use super::common::locate_item;
 use crate::commands::comment::comment_lines;
-use crate::commands::doc::document_rows;
+use crate::commands::doc::{AuthorMarks, author_mark, document_rows};
 use crate::commands::heap_api::{HeapApi, indented_context};
 use crate::commands::work::end_word;
 use crate::commands::work::run::format_duration;
@@ -65,7 +65,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
             history.body.trim()
         ))?,
         (Mode::Human, history) => {
-            render_item(&item.value, app.env.now, out)?;
+            render_item(&item.value, app.env.now, AuthorMarks::Off, out)?;
             if let Some(history) = history {
                 render_history(&history.value, out)?;
             }
@@ -74,12 +74,13 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
     Ok(())
 }
 
-/// What `item show` prints for `item` in human mode, without colour: the text an agent's brief carries.
-pub(crate) fn item_text(item: &ItemDto, now: jiff::Timestamp) -> String {
-    human_text(|out| render_item(item, now, out))
+/// What `item show` prints for `item` in human mode, without colour: the text an agent's brief carries. With marks,
+/// its comments and replies say who wrote them.
+pub(crate) fn item_text(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks) -> String {
+    human_text(|out| render_item(item, now, marks, out))
 }
 
-fn render_item(item: &ItemDto, now: jiff::Timestamp, out: &mut Output) -> std::io::Result<()> {
+fn render_item(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     let head = [vec![
         Cell::toned(item.key.clone(), Tone::Strong),
         Cell::new(item.title.clone()),
@@ -127,9 +128,9 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, out: &mut Output) -> std::i
         }
     }
     render_documents(item, out)?;
-    render_comments(item, out)?;
+    render_comments(item, marks, out)?;
     render_steps(item, out)?;
-    render_questions(item, out)?;
+    render_questions(item, marks, out)?;
     render_turns(item, out)?;
     render_runs(item, out)
 }
@@ -315,8 +316,8 @@ fn render_documents(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 }
 
 /// The item's comments, when it has any: a heading and then the thread as `comment list` prints it.
-fn render_comments(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
-    let lines = comment_lines(item);
+fn render_comments(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
+    let lines = comment_lines(item, marks);
     if lines.is_empty() {
         return Ok(());
     }
@@ -367,7 +368,7 @@ fn render_steps(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 
 /// The item's questions and requests, when it has any, in number order: a line with the question's name, kind, state
 /// and step, then its text, details, choices and reply, aligned under the name.
-fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+fn render_questions(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     // `null` (a list row) reads as no questions; `item show` reads a single item, which always has the array.
     let questions = item.questions.as_deref().unwrap_or_default();
     if questions.is_empty() {
@@ -390,7 +391,7 @@ fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
             head.push_str(" · changed since your last run");
         }
         out.line(&format!("  {name:<width$}  {head}"))?;
-        for line in question_lines(&item.key, question) {
+        for line in question_lines(&item.key, question, marks) {
             out.line(&format!("{indent}{line}"))?;
         }
     }
@@ -398,7 +399,7 @@ fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 }
 
 /// What goes under a question's head line, each line relative to the column the text starts at.
-fn question_lines(key: &str, question: &QuestionDto) -> Vec<String> {
+fn question_lines(key: &str, question: &QuestionDto, marks: AuthorMarks) -> Vec<String> {
     let mut lines = Vec::new();
     // A document review's link and piece are its document's page and name, which its document line says.
     if let Some(review) = question
@@ -436,6 +437,9 @@ fn question_lines(key: &str, question: &QuestionDto) -> Vec<String> {
             .map(String::as_str)
             .collect();
         let mut arrow = String::from("→");
+        if let Some(mark) = author_mark(reply.replied_by.as_ref(), None, marks) {
+            arrow.push_str(&format!(" ({mark})"));
+        }
         if !picked.is_empty() {
             arrow.push_str(&format!(" {}", picked.join(", ")));
         }
@@ -587,6 +591,9 @@ fn fields(item: &ItemDto, now: jiff::Timestamp) -> Vec<Vec<Cell>> {
             Cell::new(with_author(label, item.closed_by.as_ref())),
         ]);
     }
+    if let Some(changed_at) = item.changed_at {
+        rows.push(vec![Cell::new("Changed at"), Cell::new(changed_at.to_string())]);
+    }
     rows
 }
 
@@ -704,4 +711,40 @@ fn render_history(log: &AuditLogDto, out: &mut Output) -> std::io::Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn answered(replied_by: Uuid) -> googletest::Result<QuestionDto> {
+        Ok(serde_json::from_value(json!({
+            "number": 1, "kind": "question", "text": "Which one?", "details": null, "choices": ["A", "B"],
+            "many": false, "step": null, "review": null, "document": null, "state": "answered",
+            "asked_by": null, "asked_at": 0, "asked_label": "today",
+            "reply": {
+                "picked": [0], "comment": "ok", "replied_by": { "id": replied_by, "display_name": "Ada" },
+                "replied_at": 0, "replied_label": "today",
+            },
+            "version": 1, "allowed_actions": [],
+        }))?)
+    }
+
+    #[gtest]
+    fn a_reply_is_marked_by_account_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
+        let holder = Uuid::from_u128(1);
+        let question = answered(Uuid::from_u128(2))?;
+        let by_holder = answered(holder)?;
+        let marks = AuthorMarks::RelativeTo(Some(holder));
+
+        let lines = |question, marks| question_lines("k3x9a", question, marks);
+
+        verify_that!(lines(&question, marks).last(), some(eq("→ (a teammate) A \"ok\"")))?;
+        verify_that!(lines(&by_holder, marks).last(), some(eq("→ (the person) A \"ok\"")))?;
+        verify_that!(lines(&question, AuthorMarks::Off).last(), some(eq("→ A \"ok\"")))
+    }
 }

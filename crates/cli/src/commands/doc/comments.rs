@@ -7,6 +7,7 @@ use api_types::documents::{DocumentCommentDto, DocumentCommentListDto};
 use clap::Args;
 
 use crate::commands::comment::entry_lines;
+use crate::commands::doc::AuthorMarks;
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs};
@@ -115,6 +116,7 @@ fn thread_lines(thread: &Thread<'_>) -> Vec<String> {
             comment.run_id,
             &comment.created_label,
             &comment.body,
+            AuthorMarks::Off,
         ) {
             lines.push(if line.is_empty() {
                 line

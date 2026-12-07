@@ -1196,7 +1196,7 @@ Activity, Data) under a ⋯, then:
   heaps use it. Archiving an option there names the heaps whose open items switch.
 - **Members**, with a search whose results are a listbox under it (arrows move, Enter adds), member rows with an
   avatar, role, Make admin or Make member and Remove, and Leave team, or why the only admin can't leave. Removing a
-  member says which heaps they lose and that their items stay. It's confirmed inline on a wide screen and in the
+  member says which heaps they lose, that their items stay, and that the team's invite links stop working. It's confirmed inline on a wide screen and in the
   member's actions sheet on a phone, where heap rows open the heap.
 
 For an admin, Members also holds **Invite link** beside the search (under it on a phone) and the team's working links

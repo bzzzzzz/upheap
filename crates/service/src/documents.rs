@@ -5,6 +5,7 @@
 //! it was published.
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 use domain::audit::AuditAction;
 use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
@@ -22,6 +23,10 @@ use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_
 use crate::audit::describe_new_document_version;
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
+
+/// How long a document diff may run, from when it starts. Well under the 30 s request timeout; a normal diff takes
+/// milliseconds. Real time, not the injected clock: it bounds CPU.
+const DIFF_DEADLINE: Duration = Duration::from_secs(1);
 
 /// A document with a summary of each of its versions, oldest first. Who made the document and when is its first
 /// version's.
@@ -249,7 +254,12 @@ impl Services {
             .filter(|from| *from < to.version.version.number)
             .ok_or(ValidationError::FromNotOlder)?;
         let from = build_version_view(&self.db, document, Some(from), None).await?;
-        let blocks = diff_blocks(&block_sides(&from.blocks), &block_sides(&to.blocks));
+        let (old, new) = (block_sides(&from.blocks), block_sides(&to.blocks));
+        let blocks = self
+            .run_blocking(&self.diff_permits, move || {
+                Ok(diff_blocks(&old, &new, Instant::now() + DIFF_DEADLINE))
+            })
+            .await?;
         Ok(DocumentDiffView {
             from: from.version,
             to: to.version,
