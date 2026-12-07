@@ -20,7 +20,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_document_version;
-use crate::diff_budget::{DiffBudget, off_workers};
+use crate::diff_budget::{DiffBudget, run_off_workers};
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
 
@@ -251,7 +251,7 @@ impl Services {
             .ok_or(ValidationError::FromNotOlder)?;
         let from = build_version_view(&self.db, document, Some(from), None).await?;
         let (old, new) = (block_sides(&from.blocks), block_sides(&to.blocks));
-        let blocks = off_workers(move || diff_within_budget(&old, &new)).await;
+        let blocks = run_off_workers(move || diff_within_budget(&old, &new)).await;
         Ok(DocumentDiffView {
             from: from.version,
             to: to.version,
@@ -401,11 +401,11 @@ async fn build_version_view(
     })
 }
 
-/// The diff from `old` to `new`, with its word diffs given a read's budget: a version may hold dozens of long blocks
-/// with their words reordered, each of which takes about a second to diff in full.
+/// The diff from `old` to `new` within a read's budget: a version may hold dozens of long blocks with their words
+/// reordered, each of which takes about a second to diff in full, or so many short blocks that matching them does.
 fn diff_within_budget(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
     let budget = DiffBudget::start();
-    diff_blocks(old, new, |old, new| budget.diff(old, new))
+    diff_blocks(old, new, Some(budget.ends()), |old, new| budget.diff(old, new))
 }
 
 fn block_sides(blocks: &[BlockView]) -> Vec<BlockSide> {
@@ -511,11 +511,12 @@ mod tests {
 
     #[gtest]
     fn a_diff_of_many_costly_blocks_gives_up_its_word_diffs_within_the_budget() {
-        // 50 blocks of 10,000 one-letter words, about 1 MB in all, each with its words reversed in the new version:
-        // every word is shared, so the count lets each through, and each full word diff takes about a second.
+        // 200 blocks of 10,000 one-letter words, each with its words reversed in the new version: every word is shared,
+        // so the count lets each through, and each full word diff takes about a second. A deadline per block alone
+        // would take 200 times 20 ms, well past the bound.
         let (before, after) = reordered_pair(&random_words(10_000), 10_000);
-        let old: Vec<_> = (0..50).map(|n| paragraph(format!("old{n}"), before.clone())).collect();
-        let new: Vec<_> = (0..50).map(|n| paragraph(format!("new{n}"), after.clone())).collect();
+        let old: Vec<_> = (0..200).map(|n| paragraph(format!("old{n}"), before.clone())).collect();
+        let new: Vec<_> = (0..200).map(|n| paragraph(format!("new{n}"), after.clone())).collect();
         let started = Instant::now();
 
         let blocks = diff_within_budget(&old, &new);
@@ -529,6 +530,24 @@ mod tests {
                 field!(DiffBlock.words, none())
             ))
         );
-        expect_that!(blocks.len(), eq(50));
+        expect_that!(blocks.len(), eq(200));
+    }
+
+    #[gtest]
+    fn a_diff_of_many_blocks_with_none_in_common_matches_them_within_the_budget() {
+        // 40,000 one-word blocks, about 120 KB, and as many others: matching their keys in full takes about 18 s.
+        let old: Vec<_> = (0..40_000)
+            .map(|n| paragraph(format!("old{n}"), "a".to_owned()))
+            .collect();
+        let new: Vec<_> = (0..40_000)
+            .map(|n| paragraph(format!("new{n}"), "b".to_owned()))
+            .collect();
+        let started = Instant::now();
+
+        let blocks = diff_within_budget(&old, &new);
+
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
+        expect_that!(blocks.len(), eq(40_000));
+        expect_that!(blocks, each(field!(DiffBlock.change, eq(&BlockChange::Changed))));
     }
 }

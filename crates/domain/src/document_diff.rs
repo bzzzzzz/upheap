@@ -4,7 +4,9 @@
 //! block. The `-2`, `-3` of a repeat is left out, since it moves when a copy is added or removed earlier. Between two
 //! matched blocks, the removed and the added ones are paired in order as changed blocks.
 
-use similar::{Algorithm, DiffTag, capture_diff_slices};
+use std::time::Instant;
+
+use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 
 use crate::document::{BlockKey, BlockKind};
 use crate::text::Context;
@@ -49,11 +51,15 @@ pub struct DiffBlock {
 ///
 /// `word_diff` makes the word diff of a changed text block's old and new text, or gives `None` to show both in full.
 ///
-/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is cheap at that size. A
-/// changed text block's word diff costs what `word_diff` lets it, up to what [`MAX_WORD_DIFF_CHARS`] gives.
+/// Nothing caps a version's blocks, and a 1 MB version of short blocks can hold hundreds of thousands, where the diff
+/// of the keys takes minutes when the two versions share few of them. So it stops at `deadline` when there is one:
+/// past it, the rest of the two versions is matched coarsely, as removed and added blocks paired as changed, which is
+/// still a true account of the change. A changed text block's word diff costs what `word_diff` lets it, up to what
+/// [`MAX_WORD_DIFF_CHARS`] gives.
 pub fn diff_blocks(
     old: &[BlockSide],
     new: &[BlockSide],
+    deadline: Option<Instant>,
     word_diff: impl Fn(&str, &str) -> Option<WordDiff>,
 ) -> Vec<DiffBlock> {
     let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
@@ -62,7 +68,7 @@ pub fn diff_blocks(
     // The gap being collected: unmatched old and new blocks since the last matched one.
     let mut removed: Vec<&BlockSide> = Vec::new();
     let mut added: Vec<&BlockSide> = Vec::new();
-    for op in capture_diff_slices(Algorithm::Myers, &old_keys, &new_keys) {
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old_keys, &new_keys, deadline) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if tag == DiffTag::Equal {
             flush_gap(&mut blocks, &mut removed, &mut added, &word_diff);
@@ -138,7 +144,7 @@ mod tests {
 
     /// [`super::diff_blocks`] with word diffs that have no deadline.
     fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
-        super::diff_blocks(old, new, |old, new| diff_words(old, new, None))
+        super::diff_blocks(old, new, None, |old, new| diff_words(old, new, None))
     }
 
     fn side(key: &str, kind: BlockKind, text: &str) -> BlockSide {
@@ -310,6 +316,39 @@ mod tests {
         expect_that!(changes(&diff), elements_are![eq(&Changed)]);
         expect_that!(diff[0].words, none());
         expect_that!(diff[0].block.text.len(), gt(MAX_WORD_DIFF_CHARS));
+    }
+
+    #[gtest]
+    fn past_the_deadline_the_middle_is_paired_coarsely_and_the_ends_still_match() {
+        // In full, the middle's "s" would match; past the deadline only the shared opening and ending do.
+        let old = [
+            para("a", "One."),
+            para("m1", "Old."),
+            para("s", "Kept."),
+            para("m2", "Gone."),
+            para("z", "End."),
+        ];
+        let new = [
+            para("a", "One."),
+            para("n1", "New."),
+            para("s", "Kept."),
+            para("n2", "Here."),
+            para("z", "End."),
+        ];
+
+        let diff = super::diff_blocks(&old, &new, Some(Instant::now()), |_, _| None);
+
+        expect_that!(
+            changes(&diff),
+            elements_are![eq(&Same), eq(&Changed), eq(&Changed), eq(&Changed), eq(&Same)]
+        );
+        let keys: Vec<_> = diff.iter().map(|block| block.block.key.to_string()).collect();
+        expect_that!(keys, elements_are![eq("a"), eq("n1"), eq("s"), eq("n2"), eq("z")]);
+        let olds: Vec<_> = diff
+            .iter()
+            .filter_map(|block| block.old.as_ref().map(|old| old.key.to_string()))
+            .collect();
+        expect_that!(olds, elements_are![eq("m1"), eq("s"), eq("m2")]);
     }
 
     #[gtest]

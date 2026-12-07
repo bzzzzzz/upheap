@@ -1,4 +1,4 @@
-//! The time a read may spend on word diffs: history's page and a document's diff both make many of them, and one long
+//! The time a read may spend on diffs: history's page and a document's diff both make many word diffs, and one long
 //! text with its words reordered can take seconds, so each diff gets a deadline and each read a budget, and the work runs
 //! off the async workers.
 
@@ -10,11 +10,11 @@ use domain::text_diff::{WordDiff, diff_words};
 /// seconds, so past this the change shows both versions in full, as it does when too little stayed the same.
 const DIFF_DEADLINE: Duration = Duration::from_millis(20);
 
-/// How long the word diffs of one read may take together. Past it, the read's later changes show both versions in
+/// How long the diffs of one read may take together: its word diffs, and for a document the matching of its blocks. Past it, the read's later changes show both versions in
 /// full, so a read of many costly edits costs this, not a deadline per edit.
 pub(crate) const READ_DIFF_BUDGET: Duration = Duration::from_millis(500);
 
-/// The time left for a read's word diffs.
+/// The time left for a read's diffs.
 pub(crate) struct DiffBudget {
     ends: Instant,
 }
@@ -24,6 +24,11 @@ impl DiffBudget {
         Self {
             ends: Instant::now() + READ_DIFF_BUDGET,
         }
+    }
+
+    /// When the read's diffs must have finished.
+    pub(crate) const fn ends(&self) -> Instant {
+        self.ends
     }
 
     /// The word diff from `before` to `after`, or `None` when [`diff_words`] gives none, the read's budget is spent, or
@@ -38,8 +43,8 @@ impl DiffBudget {
     }
 }
 
-/// `work` on a blocking thread, since its word diffs may take up to [`READ_DIFF_BUDGET`] of CPU.
-pub(crate) async fn off_workers<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+/// `work` on a blocking thread, since its diffs may take up to [`READ_DIFF_BUDGET`] of CPU.
+pub(crate) async fn run_off_workers<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work)
         .await
         // The task fails only if `work` panics, which carries on as it would have inline, or if the runtime shuts down

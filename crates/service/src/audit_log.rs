@@ -28,7 +28,7 @@ use store::audit::{AuditEntry, AuditQuery, AuditScope};
 use uuid::Uuid;
 
 use crate::access::{authorize_heap, authorize_team};
-use crate::diff_budget::{DiffBudget, off_workers};
+use crate::diff_budget::{DiffBudget, run_off_workers};
 use crate::items::{ItemOrigin, find_viewable_item};
 use crate::{Principal, ServiceError, Services};
 
@@ -542,7 +542,7 @@ async fn present_page_off_workers(
     tz: &TimeZone,
 ) -> AuditPage {
     let tz = tz.clone();
-    off_workers(move || present_page(entries, next, &names, &runs, &tz)).await
+    run_off_workers(move || present_page(entries, next, &names, &runs, &tz)).await
 }
 
 fn present_page(
