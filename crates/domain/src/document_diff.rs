@@ -51,8 +51,8 @@ pub struct DiffBlock {
 ///
 /// Versions are capped in blocks when published, but older ones may have far more, and the diff of their keys is
 /// quadratic. `deadline` bounds the block diff and each changed text block's word diff: past it, what is left of the
-/// block diff comes back as removed and added, and a word diff is coarser or dropped, so the result is still a true
-/// diff, only less fine.
+/// block diff comes back as removed and added, which is still true, and a word diff that finishes late is left out,
+/// since one cut short would mark moved words as changed.
 pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide], deadline: Instant) -> Vec<DiffBlock> {
     let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
     let new_keys: Vec<&str> = new.iter().map(|block| block.key.text_hash()).collect();
@@ -120,7 +120,7 @@ fn words_of(old: &BlockSide, new: &BlockSide, deadline: Instant) -> Option<WordD
             && side.text.chars().count() <= MAX_WORD_DIFF_CHARS
     };
     if is_text(old) && is_text(new) {
-        diff_words(&old.text, &new.text, Some(deadline))
+        diff_words(&old.text, &new.text, Some(deadline)).filter(|_| Instant::now() < deadline)
     } else {
         None
     }
@@ -331,11 +331,8 @@ mod tests {
     fn a_diff_of_two_disjoint_versions_at_the_cap_ends_in_time() {
         let started = Instant::now();
 
-        let diff = diff_blocks(
-            &distinct("o", 2_000),
-            &distinct("n", 2_000),
-            started + Duration::from_secs(1),
-        );
+        // A far deadline: at the cap the diff is cheap on its own.
+        let diff = diff_blocks(&distinct("o", 2_000), &distinct("n", 2_000), later());
 
         expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
         expect_that!(diff.len(), eq(2_000));

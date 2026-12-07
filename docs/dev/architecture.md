@@ -121,9 +121,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   A diff between two versions is made on the server from the stored blocks, matched by the hash in their keys: a
   removed and an added block in the same stretch between matched blocks are paired as changed. A word diff is made
   only inside a changed text block, one block at a time, since a version may be 1 MB and 2,000 blocks.
-  The whole diff, blocks and words, runs off the async workers with a one-second deadline, past which what is left
-  counts as removed and added, so versions published before the block cap still diff in bounded time; a few run at
-  once.
+  The whole diff, blocks and words, runs off the async workers with a deadline, past which what is left of the block
+  diff counts as removed and added and a late word diff is left out, so versions published before the block cap still
+  diff in bounded time; a few run at once.
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
   `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
