@@ -15,6 +15,9 @@ impl Services {
     /// their display name starting with `query`, and the one whose email is `query`. Up to [`USER_LOOKUP_LIMIT`], by
     /// display name.
     ///
+    /// Accounts whose address isn't confirmed are never found, by any of these: an admin who adds someone means the
+    /// owner of the address, and an unconfirmed account may still be moved to another one.
+    ///
     /// A match shows the email only when the caller typed all of it, so a lookup can't be used to collect addresses.
     ///
     /// Only admins of some shared team may look users up ([`Permission::ManageTeam`]), since nobody joins a personal
@@ -28,7 +31,10 @@ impl Services {
             return Err(ServiceError::Forbidden(Permission::ManageTeam));
         }
         let by_email = match query.as_email() {
-            Some(email) => store::users::find_user_by_email(&self.db, &email).await?,
+            Some(email) => {
+                self.confirmed(store::users::find_user_by_email(&self.db, &email).await?)
+                    .await?
+            }
             None => None,
         };
         let by_name = if query.matches_names() {
@@ -37,7 +43,10 @@ impl Services {
             Vec::new()
         };
         let by_username = match Handle::parse(query.as_str(), Field::Username) {
-            Ok(username) => store::users::find_user_by_username(&self.db, &username).await?,
+            Ok(username) => {
+                self.confirmed(store::users::find_user_by_username(&self.db, &username).await?)
+                    .await?
+            }
             Err(_) => None,
         };
 
@@ -60,6 +69,14 @@ impl Services {
             .sort_by(|a, b| (a.user.display_name.as_str(), a.user.id).cmp(&(b.user.display_name.as_str(), b.user.id)));
         matches.truncate(usize::try_from(USER_LOOKUP_LIMIT).unwrap_or(usize::MAX));
         Ok(matches)
+    }
+
+    /// The user, if their address is confirmed.
+    async fn confirmed(&self, user: Option<User>) -> Result<Option<User>, ServiceError> {
+        match user {
+            Some(user) if store::users::is_email_confirmed(&self.db, user.id).await? => Ok(Some(user)),
+            _ => Ok(None),
+        }
     }
 }
 

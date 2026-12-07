@@ -222,6 +222,9 @@ pub enum ServiceError {
     /// The user to add to a team doesn't exist.
     #[error("there is no user {user_id}")]
     UserNotFound { user_id: UserId },
+    /// The user to add to a team hasn't confirmed their address.
+    #[error("user {user_id} hasn't confirmed their address")]
+    UserUnconfirmed { user_id: UserId },
     /// An archived saved view can't be changed.
     #[error("saved view {view_id} is archived")]
     SavedViewArchived { view_id: SavedViewId },

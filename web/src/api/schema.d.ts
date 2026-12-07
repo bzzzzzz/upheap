@@ -2504,7 +2504,8 @@ export interface paths {
         };
         /**
          * The user whose username is `query`, users with a word of their display name starting with `query`, and the user
-         *     whose email is `query`, typed in full. Only for admins of some team, to add members.
+         *     whose email is `query`, typed in full. Only for admins of some team, to add members. Users who haven't confirmed
+         *     their address aren't found.
          */
         get: operations["find_users"];
         put?: never;
@@ -13872,7 +13873,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `personal_team` or `team_group_managed` */
+            /** @description `personal_team`, `team_group_managed` or `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address */
             409: {
                 headers: {
                     [name: string]: unknown;

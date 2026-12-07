@@ -11236,7 +11236,7 @@
             }
           },
           "409": {
-            "description": "`personal_team` or `team_group_managed`",
+            "description": "`personal_team`, `team_group_managed` or `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address",
             "content": {
               "application/json": {
                 "schema": {
@@ -12485,7 +12485,7 @@
         "tags": [
           "users"
         ],
-        "summary": "The user whose username is `query`, users with a word of their display name starting with `query`, and the user\nwhose email is `query`, typed in full. Only for admins of some team, to add members.",
+        "summary": "The user whose username is `query`, users with a word of their display name starting with `query`, and the user\nwhose email is `query`, typed in full. Only for admins of some team, to add members. Users who haven't confirmed\ntheir address aren't found.",
         "operationId": "find_users",
         "parameters": [
           {

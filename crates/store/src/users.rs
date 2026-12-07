@@ -81,6 +81,7 @@ pub async fn list_users(db: &impl ConnectionTrait, ids: &[UserId]) -> Result<Vec
 }
 
 /// Up to `limit` users with a word of their display name starting with `query`, ignoring case, by display name.
+/// Only users whose address is confirmed are returned.
 ///
 /// Both the name and the pattern go through the database's `LOWER`, so they are lowercased alike: ASCII only on
 /// SQLite, all of Unicode on Postgres and MySQL.
@@ -105,6 +106,7 @@ pub async fn find_users_by_name(
                 .add(name().binary(BinOper::Like, like(format!("{text}%"))))
                 .add(name().binary(BinOper::Like, like(format!("% {text}%")))),
         )
+        .filter(users::Column::UnconfirmedSince.is_null())
         .order_by_asc(users::Column::DisplayName)
         .order_by_asc(users::Column::Id)
         .limit(limit)

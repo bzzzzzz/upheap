@@ -638,7 +638,9 @@ registration and on every request.
    never leak in; one sent in a request body is refused. A team tag's or team parameter's ID passes in the heaps of
    its team that see it, and in no other.
 4. Finding users to add is for admins of a shared team and is built so it can't list addresses: a name matches by
-   word prefix, an email only when typed in full, and a match shows the email only when the email matched.
+   word prefix, an email only when typed in full, and a match shows the email only when the email matched. An
+   account whose address isn't confirmed is never found, and adding one is refused: whoever registered it may still
+   move it to another address, so the admin wouldn't be adding the address's owner.
 5. An invite link is the one thing opened by holding its token, signed in or not. That shows the team's name and the
    maker's name and nothing else of the team. Joining checks the link under the team lock, so a revocation that
    commits while a join waits for the lock wins.

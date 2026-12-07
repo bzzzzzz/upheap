@@ -17,7 +17,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// The user whose username is `query`, users with a word of their display name starting with `query`, and the user
-/// whose email is `query`, typed in full. Only for admins of some team, to add members.
+/// whose email is `query`, typed in full. Only for admins of some team, to add members. Users who haven't confirmed
+/// their address aren't found.
 #[utoipa::path(get, path = "/users", tag = "users", security(("session" = [])),
     params(UserLookupQuery),
     responses(

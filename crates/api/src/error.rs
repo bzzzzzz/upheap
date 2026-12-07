@@ -513,6 +513,10 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::ConfirmationLink(EmailChangeLinkError::Ended) => {
             simple(StatusCode::CONFLICT, "confirmation_link_ended", Category::Conflict)
         }
+        ServiceError::UserUnconfirmed { .. } => Classified {
+            field: Some("user_id"),
+            ..simple(StatusCode::CONFLICT, "user_unconfirmed", Category::Conflict)
+        },
         ServiceError::UserNotFound { .. } => Classified {
             field: Some("user_id"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "user_not_found", Category::Caller)

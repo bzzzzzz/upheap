@@ -318,7 +318,8 @@ impl Services {
     }
 
     /// Adds an existing user to the team as a member. Adding someone who is already a member changes nothing and
-    /// succeeds. Fails with [`ServiceError::UserNotFound`] when there is no such user, and with
+    /// succeeds. Fails with [`ServiceError::UserNotFound`] when there is no such user, with
+    /// [`ServiceError::UserUnconfirmed`] when the user hasn't confirmed their address, and with
     /// [`domain::team::TeamError::PersonalTeam`] on a personal team and [`domain::team::TeamError::GroupManaged`] on
     /// a group-managed one.
     pub async fn add_member(
@@ -338,6 +339,9 @@ impl Services {
         store::users::find_user(&txn, user_id)
             .await?
             .ok_or(ServiceError::UserNotFound { user_id })?;
+        if !store::users::is_email_confirmed(&txn, user_id).await? {
+            return Err(ServiceError::UserUnconfirmed { user_id });
+        }
 
         let now = self.now();
         let membership = Membership {
