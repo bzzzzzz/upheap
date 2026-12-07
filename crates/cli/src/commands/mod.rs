@@ -35,7 +35,8 @@ pub struct SharedArgs {
     /// Print only what a script needs next, such as item keys one per line
     #[arg(long, short)]
     pub quiet: bool,
-    /// The server's address, such as https://upheap.example.com. Beats UPHEAP_SERVER and the config file
+    /// The server's address, such as https://upheap.example.com. Beats UPHEAP_SERVER and the config file, but
+    /// with UPHEAP_TOKEN or UPHEAP_RUN set it must name the server they are for
     #[arg(long, value_name = "URL")]
     pub server: Option<String>,
 }
@@ -137,6 +138,12 @@ pub enum UsageError {
     EmptyReply,
     #[error("UPHEAP_RUN isn't a run ID")]
     BadRunEnv,
+    #[error(
+        "--server {server} isn't the server UPHEAP_TOKEN is for: the token goes only to the server UPHEAP_SERVER or the config file names; set UPHEAP_SERVER instead"
+    )]
+    ServerNotTokens { server: String },
+    #[error("--server {server} isn't this run's server: inside a run, commands talk only to UPHEAP_SERVER")]
+    ServerNotRuns { server: String },
     #[error("work claim starts a run; unset UPHEAP_RUN first")]
     ClaimInRun,
     #[error("work run starts runs; unset UPHEAP_RUN first")]

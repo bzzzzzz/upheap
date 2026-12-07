@@ -89,6 +89,7 @@ Checks:
 ```sh
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 (cd web && npm run typecheck && npm run lint && npm run format:check)
+scripts/check-workflow-secrets.py   # after changing a workflow
 ```
 
 CI runs the same tests with [cargo-nextest](https://nexte.st) (`.github/workflows/ci.yml`), which runs the test

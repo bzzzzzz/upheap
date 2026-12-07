@@ -477,6 +477,26 @@ fn local_client() -> Result<reqwest::Client> {
     Ok(SHARED.get_or_init(|| http).clone())
 }
 
+/// A port on this machine that listens and never answers, standing for a server the CLI must not reach.
+pub struct OtherServer {
+    listener: std::net::TcpListener,
+    pub url: String,
+}
+
+impl OtherServer {
+    pub fn listen() -> Result<Self> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let url = format!("http://{}", listener.local_addr()?);
+        Ok(Self { listener, url })
+    }
+
+    /// Whether anything connected: the kernel queues a connection even though nobody accepts it.
+    pub fn was_reached(&self) -> bool {
+        self.listener.accept().is_ok()
+    }
+}
+
 /// The value of `name` in `url`'s query.
 pub fn query_value(url: &str, name: &str) -> Option<String> {
     let query = url.split_once('?')?.1;

@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::due::{describe_due_date, describe_time};
@@ -33,6 +34,14 @@ use crate::{Principal, ServiceError, Services};
 
 /// The largest page of audit entries.
 pub const MAX_AUDIT_PAGE: u64 = 200;
+
+/// How long one word diff may take. Most take well under a millisecond; a long text with its words reordered can take
+/// seconds, so past this the change shows both versions in full, as it does when too little stayed the same.
+const DIFF_DEADLINE: Duration = Duration::from_millis(20);
+
+/// How long the word diffs of one page may take together. Past it, the page's later changes show both versions in full,
+/// so a page of [`MAX_AUDIT_PAGE`] costly edits costs this, not a deadline per edit.
+const PAGE_DIFF_BUDGET: Duration = Duration::from_millis(500);
 
 /// A page of audit entries, newest first.
 #[derive(Debug)]
@@ -164,7 +173,7 @@ impl Services {
         self.insert_saved_view_names(&mut names, &entries, heap_id).await?;
         self.insert_user_names(&mut names, &entries).await?;
         let runs = self.find_audit_runs(principal.user_id, &entries).await?;
-        Ok(present_page(entries, next, &names, &runs, tz))
+        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
     /// Adds what entries made in heaps name: the heaps, their tags, parameters and options, and the items. `home` is
@@ -303,7 +312,7 @@ impl Services {
                     .map(|viewable| (viewable.heap.clone(), viewable.team.clone()))
             })
             .collect();
-        let page = present_page(entries, next, &names, &runs, tz);
+        let page = present_page_off_workers(entries, next, names, runs, tz).await;
         Ok(AcrossHeapsAuditPage {
             rows: page
                 .entries
@@ -409,7 +418,7 @@ impl Services {
         self.insert_user_names(&mut names, &entries).await?;
         self.insert_invite_link_names(&mut names, team_id, &entries).await?;
         let runs = self.find_audit_runs(principal.user_id, &entries).await?;
-        Ok(present_page(entries, next, &names, &runs, tz))
+        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
     /// Names the invite links `entries` are about after their makers' display names now: "Ana's invite link".
@@ -532,6 +541,46 @@ fn collect_referenced_items(entries: &[AuditEntry]) -> BTreeSet<Uuid> {
     collect_entity_ids(entries, EntityType::Item).chain(blockers).collect()
 }
 
+/// [`present_page`] on a blocking thread, since its word diffs may take up to [`PAGE_DIFF_BUDGET`] of CPU.
+async fn present_page_off_workers(
+    entries: Vec<AuditEntry>,
+    next: Option<AuditCursor>,
+    names: Names,
+    runs: HashMap<RunId, AuditRun>,
+    tz: &TimeZone,
+) -> AuditPage {
+    let tz = tz.clone();
+    tokio::task::spawn_blocking(move || present_page(entries, next, &names, &runs, &tz))
+        .await
+        // The task fails only if `present_page` panics, which carries on as it would have inline, or if the runtime shuts
+        // down before it starts, when `into_panic` panics in its place: the server is stopping either way.
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
+}
+
+/// The time left for a page's word diffs.
+struct DiffBudget {
+    ends: Instant,
+}
+
+impl DiffBudget {
+    fn start() -> Self {
+        Self {
+            ends: Instant::now() + PAGE_DIFF_BUDGET,
+        }
+    }
+
+    /// The word diff from `before` to `after`, or `None` when [`diff_words`] gives none, the page's budget is spent, or
+    /// the diff doesn't finish by its deadline: one cut short would mark text as changed that wasn't.
+    fn diff(&self, before: &str, after: &str) -> Option<WordDiff> {
+        let now = Instant::now();
+        if now >= self.ends {
+            return None;
+        }
+        let deadline = (now + DIFF_DEADLINE).min(self.ends);
+        diff_words(before, after, Some(deadline)).filter(|_| Instant::now() < deadline)
+    }
+}
+
 fn present_page(
     entries: Vec<AuditEntry>,
     next: Option<AuditCursor>,
@@ -539,6 +588,7 @@ fn present_page(
     runs: &HashMap<RunId, AuditRun>,
     tz: &TimeZone,
 ) -> AuditPage {
+    let budget = DiffBudget::start();
     let entries = entries
         .into_iter()
         .map(|entry| {
@@ -562,7 +612,7 @@ fn present_page(
                 entity_type: entry.entity_type,
                 entity_id: entry.entity_id,
                 entity_label: names.get(entry.entity_id).unwrap_or("Unknown").to_owned(),
-                changes: describe_changes(&entry, names, tz),
+                changes: describe_changes(&entry, names, tz, &budget),
                 diff: entry.diff,
                 run: entry.run_id.and_then(|id| runs.get(&id).cloned()),
             }
@@ -838,7 +888,7 @@ fn changed_values<'a>(shape: &DiffShape, value: &'a Value) -> (&'a Value, &'a Va
     }
 }
 
-fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone) -> Vec<AuditChange> {
+fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone, budget: &DiffBudget) -> Vec<AuditChange> {
     // The phrase says it all ("made an invite link"), and the diff holds a raw end time and link states, which
     // have no short form worth showing.
     if entry.entity_type == EntityType::InviteLink {
@@ -880,7 +930,7 @@ fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone) -> Vec<Aud
         let before = describe_value(form, before, names, tz);
         let after = describe_value(form, after, names, tz);
         let text_diff = match (&shape, &before, &after) {
-            (DiffShape::Changed, Some(before), Some(after)) if diffed => diff_words(before, after),
+            (DiffShape::Changed, Some(before), Some(after)) if diffed => budget.diff(before, after),
             _ => None,
         };
         let change = AuditChange {
@@ -1314,6 +1364,40 @@ mod tests {
             run_id: None,
             created_at: Timestamp::EPOCH,
         }
+    }
+
+    /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
+    /// same. 10,000 is the most a 20,000-character text holds.
+    fn random_words(count: usize) -> Vec<String> {
+        let mut state: u32 = 1;
+        (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
+                char::from(b'a' + letter).to_string()
+            })
+            .collect()
+    }
+
+    /// The words, and the same words with the last `reversed` of them in reverse order.
+    fn reordered_pair(words: &[String], reversed: usize) -> (String, String) {
+        let (kept, tail) = words.split_at(words.len() - reversed);
+        let after: Vec<&str> = kept.iter().chain(tail.iter().rev()).map(String::as_str).collect();
+        (words.join(" "), after.join(" "))
+    }
+
+    #[gtest]
+    fn a_diff_that_misses_its_deadline_is_dropped() {
+        // The unchanged opening keeps enough words for a diff, but the reordered rest takes longer than a diff may, so
+        // the diff is cut short and would mark kept words as removed and added.
+        let (before, after) = reordered_pair(&random_words(10_000), 4_000);
+
+        expect_that!(DiffBudget::start().diff(&before, &after), none());
+    }
+
+    /// The changes of one entry, with a page's budget for its word diffs.
+    fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone) -> Vec<AuditChange> {
+        super::describe_changes(entry, names, tz, &DiffBudget::start())
     }
 
     fn change(field: &str, label: &str, before: Option<&str>, after: Option<&str>) -> AuditChange {
@@ -2119,6 +2203,32 @@ mod tests {
         expect_that!(
             matches!(reading(AuditField::EndsAt, EntityType::InviteLink), Reading::Unshown),
             eq(true)
+        );
+    }
+
+    #[gtest]
+    fn a_page_of_costly_edits_gives_up_its_diffs_within_the_budget() {
+        // 10,000 one-letter words, the most a description holds, and the same words in reverse order: every word is
+        // shared, so the count lets it through, and a full diff takes about a second.
+        let (before, after) = reordered_pair(&random_words(10_000), 10_000);
+        let edit = entry(
+            AuditAction::ItemUpdated,
+            EntityType::Item,
+            json!({ "description": { "before": before, "after": after } }),
+        );
+        let entries = vec![edit; usize::try_from(MAX_AUDIT_PAGE).unwrap_or(0)];
+        let started = Instant::now();
+
+        let page = present_page(entries, None, &Names::default(), &HashMap::new(), &TimeZone::UTC);
+
+        // The budget, and time to read the texts and present the page around it.
+        expect_that!(started.elapsed(), lt(PAGE_DIFF_BUDGET + Duration::from_secs(2)));
+        expect_that!(
+            page.entries,
+            each(field!(
+                AuditEntryView.changes,
+                elements_are![field!(AuditChange.text_diff, none())]
+            ))
         );
     }
 }

@@ -134,6 +134,8 @@ To cut a release:
 1. Bump `version` in `[workspace.package]` of `Cargo.toml` in a pull request (`cargo update -w` refreshes
    `Cargo.lock`), and merge it.
 2. Tag the commit on main: `git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z`.
+3. Approve the Homebrew tap job when the run asks for it: once the release is published, the run waits for the
+   owner's review before it gets the tap's key (see [Secrets in GitHub Actions](#secrets-in-github-actions)).
 
 The workflow refuses a tag that doesn't match that version or isn't on main, and never replaces a published release;
 its steps' error messages say what else it checks and what to do. Pull requests that touch the packaging or what the
@@ -142,21 +144,86 @@ CLI is built from run it as a dry run that publishes nothing.
 Recovering from a failed run:
 
 - **The tap job** (a bad key, the network): re-run the failed jobs. It leaves the tap alone if the cask is unchanged.
-- **A build or release failure before the release exists:** delete the tag (`git push origin :refs/tags/vX.Y.Z`), fix,
-  and tag again.
+- **A build or release failure before the release exists:** re-run the failed jobs if the cause has passed (the
+  network, a runner). If the tagged commit is what's wrong, the tag is spent, because nobody can move or delete a
+  `v*` tag: fix it on main, bump to the next patch version and tag that.
+- **A tag that should never have existed** (a typo, a version main isn't at yet, a commit that isn't on main): it
+  publishes nothing. When it is in the way of the tag you meant, the owner turns the ruleset "Release tags: never
+  moved or deleted" off in the repository's settings, deletes the tag (`git push origin :refs/tags/vX.Y.Z`), and
+  turns the ruleset back on.
 - **A bad published release:** publish a new patch version. Never replace its assets.
 
 ### One-time setup
 
-The tap repository, a deploy key that can write to it, and the secret that holds the key:
+The tap repository, the `release` environment, a deploy key that can write to the tap, and the environment's secret
+that holds the key. `OWNER_ID` is the owner's numeric user ID (`gh api user --jq .id`):
 
 ```sh
-TMP=$(mktemp -d)
 gh repo create bzzzzzz/homebrew-tap --public --add-readme --description "Homebrew tap for Upheap"
+gh api -X PUT repos/bzzzzzz/upheap/environments/release --input - <<EOF
+{"reviewers": [{"type": "User", "id": $OWNER_ID}], "prevent_self_review": false,
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api -X POST repos/bzzzzzz/upheap/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+TMP=$(mktemp -d)
 ssh-keygen -t ed25519 -N '' -C upheap-release -f $TMP/key
 gh repo deploy-key add $TMP/key.pub --repo bzzzzzz/homebrew-tap --allow-write --title upheap-release
-gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo bzzzzzz/upheap < $TMP/key
+gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo bzzzzzz/upheap --env release < $TMP/key
 rm -rf $TMP
+```
+
+To rotate the key, run the last five lines with a new title, then delete the old key
+(`gh repo deploy-key list --repo bzzzzzz/homebrew-tap`, then `gh repo deploy-key delete <id> --repo bzzzzzz/homebrew-tap`).
+
+## Secrets in GitHub Actions
+
+A branch pushed to this repository runs its own copy of the workflow files, so a secret stored on the repository can
+be read from any pushed branch, with nothing merged: add a workflow that prints it. Branch protection doesn't help,
+since it covers only `main`. So the repository holds no secrets of its own. Each one lives in an environment, which
+gives it only to a job that names the environment, and only on a ref the environment admits:
+
+| Environment | Secret | Admits | Used by |
+| --- | --- | --- | --- |
+| `release` | `HOMEBREW_TAP_DEPLOY_KEY`, the key that can push to the tap | Tags `v*`, once the owner approves the job | The tap job of `release.yml` |
+| `auto-merge` | `AUTO_MERGE_TOKEN`, a fine-grained personal access token for this repository (Contents and Pull requests: read and write) | The branch `main` | `auto-merge.yml` |
+
+The deploy to Cloud Run needs neither: its identity is bound to `deploy.yml` on `main`
+([One-time setup](#one-time-setup)).
+
+The tap's key matters most. A cask is Ruby that runs on every Mac at the next `brew upgrade`, so whoever holds the
+key runs code on every CLI user's machine. Two rulesets keep a `v*` tag from being a way around the environment:
+"Release tags: only the owner creates them" lets only a repository admin create one, and "Release tags: never moved
+or deleted" lets nobody, the owner included, move or delete one. The owner's approval of the tap job is the last
+check: read which tag and commit the run is for before approving.
+
+`auto-merge.yml` runs on `pull_request_target`, so its definition never comes from the pull request, and the
+environment refuses a run whose base branch isn't `main`.
+
+CI fails a workflow that uses a secret in a job with no environment (`scripts/check-workflow-secrets.py`). That
+catches a mistake; what enforces the rule is that the repository has no secrets to read. So a new secret goes into
+an environment, never onto the repository: `gh secret list --repo bzzzzzz/upheap` prints nothing.
+
+Setting up the `auto-merge` environment and the rulesets:
+
+```sh
+gh api -X PUT repos/bzzzzzz/upheap/environments/auto-merge --input - <<'EOF'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api -X POST repos/bzzzzzz/upheap/environments/auto-merge/deployment-branch-policies -f name=main -f type=branch
+gh secret set AUTO_MERGE_TOKEN --repo bzzzzzz/upheap --env auto-merge   # paste the token
+
+# Actor 5 is the repository's admin role.
+gh api -X POST repos/bzzzzzz/upheap/rulesets --input - <<'EOF'
+{"name": "Release tags: only the owner creates them", "target": "tag", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+ "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+ "rules": [{"type": "creation"}]}
+EOF
+gh api -X POST repos/bzzzzzz/upheap/rulesets --input - <<'EOF'
+{"name": "Release tags: never moved or deleted", "target": "tag", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}}, "bypass_actors": [],
+ "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}]}
+EOF
 ```
 
 ## Cautions

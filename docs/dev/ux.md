@@ -791,8 +791,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     colour meaning one thing, agreed for the diff on its mockup; they are their own tokens, so they can move apart. A
     long unchanged stretch folds to the words next to each edit, and the rest unfolds on a click. A change of spacing
     alone says only spacing changed; spacing changed beside a word edit shows as the new spacing. Where there is
-    nothing to diff (set from nothing, cleared, any other field) or too few words stayed the same for a diff to read
-    better than both versions, the change shows as before: the old value struck through, an arrow, the new one.
+    nothing to diff (set from nothing, cleared, any other field), too few words stayed the same for a diff to read
+    better than both versions, or the diff would take the server too long, the change shows as before: the old value
+    struck through, an arrow, the new one.
 23. **Full screen** gives a long item room to read, on a tablet or wide screen, from a button in the header, named "Full screen", then "Exit full screen". It is
     part of the item's address, so a reload or a shared link opens it the same way. It covers the area beside the
     sidebar or the rail, the item's content in a column of reading width. Going full screen from the pane is a step
@@ -1393,8 +1394,8 @@ answers is the state:
 - **Changed:** names the new address, with a way to the account page (and so to sign-in when signed out). A signed-in
   tab reads `me` again for the new address.
 - **Not a working link** for a token the server doesn't know: check the whole link was copied.
-- **Used**, **cancelled** (a newer link was asked for) and **ended** show the server's words as the heading, with the
-  way to the account page.
+- **Used**, **cancelled** (a newer link was asked for, the password was changed or reset, or the account was turned
+  off since) and **ended** show the server's words as the heading, with the way to the account page.
 - **Address taken** since it was asked for: another account uses it now, so the address stays the same, and no button.
   The link keeps working until it ends.
 
@@ -1410,8 +1411,9 @@ the server answers is the state:
 - **Confirmed:** the browser is signed in as the link's user, whoever it was signed in as. It lands on the user's heap,
   replacing the page in the history, with a toast shown once like the reset page's.
 - **Not a working link** for a token the server doesn't know: check the whole link was copied.
-- **Used**, **cancelled** (a newer one was mailed, which a refused sign-in or Send it again does) and **ended** show
-  the server's words as the heading, with **Open Upheap**.
+- **Used**, **cancelled** (a newer one was mailed, as a refused sign-in or Send it again does, or since then the address
+  was confirmed another way or changed, the password changed, or the account was turned off) and **ended** show the
+  server's words as the heading, with **Open Upheap**.
 
 Anything else is the server's message above the button. When the page changes state, focus moves to its heading. A
 `401` on this page never sends the user to sign-in.

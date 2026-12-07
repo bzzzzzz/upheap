@@ -649,6 +649,7 @@ impl Services {
                 let personal_team = self.lock_personal_team(txn, user_id).await?;
                 if !person.active {
                     let ended_sign_ins = self.end_sign_ins(txn, user_id, None, None, now).await?;
+                    crate::email_change::cancel_address_links(txn, user_id, now).await?;
                     tracing::info!(%user_id, ended_sign_ins, "ended the sign-ins of a person the provider deactivated");
                     if !off_before {
                         self.release_lost_access(txn, user_id, None, Principal { user_id, run: None }, now)

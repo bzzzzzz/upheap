@@ -120,8 +120,8 @@ The tables and columns are in the migrations. These are the conventions they fol
   `version` nor the document.
   A diff between two versions is made on the server from the stored blocks, matched by the hash in their keys: a
   removed and an added block in the same stretch between matched blocks are paired as changed. A word diff is made
-  only inside a changed text block, one block at a time, since `diff_words` is sized for one text and a version may
-  be 1 MB.
+  only inside a changed text block, one block at a time, since a version may be 1 MB. A block's word diff has no
+  deadline, unlike history's, so a long block with its words reordered can take about a second.
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
   `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
@@ -572,15 +572,17 @@ registration and on every request.
      attempts. Registration is the exception (see `register`). Mail goes out after the transaction commits, so an
      answer never waits for the mail provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
-     attempts can't block the owner. It ends every other sign-in and cancels any working reset link.
+     attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or
+     confirmation link, so a link asked for by someone who knew the old password can't take the account back.
    - **A reset link** is made by the operator, or mailed when the server has mail. It works once, briefly, and one
-     works per user. Using it ends every sign-in as a change does and signs the holder in, since the link proves who
-     they are.
+     works per user. Using it ends every sign-in and cancels the links as a change does, and signs the holder in,
+     since the link proves who they are.
    - **Email links can't be read, only used.** Mail scanners and previews fetch every link in a mail, so an email
      change or confirmation link opens a page with a button, and only the press, a `POST`, changes anything.
    - **Changing the address** takes the password, and the address changes only when the link mailed to the new one
      is applied. A taken address gets the same answer as a free one, so asking reveals nothing about accounts.
-     Applying cancels the working reset link, since one mailed to the old address must not keep working.
+     Applying cancels the working reset and confirmation links, since one mailed to the old address must not keep
+     working.
    - **Confirming the address.** With mail set up, a new password account confirms its address before it can sign
      in. Sign-in checks it only after the password verified, so a wrong password reveals nothing; with mail off an
      unconfirmed account signs in. A mistyped address can be corrected before confirming, which cancels the working
@@ -590,7 +592,8 @@ registration and on every request.
    - **The operator role** is set only from the server's shell, and read on every request, so taking it away takes
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
      exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
-     of its accounts. Turning an account off keeps everything it owns and ends its sign-ins in one transaction.
+     of its accounts. Turning an account off keeps everything it owns, and ends its sign-ins and cancels its email
+     change and confirmation links in one transaction, so none works once it is back on.
 6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and
    the service layer enforces access ([Access control](#access-control)).
 
