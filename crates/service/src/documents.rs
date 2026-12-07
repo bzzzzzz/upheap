@@ -20,7 +20,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_document_version;
-use crate::diff_budget::{DiffBudget, run_off_workers};
+use crate::diff_budget::DiffBudget;
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
 
@@ -251,7 +251,9 @@ impl Services {
             .ok_or(ValidationError::FromNotOlder)?;
         let from = build_version_view(&self.db, document, Some(from), None).await?;
         let (old, new) = (block_sides(&from.blocks), block_sides(&to.blocks));
-        let blocks = run_off_workers(move || diff_within_budget(&old, &new)).await;
+        let blocks = self
+            .run_blocking(&self.diff_permits, move || Ok(diff_within_budget(&old, &new)))
+            .await?;
         Ok(DocumentDiffView {
             from: from.version,
             to: to.version,

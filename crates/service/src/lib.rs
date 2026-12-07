@@ -171,11 +171,17 @@ pub struct Services {
     id_context: Arc<Mutex<uuid::ContextV7>>,
     /// Bounds the password hashes running at once.
     hash_permits: Arc<tokio::sync::Semaphore>,
+    /// Bounds the document diffs running at once. A diff can take its whole budget, so half the cores leave the rest
+    /// serving.
+    diff_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl Services {
     pub fn new(db: DatabaseConnection, clock: Arc<dyn Clock>, settings: Settings) -> Self {
         let hash_permits = auth::hash_permits(settings.password_hash_limit);
+        let diff_permits = Arc::new(tokio::sync::Semaphore::new(
+            (std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get) / 2).max(1),
+        ));
         Self {
             db,
             clock,
@@ -184,6 +190,7 @@ impl Services {
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
             hash_permits,
+            diff_permits,
         }
     }
 
@@ -256,6 +263,25 @@ impl Services {
             (Some(oidc), _) => Some(oidc.issuer()),
             (None, proxy) => proxy.as_ref().map(proxy_auth::ProxyAuth::issuer),
         }
+    }
+
+    /// Whether the user has an identity at the configured issuer, which makes theirs a provider account: the provider
+    /// owns its state, and it has no password in Upheap. No account is one when no provider is configured.
+    pub(crate) async fn is_provider_account(&self, user_id: UserId) -> Result<bool, ServiceError> {
+        let Some(issuer) = self.identity_issuer() else {
+            return Ok(false);
+        };
+        Ok(store::identities::find_identity_subject(&self.db, issuer, user_id)
+            .await?
+            .is_some())
+    }
+
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account ([`Services::is_provider_account`]).
+    pub(crate) async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
+        if self.is_provider_account(user_id).await? {
+            return Err(ServiceError::AccountProviderManaged);
+        }
+        Ok(())
     }
 
     /// Refuses with [`ServiceError::PasswordSignInOff`] when the provider is the only way in.

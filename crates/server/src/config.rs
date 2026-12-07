@@ -396,11 +396,16 @@ fn proxy_cli_settings(
     let proxy = proxy
         .with_cli(client_id.trim(), id_token_header, access_token_header, scopes)
         .map_err(|error| {
-            let name = match error {
-                ProxyAuthSettingsError::CliIdTokenHeader(_) => "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER",
-                _ => "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER",
+            let context = match error {
+                ProxyAuthSettingsError::CliIdTokenHeader(_) => {
+                    "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER is not a valid header name"
+                }
+                ProxyAuthSettingsError::CliIdTokenHeaderReserved | ProxyAuthSettingsError::CliIdTokenHeaderIsProxys => {
+                    "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER can't be used"
+                }
+                _ => "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER is not a valid header name",
             };
-            anyhow::Error::new(error).context(format!("{name} is not a valid header name"))
+            anyhow::Error::new(error).context(context)
         })?;
     Ok(Some(proxy))
 }
@@ -1054,6 +1059,36 @@ mod tests {
             let message = format!("{:#}", cli(&[(name, "not a header")]).expect_err("a bad header"));
             assert!(message.contains(name), "{message}");
         }
+    }
+
+    #[test]
+    fn refuses_authorization_or_cookie_as_a_token_header() {
+        for header in ["Authorization", "cookie"] {
+            let message = format!(
+                "{:#}",
+                with_proxy(&[("UPHEAP_PROXY_AUTH_HEADER", header)]).expect_err(header)
+            );
+            assert!(message.contains("UPHEAP_PROXY_AUTH_HEADER"), "{message}");
+            assert!(message.contains("Authorization or Cookie"), "{message}");
+        }
+        for header in ["Authorization", "Cookie"] {
+            let message = format!(
+                "{:#}",
+                cli(&[("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER", header)]).expect_err(header)
+            );
+            assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER"), "{message}");
+            assert!(message.contains("Authorization or Cookie"), "{message}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_cli_id_token_header_named_as_the_proxys() {
+        let message = format!(
+            "{:#}",
+            cli(&[("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER", "x-authn-id-token")]).expect_err("the proxy's header")
+        );
+        assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER"), "{message}");
+        assert!(message.contains("must differ from the proxy's"), "{message}");
     }
 
     #[test]

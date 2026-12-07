@@ -60,8 +60,11 @@ or when the `UPHEAP_OIDC_*` provider is set as well: it is one or the other.
 the header. A forged token fails the signature check, but anyone who reaches the port directly skips the proxy's own
 rules (who may use the app, multi-factor, session length), and can replay any ID token from that issuer for that
 audience that leaked, until it expires. Bind the server to a private address, or firewall it so only the proxy can
-connect. The proxy should replace the header on every request and never pass on one the browser sent. The server logs a
-warning at startup when `BIND_ADDR` isn't loopback or a private address.
+connect. The proxy should replace the header on every request and never pass on one the browser sent. The server itself
+accepts in the proxy's header only a token for the proxy's audience, and in the command-line client's header only one
+for the client's ID, so a client's token can't reach what only the browser may do (make a personal token, approve a
+client); the proxy should still replace its header. The server logs a warning at startup when `BIND_ADDR` isn't
+loopback or a private address.
 
 What the proxy forwards: the person's signed OpenID Connect ID token (RS256, as the common providers sign), in the
 configured header, on every request. The issuer's discovery document must be reachable from the server, which fetches

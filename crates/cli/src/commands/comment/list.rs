@@ -5,6 +5,7 @@
 use clap::Args;
 
 use super::comment_lines;
+use crate::commands::doc::AuthorMarks;
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs};
@@ -48,7 +49,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
             if item.value.comments.as_deref().is_none_or(<[_]>::is_empty) {
                 out.line(&format!("No comments on {item_key}."))?;
             }
-            for line in comment_lines(&item.value) {
+            for line in comment_lines(&item.value, AuthorMarks::Off) {
                 out.line(&line)?;
             }
         }

@@ -51,8 +51,8 @@ pub struct DiffBlock {
 ///
 /// `word_diff` makes the word diff of a changed text block's old and new text, or gives `None` to show both in full.
 ///
-/// Nothing caps a version's blocks, and a 1 MB version of short blocks can hold hundreds of thousands, where the diff
-/// of the keys takes minutes when the two versions share few of them. So it stops at `deadline` when there is one:
+/// Versions are capped in blocks when published, but older ones may have far more, and the diff of their keys is
+/// quadratic: it takes minutes when the two versions share few of them. So it stops at `deadline` when there is one:
 /// past it, the rest of the two versions is matched coarsely, as removed and added blocks paired as changed, which is
 /// still a true account of the change. A changed text block's word diff costs what `word_diff` lets it, up to what
 /// [`MAX_WORD_DIFF_CHARS`] gives.
@@ -139,6 +139,8 @@ mod tests {
     use googletest::prelude::*;
 
     use super::BlockChange::{Added, Changed, Removed, Same};
+    use std::time::Duration;
+
     use super::*;
     use crate::text_diff::diff_words;
 
@@ -360,5 +362,38 @@ mod tests {
 
         expect_that!(changes(&diff), elements_are![eq(&Changed)]);
         expect_that!(diff[0].words, none());
+    }
+
+    fn distinct(prefix: &str, count: usize) -> Vec<BlockSide> {
+        (0..count)
+            .map(|n| para(&format!("{prefix}{n}"), &format!("{prefix} paragraph {n}")))
+            .collect()
+    }
+
+    #[gtest]
+    fn a_diff_of_two_disjoint_versions_at_the_cap_ends_in_time() {
+        let started = Instant::now();
+
+        // No deadline: at the cap the diff is cheap on its own.
+        let diff = diff_blocks(&distinct("o", 2_000), &distinct("n", 2_000));
+
+        expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
+        expect_that!(diff.len(), eq(2_000));
+        expect_that!(diff.iter().all(|block| block.change == Changed), eq(true));
+    }
+
+    #[gtest]
+    fn a_diff_of_two_older_versions_above_the_cap_stops_at_its_deadline() {
+        let started = Instant::now();
+
+        let diff = super::diff_blocks(
+            &distinct("o", 50_000),
+            &distinct("n", 50_000),
+            Some(started + Duration::from_millis(100)),
+            |_, _| None,
+        );
+
+        expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
+        expect_that!(diff.len(), eq(50_000));
     }
 }

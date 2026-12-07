@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use service::Clock;
 use service::group_teams::Groups;
 use service::operators::Operator;
-use service::proxy_auth::{ProxyAuth, ProxyAuthError};
+use service::proxy_auth::{Audience, ProxyAuth, ProxyAuthError};
 
 fn proxy(provider: &FakeProvider) -> Result<ProxyAuth> {
     Ok(ProxyAuth::new("X-AUTHN-ID-TOKEN", &provider.issuer, CLIENT_ID)?)
@@ -53,7 +53,7 @@ async fn accepts_a_valid_token_and_reads_what_it_says() -> Result<()> {
     let proxy = proxy(&provider)?;
     let token = provider.id_token(ana())?;
 
-    let claims = proxy.verify(&token, now()?).await;
+    let claims = proxy.verify(&token, Audience::Proxy, now()?).await;
 
     let claims = claims.map_err(anyhow::Error::from)?.claims;
     expect_that!(claims.subject, eq("ana-sub"));
@@ -82,8 +82,8 @@ async fn an_expired_token_passes_only_within_the_leeway() -> Result<()> {
     let long_ago = expired(ChronoDuration::minutes(2))?;
     let just_now = expired(ChronoDuration::seconds(30))?;
 
-    let long_ago = proxy.verify(&long_ago, now()?).await;
-    let just_now = proxy.verify(&just_now, now()?).await;
+    let long_ago = proxy.verify(&long_ago, Audience::Proxy, now()?).await;
+    let just_now = proxy.verify(&just_now, Audience::Proxy, now()?).await;
 
     expect_that!(long_ago, err(pat!(ProxyAuthError::Invalid(eq(&"expired")))));
     expect_that!(just_now, ok(anything()));
@@ -101,8 +101,8 @@ async fn a_token_not_valid_yet_passes_only_within_the_leeway() -> Result<()> {
     let far = valid_from(ChronoDuration::minutes(5))?;
     let near = valid_from(ChronoDuration::seconds(30))?;
 
-    let far = proxy.verify(&far, now()?).await;
-    let near = proxy.verify(&near, now()?).await;
+    let far = proxy.verify(&far, Audience::Proxy, now()?).await;
+    let near = proxy.verify(&near, Audience::Proxy, now()?).await;
 
     expect_that!(far, err(pat!(ProxyAuthError::Invalid(_))));
     expect_that!(near, ok(anything()));
@@ -111,7 +111,7 @@ async fn a_token_not_valid_yet_passes_only_within_the_leeway() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn accepts_the_cli_audience_only_when_cli_sign_in_is_on() -> Result<()> {
+async fn each_header_accepts_only_its_own_audience() -> Result<()> {
     let provider = FakeProvider::start().await?;
     let with_cli = proxy_with_cli(&provider)?;
     let without_cli = proxy(&provider)?;
@@ -122,16 +122,40 @@ async fn accepts_the_cli_audience_only_when_cli_sign_in_is_on() -> Result<()> {
     };
     let cli = for_audience(CLI_CLIENT_ID)?;
     let third = for_audience("someone-else")?;
+    let proxys = provider.id_token(ana())?;
 
-    let accepted = with_cli.verify(&cli, now()?).await;
-    let proxys = with_cli.verify(&provider.id_token(ana())?, now()?).await;
-    let refused_off = without_cli.verify(&cli, now()?).await;
-    let refused_third = with_cli.verify(&third, now()?).await;
+    let accepted = with_cli.verify(&cli, Audience::Cli, now()?).await;
+    let proxys_accepted = with_cli.verify(&proxys, Audience::Proxy, now()?).await;
+    let refused_off = without_cli.verify(&cli, Audience::Cli, now()?).await;
+    let refused_third = with_cli.verify(&third, Audience::Cli, now()?).await;
+    let cli_as_proxys = with_cli.verify(&cli, Audience::Proxy, now()?).await;
+    let proxys_as_cli = with_cli.verify(&proxys, Audience::Cli, now()?).await;
 
     expect_that!(accepted.map_err(anyhow::Error::from)?.claims.subject, eq("ana-sub"));
-    expect_that!(proxys, ok(anything()));
+    expect_that!(proxys_accepted, ok(anything()));
     expect_that!(refused_off, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
     expect_that!(refused_third, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
+    expect_that!(cli_as_proxys, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
+    expect_that!(proxys_as_cli, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_remembered_token_is_refused_for_the_other_audience() -> Result<()> {
+    let provider = FakeProvider::start().await?;
+    let proxy = proxy_with_cli(&provider)?;
+    let mut claims = ana();
+    claims.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = provider.id_token(claims)?;
+
+    let first = proxy.verify(&cli, Audience::Cli, now()?).await;
+    let again = proxy.verify(&cli, Audience::Cli, now()?).await;
+    let other = proxy.verify(&cli, Audience::Proxy, now()?).await;
+
+    expect_that!(first.map_err(anyhow::Error::from)?.new, eq(true));
+    expect_that!(again.map_err(anyhow::Error::from)?.new, eq(false));
+    expect_that!(other, err(pat!(ProxyAuthError::Invalid(eq(&"wrong audience")))));
     Ok(())
 }
 
@@ -150,9 +174,9 @@ async fn refuses_a_token_for_someone_else_or_signed_with_another_key() -> Result
     let wrong_key = faulted(|c| c.fault.wrong_key = true)?;
 
     let results = [
-        proxy.verify(&wrong_audience, now()?).await,
-        proxy.verify(&wrong_issuer, now()?).await,
-        proxy.verify(&wrong_key, now()?).await,
+        proxy.verify(&wrong_audience, Audience::Proxy, now()?).await,
+        proxy.verify(&wrong_issuer, Audience::Proxy, now()?).await,
+        proxy.verify(&wrong_key, Audience::Proxy, now()?).await,
     ];
 
     let [audience, issuer, key] = results;
@@ -168,12 +192,16 @@ async fn fetches_the_keys_again_for_an_unknown_key_only_after_a_minute() -> Resu
     let provider = FakeProvider::start().await?;
     let proxy = proxy(&provider)?;
     let t0 = now()?;
-    let first = proxy.verify(&provider.id_token(ana())?, t0).await;
+    let first = proxy.verify(&provider.id_token(ana())?, Audience::Proxy, t0).await;
     provider.rotate_key();
     let rotated = provider.id_token(ana())?;
 
-    let too_soon = proxy.verify(&rotated, t0.checked_add(seconds(10)).unwrap_or(t0)).await;
-    let later = proxy.verify(&rotated, t0.checked_add(seconds(61)).unwrap_or(t0)).await;
+    let too_soon = proxy
+        .verify(&rotated, Audience::Proxy, t0.checked_add(seconds(10)).unwrap_or(t0))
+        .await;
+    let later = proxy
+        .verify(&rotated, Audience::Proxy, t0.checked_add(seconds(61)).unwrap_or(t0))
+        .await;
 
     expect_that!(first, ok(anything()));
     expect_that!(too_soon, err(pat!(ProxyAuthError::Invalid(_))));
@@ -187,15 +215,17 @@ async fn a_fetch_whose_request_went_away_still_brings_the_keys() -> Result<()> {
     let provider = FakeProvider::start().await?;
     let proxy = proxy(&provider)?;
     let t0 = now()?;
-    let first = proxy.verify(&provider.id_token(ana())?, t0).await;
+    let first = proxy.verify(&provider.id_token(ana())?, Audience::Proxy, t0).await;
     provider.rotate_key();
     let rotated = provider.id_token(ana())?;
 
     // Polled once, which starts the fetch for the unknown key, then dropped, as when the client hangs up.
-    let mut request = Box::pin(proxy.verify(&rotated, t0.checked_add(seconds(61)).unwrap_or(t0)));
+    let mut request = Box::pin(proxy.verify(&rotated, Audience::Proxy, t0.checked_add(seconds(61)).unwrap_or(t0)));
     let pending = std::future::poll_fn(|cx| std::task::Poll::Ready(request.as_mut().poll(cx).is_pending())).await;
     drop(request);
-    let after = proxy.verify(&rotated, t0.checked_add(seconds(62)).unwrap_or(t0)).await;
+    let after = proxy
+        .verify(&rotated, Audience::Proxy, t0.checked_add(seconds(62)).unwrap_or(t0))
+        .await;
 
     expect_that!(first, ok(anything()));
     expect_that!(pending, eq(true));
@@ -210,15 +240,19 @@ async fn a_failed_fetch_keeps_the_keys_it_had() -> Result<()> {
     let provider = FakeProvider::start().await?;
     let proxy = proxy(&provider)?;
     let t0 = now()?;
-    let first = proxy.verify(&provider.id_token(ana())?, t0).await;
+    let first = proxy.verify(&provider.id_token(ana())?, Audience::Proxy, t0).await;
     // Another person's token, so it isn't remembered from the first check.
     let known = provider.id_token(Claims::verified("bo-sub", "bo@example.test", "Bo"))?;
     provider.rotate_key();
     let unknown = provider.id_token(ana())?;
     provider.fail_discovery();
 
-    let unknown = proxy.verify(&unknown, t0.checked_add(seconds(61)).unwrap_or(t0)).await;
-    let known = proxy.verify(&known, t0.checked_add(seconds(62)).unwrap_or(t0)).await;
+    let unknown = proxy
+        .verify(&unknown, Audience::Proxy, t0.checked_add(seconds(61)).unwrap_or(t0))
+        .await;
+    let known = proxy
+        .verify(&known, Audience::Proxy, t0.checked_add(seconds(62)).unwrap_or(t0))
+        .await;
 
     expect_that!(first, ok(anything()));
     expect_that!(unknown, err(pat!(ProxyAuthError::IssuerUnavailable(_))));
@@ -234,7 +268,7 @@ async fn an_issuer_that_is_down_at_first_use_is_unavailable() -> Result<()> {
     provider.fail_discovery();
     let token = provider.id_token(ana())?;
 
-    let result = proxy.verify(&token, now()?).await;
+    let result = proxy.verify(&token, Audience::Proxy, now()?).await;
 
     expect_that!(result, err(pat!(ProxyAuthError::IssuerUnavailable(_))));
     Ok(())
@@ -247,11 +281,11 @@ async fn a_remembered_token_is_checked_again_once_it_has_expired() -> Result<()>
     let proxy = proxy(&provider)?;
     let t0 = now()?;
     let token = provider.id_token(ana())?;
-    let first = proxy.verify(&token, t0).await;
+    let first = proxy.verify(&token, Audience::Proxy, t0).await;
     // The token lasts an hour, and the leeway is a minute.
     let past_expiry = t0.checked_add(seconds(3600 + 61)).unwrap_or(t0);
 
-    let again = proxy.verify(&token, past_expiry).await;
+    let again = proxy.verify(&token, Audience::Proxy, past_expiry).await;
 
     expect_that!(first, ok(anything()));
     expect_that!(again, err(pat!(ProxyAuthError::Invalid(_))));
@@ -478,6 +512,86 @@ async fn the_cli_header_alone_makes_no_personal_token() -> Result<()> {
         .await?;
 
     expect_that!(made.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_cli_token_in_the_proxys_header_reaches_nothing() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);
+    register(&app, &token(&h, sam())?).await?;
+    let mut for_cli = sam();
+    for_cli.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = token(&h, for_cli)?;
+
+    let made = call(
+        &app,
+        Method::POST,
+        "/api/v1/me/personal-tokens",
+        Some(&cli),
+        Some(json!({ "name": "ci" })),
+    )
+    .await?;
+    let approved = call(
+        &app,
+        Method::POST,
+        "/api/v1/oauth/authorize",
+        Some(&cli),
+        Some(common::cli_authorization()),
+    )
+    .await?;
+
+    expect_that!(made.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(approved.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_cli_header_alone_makes_no_operator_write() -> Result<()> {
+    let h = harness().await?;
+    let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);
+    let own = token(&h, sam())?;
+    register(&app, &own).await?;
+    h.base.services.grant_operator("sam").await?;
+    let (bo, _) = h.base.register_as("bo@example.test", "Bo Park").await?;
+    let bo_me = h.base.send(Method::GET, "/api/v1/me", Some(&bo), None).await?;
+    let bo_id = bo_me.body["user"]["id"].as_str().context("no user id")?;
+    let base = format!("/api/v1/operator/accounts/{bo_id}");
+    let mut for_cli = sam();
+    for_cli.fault.audience = Some(CLI_CLIENT_ID.to_owned());
+    let cli = token(&h, for_cli)?;
+
+    let mut refused = Vec::new();
+    for action in ["reset-link", "deactivate", "reactivate"] {
+        refused.push(
+            app.send_with(
+                Method::POST,
+                &format!("{base}/{action}"),
+                None,
+                None,
+                &[CSRF, ("x-cli-id-token", &cli)],
+            )
+            .await?,
+        );
+    }
+    let listed = app
+        .send_with(
+            Method::GET,
+            "/api/v1/operator/accounts",
+            None,
+            None,
+            &[CSRF, ("x-cli-id-token", &cli)],
+        )
+        .await?;
+    let by_proxy = call(&app, Method::POST, &format!("{base}/reactivate"), Some(&own), None).await?;
+
+    for response in &refused {
+        expect_that!(response.status, eq(StatusCode::UNAUTHORIZED));
+    }
+    expect_that!(listed.status, eq(StatusCode::OK));
+    expect_that!(by_proxy.status, eq(StatusCode::NO_CONTENT));
     Ok(())
 }
 
