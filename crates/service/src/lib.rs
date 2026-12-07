@@ -13,6 +13,7 @@ pub mod audit_log;
 pub mod auth;
 mod clock;
 pub mod comments;
+mod diff_budget;
 pub mod document_comments;
 pub mod documents;
 pub mod email_change;
@@ -170,7 +171,7 @@ pub struct Services {
     id_context: Arc<Mutex<uuid::ContextV7>>,
     /// Bounds the password hashes running at once.
     hash_permits: Arc<tokio::sync::Semaphore>,
-    /// Bounds the document diffs running at once. A diff can take its whole deadline, so half the cores leave the rest
+    /// Bounds the document diffs running at once. A diff can take its whole budget, so half the cores leave the rest
     /// serving.
     diff_permits: Arc<tokio::sync::Semaphore>,
 }

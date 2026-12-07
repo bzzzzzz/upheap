@@ -5,7 +5,6 @@
 //! it was published.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
 
 use domain::audit::AuditAction;
 use domain::document::{Block, BlockKey, Document, DocumentNumber, DocumentVersion, NewDocumentVersion, VersionNumber};
@@ -21,12 +20,9 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_document_version;
+use crate::diff_budget::DiffBudget;
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
-
-/// How long a document diff may run, from when it starts. Well under the 30 s request timeout; a normal diff takes
-/// milliseconds. Real time, not the injected clock: it bounds CPU.
-const DIFF_DEADLINE: Duration = Duration::from_secs(1);
 
 /// A document with a summary of each of its versions, oldest first. Who made the document and when is its first
 /// version's.
@@ -256,9 +252,7 @@ impl Services {
         let from = build_version_view(&self.db, document, Some(from), None).await?;
         let (old, new) = (block_sides(&from.blocks), block_sides(&to.blocks));
         let blocks = self
-            .run_blocking(&self.diff_permits, move || {
-                Ok(diff_blocks(&old, &new, Instant::now() + DIFF_DEADLINE))
-            })
+            .run_blocking(&self.diff_permits, move || Ok(diff_within_budget(&old, &new)))
             .await?;
         Ok(DocumentDiffView {
             from: from.version,
@@ -409,6 +403,13 @@ async fn build_version_view(
     })
 }
 
+/// The diff from `old` to `new` within a read's budget: a version may hold dozens of long blocks with their words
+/// reordered, each of which takes about a second to diff in full, or so many short blocks that matching them does.
+fn diff_within_budget(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
+    let budget = DiffBudget::start();
+    diff_blocks(old, new, Some(budget.ends()), |old, new| budget.diff(old, new))
+}
+
 fn block_sides(blocks: &[BlockView]) -> Vec<BlockSide> {
     blocks
         .iter()
@@ -488,4 +489,67 @@ fn summaries(versions: Vec<DocumentVersion>, users: &HashMap<UserId, User>) -> V
             version,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use domain::document::BlockKind;
+    use domain::document_diff::BlockChange;
+    use googletest::prelude::*;
+
+    use super::*;
+    use crate::diff_budget::READ_DIFF_BUDGET;
+    use crate::diff_budget::costly::{random_words, reordered_pair};
+
+    fn paragraph(key: String, text: String) -> BlockSide {
+        BlockSide {
+            key: BlockKey::new(key),
+            kind: BlockKind::Paragraph,
+            text,
+        }
+    }
+
+    #[gtest]
+    fn a_diff_of_many_costly_blocks_gives_up_its_word_diffs_within_the_budget() {
+        // 200 blocks of 10,000 one-letter words, each with its words reversed in the new version: every word is shared,
+        // so the count lets each through, and each full word diff takes about a second. A deadline per block alone
+        // would take 200 times 20 ms, well past the bound.
+        let (before, after) = reordered_pair(&random_words(10_000), 10_000);
+        let old: Vec<_> = (0..200).map(|n| paragraph(format!("old{n}"), before.clone())).collect();
+        let new: Vec<_> = (0..200).map(|n| paragraph(format!("new{n}"), after.clone())).collect();
+        let started = Instant::now();
+
+        let blocks = diff_within_budget(&old, &new);
+
+        // The budget, and time to diff the keys and copy the blocks around it.
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
+        expect_that!(
+            blocks,
+            each(all!(
+                field!(DiffBlock.change, eq(&BlockChange::Changed)),
+                field!(DiffBlock.words, none())
+            ))
+        );
+        expect_that!(blocks.len(), eq(200));
+    }
+
+    #[gtest]
+    fn a_diff_of_many_blocks_with_none_in_common_matches_them_within_the_budget() {
+        // 40,000 one-word blocks, about 120 KB, and as many others: matching their keys in full takes about 18 s.
+        let old: Vec<_> = (0..40_000)
+            .map(|n| paragraph(format!("old{n}"), "a".to_owned()))
+            .collect();
+        let new: Vec<_> = (0..40_000)
+            .map(|n| paragraph(format!("new{n}"), "b".to_owned()))
+            .collect();
+        let started = Instant::now();
+
+        let blocks = diff_within_budget(&old, &new);
+
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
+        expect_that!(blocks.len(), eq(40_000));
+        expect_that!(blocks, each(field!(DiffBlock.change, eq(&BlockChange::Changed))));
+    }
 }
