@@ -256,6 +256,73 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
 });
 
+test("a Mermaid diagram can't make its readers fetch an outside address", async ({
+  page,
+  heapPath,
+  baseURL,
+  cspViolations,
+}) => {
+  const created = await page.request.post(`/api/v1${heapPath}/items`, {
+    headers,
+    data: { title: "Track the readers", need: "expected" },
+  });
+  const { key } = (await created.json()) as { key: string };
+  // Each way a diagram could load an address, with an address of its own. Mermaid draws one diagram at a time, in
+  // order, so the image shape goes last: once the policy has blocked it, the others have been drawn.
+  const source = [
+    "```mermaid",
+    '%%{init: {"htmlLabels": true, "flowchart": {"htmlLabels": true}}}%%',
+    "flowchart LR",
+    "  A[\"<img src='https://labels.invalid/t'>\"] --> B[End]",
+    "```",
+    "",
+    "```mermaid",
+    "---",
+    "config:",
+    "  htmlLabels: true",
+    "---",
+    "flowchart LR",
+    "  C[\"<img src='https://frontmatter.invalid/t'>\"] --> D[End]",
+    "```",
+    "",
+    "```mermaid",
+    '%%{init: {"themeCSS": ".node rect { fill: url(https://css.invalid/t); } svg { background: url(https://css.invalid/b); }"}}%%',
+    "flowchart LR",
+    "  E[Start] --> F[End]",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  G@{ img: "https://shape.invalid/t", label: "Shape" } --> H[End]',
+    "```",
+    "",
+  ].join("\n");
+  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
+    headers,
+    data: { title: "Track the readers", source },
+  });
+  expect(published.status()).toBe(201);
+
+  // Every request for another origin, but those the policy blocked before they were sent: with the policy as it is,
+  // this only fails if the policy is loosened.
+  const outside = new Set<string>();
+  page.on("request", (request) => {
+    const url = request.url();
+    if (/^https?:/.test(url) && !url.startsWith(baseURL ?? "")) outside.add(url);
+  });
+  page.on("requestfailed", (request) => {
+    if (request.failure()?.errorText === "csp") outside.delete(request.url());
+  });
+  await page.goto(`${heapPath}/items/${key}/d1`);
+  // Only the image shape tries, and the app's policy stops it: the settings that let the others try are ignored.
+  // Blocked, its image may fail the drawing, and then the block stays as its code.
+  await expect.poll(() => cspViolations.length).toBeGreaterThan(0);
+  await expect(page.getByRole("img", { name: "Diagram" }).nth(2)).toBeVisible();
+  expect(cspViolations).toEqual([expect.stringContaining("'https://shape.invalid/t'")]);
+  cspViolations.length = 0;
+  await expect.poll(() => [...outside]).toEqual([]);
+});
+
 test("a document draws its charts, with their numbers on hover or tap and in a table", async ({ page, heapPath }) => {
   const created = await page.request.post(`/api/v1${heapPath}/items`, {
     headers,

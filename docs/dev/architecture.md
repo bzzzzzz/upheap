@@ -134,9 +134,13 @@ The tables and columns are in the migrations. These are the conventions they fol
   wrong address is a broken image, never another item's. A `chart` fence is JSON, checked at publish in the domain and
   drawn by the web app with recharts from the data alone: no code or colours in it. A version published before the check
   keeps its block as code. Mermaid is loaded only on a document page with a diagram, in strict mode with no HTML labels,
-  and its SVG is shown in an `<img>`, where nothing in it can run. An `html` fence is stored as a block of kind `frame`
-  (`html` is already the kind of raw HTML, which stays text) and is refused over 256 KB. It is served as a page of its
-  own (decisions.md, 57), per version and block key, with `Content-Security-Policy: sandbox allow-scripts`, loading only
+  and its SVG is shown in an `<img>`, where nothing in it can run or load. Mermaid draws it first in the app's own
+  page, though, where what it draws can load addresses: so a diagram can't change the settings that decide what it
+  may draw (its `%%{init}%%` and front matter lose them), and an image a diagram names, which no setting turns off,
+  is stopped by the app's `img-src` policy. A bug in Mermaid or its sanitizer would still run in the app's page. An
+  `html` fence is stored as a block of kind `frame` (`html` is already the kind of raw HTML, which stays text) and is
+  refused over 256 KB. It is served as a page of its own (decisions.md, 57), per version and block key, with
+  `Content-Security-Policy: sandbox allow-scripts`, loading only
   `data:` images and running only the height script, by its hash: the page has an opaque origin, so it can't use the
   reader's session or reach the app, and the block's own scripts don't run, because a script could reach the network
   over WebRTC, which no CSP directive stops. The web app frames that address, not `srcdoc`, which has no policy of its
