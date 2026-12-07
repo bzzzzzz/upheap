@@ -727,8 +727,7 @@ saying so.
    whose removal deletes the row while the audit log keeps the history ([architecture.md](architecture.md#data-model)).
    Authentication plumbing that isn't domain data, ended sessions, sign-in attempt counts, sign-ins in flight through
    the identity provider, and ended OAuth codes and token families with their tokens, may be deleted. So may a
-   never-confirmed account with nothing in it: its address was never proved and nobody signed in, so a person made
-   nothing in it, and keeping it would let anyone fill the database and hold an address or username they don't own.
+   never-confirmed account with nothing in it ([architecture.md](architecture.md#principles), Principles §4).
 
 ### Personal tokens
 
