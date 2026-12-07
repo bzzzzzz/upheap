@@ -203,13 +203,16 @@ or deleted" lets nobody, the owner included, move or delete one. The owner's app
 check: read which tag and commit the run is for before approving.
 
 `auto-merge.yml` runs on `pull_request_target`, so its definition never comes from the pull request, and the
-environment refuses a run whose base branch isn't `main`.
+environment refuses a run whose base branch isn't `main`. GitHub blocks that trigger on a public repository unless
+an Actions policy allows it, so the policy "Auto-merge may run on pull_request_target" allows it for that one
+workflow file. Without the policy every run of the workflow ends in a startup failure with no jobs, and pull
+requests wait to be merged by hand.
 
 CI fails a workflow that uses a secret in a job with no environment (`scripts/check-workflow-secrets.py`). That
 catches a mistake; what enforces the rule is that the repository has no secrets to read. So a new secret goes into
 an environment, never onto the repository: `gh secret list --repo bzzzzzz/upheap` prints nothing.
 
-Setting up the `auto-merge` environment and the rulesets:
+Setting up the `auto-merge` environment, the policy and the rulesets:
 
 ```sh
 gh api -X PUT repos/bzzzzzz/upheap/environments/auto-merge --input - <<'EOF'
@@ -217,6 +220,11 @@ gh api -X PUT repos/bzzzzzz/upheap/environments/auto-merge --input - <<'EOF'
 EOF
 gh api -X POST repos/bzzzzzz/upheap/environments/auto-merge/deployment-branch-policies -f name=main -f type=branch
 gh secret set AUTO_MERGE_TOKEN --repo bzzzzzz/upheap --env auto-merge   # paste the token
+gh api -X POST -H "X-GitHub-Api-Version: 2026-03-10" repos/bzzzzzz/upheap/actions/policies --input - <<'EOF'
+{"name": "Auto-merge may run on pull_request_target", "enforcement": "active",
+ "conditions": {"workflow_path": {"include": [".github/workflows/auto-merge.yml"], "exclude": []}},
+ "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": ["pull_request_target"]}}]}
+EOF
 
 # Actor 5 is the repository's admin role.
 gh api -X POST repos/bzzzzzz/upheap/rulesets --input - <<'EOF'
