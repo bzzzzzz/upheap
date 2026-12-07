@@ -81,7 +81,15 @@ first heap.
 3. **Sign-ups.** Registration is open by default. Set `ALLOW_REGISTRATION=false` once your people are in; a team
    admin's invite link still lets a new person create an account.
 
-## 4. Set up what you need
+## 4. Know what agents trust you with
+
+People who run an agent loop (`upheap work run`) let it act on their machine, as them, on what the server sends: the
+heaps' contexts, the items and their comments, and which text is marked as theirs. Whoever controls the server can
+steer every one of those agents, so keep the server, its database and its admin accounts as safe as the machines
+of the people who use it. What a run can reach, and what its owner should do about it, is in
+[What a run can reach, and who can steer it](../user/agents.md#what-a-run-can-reach-and-who-can-steer-it).
+
+## 5. Set up what you need
 
 | To | Read |
 | --- | --- |

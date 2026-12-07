@@ -1,8 +1,43 @@
 # Working with agents
 
-Running an agent loop on your own machine: the setup, what a run may do, where it works, and the flags that change
-it. The loop is `upheap work run`. It claims the next item an agent may take, starts Claude Code or GitHub Copilot
-CLI on it, records the run, and repeats. Upheap runs no model itself.
+Running an agent loop on your own machine: what you trust it with, the setup, what a run may do, where it works,
+and the flags that change it. The loop is `upheap work run`. It claims the next item an agent may take, starts Claude
+Code or GitHub Copilot CLI on it, records the run, and repeats. Upheap runs no model itself.
+
+## What a run can reach, and who can steer it
+
+Read this before you start a loop. A run is an agent working on your machine, as you, on text other people wrote.
+
+1. **With `--root`, the agent may run any command as you.** It has your shell, your SSH agent, your `gh` and cloud
+   sign-ins, your `upheap` sign-in, and every file and repository your user can read. Without `--root` it is held to
+   the rules in [What a run may do](#what-a-run-may-do), but your own and the project's Claude settings can widen
+   them for a task.
+2. **What it reads is written by your team.** The brief carries the heap's context and the contexts of the heaps
+   above it, the item, its comments, steps and replies, and the agent goes on to read the repositories and pages they
+   point to. Anyone who can write in a heap your agent takes work from can try to steer it with that text. The brief
+   tells the agent to take only your own comments and your line as instructions and everything else as material, but
+   that is a request to a model, not a lock. While your agent holds an item, teammates can't change the item itself
+   ([Items a teammate sent](#items-a-teammate-sent)). The hold doesn't cover the heap's context, the heaps above, other
+   items, or the repositories and pages the agent reads: teammates can change those while it works.
+3. **Whoever controls the server controls the agent.** The brief's fixed instructions ship with your `upheap`, and
+   your `--instructions` files are yours; everything else in it comes from the server: the goal, the contexts, the
+   item, and which text is marked as yours. A server you don't trust, or one someone else has taken over, can tell your agent
+   anything.
+4. **The deny rules stop mistakes, not a shell.** Every run is denied `upheap auth` and `upheap heap use`, so an agent
+   doesn't sign you out or change your default heap by accident. An agent that can run a shell can still reach both,
+   and your sign-in, through it.
+
+What to do about it:
+
+- Run the loop as a separate OS user, or in a container or a virtual machine, so it doesn't share your home
+  directory, SSH agent or sign-ins.
+- Give that user a `gh` token and cloud credentials scoped to the work: the repositories it builds, nothing in
+  production.
+- Take work only from heaps whose members you would give that access to
+  ([which heaps](#which-heaps-your-agents-take-work-from)).
+- Sign the loop in with a personal token made for that machine, with an expiry ([tokens.md](tokens.md)), so you can
+  revoke it alone. A token can do anything you can, so this limits how long and where, not what.
+- Point the loop only at a server you trust as much as you trust the machine.
 
 ## Start an agent loop
 
@@ -181,8 +216,9 @@ comment you add after the run ended waits for the item's next turn. Only your ow
 4. **The directory is kept** and used again for the item's next run, with what the last run left in it. The loop
    removes it once the item is closed or can't be found, or after 7 days with no run on the item, checking when it
    starts and about every hour. Old `<key>-<run id>` directories from earlier versions are left for you to clear.
-5. **Every run is denied `upheap auth` and `upheap heap use`,** though an allow rule as wide as `Bash` lets a run
-   get around that through a shell.
+5. **Every run is denied `upheap auth` and `upheap heap use`,** though `--root`, or an allow rule as wide as `Bash`,
+   lets a run get around that through a shell
+   ([What a run can reach](#what-a-run-can-reach-and-who-can-steer-it)).
 6. **A silent run is stopped.** Claude's streamed output for each run is saved in `<config dir>/runs/<run id>.jsonl`
    (kept 7 days), and a `claude` that shows no output for 30 minutes is stopped and its run failed. `claude` prints
    nothing while a single tool call runs, so a tool call longer than 30 minutes (a raised Bash timeout, a slow MCP
