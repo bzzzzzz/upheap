@@ -564,15 +564,15 @@ registration and on every request.
    - Accounts match as for the provider, by `(issuer, subject)`, so the same issuer reaches the same accounts.
 5. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
    - **Attempts are limited per address and per username**, each with its own count, known or not, so a refusal
-     doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the
-     database, so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
+     doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the database,
+     so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
      addresses, so spraying one password across accounts is left to the proxy.
    - **Mail is limited on every path that sends it**, with the sign-in limit's numbers under a key of its own, so
      that no one address or account can be made to send much mail, and asking for mail never uses up sign-in
-     attempts. Registration is the exception (see `register`): with mail, a taken address
-     answers as a free one and mails its owner, since a refusal would reveal the account; without mail it is refused,
-     since there is no other way to tell the person. Mail goes out after the transaction commits, so an
-     answer never waits for the mail provider.
+     attempts. Registration is the exception (see `register`). With mail, a taken address answers as a free one and
+     mails its owner, since a refusal would reveal the account; without mail it is refused, since there is no other
+     way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
+     provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
      attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or
      confirmation link, so a link asked for by someone who knew the old password can't take the account back.

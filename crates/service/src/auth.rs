@@ -223,8 +223,8 @@ impl Services {
     /// Signs in with email and password.
     ///
     /// Unknown emails and wrong passwords fail the same way, after the same amount of work. Attempts are limited
-    /// per email address and per username, each with its own count (`domain::sign_in`): one past the limit fails with
-    /// [`ServiceError::TooManySignInAttempts`] before the password is checked. An empty email or password fails
+    /// per email address and per username, each with its own count (`domain::sign_in`): one past the limit fails
+    /// with [`ServiceError::TooManySignInAttempts`] before the password is checked. An empty email or password fails
     /// with [`ValidationError::Empty`] before anything is counted, so a form sent before a password manager filled
     /// it doesn't use up an attempt.
     ///
@@ -263,8 +263,8 @@ impl Services {
         Ok(grant)
     }
 
-    /// Finds the account `login` names, counts the attempt under the key of the name typed and checks the password, for a
-    /// sign-in or a call that takes the same credentials. Returns the account and the key it was counted under.
+    /// Finds the account `login` names, counts the attempt under the key of the name typed and checks the password,
+    /// for a sign-in or a call that takes the same credentials. Returns the account and the key it was counted under.
     ///
     /// Unknown logins and wrong passwords fail the same way, with [`ServiceError::InvalidCredentials`], after the
     /// same amount of work, and the attempt stays counted. One past the limit fails with

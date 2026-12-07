@@ -50,9 +50,10 @@ be reached, `1` anything else, a database a version behind included. A reset lin
 confirms the address too.
 
 The server limits how many addresses an account can mail and how many mails an address gets (five in 15 minutes
-each), but not registration: it mails each new address once, and the owner of a taken address a notice, and the server can't tell one client from another behind a proxy. On a server open to
-sign-ups, rate-limit `POST /api/v1/auth/register` per client at the reverse proxy, or set `ALLOW_REGISTRATION=false`
-and let people in with invite links. With nginx, for example:
+each), but not registration: it mails each new address once and the owner of a taken address a notice, and the
+server can't tell one client from another behind a proxy. On a server open to sign-ups, rate-limit
+`POST /api/v1/auth/register` per client at the reverse proxy, or set `ALLOW_REGISTRATION=false` and let people in
+with invite links. With nginx, for example:
 
 ```nginx
 limit_req_zone $binary_remote_addr zone=register:10m rate=1r/m;

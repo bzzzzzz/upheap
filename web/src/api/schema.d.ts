@@ -42,8 +42,8 @@ export interface paths {
         /**
          * Signs in with an email address or a username, and a password.
          * @description Each email address and each username gets a few attempts per time window, counted apart and whether an account
-         *     has it or not. Past that, attempts fail with `429` until
-         *     the window ends, and a successful sign-in starts the count over.
+         *     has it or not. Past that, attempts fail with `429` until the window ends, and a successful sign-in starts the
+         *     count over.
          *
          *     On a server with mail set up, the right password for an account that hasn't confirmed its address doesn't sign in:
          *     a new confirmation link is mailed, cancelling the earlier one, and the answer is `403`. The attempt isn't cleared,
