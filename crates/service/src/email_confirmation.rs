@@ -146,7 +146,7 @@ impl Services {
     /// the address before and after. After it commits the link is mailed, in a task of its own.
     ///
     /// An account that is a member of a team other than its personal one fails with
-    /// [`ServiceError::UnconfirmedTeamMember`] before anything changes: the admins who let it in meant the address it
+    /// [`ServiceError::UnconfirmedTeamMember`] before anything changes or is counted as an address change: the admins who let it in meant the address it
     /// had, and moving it would hand the membership to another mailbox. This holds for a confirmed account too, since
     /// the caller has proved the password.
     ///
@@ -175,11 +175,12 @@ impl Services {
         let new_email = Email::parse(email)?;
 
         let (user, _) = self.verify_login(login, password).await?;
-        self.count_address_change(user.id).await?;
+        // Before the count: a refused change mails nothing, so it doesn't use up one of the account's changes.
         let teams = store::teams::list_teams_for_user(&self.db, user.id).await?;
         if teams.iter().any(|(team, _)| !team.is_personal()) {
             return Err(ServiceError::UnconfirmedTeamMember);
         }
+        self.count_address_change(user.id).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
