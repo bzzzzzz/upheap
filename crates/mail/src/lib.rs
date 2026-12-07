@@ -109,6 +109,11 @@ impl Mailer {
         &self.description
     }
 
+    /// Whether mail is written to the log or to files here instead of being sent.
+    pub fn is_local(&self) -> bool {
+        matches!(self.transport, Transport::Log | Transport::File(_))
+    }
+
     /// The sender.
     pub fn from(&self) -> &Mailbox {
         &self.from
@@ -207,6 +212,7 @@ mod tests {
             ]
         );
         expect_that!(described.concat(), not(contains_substring("s3cret")));
+        expect_that!(Mailer::new(urls[0], FROM).or_fail()?.is_local(), eq(false));
         Ok(())
     }
 
@@ -222,6 +228,7 @@ mod tests {
         // Assert
         expect_that!(file.describe(), eq(&url));
         expect_that!(log.describe(), eq("log:"));
+        expect_that!((file.is_local(), log.is_local()), eq((true, true)));
         Ok(())
     }
 

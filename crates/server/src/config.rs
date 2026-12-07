@@ -161,13 +161,11 @@ impl Config {
         };
         let oidc = oidc_settings(&lookup, &base_url)?;
         let proxy_auth = proxy_auth_settings(&lookup)?;
-        let subject_claim = oidc
-            .as_ref()
-            .map(OidcSettings::subject_claim)
-            .or_else(|| proxy_auth.as_ref().map(ProxyAuth::subject_claim));
-        if let Some(claim) = subject_claim.filter(|claim| EDITABLE_CLAIMS.contains(claim)) {
+        if let Some(claim) =
+            subject_claim(oidc.as_ref(), proxy_auth.as_ref()).filter(|claim| EDITABLE_CLAIMS.contains(claim))
+        {
             bail!(
-                "UPHEAP_OIDC_SUBJECT_CLAIM can't be {claim:?}: a person who can change it at the provider would sign in as whoever has that value; use sub, or oid for Microsoft Entra ID"
+                "UPHEAP_OIDC_SUBJECT_CLAIM can't be {claim:?}: a person who can change it at the provider would sign in as whoever has that value; use sub, or oid for Microsoft Entra ID (accounts matched on {claim:?} so far won't be found under the new claim)"
             );
         }
         if proxy_auth.is_some() {
@@ -250,32 +248,21 @@ impl Config {
     /// What the server logs at startup about settings that work but are unsafe. Each is a separate entry.
     pub fn warnings(&self) -> Vec<String> {
         let mut warnings = Vec::new();
-        let subject_claim = self
-            .oidc
-            .as_ref()
-            .map(OidcSettings::subject_claim)
-            .or_else(|| self.proxy_auth.as_ref().map(ProxyAuth::subject_claim));
-        if let Some(claim) = subject_claim.filter(|claim| !matches!(*claim, "sub" | "oid")) {
+        let claim = subject_claim(self.oidc.as_ref(), self.proxy_auth.as_ref());
+        if let Some(claim) = claim.filter(|claim| !matches!(*claim, "sub" | "oid")) {
             warnings.push(format!(
                 "UPHEAP_OIDC_SUBJECT_CLAIM is {claim:?}: if a person can change that claim at the provider they would sign in as someone else; use sub, or oid for Microsoft Entra ID"
             ));
         }
+        // Reset, confirmation and email change links are only mailed while passwords can be used.
         if self.https()
-            && let Some(mail) = &self.mail
+            && self.password_sign_in
+            && let Some(mail) = self.mail.as_ref().filter(|mail| mail.is_local())
         {
-            let described = mail.describe();
-            let written_to = if described == "log:" {
-                Some("the log")
-            } else if described.starts_with("file://") {
-                Some("files in that directory")
-            } else {
-                None
-            };
-            if let Some(written_to) = written_to {
-                warnings.push(format!(
-                    "MAIL_URL is {described}: every password reset, address confirmation and email change link is written to {written_to}, not sent, and anyone who can read them can take over those accounts; set an smtps:// or smtp:// URL"
-                ));
-            }
+            warnings.push(format!(
+                "MAIL_URL is {}: every password reset, address confirmation and email change link is written there, not sent, and anyone who can read it can take over those accounts; set an smtps:// or smtp:// URL",
+                mail.describe()
+            ));
         }
         warnings
     }
@@ -284,6 +271,12 @@ impl Config {
     pub fn https(&self) -> bool {
         !self.base_url.starts_with("http://")
     }
+}
+
+/// The claim accounts are matched on: the provider's or the proxy's, whichever is set.
+fn subject_claim<'a>(oidc: Option<&'a OidcSettings>, proxy_auth: Option<&'a ProxyAuth>) -> Option<&'a str> {
+    oidc.map(OidcSettings::subject_claim)
+        .or_else(|| proxy_auth.map(ProxyAuth::subject_claim))
 }
 
 /// Subject claims a person can usually change at the provider: matching an account on one lets them sign in as
@@ -966,6 +959,11 @@ mod tests {
         assert!(https[0].contains("MAIL_URL"));
         let http = config(&[BASE[0], ("BASE_URL", "http://x"), mail[0], mail[1]])?;
         assert!(http.warnings().is_empty());
+        let proxy: Vec<_> = BASE.iter().chain(&PROXY).chain(&mail).copied().collect();
+        assert!(
+            config(&proxy)?.warnings().is_empty(),
+            "no link mail is sent without passwords"
+        );
         Ok(())
     }
 
