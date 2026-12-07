@@ -166,6 +166,28 @@ async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_watch_stored_with_an_at_sign_in_its_authority_still_reads() -> Result<()> {
+    // Arrange: an address the parse now refuses, as rows written before the rule may hold.
+    let world = world().await?;
+    let item = item(&world, "k3x9a").await?;
+    let opened = turn(&item, world.user, None)?;
+    store::turns::insert_turn(&world.db, &opened).await?;
+    let watch = Watch {
+        url: PullRequestLink::from_stored("https://github.com@evil.example/acme/app/pull/12")?,
+        since: now()?,
+    };
+    store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
+
+    // Act
+    let watched = store::turns::find_open_turn(&world.db, item.id).await?;
+
+    // Assert
+    expect_that!(watched.map(|turn| turn.watch), some(some(eq(&watch))));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_turn_that_ends_while_watching_keeps_no_watch() -> Result<()> {
     // Arrange
     let world = world().await?;
