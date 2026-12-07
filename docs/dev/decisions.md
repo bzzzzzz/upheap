@@ -745,7 +745,7 @@ can over WebRTC, and no CSP directive or sandbox flag stops that in any browser 
 and no loads but `data:` images, and the document page frames it in `<iframe sandbox="allow-scripts">`. The page has an
 opaque origin: no cookies or storage, no calls as the reader, no reach into the app. The block's own scripts don't
 run: the policy allows only Upheap's height script, by its hash. Interaction comes from CSS only (`:hover`,
-`:checked`, `<details>`). Every block shows a line outside its frame naming who published it.
+`:checked`, `<details>`).
 
 **Instead of.** A separate origin that the operator sets up, which is stronger against browser bugs and side channels,
 but every operator would need a second DNS name and certificate. `srcdoc`, which has no policy of its own. Serving the

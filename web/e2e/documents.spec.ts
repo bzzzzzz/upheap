@@ -360,7 +360,12 @@ test("a document shows an html block live in a frame, sized to its content", asy
 
   const frame = page.locator('iframe[title="Filter bar"]');
   await expect(page.getByText("HTML by Tester, not Upheap. Upheap never asks for your password here.")).toHaveCount(2);
-  await expect(page.getByText("HTML by Tester, not Upheap.").first()).toBeVisible();
+  const line = page.getByText("HTML by Tester, not Upheap.").first();
+  await expect(line).toBeVisible();
+  // Above the frame, outside it.
+  const lineBox = await line.boundingBox();
+  const frameBox = await frame.boundingBox();
+  expect((lineBox?.y ?? 0) + (lineBox?.height ?? 0)).toBeLessThanOrEqual(frameBox?.y ?? -1);
   await expect(page.frameLocator('iframe[title="Filter bar"]').getByText("Filters")).toBeVisible();
   await expect.poll(async () => Math.round((await frame.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(300);
   expect(Math.round((await frame.boundingBox())?.height ?? 0)).toBeLessThan(400);
@@ -519,7 +524,7 @@ test("the sandbox of an html block holds without scripts", async ({
   await expect.poll(() => inner?.url()).toBe("chrome-error://chromewebdata/");
   expect(requests).toBe(0);
   expect(pages).toBe(0);
-  // The page's frame-src logged what the probes tried: that is the test, not a fault.
+  // The frame's own policy and the page's frame-src logged what the probes tried: that is the test, not a fault.
   expect(cspViolations).not.toHaveLength(0);
   cspViolations.length = 0;
 });
@@ -601,7 +606,15 @@ document.getElementById("r").textContent = "ran";
 const connection = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${stun.address().port}" }] });
 connection.createDataChannel("x");
 connection.createOffer().then((offer) => connection.setLocalDescription(offer));`;
-  const source = ["```html", '<pre id="r">static</pre>', `<script>${script}</script>`, "```", ""].join("\n");
+  // Inline handlers and javascript: URLs are refused too.
+  const handlers = [
+    `<img src="data:," onerror="document.getElementById('r').textContent='ran'">`,
+    `<svg onload="document.getElementById('r').textContent='ran'"></svg>`,
+    `<iframe src="javascript:parent.document.getElementById('r').textContent='ran'"></iframe>`,
+  ];
+  const source = ["```html", '<pre id="r">static</pre>', ...handlers, `<script>${script}</script>`, "```", ""].join(
+    "\n",
+  );
   const { key } = await publishBlocks(page, heapPath, "The beacon", source);
 
   await page.goto(`${heapPath}/items/${key}/d1`);

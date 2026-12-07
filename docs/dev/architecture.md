@@ -142,10 +142,10 @@ The tables and columns are in the migrations. These are the conventions they fol
   over WebRTC, which no CSP directive stops. The web app frames that address, not `srcdoc`, which has no policy of its
   own. The address answers only a frame (`Sec-Fetch-Dest: iframe`): as a tab's own page the block could navigate the
   tab, and so send what a reader types to any site, which no sandbox stops. A block opened full width is a page of the
-  web app that frames it. The page ends
-  with a script that posts its height to the window around it, and the app's own CSP says `frame-src 'self'`, because the
-  page's policy can't stop a frame from navigating itself to another site and the embedding page's can. The limits on an image's size and a version's images
-  are settings; a version's source is at most 1 MB and 2,000 blocks, under the request body limit.
+  web app that frames it. The page ends with a script that posts its height to the window around it, and the app's own
+  CSP says `frame-src 'self'`, because the page's policy can't stop a frame from navigating itself to another site and
+  the embedding page's can. The limits on an image's size and a version's images are settings; a version's source is at
+  most 1 MB and 2,000 blocks, under the request body limit.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,

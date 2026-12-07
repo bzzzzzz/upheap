@@ -855,11 +855,10 @@ A document is an item's published Markdown, read on a page of its own, a version
    muted small text, one line says `HTML by <publisher>, not Upheap. Upheap never asks for your password here.`, naming
    the version's publisher as the document's header does (in a diff, each side names its own version's). The full-width
    page has a bar above the frame with the link `← Back to the document` (that version) and the same line, in one row on
-   a wide screen and
-   wrapped on a phone; the frame fills the rest of the window. Until the version is read, the line holds only the
-   warning. The frame is titled for screen readers with the HTML's `<title>`, or `HTML block`, and the rail heads its
-   threads `HTML: <title>`, or `HTML block`. A version published before HTML blocks keeps its `html` fence as a code
-   block. A block of raw HTML outside a fence still shows as preformatted text, not rendered.
+   a wide screen and wrapped on a phone; the frame fills the rest of the window. Until the version is read, the line
+   holds only the warning. The frame is titled for screen readers with the HTML's `<title>`, or `HTML block`, and the
+   rail heads its threads `HTML: <title>`, or `HTML block`. A version published before HTML blocks keeps its `html`
+   fence as a code block. A block of raw HTML outside a fence still shows as preformatted text, not rendered.
 5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
    or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
 6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than
