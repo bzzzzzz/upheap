@@ -2503,9 +2503,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The user whose username is `query`, users with a word of their display name starting with `query`, or, when `query` is the start of an email address
-         *     with at least its local part, `@` and one character of the domain, users whose email starts with it. Only for
-         *     admins of some team, to add members.
+         * The user whose username is `query`, users with a word of their display name starting with `query`, and the user
+         *     whose email is `query`, typed in full. Only for admins of some team, to add members.
          */
         get: operations["find_users"];
         put?: never;
@@ -6191,7 +6190,7 @@ export interface components {
         /** @description Only what an admin needs to pick the right person. */
         UserMatch: {
             display_name: string;
-            /** @description Only when the query matched the start of the email, so a lookup by name never reveals addresses. */
+            /** @description Only when the query was the whole email, so a lookup never reveals an address the caller didn't already know. */
             email?: string | null;
             /** Format: uuid */
             id: string;
@@ -14693,8 +14692,8 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description A username, the start of a word of the display name, or the start of an email address up to at least `@` and one more
-                 *     character. Ignores case. At least 3 characters.
+                 * @description A username, the start of a word of the display name, or a whole email address. Ignores case. At least 3
+                 *     characters.
                  */
                 query: string;
             };

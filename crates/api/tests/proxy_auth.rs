@@ -424,26 +424,7 @@ async fn a_request_without_a_good_token_is_refused() -> Result<()> {
 async fn groups_sync_once_per_new_token() -> Result<()> {
     // Arrange: Ops is managed by the group `sre`.
     let h = harness().await?;
-    let (ana, _) = h.base.register_as("ana@example.test", "Ana").await?;
-    let created = h
-        .base
-        .send(
-            Method::POST,
-            "/api/v1/teams",
-            Some(&ana),
-            Some(json!({ "name": "Ops" })),
-        )
-        .await?;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    let app = h
-        .base
-        .with_proxy_groups(proxy(&h.provider)?, &[("ops", &["sre"])])
-        .await?;
-    let in_ops = |me: &TestResponse| {
-        me.body["teams"]
-            .as_array()
-            .is_some_and(|teams| teams.iter().any(|team| team["slug"] == "ops"))
-    };
+    let app = ops_managed_by_sre(&h).await?;
     let with_group = token(&h, sam())?;
     let without_group = token(&h, sam().with_claim("groups", json!([])))?;
 
@@ -464,6 +445,77 @@ async fn groups_sync_once_per_new_token() -> Result<()> {
     let actions: Vec<_> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(actions.iter().filter(|a| **a == "group_member_added").count(), eq(1));
     expect_that!(actions.iter().filter(|a| **a == "group_member_removed").count(), eq(1));
+    Ok(())
+}
+
+/// Ana's team Ops, managed by the group `sre` on a proxy server over the same database as `h.base`.
+async fn ops_managed_by_sre(h: &Harness) -> Result<TestApp> {
+    let (ana, _) = h.base.register_as("ana@example.test", "Ana").await?;
+    let created = h
+        .base
+        .send(
+            Method::POST,
+            "/api/v1/teams",
+            Some(&ana),
+            Some(json!({ "name": "Ops" })),
+        )
+        .await?;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    h.base
+        .with_proxy_groups(proxy(&h.provider)?, &[("ops", &["sre"])])
+        .await
+}
+
+fn in_ops(me: &TestResponse) -> bool {
+    me.body["teams"]
+        .as_array()
+        .is_some_and(|teams| teams.iter().any(|team| team["slug"] == "ops"))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_token_the_username_step_saw_first_is_still_synced() -> Result<()> {
+    // Arrange: Sam joined Ops through the group, and has since left the group.
+    let h = harness().await?;
+    let app = ops_managed_by_sre(&h).await?;
+    let with_group = token(&h, sam())?;
+    register(&app, &with_group).await?;
+    let joined = get(&app, "/api/v1/me", Some(&with_group)).await?;
+    let without_group = token(&h, sam().with_claim("groups", json!([])))?;
+
+    // Act: the new token goes to the username step first, which checks and remembers it.
+    let pending = get(&app, "/api/v1/auth/oidc/pending", Some(&without_group)).await?;
+    let left = get(&app, "/api/v1/me", Some(&without_group)).await?;
+
+    // Assert
+    expect_that!(in_ops(&joined), eq(true));
+    expect_that!(pending.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(left.status, eq(StatusCode::OK));
+    expect_that!(in_ops(&left), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_sync_that_failed_is_tried_again_on_the_next_request() -> Result<()> {
+    // Arrange: Sam is not in Ops, and a token that names `sre` comes while the account is turned off.
+    let h = harness().await?;
+    let app = ops_managed_by_sre(&h).await?;
+    let without_group = token(&h, sam().with_claim("groups", json!([])))?;
+    let registered = register(&app, &without_group).await?;
+    let user_id = domain::UserId::from_uuid(registered.body["user"]["id"].as_str().context("no user id")?.parse()?);
+    let with_group = token(&h, sam())?;
+    h.base.services.deactivate_account(Operator::Server, user_id).await?;
+    let refused = get(&app, "/api/v1/me", Some(&with_group)).await?;
+
+    // Act
+    h.base.services.reactivate_account(Operator::Server, user_id).await?;
+    let again = get(&app, "/api/v1/me", Some(&with_group)).await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
+    expect_that!(again.status, eq(StatusCode::OK));
+    expect_that!(in_ops(&again), eq(true));
     Ok(())
 }
 

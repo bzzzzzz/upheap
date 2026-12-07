@@ -13,9 +13,12 @@
 //! lifetime on this instance: fine for the hundreds to low thousands Upheap serves, so the cache has no size limit.
 //!
 //! Every request without a bearer token is signed in from that token: [`Services::authenticate_proxy`] finds the
-//! account by the issuer and the subject, and syncs the person's groups in one transaction the first time a token is
-//! checked, which is once per token, since a token remembered is not synced again. A sync that fails on a new token
-//! (a database error) is not retried: its claims stay remembered, so it waits for the next token.
+//! account by the issuer and the subject, and syncs the person's groups in one transaction until that sync has
+//! succeeded once for the token. Whether it has is kept on the token's remembered entry, and only that sync sets it:
+//! the username step checks tokens too, and a token it remembered is still synced on its first sign-in. A sync that
+//! fails (a database error, an account turned off) is tried again on the next request with the token; an account
+//! already refused is checked first, so it doesn't take the teams' locks on every request. Concurrent requests with
+//! one token not synced yet may each sync, which is safe, since the sync is idempotent.
 //!
 //! The `upheap` command-line client may sign in at the identity provider itself, and then sends its own ID token, whose
 //! audience is the client's public client ID, in its own header. When the operator turns that on ([`CliSignIn`]), such
@@ -143,6 +146,8 @@ struct Cached {
     /// When the token expires, in milliseconds since the Unix epoch.
     expires_at: i64,
     claims: IdentityClaims,
+    /// Whether a sign-in's sync of the person's groups has succeeded for this token.
+    synced: bool,
 }
 
 /// Why the proxy's configuration can't be used.
@@ -172,6 +177,8 @@ pub struct Verified {
     pub claims: IdentityClaims,
     /// Whether this call checked the signature, and not an earlier one that was remembered.
     pub new: bool,
+    /// Whether a sign-in's sync of the person's groups has succeeded for this token.
+    pub synced: bool,
 }
 
 /// Why a token wasn't accepted.
@@ -310,9 +317,13 @@ impl ProxyAuth {
     /// now, or remembered.
     pub async fn verify(&self, token: &str, audience: Audience, now: Timestamp) -> Result<Verified, ProxyAuthError> {
         let hash = sha256_hex(token);
-        if let Some((claims, passed_for)) = self.cached(&hash, now) {
+        if let Some((claims, passed_for, synced)) = self.cached(&hash, now) {
             return if passed_for == audience {
-                Ok(Verified { claims, new: false })
+                Ok(Verified {
+                    claims,
+                    new: false,
+                    synced,
+                })
             } else {
                 Err(Failure::WrongAudience.into_error())
             };
@@ -324,31 +335,43 @@ impl ProxyAuth {
         };
         let (expires_at, claims) = checked.map_err(Failure::into_error)?;
         self.remember(hash, audience, expires_at, claims.clone(), now);
-        Ok(Verified { claims, new: true })
+        Ok(Verified {
+            claims,
+            new: true,
+            synced: false,
+        })
     }
 
-    /// What a token that passed said, and the audience it passed for, while `now` is before its expiry and the leeway.
-    fn cached(&self, hash: &str, now: Timestamp) -> Option<(IdentityClaims, Audience)> {
+    /// Records that a sign-in's sync of the person's groups succeeded for `token`, so later requests with it skip the
+    /// sync. Does nothing for a token that isn't remembered.
+    pub(crate) fn mark_synced(&self, token: &str) {
+        let mut cache = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = cache.get_mut(&sha256_hex(token)) {
+            cached.synced = true;
+        }
+    }
+
+    /// What a token that passed said, the audience it passed for, and whether it was synced, while `now` is before its
+    /// expiry and the leeway.
+    fn cached(&self, hash: &str, now: Timestamp) -> Option<(IdentityClaims, Audience, bool)> {
         let cache = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
         cache
             .get(hash)
             .filter(|cached| now.as_millis() < cached.expires_at + LEEWAY.as_millis())
-            .map(|cached| (cached.claims.clone(), cached.audience))
+            .map(|cached| (cached.claims.clone(), cached.audience, cached.synced))
     }
 
-    /// Keeps `claims`, and the `audience` they passed for, until `expires_at`, and drops what is past its expiry and
-    /// the leeway.
+    /// Keeps `claims`, and the `audience` they passed for, until `expires_at`, not synced yet, and drops what is past
+    /// its expiry and the leeway. An entry a concurrent check left for the same token is kept, with its sync.
     fn remember(&self, hash: String, audience: Audience, expires_at: i64, claims: IdentityClaims, now: Timestamp) {
         let mut cache = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
         cache.retain(|_, cached| now.as_millis() < cached.expires_at + LEEWAY.as_millis());
-        cache.insert(
-            hash,
-            Cached {
-                audience,
-                expires_at,
-                claims,
-            },
-        );
+        cache.entry(hash).or_insert(Cached {
+            audience,
+            expires_at,
+            claims,
+            synced: false,
+        });
     }
 
     /// The issuer's keys, fetched when there are none or when `refetch` asks, and in both cases only when the last
@@ -485,19 +508,25 @@ impl Services {
     /// Signs in the person the ID token `token` names, which came in the header of `audience`, for one request. Fails
     /// with [`ServiceError::ProxyAuthInvalid`] for a token that isn't good, [`ServiceError::ProxyIssuerUnavailable`]
     /// when the issuer's keys are needed and can't be had, and [`ServiceError::ProxyAccountNeeded`] when no account
-    /// has the subject. A token seen for the first time syncs the person's groups and sets their last sign-in; every
-    /// request checks that the account isn't turned off or deactivated.
+    /// has the subject. Until a sign-in with the token has synced the person's groups and set their last sign-in, each
+    /// one tries to; every request checks that the account isn't turned off or deactivated.
     pub async fn authenticate_proxy(&self, token: &str, audience: Audience) -> Result<Principal, ServiceError> {
         let proxy = self.proxy()?;
-        let Verified { claims, new } = self.verify_proxy(proxy, token, audience).await?;
+        let Verified { claims, synced, .. } = self.verify_proxy(proxy, token, audience).await?;
         let (user_id, moved_from) = self
             .find_proxy_account(proxy, &claims)
             .await?
             .ok_or(ServiceError::ProxyAccountNeeded)?;
-        if new {
-            self.sync_proxy_sign_in(proxy, user_id, moved_from, &claims).await?;
-        } else {
+        if synced {
             self.refuse_deactivated(&self.db, user_id).await?;
+        } else {
+            if moved_from.is_none() {
+                // Without this, an account refused would take the teams' locks on every request until its token
+                // expires. A move still runs the sync: it is kept even when the account is refused.
+                self.refuse_deactivated(&self.db, user_id).await?;
+            }
+            self.sync_proxy_sign_in(proxy, user_id, moved_from, &claims).await?;
+            proxy.mark_synced(token);
         }
         Ok(Principal { user_id, run: None })
     }
@@ -572,8 +601,8 @@ impl Services {
         Ok(found.map(|user_id| (user_id, Some(previous.as_str()))))
     }
 
-    /// The first check of a token: syncs the person's groups and sets their last sign-in, in one transaction. No
-    /// personal-team lock: no session is opened, and every request checks deactivation.
+    /// The sign-in of a token not synced yet: syncs the person's groups and sets their last sign-in, in one
+    /// transaction. No personal-team lock: no session is opened, and every request checks deactivation.
     async fn sync_proxy_sign_in(
         &self,
         proxy: &ProxyAuth,
