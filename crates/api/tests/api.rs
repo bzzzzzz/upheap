@@ -28,6 +28,23 @@ async fn health_probes_answer_without_a_session() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn api_responses_are_not_cached_or_sniffed() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, _) = app.register("ada@example.test").await?;
+
+    // Act
+    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+
+    // Assert
+    let header = |name: &str| me.headers.get(name).and_then(|v| v.to_str().ok());
+    expect_that!(header("cache-control"), some(eq("no-store")));
+    expect_that!(header("x-content-type-options"), some(eq("nosniff")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn registering_creates_a_personal_heap_and_signs_in() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;

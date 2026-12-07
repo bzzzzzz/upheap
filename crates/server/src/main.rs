@@ -118,7 +118,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
         secure: config.cookies_secure(),
         max_age: StdDuration::from_secs(u64::from(config.session_ttl_days) * 24 * 60 * 60),
     };
-    let app = api::router(AppState { services, cookies }).fallback(assets::serve);
+    let app = assets::app(api::router(AppState { services, cookies }), config.cookies_secure());
 
     let listener = TcpListener::bind(config.bind_addr)
         .await
