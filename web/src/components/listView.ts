@@ -320,13 +320,13 @@ export const withoutFiltersOrViewChanges = (search: ListSearch): ListSearch =>
   withoutFilters(withoutViewChanges(search));
 
 /**
- * The text search, the one filter the client runs: every word must appear in the title or description, ignoring
- * case. Matches keep the order the server sent.
+ * The text search, the one filter the client runs: every word must appear in the title, ignoring case. Lists
+ * carry no descriptions. Matches keep the order the server sent.
  */
 export function matchesSearch(entry: Pick<RankedItem, "item">, text: string): boolean {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const haystack = `${entry.item.title}\n${entry.item.description ?? ""}`.toLowerCase();
+  const haystack = entry.item.title.toLowerCase();
   return words.every((word) => haystack.includes(word));
 }
 

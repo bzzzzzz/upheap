@@ -1834,7 +1834,8 @@ pub(crate) async fn build_comment_views(
 }
 
 /// The open items of the heap (open, in progress, blocked) split into those that rank and its reminders to come at
-/// `now`, and its parameters in use. This is where reminders to come leave the ranking: every list, the agents'
+/// `now`, and its parameters in use. The items come without their descriptions (`list_items_in_states`), so
+/// none of them may be written back. This is where reminders to come leave the ranking: every list, the agents'
 /// queue and Waiting for me read the heap's open items through it. The split is at the server's `now`, not at the
 /// time a list ranks at, so a reminder whose date has come is ranked even in a list frozen from before it.
 pub(crate) async fn load_open_items(

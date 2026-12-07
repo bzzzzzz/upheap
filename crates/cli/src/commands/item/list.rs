@@ -33,7 +33,7 @@ pub enum BlockerFilter {
 
 #[derive(Args, Debug)]
 pub struct ListArgs {
-    /// Only items whose title or description contains this, ignoring case. Not with --json, which prints the
+    /// Only items whose title contains this, ignoring case. Not with --json, which prints the
     /// server's list as it came
     #[arg(value_name = "TEXT", conflicts_with = "json")]
     pub text: Option<String>,
