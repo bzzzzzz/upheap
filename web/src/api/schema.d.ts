@@ -1487,7 +1487,7 @@ export interface paths {
         };
         /**
          * An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
-         *     page's height to the window that frames it. It runs in a sandbox with no origin and can't reach the network, so
+         *     page's height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
          *     nothing in it acts as the reader. `{document}` and `{version}` are numbers, `{key}` is the block's key in that
          *     version. Only a block of kind `frame` is served: no other kind is ever sent as HTML.
          * @description Only to a frame (`Sec-Fetch-Dest: iframe`): opened as the page of a tab, the block would be the top of it, and no
@@ -10883,7 +10883,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The block's HTML, with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-cache` */
+            /** @description The block's HTML, with `Content-Security-Policy` with `sandbox allow-scripts`, `default-src 'none'`, a `script-src` that allows only the page's own height script by its hash, inline styles, `data:` images and `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-cache` */
             200: {
                 headers: {
                     [name: string]: unknown;

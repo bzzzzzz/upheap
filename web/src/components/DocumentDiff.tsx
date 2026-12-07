@@ -8,7 +8,7 @@ import { TextDiff } from "./TextDiff";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
 /** The address and the page of an HTML block of version `version` of the document. */
-export type Frames = (key: string, version: number) => { address: string; page: string };
+export type Frames = (key: string, version: number) => { address: string; page: string; by: string };
 
 /** An unchanged run longer than this many blocks folds. */
 const FOLD_OVER = 2;

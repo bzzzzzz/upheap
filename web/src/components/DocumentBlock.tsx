@@ -12,7 +12,7 @@ export function Block({
 }: {
   block: DocumentBlock;
   images: (sha: string) => string;
-  frames: (key: string) => { address: string; page: string };
+  frames: (key: string) => { address: string; page: string; by: string };
 }) {
   if (block.kind === "mermaid") return <MermaidDiagram text={block.text} />;
   if (block.kind === "chart") return <ChartBlock text={block.text} />;

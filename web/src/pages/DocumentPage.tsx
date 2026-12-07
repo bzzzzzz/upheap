@@ -12,7 +12,7 @@ import { placeThreads } from "../components/documentThreads";
 import { WIDE, useMedia } from "../components/media";
 import { Block } from "../components/DocumentBlock";
 import { DocumentDiff } from "../components/DocumentDiff";
-import { htmlBlockAddress, htmlBlockPage } from "../components/HtmlFrame";
+import { htmlBlockAddress, htmlBlockPage, publisherName } from "../components/HtmlFrame";
 import { NotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 import { Switch } from "../components/Switch";
@@ -92,8 +92,9 @@ function LoadedDocument({
     (key: string, version: number) => ({
       address: htmlBlockAddress(heap, item, number, version, key),
       page: htmlBlockPage(heap, item, number, version, key),
+      by: publisherName(shown.document.versions.find((v) => v.number === version) ?? shown),
     }),
-    [heap, item, number],
+    [heap, item, number, shown],
   );
   const shownFrames = useCallback((key: string) => frames(key, shown.number), [frames, shown.number]);
   // The item is usually cached already. Until it is here, nothing offers a form.
@@ -138,7 +139,6 @@ function LoadedDocument({
   if (diff.data === undefined && (isNotFound(diff.error) || isUnprocessable(diff.error))) {
     return <NotFound heading="This document isn't here" line="It doesn't exist, or you can't see the heap it is in." />;
   }
-  const author = shown.created_by?.display_name ?? "Someone";
   return (
     <div className="flex items-start gap-8 pt-4">
       <div className="flex min-w-0 max-w-3xl flex-1 flex-col gap-4">
@@ -191,8 +191,7 @@ function LoadedDocument({
                 </span>
               )}
               <span>
-                <span className="font-semibold text-ink">{shown.run_id ? `${author}'s agent` : author}</span> ·{" "}
-                {shown.created_label}
+                <span className="font-semibold text-ink">{publisherName(shown)}</span> · {shown.created_label}
               </span>
               <Link
                 to="/teams/$team/heaps/$heap/items/$item"

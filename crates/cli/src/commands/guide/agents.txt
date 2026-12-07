@@ -132,8 +132,9 @@ The usual order of work
    document as a fenced block with the info string `chart`, drawn as a bar, line or pie chart; a broken one is
    refused with its line. One JSON object (optional: title, stacked, a series' unit), for example
    {"type":"bar","title":"Runs","x":"week","series":[{"field":"n","label":"Runs"}],"data":[{"week":"Oct 6","n":12}]}
-   A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS, SVG and scripts,
-   shown live in a sandboxed frame. Nothing loads from the network, images go in only as `data:` URLs, and a block
+   A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS and SVG,
+   shown live in a sandboxed frame. Scripts don't run: use CSS for interaction (`:hover`, `:checked`, `<details>`).
+   Nothing loads from the network, images go in only as `data:` URLs, and a block
    holds at most 256 KB. The frame grows to the height of the content. Only the body may fill the window
    (`min-height: 100vh`): anything else sized to it (`100vh` on another element, `height: 100%`, a `flex: 1` child of
    a full-height body) grows the frame to its cap. To show HTML as code, use another info string, such as `text`. For

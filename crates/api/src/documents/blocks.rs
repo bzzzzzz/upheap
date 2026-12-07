@@ -17,9 +17,13 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// What the page says about itself: it runs in an opaque origin (`sandbox` without `allow-same-origin`), can't load
-/// or send anything (`default-src 'none'`, scripts and styles only inline, images only `data:`), and may be framed
-/// only by the web app.
-const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
+/// or send anything (`default-src 'none'`, styles only inline, images only `data:`), and may be framed only by the web
+/// app. It runs only Upheap's height script, allowed by its hash. The block's own scripts never run, because a script
+/// could reach the network over WebRTC, which no CSP directive stops in any browser.
+///
+/// The hash is `base64(sha256(...))` of the text between `<script>` and `</script>` in `HEIGHT_SCRIPT`, and it must
+/// change with that text.
+const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-6RDeRqN/HKjf4mCxTe60IskZUrevhNOSSDY8fL6R2u4='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
 
 /// Appended after the block's HTML, so a `<!doctype html>` page stays in standards mode: tells the page showing the
 /// frame how tall the content is. `"*"` because the frame's origin is opaque and it doesn't know the app's; the
@@ -47,7 +51,7 @@ const o=new ResizeObserver(()=>post(true));o.observe(d);
 if(b)new MutationObserver(()=>post(false)).observe(b,{childList:true,subtree:true,attributes:true,characterData:true});})();</script>"#;
 
 /// An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
-/// page's height to the window that frames it. It runs in a sandbox with no origin and can't reach the network, so
+/// page's height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
 /// nothing in it acts as the reader. `{document}` and `{version}` are numbers, `{key}` is the block's key in that
 /// version. Only a block of kind `frame` is served: no other kind is ever sent as HTML.
 ///
@@ -58,7 +62,7 @@ if(b)new MutationObserver(()=>post(false)).observe(b,{childList:true,subtree:tru
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}", tag = "items", security(("session" = [])),
     params(DocumentBlockParams),
     responses(
-        (status = 200, description = "The block's HTML, with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-cache`",
+        (status = 200, description = "The block's HTML, with `Content-Security-Policy` with `sandbox allow-scripts`, `default-src 'none'`, a `script-src` that allows only the page's own height script by its hash, inline styles, `data:` images and `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-cache`",
             body = String, content_type = "text/html"),
         (status = 404, description = "No such item, document or version, no block with that key in the version, a block that isn't an `html` block, or a request not made by a frame (`Sec-Fetch-Dest` other than `iframe`)", body = Problem),
     ))]

@@ -356,8 +356,8 @@ const appRoute = createRoute({
 
 /**
  * An HTML block of a version of a document, alone and full width, in a page of its own (ux.md, Documents). Outside the
- * app's shell, so the frame takes the whole window. The block is always in a frame: its own address is served to
- * frames only, and the frame can't navigate this tab.
+ * app's shell, with a bar of its own above the frame, so the frame takes the window's full width. The block is always
+ * in a frame: its own address is served to frames only, and the frame can't navigate this tab.
  */
 const htmlBlockRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -370,7 +370,15 @@ const htmlBlockRoute = createRoute({
     if (number === undefined || versionNumber === undefined) {
       return <NotFound heading="Page not found" line="There's nothing at this address." />;
     }
-    return <HtmlBlockPage address={htmlBlockAddress({ team, heap }, item, number, versionNumber, key)} />;
+    return (
+      <HtmlBlockPage
+        heap={{ team, heap }}
+        item={item}
+        number={number}
+        version={versionNumber}
+        address={htmlBlockAddress({ team, heap }, item, number, versionNumber, key)}
+      />
+    );
   },
 });
 

@@ -1,5 +1,7 @@
 // An item's documents: listed in the item pane, read on their own page, a version at a time, and commented on. Published
 // through the API as the CLI does. Server build only.
+import { createSocket } from "node:dgram";
+
 import type { Page } from "@playwright/test";
 
 import { expect, fillEditor, isPhone, itemPane, openItem, test } from "./fixtures";
@@ -357,6 +359,8 @@ test("a document shows an html block live in a frame, sized to its content", asy
   await page.goto(`${heapPath}/items/${key}/d1`);
 
   const frame = page.locator('iframe[title="Filter bar"]');
+  await expect(page.getByText("HTML by Tester, not Upheap. Upheap never asks for your password here.")).toHaveCount(2);
+  await expect(page.getByText("HTML by Tester, not Upheap.").first()).toBeVisible();
   await expect(page.frameLocator('iframe[title="Filter bar"]').getByText("Filters")).toBeVisible();
   await expect.poll(async () => Math.round((await frame.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(300);
   expect(Math.round((await frame.boundingBox())?.height ?? 0)).toBeLessThan(400);
@@ -430,35 +434,55 @@ test("an html block is sized to where its content ends, not to the window", asyn
   await expect.poll(() => height("Menu")).toBeGreaterThanOrEqual(348);
 });
 
-test("the script of an html block can't reach the reader's session, the network or the page around it", async ({
+test("the sandbox of an html block holds without scripts", async ({
   page,
   heapPath,
   context,
   cspViolations,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
-  const script = `
-const out = [];
-const note = (name, blocked) => out.push(name + ":" + (blocked ? "blocked" : "LEAK"));
-const attempt = (name, fn) => { try { fn(); note(name, false); } catch { note(name, true); } };
-attempt("cookie", () => { if (!document.cookie) throw 0; });
-attempt("storage", () => { localStorage.getItem("a"); sessionStorage.getItem("a"); });
-attempt("parent", () => window.parent.document);
-const rejects = (promise) => promise.then(() => false, () => true);
-(async () => {
-  note("fetch-api", await rejects(fetch("/api/v1/me")));
-  note("fetch-net", await rejects(fetch("http://evil.test/x")));
-  new Image().src = "http://evil.test/img";
-  note("popup", window.open("http://evil.test/pop") === null);
-  try { window.top.location = "http://evil.test/top"; out.push("top:LEAK"); } catch { out.push("top:blocked"); }
-  const form = document.createElement("form");
-  form.action = "http://evil.test/form";
-  form.method = "post";
-  document.body.append(form);
-  form.submit();
-  document.getElementById("r").textContent = out.join("\\n") + "\\ndone";
-})();`;
-  const source = ["```html", '<pre id="r"></pre>', `<script>${script}</script>`, "```", ""].join("\n");
+  const probe = async () => {
+    const out: string[] = [];
+    const note = (name: string, blocked: boolean) => out.push(name + ":" + (blocked ? "blocked" : "LEAK"));
+    const attempt = (name: string, fn: () => void) => {
+      try {
+        fn();
+        note(name, false);
+      } catch {
+        note(name, true);
+      }
+    };
+    attempt("cookie", () => {
+      if (!document.cookie) throw new Error("none");
+    });
+    attempt("storage", () => {
+      localStorage.getItem("a");
+      sessionStorage.getItem("a");
+    });
+    attempt("parent", () => window.parent.document);
+    const rejects = (promise: Promise<unknown>) =>
+      promise.then(
+        () => false,
+        () => true,
+      );
+    note("fetch-api", await rejects(fetch("/api/v1/me")));
+    note("fetch-net", await rejects(fetch("http://evil.test/x")));
+    new Image().src = "http://evil.test/img";
+    note("popup", window.open("http://evil.test/pop") === null);
+    try {
+      if (window.top) window.top.location.href = "http://evil.test/top";
+      out.push("top:LEAK");
+    } catch {
+      out.push("top:blocked");
+    }
+    const form = document.createElement("form");
+    form.action = "http://evil.test/form";
+    form.method = "post";
+    document.body.append(form);
+    form.submit();
+    return out;
+  };
+  const source = ["```html", "<p>Probe</p>", "```", ""].join("\n");
   const { key } = await publishBlocks(page, heapPath, "The probe", source);
   let requests = 0;
   await page.route("http://evil.test/**", (route) => {
@@ -473,31 +497,29 @@ const rejects = (promise) => promise.then(() => false, () => true);
   await page.goto(`${heapPath}/items/${key}/d1`);
   const url = page.url();
 
-  const result = page.frameLocator('iframe[title="HTML block"]').locator("#r");
-  await expect(result).toContainText("done");
-  await expect(result).toHaveText(
-    [
-      "cookie:blocked",
-      "storage:blocked",
-      "parent:blocked",
-      "fetch-api:blocked",
-      "fetch-net:blocked",
-      "popup:blocked",
-      "top:blocked",
-      "done",
-    ].join("\n"),
-  );
+  await expect(page.frameLocator('iframe[title="HTML block"]').getByText("Probe")).toBeVisible();
+  // The block's scripts don't run, so the probes run from here, in the frame, whatever its policy says.
+  const inner = page.frames().find((frame) => frame.url().includes("/blocks/"));
+  const results = await inner?.evaluate(probe);
+  expect(results).toEqual([
+    "cookie:blocked",
+    "storage:blocked",
+    "parent:blocked",
+    "fetch-api:blocked",
+    "fetch-net:blocked",
+    "popup:blocked",
+    "top:blocked",
+  ]);
   expect(page.url()).toBe(url);
   // The frame can't navigate itself to another site: the page's frame-src stops it before any request, and Chromium
   // shows an error page in the frame. Navigating is done from here, after the results are read, so they are not lost.
-  const inner = page.frames().find((frame) => frame.url().includes("/blocks/"));
   await inner?.evaluate(() => {
     location.href = "http://evil.test/nav";
   });
   await expect.poll(() => inner?.url()).toBe("chrome-error://chromewebdata/");
   expect(requests).toBe(0);
   expect(pages).toBe(0);
-  // The frame's own policy and the page's frame-src logged what the script tried: that is the test, not a fault.
+  // The page's frame-src logged what the probes tried: that is the test, not a fault.
   expect(cspViolations).not.toHaveLength(0);
   cspViolations.length = 0;
 });
@@ -509,13 +531,8 @@ test("an html block is served only to a frame, and shows full width in a sandbox
   cspViolations,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
-  const script = `
-const out = [];
-try { out.push(document.cookie ? "cookie:LEAK" : "cookie:blocked"); } catch { out.push("cookie:blocked"); }
-try { localStorage.getItem("a"); out.push("storage:LEAK"); } catch { out.push("storage:blocked"); }
-document.getElementById("r").textContent = out.join(" ");`;
-  const source = ["```html", '<pre id="r"></pre>', `<script>${script}</script>`, "```", ""].join("\n");
-  const { addresses, pages } = await publishBlocks(page, heapPath, "The own page", source);
+  const source = ["```html", "<p>Own page</p>", "```", ""].join("\n");
+  const { key, addresses, pages } = await publishBlocks(page, heapPath, "The own page", source);
   let requests = 0;
   await page.route("http://evil.test/**", (route) => {
     requests += 1;
@@ -534,12 +551,16 @@ document.getElementById("r").textContent = out.join(" ");`;
 
   const frame = page.locator('iframe[title="HTML block"]');
   await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
-  await expect(page.frameLocator('iframe[title="HTML block"]').locator("#r")).toHaveText(
-    "cookie:blocked storage:blocked",
+  await expect(page.frameLocator('iframe[title="HTML block"]').getByText("Own page")).toBeVisible();
+  await expect(page.getByText("HTML by Tester, not Upheap. Upheap never asks for your password here.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "← Back to the document" })).toHaveAttribute(
+    "href",
+    `${heapPath}/items/${key}/d1?v=1`,
   );
   const viewport = page.viewportSize();
   await expect.poll(async () => Math.round((await frame.boundingBox())?.width ?? 0)).toBe(viewport?.width ?? -1);
-  expect(Math.round((await frame.boundingBox())?.height ?? 0)).toBe(viewport?.height ?? -1);
+  const box = await frame.boundingBox();
+  expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(viewport?.height ?? -1);
   const url = page.url();
   const inner = page
     .frames()
@@ -560,5 +581,35 @@ document.getElementById("r").textContent = out.join(" ");`;
   expect(opened).toBe(0);
   // The page's frame-src logged the frame's navigation: that is the test, not a fault.
   expect(cspViolations).not.toHaveLength(0);
+  cspViolations.length = 0;
+});
+
+test("an html block that opens a WebRTC connection sends nothing", async ({
+  page,
+  heapPath,
+  cspViolations,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "What a block may run doesn't depend on the width.");
+  const stun = createSocket("udp4");
+  let messages = 0;
+  stun.on("message", () => {
+    messages += 1;
+  });
+  await new Promise<void>((resolve) => stun.bind(0, "127.0.0.1", resolve));
+  const script = `
+document.getElementById("r").textContent = "ran";
+const connection = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${stun.address().port}" }] });
+connection.createDataChannel("x");
+connection.createOffer().then((offer) => connection.setLocalDescription(offer));`;
+  const source = ["```html", '<pre id="r">static</pre>', `<script>${script}</script>`, "```", ""].join("\n");
+  const { key } = await publishBlocks(page, heapPath, "The beacon", source);
+
+  await page.goto(`${heapPath}/items/${key}/d1`);
+
+  // Chromium logs a CSP error when it refuses the script: that is the sign it was refused, not just slow.
+  await expect.poll(() => cspViolations.length).toBeGreaterThan(0);
+  await expect(page.frameLocator('iframe[title="HTML block"]').locator("#r")).toHaveText("static");
+  expect(messages).toBe(0);
+  stun.close();
   cspViolations.length = 0;
 });
