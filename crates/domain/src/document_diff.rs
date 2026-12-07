@@ -8,11 +8,11 @@ use similar::{Algorithm, DiffTag, capture_diff_slices};
 
 use crate::document::{BlockKey, BlockKind};
 use crate::text::Context;
-use crate::text_diff::{WordDiff, diff_words};
+use crate::text_diff::WordDiff;
 
 /// The longest text, in characters, a word diff is made of: a version may be 1 MB, so the diff is made per block and
-/// only for blocks within this. It has no deadline, so a block this long with its words reordered can take up to about
-/// a second (see `diff_words`).
+/// only for blocks within this. A block this long with its words reordered can still take about a second to diff (see
+/// `diff_words`), so the caller's `word_diff` bounds the time.
 const MAX_WORD_DIFF_CHARS: usize = Context::MAX_CHARS;
 
 /// What happened to a block between the two versions.
@@ -47,9 +47,15 @@ pub struct DiffBlock {
 /// The blocks of the new version in reading order, each with what happened to it, and the removed ones where they
 /// were. In a gap between matched blocks the changed pairs come first, then the removed ones left over, then the added.
 ///
-/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is cheap at that size. Each
-/// changed text block's word diff runs with no deadline, at the cost [`MAX_WORD_DIFF_CHARS`] gives.
-pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
+/// `word_diff` makes the word diff of a changed text block's old and new text, or gives `None` to show both in full.
+///
+/// Size assumption: a version has a few hundred blocks at most, and the diff of their keys is cheap at that size. A
+/// changed text block's word diff costs what `word_diff` lets it, up to what [`MAX_WORD_DIFF_CHARS`] gives.
+pub fn diff_blocks(
+    old: &[BlockSide],
+    new: &[BlockSide],
+    word_diff: impl Fn(&str, &str) -> Option<WordDiff>,
+) -> Vec<DiffBlock> {
     let old_keys: Vec<&str> = old.iter().map(|block| block.key.text_hash()).collect();
     let new_keys: Vec<&str> = new.iter().map(|block| block.key.text_hash()).collect();
     let mut blocks = Vec::with_capacity(new.len());
@@ -59,7 +65,7 @@ pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
     for op in capture_diff_slices(Algorithm::Myers, &old_keys, &new_keys) {
         let (tag, old_range, new_range) = op.as_tag_tuple();
         if tag == DiffTag::Equal {
-            flush_gap(&mut blocks, &mut removed, &mut added);
+            flush_gap(&mut blocks, &mut removed, &mut added, &word_diff);
             blocks.extend(new[new_range].iter().map(|block| DiffBlock {
                 change: BlockChange::Same,
                 block: block.clone(),
@@ -71,18 +77,23 @@ pub fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
             added.extend(&new[new_range]);
         }
     }
-    flush_gap(&mut blocks, &mut removed, &mut added);
+    flush_gap(&mut blocks, &mut removed, &mut added, &word_diff);
     blocks
 }
 
-fn flush_gap(blocks: &mut Vec<DiffBlock>, removed: &mut Vec<&BlockSide>, added: &mut Vec<&BlockSide>) {
+fn flush_gap(
+    blocks: &mut Vec<DiffBlock>,
+    removed: &mut Vec<&BlockSide>,
+    added: &mut Vec<&BlockSide>,
+    word_diff: &impl Fn(&str, &str) -> Option<WordDiff>,
+) {
     let paired = removed.len().min(added.len());
     for (old, new) in removed.iter().zip(added.iter()) {
         blocks.push(DiffBlock {
             change: BlockChange::Changed,
             block: (*new).clone(),
             old: Some((*old).clone()),
-            words: words_of(old, new),
+            words: words_of(old, new, word_diff),
         });
     }
     for old in removed.iter().skip(paired) {
@@ -105,13 +116,13 @@ fn flush_gap(blocks: &mut Vec<DiffBlock>, removed: &mut Vec<&BlockSide>, added: 
     added.clear();
 }
 
-fn words_of(old: &BlockSide, new: &BlockSide) -> Option<WordDiff> {
+fn words_of(old: &BlockSide, new: &BlockSide, word_diff: &impl Fn(&str, &str) -> Option<WordDiff>) -> Option<WordDiff> {
     let is_text = |side: &BlockSide| {
         !matches!(side.kind, BlockKind::Mermaid | BlockKind::Chart | BlockKind::Frame)
             && side.text.chars().count() <= MAX_WORD_DIFF_CHARS
     };
     if is_text(old) && is_text(new) {
-        diff_words(&old.text, &new.text, None)
+        word_diff(&old.text, &new.text)
     } else {
         None
     }
@@ -123,6 +134,12 @@ mod tests {
 
     use super::BlockChange::{Added, Changed, Removed, Same};
     use super::*;
+    use crate::text_diff::diff_words;
+
+    /// [`super::diff_blocks`] with word diffs that have no deadline.
+    fn diff_blocks(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
+        super::diff_blocks(old, new, |old, new| diff_words(old, new, None))
+    }
 
     fn side(key: &str, kind: BlockKind, text: &str) -> BlockSide {
         BlockSide {

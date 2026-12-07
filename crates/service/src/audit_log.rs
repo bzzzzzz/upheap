@@ -6,7 +6,6 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::due::{describe_due_date, describe_time};
@@ -17,7 +16,7 @@ use domain::question::QuestionKind;
 use domain::step::StepState;
 use domain::tag::TagColor;
 use domain::team::{Role, Team};
-use domain::text_diff::{WordDiff, diff_words};
+use domain::text_diff::WordDiff;
 use domain::turn::{Goal, Reach, TakeBackWhy, TurnSource};
 use domain::user::ItemOpening;
 use domain::{HeapId, ItemId, RunId, SavedViewId, TeamId, Timestamp, UserId};
@@ -29,19 +28,12 @@ use store::audit::{AuditEntry, AuditQuery, AuditScope};
 use uuid::Uuid;
 
 use crate::access::{authorize_heap, authorize_team};
+use crate::diff_budget::{DiffBudget, off_workers};
 use crate::items::{ItemOrigin, find_viewable_item};
 use crate::{Principal, ServiceError, Services};
 
 /// The largest page of audit entries.
 pub const MAX_AUDIT_PAGE: u64 = 200;
-
-/// How long one word diff may take. Most take well under a millisecond; a long text with its words reordered can take
-/// seconds, so past this the change shows both versions in full, as it does when too little stayed the same.
-const DIFF_DEADLINE: Duration = Duration::from_millis(20);
-
-/// How long the word diffs of one page may take together. Past it, the page's later changes show both versions in full,
-/// so a page of [`MAX_AUDIT_PAGE`] costly edits costs this, not a deadline per edit.
-const PAGE_DIFF_BUDGET: Duration = Duration::from_millis(500);
 
 /// A page of audit entries, newest first.
 #[derive(Debug)]
@@ -541,7 +533,7 @@ fn collect_referenced_items(entries: &[AuditEntry]) -> BTreeSet<Uuid> {
     collect_entity_ids(entries, EntityType::Item).chain(blockers).collect()
 }
 
-/// [`present_page`] on a blocking thread, since its word diffs may take up to [`PAGE_DIFF_BUDGET`] of CPU.
+/// [`present_page`] off the async workers, since its word diffs may take up to a read's diff budget.
 async fn present_page_off_workers(
     entries: Vec<AuditEntry>,
     next: Option<AuditCursor>,
@@ -550,35 +542,7 @@ async fn present_page_off_workers(
     tz: &TimeZone,
 ) -> AuditPage {
     let tz = tz.clone();
-    tokio::task::spawn_blocking(move || present_page(entries, next, &names, &runs, &tz))
-        .await
-        // The task fails only if `present_page` panics, which carries on as it would have inline, or if the runtime shuts
-        // down before it starts, when `into_panic` panics in its place: the server is stopping either way.
-        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
-}
-
-/// The time left for a page's word diffs.
-struct DiffBudget {
-    ends: Instant,
-}
-
-impl DiffBudget {
-    fn start() -> Self {
-        Self {
-            ends: Instant::now() + PAGE_DIFF_BUDGET,
-        }
-    }
-
-    /// The word diff from `before` to `after`, or `None` when [`diff_words`] gives none, the page's budget is spent, or
-    /// the diff doesn't finish by its deadline: one cut short would mark text as changed that wasn't.
-    fn diff(&self, before: &str, after: &str) -> Option<WordDiff> {
-        let now = Instant::now();
-        if now >= self.ends {
-            return None;
-        }
-        let deadline = (now + DIFF_DEADLINE).min(self.ends);
-        diff_words(before, after, Some(deadline)).filter(|_| Instant::now() < deadline)
-    }
+    off_workers(move || present_page(entries, next, &names, &runs, &tz)).await
 }
 
 fn present_page(
@@ -1338,11 +1302,15 @@ fn insert_parameter_names(names: &mut Names, parameters: Vec<domain::parameter::
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use domain::text_diff::{DiffPiece, DiffPieceKind};
     use googletest::prelude::*;
     use serde_json::json;
 
     use super::*;
+    use crate::diff_budget::READ_DIFF_BUDGET;
+    use crate::diff_budget::costly::{random_words, reordered_pair};
 
     fn piece(kind: DiffPieceKind, text: &str) -> DiffPiece {
         DiffPiece {
@@ -1364,35 +1332,6 @@ mod tests {
             run_id: None,
             created_at: Timestamp::EPOCH,
         }
-    }
-
-    /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
-    /// same. 10,000 is the most a 20,000-character text holds.
-    fn random_words(count: usize) -> Vec<String> {
-        let mut state: u32 = 1;
-        (0..count)
-            .map(|_| {
-                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
-                char::from(b'a' + letter).to_string()
-            })
-            .collect()
-    }
-
-    /// The words, and the same words with the last `reversed` of them in reverse order.
-    fn reordered_pair(words: &[String], reversed: usize) -> (String, String) {
-        let (kept, tail) = words.split_at(words.len() - reversed);
-        let after: Vec<&str> = kept.iter().chain(tail.iter().rev()).map(String::as_str).collect();
-        (words.join(" "), after.join(" "))
-    }
-
-    #[gtest]
-    fn a_diff_that_misses_its_deadline_is_dropped() {
-        // The unchanged opening keeps enough words for a diff, but the reordered rest takes longer than a diff may, so
-        // the diff is cut short and would mark kept words as removed and added.
-        let (before, after) = reordered_pair(&random_words(10_000), 4_000);
-
-        expect_that!(DiffBudget::start().diff(&before, &after), none());
     }
 
     /// The changes of one entry, with a page's budget for its word diffs.
@@ -2222,7 +2161,7 @@ mod tests {
         let page = present_page(entries, None, &Names::default(), &HashMap::new(), &TimeZone::UTC);
 
         // The budget, and time to read the texts and present the page around it.
-        expect_that!(started.elapsed(), lt(PAGE_DIFF_BUDGET + Duration::from_secs(2)));
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
         expect_that!(
             page.entries,
             each(field!(
