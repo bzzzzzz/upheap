@@ -238,7 +238,8 @@ impl Config {
         })
     }
 
-    pub fn cookies_secure(&self) -> bool {
+    /// Whether the base URL is `https://`: cookies are marked secure, and browsers are told to use HTTPS for the host.
+    pub fn https(&self) -> bool {
         !self.base_url.starts_with("http://")
     }
 }
@@ -532,7 +533,7 @@ mod tests {
             ("DATABASE_URL", "sqlite://x.db"),
             ("BASE_URL", "https://heap.example.com/"),
         ])?;
-        assert!(config.cookies_secure());
+        assert!(config.https());
         assert_eq!(config.base_url, "https://heap.example.com");
         assert_eq!(config.log_format, LogFormat::Json);
         Ok(())

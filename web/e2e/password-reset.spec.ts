@@ -4,13 +4,16 @@
 import type { Browser, TestInfo } from "@playwright/test";
 
 import { OPERATOR_CONTACT, test as closed, type ClosedServer } from "./closedServer";
+import { watchCsp } from "./csp";
 import { expect, expectFitsWidth, goTo, HEAP_URL, PASSWORD, signOut, test } from "./fixtures";
 
 const NEW_PASSWORD = "another long password";
 
 /** A browser context of its own on the closed server, signed out. */
-function visitor(browser: Browser, testInfo: TestInfo, { baseURL }: ClosedServer) {
-  return browser.newContext({ ...testInfo.project.use, baseURL });
+async function visitor(browser: Browser, testInfo: TestInfo, cspViolations: string[], { baseURL }: ClosedServer) {
+  const context = await browser.newContext({ ...testInfo.project.use, baseURL });
+  watchCsp(context, cspViolations);
+  return context;
 }
 
 /** The part of a link after `/reset/`: the token. */
@@ -52,9 +55,9 @@ test("the sign-in page says how a forgotten password is reset", async ({ page })
 
 closed(
   "someone who forgot their password sets a new one with the operator's link and is signed in",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { forgetful, resetLink } = closedServer;
-    const context = await visitor(browser, testInfo, closedServer);
+    const context = await visitor(browser, testInfo, cspViolations, closedServer);
     try {
       // The operator's command prints the link; the person opens it.
       const link = await resetLink(forgetful.username);
@@ -114,9 +117,9 @@ closed(
 
 closed(
   "someone who forgot their password asks for a link by mail, sets a new one and is signed in",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { forgetful, resetLink, mailedLink } = closedServer;
-    const context = await visitor(browser, testInfo, closedServer);
+    const context = await visitor(browser, testInfo, cspViolations, closedServer);
     try {
       const page = await context.newPage();
       await page.goto("/login");
@@ -143,9 +146,9 @@ closed(
   },
 );
 
-closed("a newer link cancels the earlier one", async ({ browser, closedServer }, testInfo) => {
+closed("a newer link cancels the earlier one", async ({ browser, closedServer, cspViolations }, testInfo) => {
   const { forgetful, resetLink } = closedServer;
-  const context = await visitor(browser, testInfo, closedServer);
+  const context = await visitor(browser, testInfo, cspViolations, closedServer);
   try {
     const first = await resetLink(forgetful.username);
     const second = await resetLink(forgetful.email);
@@ -166,9 +169,9 @@ closed("a newer link cancels the earlier one", async ({ browser, closedServer },
   }
 });
 
-closed("a link that was used says so", async ({ browser, closedServer }, testInfo) => {
+closed("a link that was used says so", async ({ browser, closedServer, cspViolations }, testInfo) => {
   const { forgetful, resetLink } = closedServer;
-  const context = await visitor(browser, testInfo, closedServer);
+  const context = await visitor(browser, testInfo, cspViolations, closedServer);
   try {
     // Used through the API with the password the account already has, so it is as it was.
     const link = await resetLink(forgetful.username);
@@ -194,9 +197,9 @@ test("a link that isn't one says so, and Open Upheap leads on", async ({ page })
 
 closed(
   "a password that is too short is refused under the input, and the link keeps working",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { forgetful, resetLink } = closedServer;
-    const context = await visitor(browser, testInfo, closedServer);
+    const context = await visitor(browser, testInfo, cspViolations, closedServer);
     try {
       const page = await context.newPage();
       await page.goto(await resetLink(forgetful.username));

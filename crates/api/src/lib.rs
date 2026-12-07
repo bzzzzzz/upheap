@@ -48,6 +48,7 @@ use axum::middleware;
 use service::Services;
 use tower::ServiceBuilder;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
@@ -208,11 +209,20 @@ fn split_api_router() -> (Router<AppState>, utoipa::openapi::OpenApi) {
     (api, spec)
 }
 
-/// The API and health routes with request IDs, tracing and the request timeout applied.
+/// The API and health routes with request IDs, tracing and the request timeout applied. Every response gets `nosniff`,
+/// and `no-store` unless the handler set a `Cache-Control`.
 pub fn router(state: AppState) -> Router {
     let (api, spec) = split_api_router();
     let spec_json = serde_json::to_string(&spec).unwrap_or_default();
     let observed = ServiceBuilder::new()
+        .layer(SetResponseHeaderLayer::overriding(
+            axum::http::header::X_CONTENT_TYPE_OPTIONS,
+            axum::http::HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        ))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request| {
             let route = request.extensions().get::<MatchedPath>().map_or(request.uri().path(), MatchedPath::as_str);

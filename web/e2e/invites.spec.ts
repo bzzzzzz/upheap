@@ -3,6 +3,7 @@
 import type { Browser, BrowserContext, Page, TestInfo } from "@playwright/test";
 
 import { test as closed } from "./closedServer";
+import { watchCsp } from "./csp";
 import { createTeam, expect, expectFitsWidth, HEAP_URL, isPhone, PASSWORD, test, uniqueUser } from "./fixtures";
 
 const CSRF = { "x-csrf-protection": "1" };
@@ -30,10 +31,13 @@ async function revokeFirstLink(page: Page) {
 // The golden path of stage 1, from an admin making a link to a newcomer and an existing user using it.
 closed(
   "an invite link brings a newcomer and an existing user into a team on a server with registration closed",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { baseURL, admin, member } = closedServer;
-    const person = (permissions: string[] = []) =>
-      browser.newContext({ ...testInfo.project.use, baseURL, permissions });
+    const person = async (permissions: string[] = []) => {
+      const context = await browser.newContext({ ...testInfo.project.use, baseURL, permissions });
+      watchCsp(context, cspViolations);
+      return context;
+    };
     const ana = await person(["clipboard-read", "clipboard-write"]);
     const newcomerContext = await person();
     const samContext = await person();
@@ -155,8 +159,15 @@ async function acmeWithLink(page: Page, heaps: number) {
   return { slug, id: invite.id, token: invite.token, path: `/invite/${invite.token}` };
 }
 
-async function newPerson(browser: Browser, testInfo: TestInfo, display_name: string, signedUp = true): Promise<Person> {
+async function newPerson(
+  browser: Browser,
+  testInfo: TestInfo,
+  cspViolations: string[],
+  display_name: string,
+  signedUp = true,
+): Promise<Person> {
   const context = await browser.newContext(testInfo.project.use);
+  watchCsp(context, cspViolations);
   const user = uniqueUser();
   let id = "";
   if (signedUp) {
@@ -180,9 +191,13 @@ test("a link that isn't one says so, and Open Upheap leads on", async ({ page })
   await expect(page.getByRole("heading", { name: /Acme/ })).toHaveCount(0);
 });
 
-test("removing someone revokes the link they could come back through", async ({ page, browser }, testInfo) => {
+test("removing someone revokes the link they could come back through", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
   try {
     const added = await page.request.post(`/api/v1/teams/${acme.slug}/members`, {
       headers: CSRF,
@@ -204,9 +219,10 @@ test("removing someone revokes the link they could come back through", async ({ 
 test("a member who opens the link lands on the team with a line saying they're in", async ({
   page,
   browser,
+  cspViolations,
 }, testInfo) => {
   const acme = await acmeWithLink(page, 0);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
   try {
     const joined = await sam.context.request.post(`/api/v1/invites/${acme.token}/join`, { headers: CSRF });
     expect(joined.status()).toBe(201);
@@ -225,9 +241,10 @@ test("a member who opens the link lands on the team with a line saying they're i
 test("a newcomer who creates an account through the link lands on the team's heap with a line saying they joined", async ({
   page,
   browser,
+  cspViolations,
 }, testInfo) => {
   const acme = await acmeWithLink(page, 0);
-  const nia = await newPerson(browser, testInfo, "Nia Park", false);
+  const nia = await newPerson(browser, testInfo, cspViolations, "Nia Park", false);
   try {
     await nia.page.goto(acme.path);
     await nia.page.getByLabel("Name", { exact: true }).fill("Nia Park");
@@ -248,9 +265,13 @@ test("a newcomer who creates an account through the link lands on the team's hea
   }
 });
 
-test("a team with two heaps lands a new member on its Team page", async ({ page, browser }, testInfo) => {
+test("a team with two heaps lands a new member on its Team page", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
   try {
     await sam.page.goto(acme.path);
     await sam.page.getByRole("button", { name: "Join Acme", exact: true }).click();
@@ -261,10 +282,14 @@ test("a team with two heaps lands a new member on its Team page", async ({ page,
   }
 });
 
-test("a taken email shows under Email, and Sign in instead keeps it", async ({ page, browser }, testInfo) => {
+test("a taken email shows under Email, and Sign in instead keeps it", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
-  const visitor = await newPerson(browser, testInfo, "Visitor", false);
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
+  const visitor = await newPerson(browser, testInfo, cspViolations, "Visitor", false);
   try {
     await visitor.page.goto(acme.path);
     await visitor.page.getByLabel("Name", { exact: true }).fill("Not Sam");
@@ -286,9 +311,13 @@ test("a taken email shows under Email, and Sign in instead keeps it", async ({ p
   }
 });
 
-test("a link revoked while the form is open turns the page into 'was revoked'", async ({ page, browser }, testInfo) => {
+test("a link revoked while the form is open turns the page into 'was revoked'", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const visitor = await newPerson(browser, testInfo, "Visitor", false);
+  const visitor = await newPerson(browser, testInfo, cspViolations, "Visitor", false);
   try {
     await visitor.page.goto(acme.path);
     await visitor.page.getByLabel("Name", { exact: true }).fill("Nia Park");
@@ -311,9 +340,9 @@ test("a link revoked while the form is open turns the page into 'was revoked'", 
   }
 });
 
-test("Not you? Sign out leaves the same page, signed out", async ({ page, browser }, testInfo) => {
+test("Not you? Sign out leaves the same page, signed out", async ({ page, browser, cspViolations }, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
   try {
     await sam.page.goto(acme.path);
     await expect(sam.page.getByRole("heading", { name: "Join Acme?" })).toBeVisible();
@@ -331,9 +360,10 @@ test("Not you? Sign out through the provider comes back to the same page, signed
   page,
   browser,
   baseURL,
+  cspViolations,
 }, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
   try {
     // The server has no provider here, so the answer that names the provider's logout is made up. It really signs
     // out, and the "provider" sends the browser to the app's sign-in page, as a real one does.
@@ -359,9 +389,10 @@ test("Not you? Sign out through the provider comes back to the same page, signed
 test("a session that ends while the confirm is open leaves the user on the page, signed out", async ({
   page,
   browser,
+  cspViolations,
 }, testInfo) => {
   const acme = await acmeWithLink(page, 1);
-  const sam = await newPerson(browser, testInfo, "Sam Ortiz");
+  const sam = await newPerson(browser, testInfo, cspViolations, "Sam Ortiz");
   try {
     await sam.page.goto(acme.path);
     await expect(sam.page.getByRole("heading", { name: "Join Acme?" })).toBeVisible();
