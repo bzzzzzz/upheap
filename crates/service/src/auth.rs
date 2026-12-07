@@ -25,7 +25,8 @@ use sha2::{Digest, Sha256};
 use store::{StoreError, TransactionTrait};
 use tokio::sync::Semaphore;
 
-use crate::email_confirmation::Registered;
+use crate::email_confirmation::{Registered, taken_address_mail};
+use crate::handles::free_username;
 use crate::{Principal, ServiceError, Services};
 
 /// A session token as sent to the client. Never log it.
@@ -157,12 +158,12 @@ impl Login {
         }
     }
 
-    /// What sign-in attempts at this name are counted under when no account has it: the address, or `@` and the
-    /// username, which no address can be.
-    fn unknown_key(&self) -> String {
+    /// What sign-in attempts at this name are counted under, whether an account has it or not: the address, or `@`
+    /// and the username, which no address can be.
+    fn attempts_key(&self) -> String {
         match self {
-            Self::Email(email) => email.as_str().to_owned(),
-            Self::Username(username) => format!("@{}", username.as_str()),
+            Self::Email(email) => sha256_hex(email.as_str()),
+            Self::Username(username) => sha256_hex(&format!("@{}", username.as_str())),
         }
     }
 }
@@ -178,8 +179,15 @@ impl Services {
     /// The team is named after the user and takes their username as its slug, and the user is its admin. Its first
     /// heap is `personal`.
     ///
-    /// Unlike every other path that mails, registration has no count: the server has no client to key one by, and a cap
-    /// for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
+    /// With mail set up, a taken address answers as a free one does ([`Registered::ConfirmationSent`] with the
+    /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses. The
+    /// notices are counted per address with the sign-in limit's numbers; past it the answer is the same and no mail
+    /// goes. A taken
+    /// username still fails with [`ServiceError::HandleTaken`], and a taken address with no mail set up with
+    /// [`ServiceError::EmailTaken`].
+    ///
+    /// Unlike every other path that mails, registering a free address has no count: the server has no client to key one
+    /// by, and a cap for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
     /// registration (docs/operator/mail.md).
     pub async fn register(&self, registration: Registration<'_>) -> Result<Registered, ServiceError> {
         self.ensure_password_sign_in()?;
@@ -187,6 +195,36 @@ impl Services {
             return Err(ServiceError::RegistrationClosed);
         }
         let account = self.hash_registration(validate_registration(registration)?).await?;
+
+        if let Some(mail) = &self.mail
+            && let Some(owner) = store::users::find_user_by_email(&self.db, &account.email).await?
+        {
+            if store::teams::find_team_by_slug(&self.db, &account.username)
+                .await?
+                .is_some()
+            {
+                return Err(ServiceError::HandleTaken {
+                    field: Field::Username,
+                    hint: free_username(&self.db, &account.username).await?,
+                });
+            }
+            // Counted per address as every other mail is, so repeating this can't flood the owner. Past the limit the
+            // answer stays the same and only the mail is skipped, so the count reveals nothing either.
+            match self
+                .count_sign_in_attempt(&sha256_hex(&format!("taken-registration:{}", owner.email.as_str())))
+                .await
+            {
+                Ok(()) => {
+                    self.send_later(mail, taken_address_mail(&owner, mail), owner.id, "registration attempt");
+                    tracing::info!(user_id = %owner.id, "registration with a taken address; owner mailed");
+                }
+                Err(ServiceError::TooManySignInAttempts { .. }) => {
+                    tracing::info!(user_id = %owner.id, "registration with a taken address; mail limit reached");
+                }
+                Err(error) => return Err(error),
+            }
+            return Ok(Registered::ConfirmationSent(owner));
+        }
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
@@ -202,8 +240,8 @@ impl Services {
     /// Signs in with email and password.
     ///
     /// Unknown emails and wrong passwords fail the same way, after the same amount of work. Attempts are limited
-    /// per email address (`domain::sign_in`): one past the limit fails with
-    /// [`ServiceError::TooManySignInAttempts`] before the password is checked. An empty email or password fails
+    /// per email address and per username, each with its own count (`domain::sign_in`): one past the limit fails
+    /// with [`ServiceError::TooManySignInAttempts`] before the password is checked. An empty email or password fails
     /// with [`ValidationError::Empty`] before anything is counted, so a form sent before a password manager filled
     /// it doesn't use up an attempt.
     ///
@@ -242,8 +280,8 @@ impl Services {
         Ok(grant)
     }
 
-    /// Finds the account `login` names, counts the attempt under the account's key and checks the password, for a
-    /// sign-in or a call that takes the same credentials. Returns the account and its attempts key.
+    /// Finds the account `login` names, counts the attempt under the key of the name typed and checks the password,
+    /// for a sign-in or a call that takes the same credentials. Returns the account and the key it was counted under.
     ///
     /// Unknown logins and wrong passwords fail the same way, with [`ServiceError::InvalidCredentials`], after the
     /// same amount of work, and the attempt stays counted. One past the limit fails with
@@ -283,19 +321,16 @@ impl Services {
     }
 
     /// The account `login` names, by email address when it has an `@` (a username can't) and by username otherwise,
-    /// and the key its attempts are counted under. An account's attempts count under its email address whichever way
-    /// it's named, so switching between the two gets no more tries. A name no account has is counted too, under the
-    /// address or `@` and the username, which no address can be; one that can't be an address or username at all
-    /// can't have an account, so it isn't counted or checked.
+    /// and the key its attempts are counted under: the address, or `@` and the username, which no address can be.
+    /// The key is the same whether an account has the name or not, so a refusal reveals nothing about accounts; an
+    /// account's address and its username are counted apart. One that can't be an address or username at all can't
+    /// have an account, so it isn't counted or checked.
     async fn find_sign_in_user(&self, login: &str) -> Result<(Option<User>, Option<String>), ServiceError> {
         let Some(login) = Login::parse(login) else {
             return Ok((None, None));
         };
         let user = self.find_user_by_login(&login).await?;
-        let key = user
-            .as_ref()
-            .map_or_else(|| login.unknown_key(), |user| user.email.as_str().to_owned());
-        Ok((user, Some(sha256_hex(&key))))
+        Ok((user, Some(login.attempts_key())))
     }
 
     /// The account `login` names, if there is one.
