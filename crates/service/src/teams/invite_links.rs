@@ -6,9 +6,11 @@
 //! the same link at once give one revocation and one no-op. A link ending by time is not an act and has no audit
 //! entry. The token is stored readable and never goes into a diff or a log line (architecture.md, Data model).
 //!
-//! A person removed from a team can't join through a link made before the removal. The membership row is deleted on
-//! removal, so the removal is remembered by the team's `member_removed` audit entry for that person: the newest one
-//! is read when someone opens or joins through a link (architecture.md, Data model).
+//! A person removed from a team can't come back through a link made before the removal. Removing a member revokes
+//! every working link of the team, since the person may know any of them and a link also creates accounts. The
+//! person's own account is refused too: the membership row is deleted on removal, so the removal is remembered by
+//! the team's `member_removed` audit entry for that person, and the newest one is read when someone opens or joins
+//! through a link (architecture.md, Data model).
 //!
 //! Joining, and creating an account through a link, read the link by its token before the transaction begins, only
 //! to learn which team to lock. On MySQL the first plain read of a transaction fixes its snapshot, so reading the
@@ -285,35 +287,12 @@ impl Services {
         if !link.is_working(now) {
             return load_one(&txn, link, now).await;
         }
-        if !store::invite_links::revoke_invite_link(&txn, &link, now, principal.user_id).await? {
+        let Some(revoked) = self.revoke_working_link(&txn, principal, link, now).await? else {
             // The link changed after it was read, which the team lock rules out; report it as it is now.
             let current = store::invite_links::find_invite_link(&txn, team_id, link_id)
                 .await?
                 .ok_or(ServiceError::NotFound)?;
             return load_one(&txn, current, now).await;
-        }
-        let entry = self.team_audit_entry(
-            principal,
-            team_id,
-            AuditAction::InviteLinkRevoked,
-            EntityType::InviteLink,
-            *link.id.as_uuid(),
-            json!({
-                AuditField::State.code(): {
-                    "before": InviteLinkState::Working.code(),
-                    "after": InviteLinkState::Revoked.code(),
-                },
-            }),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        let revoked = InviteLink {
-            revocation: Some(Revocation {
-                at: now,
-                by: principal.user_id,
-            }),
-            version: link.version.next(),
-            ..link
         };
         let view = load_one(&txn, revoked, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
@@ -344,6 +323,63 @@ async fn lock_link_team(
 }
 
 impl Services {
+    /// Revokes every link of the team that works at `now`, each with its own audit entry, when an admin removes a
+    /// member: whoever is removed may know any of them, and a link also makes accounts, so the per-person removal
+    /// check alone can't keep them out. The caller has locked the team. Returns how many it revoked.
+    pub(super) async fn revoke_working_links(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        team_id: TeamId,
+        now: Timestamp,
+    ) -> Result<usize, ServiceError> {
+        let links = store::invite_links::list_invite_links(txn, team_id).await?;
+        let mut revoked = 0;
+        for link in links.into_iter().filter(|link| link.is_working(now)) {
+            if self.revoke_working_link(txn, principal, link, now).await?.is_some() {
+                revoked += 1;
+            }
+        }
+        Ok(revoked)
+    }
+
+    /// Revokes `link`, which works at `now`, and records it. Returns the link as revoked, or `None` when it changed
+    /// since it was read, which the team lock the caller holds rules out.
+    async fn revoke_working_link(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        link: InviteLink,
+        now: Timestamp,
+    ) -> Result<Option<InviteLink>, ServiceError> {
+        if !store::invite_links::revoke_invite_link(txn, &link, now, principal.user_id).await? {
+            return Ok(None);
+        }
+        let entry = self.team_audit_entry(
+            principal,
+            link.team_id,
+            AuditAction::InviteLinkRevoked,
+            EntityType::InviteLink,
+            *link.id.as_uuid(),
+            json!({
+                AuditField::State.code(): {
+                    "before": InviteLinkState::Working.code(),
+                    "after": InviteLinkState::Revoked.code(),
+                },
+            }),
+            now,
+        );
+        store::audit::insert_audit_entry(txn, &entry).await?;
+        Ok(Some(InviteLink {
+            revocation: Some(Revocation {
+                at: now,
+                by: principal.user_id,
+            }),
+            version: link.version.next(),
+            ..link
+        }))
+    }
+
     /// Makes `principal` a member of the link's team and records that they joined through it. The caller has
     /// locked the team and checked that the link admits them.
     async fn admit_through_link(

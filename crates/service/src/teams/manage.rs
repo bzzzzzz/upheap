@@ -459,7 +459,8 @@ impl Services {
         })
     }
 
-    /// Takes `user_id` out of the team. Removing someone who isn't a member succeeds. Fails with
+    /// Takes `user_id` out of the team, and revokes every working invite link of the team, unless `user_id` is the
+    /// caller, which is leaving. Removing someone who isn't a member succeeds. Fails with
     /// [`domain::team::TeamError::PersonalTeam`] on a personal team, whoever is named, and with
     /// [`domain::team::TeamError::LastAdmin`] for the last admin.
     pub async fn remove_member(
@@ -503,9 +504,16 @@ impl Services {
         let team_id = locked.team.id;
         locked.team.ensure_shared()?;
         ensure_admin_remains(team_id, &locked.members, target.user_id, None)?;
+        let now = self.now();
         store::teams::delete_membership(&txn, team_id, target.user_id).await?;
-        self.release_lost_access(&txn, target.user_id, Some(team_id), principal, self.now())
+        self.release_lost_access(&txn, target.user_id, Some(team_id), principal, now)
             .await?;
+        // Leaving by choice ends no link; a removal ends them all, so the person can't come back through one.
+        let links_revoked = if action == AuditAction::MemberRemoved {
+            self.revoke_working_links(&txn, principal, team_id, now).await?
+        } else {
+            0
+        };
         let entry = self.team_audit_entry(
             principal,
             team_id,
@@ -513,12 +521,12 @@ impl Services {
             EntityType::User,
             *target.user_id.as_uuid(),
             json!({ AuditField::Role.code(): target.role.code() }),
-            self.now(),
+            now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
-        tracing::info!(%team_id, member_id = %target.user_id, user_id = %principal.user_id, action = action.code(), "membership ended");
+        tracing::info!(%team_id, member_id = %target.user_id, user_id = %principal.user_id, action = action.code(), links_revoked, "membership ended");
         Ok(())
     }
 }

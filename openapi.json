@@ -11271,7 +11271,7 @@
         "tags": [
           "teams"
         ],
-        "summary": "Takes a user out of the team. Admins only. Removing someone who isn't a member succeeds.",
+        "summary": "Takes a user out of the team, and revokes every working invite link of the team unless you remove yourself.\nAdmins only. Removing someone who isn't a member succeeds.",
         "operationId": "remove_member",
         "parameters": [
           {

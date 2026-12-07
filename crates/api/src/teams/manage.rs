@@ -132,7 +132,8 @@ async fn update_member(
     Ok(Json(to_team_dto(detail)))
 }
 
-/// Takes a user out of the team. Admins only. Removing someone who isn't a member succeeds.
+/// Takes a user out of the team, and revokes every working invite link of the team unless you remove yourself.
+/// Admins only. Removing someone who isn't a member succeeds.
 #[utoipa::path(delete, path = "/teams/{team}/members/{username}", tag = "teams", security(("session" = [])),
     params(MemberParams),
     responses(
