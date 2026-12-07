@@ -625,7 +625,9 @@ registration and on every request.
 1. Every resource resolves to exactly one team, through its heap or directly (a team's tags and parameters). The
    service resolves the owning team first, then loads the caller's membership in it.
 2. A caller who isn't a member gets `404`, the same as for a resource that doesn't exist, so an outsider can't probe
-   for IDs. A member without the permission gets `403`.
+   for IDs. A member without the permission gets `403`. One thing can be confirmed: team slugs share one namespace
+   with usernames, so creating a team with a chosen slug tells whether a team or a user has it, though nothing else
+   of the team.
 3. Every repository query that loads heap-level data filters by the resolved heap, so an ID from another heap can
    never leak in; one sent in a request body is refused. A team tag's or team parameter's ID passes in the heaps of
    its team that see it, and in no other.

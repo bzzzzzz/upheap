@@ -197,6 +197,53 @@ async fn members_set_values_but_only_admins_change_parameters() -> Result<()> {
     Ok(())
 }
 
+/// The permission is checked before the option is looked up, so a member who may not configure the heap can't
+/// tell which option IDs exist, here or in another team.
+#[gtest]
+#[tokio::test]
+async fn a_member_gets_the_same_answer_for_a_real_and_an_unknown_option() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register("ada@example.test").await?;
+    let (member, _) = app.register("bob@example.test").await?;
+    let (other, other_heap) = app.register("grace@example.test").await?;
+    let (team, heap) = app.shared_heap(&admin).await?;
+    let member_me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
+    let member_id = member_me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    app.add_member(&team, &member_id, Role::Member).await?;
+    let customer = new_parameter(&app, &admin, &heap, "Customer", &["Enterprise", "Free"]).await?;
+    let elsewhere = new_parameter(&app, &other, &other_heap, "Area", &["Infra", "Web"]).await?;
+    let free = option_id(&customer, "Free");
+
+    let options = [
+        option_id(&customer, "Enterprise"),
+        option_id(&elsewhere, "Infra"),
+        uuid::Uuid::new_v4().to_string(),
+    ];
+    let team_options = format!("{}/options", app.team_url(&team).await?);
+
+    // Act
+    let mut responses = Vec::new();
+    for option in &options {
+        responses.push(archive_option(&app, &member, &heap, option, Some(&free)).await?);
+        let in_team = app
+            .send(
+                Method::POST,
+                &format!("{team_options}/{option}/archive"),
+                Some(&member),
+                Some(json!({ "replacement_option_id": free })),
+            )
+            .await?;
+        responses.push(in_team);
+    }
+
+    // Assert
+    for response in &responses {
+        expect_that!(response.status, eq(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_patch_sets_and_clears_values_and_refuses_foreign_ones() -> Result<()> {

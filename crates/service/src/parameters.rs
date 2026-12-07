@@ -159,6 +159,39 @@ struct Held {
     current: Parameter,
 }
 
+/// A scope the caller may configure, locked, before its parameter is read: see [`Services::lock_scope`].
+struct LockedScope {
+    txn: DatabaseTransaction,
+    role: Role,
+    scope: HeldScope,
+    owner: ParameterOwner,
+}
+
+impl LockedScope {
+    /// Reads the parameter under its own lock, and checks the scope owns it and it is at version `expected` when
+    /// given.
+    async fn hold(self, parameter_id: ParameterId, expected: Option<Version>) -> Result<Held, ServiceError> {
+        let current = store::parameters::lock_parameter(&self.txn, parameter_id)
+            .await?
+            .filter(|parameter| parameter.owner == self.owner)
+            .ok_or(ServiceError::NotFound)?;
+        if let Some(expected) = expected
+            && current.version != expected
+        {
+            return Err(ServiceError::VersionConflict {
+                expected,
+                current: current.version,
+            });
+        }
+        Ok(Held {
+            txn: self.txn,
+            role: self.role,
+            scope: self.scope,
+            current,
+        })
+    }
+}
+
 impl Held {
     const fn team_id(&self) -> TeamId {
         match &self.scope {
@@ -1153,11 +1186,12 @@ impl Services {
         option_id: OptionId,
         replacement: Option<OptionId>,
     ) -> Result<ParameterEntry, ServiceError> {
-        // An option never changes its parameter, so it is read before the locks.
-        let parameter_id = store::parameters::find_option_parameter(&self.db, option_id)
+        // The option is looked up only once the caller may write here, so its ID tells nobody else whether it exists.
+        let locked = self.lock_scope(principal, scope, None).await?;
+        let parameter_id = store::parameters::find_option_parameter(&locked.txn, option_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let held = self.lock_for_write(principal, scope, parameter_id, None, None).await?;
+        let held = locked.hold(parameter_id, None).await?;
         let now = self.now();
         // An option is only archived with a replacement, so a change always comes with one.
         let (Some(edited), Some(replaced_by)) =
@@ -1296,46 +1330,42 @@ impl Services {
         expected: Option<Version>,
         lower: Option<HeapId>,
     ) -> Result<Held, ServiceError> {
-        let (txn, role, scope, owner) = match scope {
+        self.lock_scope(principal, scope, lower)
+            .await?
+            .hold(parameter_id, expected)
+            .await
+    }
+
+    /// Checks the caller may configure `scope` and takes its locks: the first half of [`Self::lock_for_write`], for a
+    /// write that has to find its parameter once the caller is known to be allowed.
+    async fn lock_scope(
+        &self,
+        principal: Principal,
+        scope: ParameterScope,
+        lower: Option<HeapId>,
+    ) -> Result<LockedScope, ServiceError> {
+        Ok(match scope {
             ParameterScope::Heap(heap_id) => {
                 let txn = self.db.begin().await.map_err(StoreError::from)?;
                 let access =
                     authorize_heap_write_under_team(&txn, principal, heap_id, lower, Permission::ConfigureHeap).await?;
-                (
+                LockedScope {
                     txn,
-                    access.membership.role,
-                    HeldScope::Heap(access.heap),
-                    ParameterOwner::Heap(heap_id),
-                )
+                    role: access.membership.role,
+                    scope: HeldScope::Heap(access.heap),
+                    owner: ParameterOwner::Heap(heap_id),
+                }
             }
             ParameterScope::Team(team_id) => {
                 let (txn, membership, heaps) =
                     begin_team_write(&self.db, principal, team_id, Permission::ConfigureHeap).await?;
-                (
+                LockedScope {
                     txn,
-                    membership.role,
-                    HeldScope::Team { team_id, heaps },
-                    ParameterOwner::Team(team_id),
-                )
+                    role: membership.role,
+                    scope: HeldScope::Team { team_id, heaps },
+                    owner: ParameterOwner::Team(team_id),
+                }
             }
-        };
-        let current = store::parameters::lock_parameter(&txn, parameter_id)
-            .await?
-            .filter(|parameter| parameter.owner == owner)
-            .ok_or(ServiceError::NotFound)?;
-        if let Some(expected) = expected
-            && current.version != expected
-        {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
-        Ok(Held {
-            txn,
-            role,
-            scope,
-            current,
         })
     }
 
