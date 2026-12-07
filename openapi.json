@@ -16857,7 +16857,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "`null` when unset, and in the ranked list and other lists, which don't carry descriptions; one item and the\nclosed list carry it."
           },
           "documents": {
             "type": [

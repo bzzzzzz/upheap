@@ -384,8 +384,8 @@ a fixed time.
 
 1. The ranked list endpoint returns every open item of the heap in one response, with no pagination. At the
    expected size that's fine, and it's what keeps client-side search and stable positions simple.
-2. The client searches text itself, over the titles and descriptions it already has, keeping the ranked order and
-   making no request per keystroke.
+2. The client searches text itself, over the titles it already has, keeping the ranked order and making no request
+   per keystroke. Lists carry no descriptions, so a list's read stays small whatever the descriptions hold.
 3. Filters and sorts stay on the server, because they change which items are pinned and how they are grouped.
    Ranking always runs over every non-closed item, since a blocker inherits from what it blocks even when that item
    is filtered out or hidden; the view then picks, groups and sorts the result, and reports what it left out, so a

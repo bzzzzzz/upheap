@@ -14,7 +14,7 @@ use domain::item::{
 use domain::{HeapId, ItemId, OptionId, ParameterId, RunId, TagId, Timestamp, UserId, Version};
 use sea_orm::sea_query::{BinOper, Condition, Expr, ExprTrait, Func, Order};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, Iterable, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 
 use crate::StoreError;
@@ -308,7 +308,9 @@ pub async fn list_items_made_from(
     Ok(items)
 }
 
-/// Every item of `heap_id` in one of `states`, oldest first.
+/// Every item of `heap_id` in one of `states`, oldest first, without their descriptions (`description` is `None`):
+/// lists show none, so a heap's read stays small whatever the descriptions hold. A caller that writes an item reads
+/// it again with [`find_item_locking`], never writes back one of these.
 pub async fn list_items_in_states(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
@@ -328,13 +330,22 @@ pub async fn list_items_in_states_locking(
     read_items_in_states(db, heap_id, states, true).await
 }
 
+/// Every column of `items` but `description`, which is selected as `NULL` under its own alias so a row still decodes
+/// into [`items::Model`].
+fn find_without_description() -> Select<items::Entity> {
+    items::Entity::find()
+        .select_only()
+        .columns(items::Column::iter().filter(|column| !matches!(column, items::Column::Description)))
+        .column_as(Expr::cust("NULL"), "description")
+}
+
 async fn read_items_in_states(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     states: &[StateKind],
     lock: bool,
 ) -> Result<Vec<Item>, StoreError> {
-    let query = items::Entity::find()
+    let query = find_without_description()
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
         .order_by_asc(items::Column::CreatedAt)
@@ -437,7 +448,7 @@ pub async fn list_closed_items_of_heaps(
     Ok(items)
 }
 
-/// Up to `limit` items of `heap_ids`, in any state and without their tags and values, whose title contains `text`
+/// Up to `limit` items of `heap_ids`, in any state and without their descriptions, tags and values, whose title contains `text`
 /// ignoring case, or whose key is `key`. The item with `key` comes first; then open items, newest created first; then
 /// closed ones, most recently closed first.
 ///
@@ -465,7 +476,7 @@ pub async fn search_items(
     if let Some(key) = key {
         matches = matches.add(items::Column::Key.eq(key.as_str()));
     }
-    let mut query = items::Entity::find()
+    let mut query = find_without_description()
         .filter(items::Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
         .filter(matches);
     if let Some(key) = key {
@@ -884,4 +895,19 @@ fn to_item(row: items::Model) -> Result<Item, StoreError> {
         placement,
         version: read.version(row.version)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{DbBackend, QueryTrait};
+
+    use super::*;
+
+    #[test]
+    fn the_list_read_does_not_select_the_description_column() {
+        let sql = find_without_description().build(DbBackend::Sqlite).to_string();
+
+        assert!(sql.contains("NULL AS \"description\""), "{sql}");
+        assert!(!sql.contains("\"items\".\"description\""), "{sql}");
+    }
 }

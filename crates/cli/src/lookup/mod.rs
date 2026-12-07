@@ -714,14 +714,10 @@ fn is_named(typed: &str, name: &str, id: Uuid) -> bool {
     typed.to_lowercase() == name.to_lowercase() || typed.parse::<Uuid>().is_ok_and(|typed| typed == id)
 }
 
-/// Whether `item`'s title or description contains `text`, ignoring case: the client's one kind of filtering.
+/// Whether `item`'s title contains `text`, ignoring case: the client's one kind of filtering. Lists carry no
+/// descriptions, so the title is all there is to match.
 pub fn matches_text(item: &ItemDto, text: &str) -> bool {
-    let text = text.to_lowercase();
-    item.title.to_lowercase().contains(&text)
-        || item
-            .description
-            .as_deref()
-            .is_some_and(|description| description.to_lowercase().contains(&text))
+    item.title.to_lowercase().contains(&text.to_lowercase())
 }
 
 #[cfg(test)]

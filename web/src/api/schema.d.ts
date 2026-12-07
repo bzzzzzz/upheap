@@ -4200,6 +4200,10 @@ export interface components {
              *     timezone.
              */
             created_label: string;
+            /**
+             * @description `null` when unset, and in the ranked list and other lists, which don't carry descriptions; one item and the
+             *     closed list carry it.
+             */
             description?: string | null;
             /**
              * @description The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
