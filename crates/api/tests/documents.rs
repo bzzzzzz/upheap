@@ -833,6 +833,7 @@ async fn an_image_over_the_limit_is_too_large() -> Result<()> {
         documents: DocumentLimits {
             image_max_bytes: PNG.len() as u64,
             max_images: 20,
+            ..DocumentLimits::default()
         },
         ..Settings::default()
     });
@@ -934,6 +935,7 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
         documents: DocumentLimits {
             image_max_bytes: 1024,
             max_images: 2,
+            ..DocumentLimits::default()
         },
         ..Settings::default()
     });
@@ -1222,5 +1224,111 @@ async fn a_diff_whose_from_is_not_older_than_to_is_refused_on_from() -> Result<(
         expect_that!(response.body["code"], eq(&json!("invalid_fields")));
         expect_that!(response.body["field"], eq(&json!("from")));
     }
+    Ok(())
+}
+
+/// A PNG header with `n` after it, so each `n` is a different image of 9 bytes.
+fn png_with(n: u8) -> Vec<u8> {
+    let mut bytes = PNG[..8].to_vec();
+    bytes.push(n);
+    bytes
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_takes_no_new_image_past_its_count_but_takes_one_it_has() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let app = app.with_settings(Settings {
+        documents: DocumentLimits {
+            item_max_images: 2,
+            ..DocumentLimits::default()
+        },
+        ..Settings::default()
+    });
+
+    // Act
+    let first = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+    let second = upload(&app, &session, &heap, &key, &png_with(2)).await?;
+    let third = upload(&app, &session, &heap, &key, &png_with(3)).await?;
+    let again = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+
+    // Assert
+    expect_that!(first.status, eq(StatusCode::CREATED));
+    expect_that!(second.status, eq(StatusCode::CREATED));
+    expect_that!(third.status, eq(StatusCode::CONFLICT));
+    expect_that!(third.body["code"], eq(&json!("too_many_item_images")));
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    expect_that!(again.body, eq(&first.body));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_takes_no_new_image_past_its_bytes_but_takes_one_it_has() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let app = app.with_settings(Settings {
+        documents: DocumentLimits {
+            item_images_max_bytes: png_with(1).len() as u64 + 5,
+            ..DocumentLimits::default()
+        },
+        ..Settings::default()
+    });
+
+    // Act
+    let first = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+    let second = upload(&app, &session, &heap, &key, &png_with(2)).await?;
+    let again = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+
+    // Assert
+    expect_that!(first.status, eq(StatusCode::CREATED));
+    expect_that!(second.status, eq(StatusCode::CONFLICT));
+    expect_that!(second.body["code"], eq(&json!("item_images_too_large")));
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_has_at_most_fifty_documents() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    for n in 0..50 {
+        let published = publish(&app, &session, &path, "Doc", &format!("Text {n}.\n")).await?;
+        expect_that!(published.status, eq(StatusCode::CREATED));
+    }
+
+    // Act
+    let one_more = publish(&app, &session, &path, "Doc", "One more.\n").await?;
+    let new_version = publish(&app, &session, &format!("{path}/1/versions"), "Doc", "Edited.\n").await?;
+
+    // Assert
+    expect_that!(one_more.status, eq(StatusCode::CONFLICT));
+    expect_that!(one_more.body["code"], eq(&json!("too_many_documents")));
+    expect_that!(new_version.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_document_has_at_most_five_hundred_versions() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    publish(&app, &session, &path, "Doc", "Version 1.\n").await?;
+    let versions = format!("{path}/1/versions");
+    for n in 2..=500 {
+        let published = publish(&app, &session, &versions, "Doc", &format!("Version {n}.\n")).await?;
+        expect_that!(published.status, eq(StatusCode::CREATED));
+    }
+
+    // Act
+    let one_more = publish(&app, &session, &versions, "Doc", "Version 501.\n").await?;
+
+    // Assert
+    expect_that!(one_more.status, eq(StatusCode::CONFLICT));
+    expect_that!(one_more.body["code"], eq(&json!("too_many_versions")));
     Ok(())
 }

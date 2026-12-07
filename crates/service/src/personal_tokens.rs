@@ -5,7 +5,9 @@
 //! secret, the database only its SHA-256. It is shown once, in the answer to making it.
 
 use domain::oauth::DeviceName;
-use domain::personal_token::{LAST_USED_PRECISION, PERSONAL_TOKEN_PREFIX, TokenExpiry, TokenState};
+use domain::personal_token::{
+    LAST_USED_PRECISION, MAX_LIVE_PERSONAL_TOKENS, PERSONAL_TOKEN_PREFIX, TokenExpiry, TokenState,
+};
 use domain::{PersonalTokenId, Timestamp, ValidationError};
 
 use crate::auth::{SessionToken, random_token, sha256_hex};
@@ -47,7 +49,9 @@ pub struct MadePersonalToken {
 impl Services {
     /// Makes a personal token for the caller, good for `expiry` from now. The caller's `session` is checked again
     /// in the transaction that inserts the token, after the personal team is locked as a password change locks it,
-    /// so a token can't be made with a session that change has ended. Fails with
+    /// so a token can't be made with a session that change has ended. Fails with [`ServiceError::TooManyPersonalTokens`]
+    /// when the caller has [`MAX_LIVE_PERSONAL_TOKENS`] live tokens at the time (revoked and expired ones don't
+    /// count), and with
     /// [`ServiceError::Unauthenticated`] when the session is gone. Behind a sign-on proxy there is no session
     /// (`None`), and the account is checked for deactivation instead.
     pub async fn make_personal_token(
@@ -83,6 +87,13 @@ impl Services {
                 }
             }
             None => self.refuse_deactivated(&txn, principal.user_id).await?,
+        }
+        if store::personal_tokens::count_live_personal_tokens(&txn, principal.user_id, now).await?
+            >= MAX_LIVE_PERSONAL_TOKENS
+        {
+            return Err(ServiceError::TooManyPersonalTokens {
+                max: MAX_LIVE_PERSONAL_TOKENS,
+            });
         }
         store::personal_tokens::insert_personal_token(
             &txn,

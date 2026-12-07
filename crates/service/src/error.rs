@@ -123,6 +123,21 @@ pub enum ServiceError {
     /// The heap asked to be a parent can't be one.
     #[error(transparent)]
     HeapParent(#[from] HeapParentError),
+    /// Publishing a document on an item that has the most documents it may.
+    #[error("an item can have at most {} documents", domain::document::MAX_DOCUMENTS)]
+    TooManyDocuments,
+    /// Publishing a version of a document that has the most versions it may.
+    #[error("a document can have at most {} versions", domain::document::MAX_VERSIONS)]
+    TooManyVersions,
+    /// Uploading a new image to an item that stores the most images it may.
+    #[error("an item can hold at most {max} images")]
+    TooManyItemImages { max: u32 },
+    /// Uploading a new image that would take an item's images past the most bytes they may take together.
+    #[error("an item's images can take at most {max_bytes} bytes together")]
+    ItemImagesTooLarge { max_bytes: u64 },
+    /// Making a personal token for a user who has the most live ones they may.
+    #[error("you have {max} live personal tokens, the most you can have; revoke one first")]
+    TooManyPersonalTokens { max: u64 },
     /// Making a heap in a team that has the most heaps it may.
     #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
     TooManyHeaps,
