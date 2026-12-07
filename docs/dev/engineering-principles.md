@@ -726,7 +726,8 @@ saying so.
    transitions, never `DELETE`, and no `ON DELETE CASCADE`. The one exception in domain data is a team membership,
    whose removal deletes the row while the audit log keeps the history ([architecture.md](architecture.md#data-model)).
    Authentication plumbing that isn't domain data, ended sessions, sign-in attempt counts, sign-ins in flight through
-   the identity provider, and ended OAuth codes and token families with their tokens, may be deleted.
+   the identity provider, and ended OAuth codes and token families with their tokens, may be deleted. So may a
+   never-confirmed account with nothing in it ([architecture.md](architecture.md#principles), Principles §4).
 
 ### Personal tokens
 

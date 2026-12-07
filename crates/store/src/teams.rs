@@ -170,8 +170,8 @@ pub async fn update_role(
 
 /// Removes the membership. Returns `false` when there was none.
 ///
-/// The one `DELETE` of the application: a membership is a relationship row, and its history lives in the audit
-/// log (`member_removed`, `member_left`).
+/// The one `DELETE` of domain data: a membership is a relationship row, and its history lives in the audit log
+/// (`member_removed`, `member_left`).
 pub async fn delete_membership(
     db: &impl ConnectionTrait,
     team_id: TeamId,

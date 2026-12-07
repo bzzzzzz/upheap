@@ -234,7 +234,45 @@ impl Services {
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%user_id, team_id = %team.id, heap_id = %heap.id, "user registered");
+        if self.mail.is_some() {
+            self.delete_ended_unconfirmed_accounts().await;
+        }
         Ok(self.registered(access))
+    }
+
+    /// Housekeeping after a registration made an account: deletes up to 10 accounts that never confirmed their
+    /// address and whose links have ended (`store::unconfirmed_accounts`), each in its own transaction. A failure
+    /// is logged and never fails the registration.
+    async fn delete_ended_unconfirmed_accounts(&self) {
+        const BATCH: u64 = 10;
+        let candidates =
+            match store::unconfirmed_accounts::list_ended_unconfirmed_accounts(&self.db, self.now(), BATCH).await {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    tracing::warn!(?error, "can't list unconfirmed accounts to delete");
+                    return;
+                }
+            };
+        for (user_id, team_id) in candidates {
+            if let Err(error) = self.delete_unconfirmed_account(user_id, team_id).await {
+                tracing::warn!(%user_id, ?error, "can't delete unconfirmed account");
+            }
+        }
+    }
+
+    async fn delete_unconfirmed_account(
+        &self,
+        user_id: domain::UserId,
+        team_id: domain::TeamId,
+    ) -> Result<(), StoreError> {
+        let txn = self.db.begin().await?;
+        let deleted =
+            store::unconfirmed_accounts::delete_unconfirmed_account(&txn, user_id, team_id, self.now()).await?;
+        txn.commit().await?;
+        if deleted {
+            tracing::info!(%user_id, "unconfirmed account deleted");
+        }
+        Ok(())
     }
 
     /// Signs in with email and password.

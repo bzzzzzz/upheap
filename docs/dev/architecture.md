@@ -21,7 +21,9 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 3. **Database-agnostic.** Portable SQL only: no JSON column types, no database-specific full-text search, no
    triggers or stored procedures. Everything runs on SQLite, MySQL and Postgres, and CI tests all three.
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
-   commit in one transaction.
+   commit in one transaction. A never-confirmed account with nothing in it is not domain data: nobody proved the
+   address or signed in, so a person made nothing in it. It is a sign-up in flight, like an identity-provider sign-in
+   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own.
 5. **Single binary.** One executable serves the API and the embedded web app.
 
 ## Stack
@@ -85,8 +87,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   so even an accidental `DELETE` fails instead of removing related rows. Relationship rows follow the same rule:
   taking a tag off an item sets `item_tags.removed_at`, and clearing a parameter value sets its `option_id` to
   `NULL`. Team membership is the one exception: removing a member deletes the `team_members` row, and the audit log
-  keeps the history. The log is also where a removal is remembered: joining through an invite link reads the person's
-  last removal, so a link made before it doesn't let them back in.
+  keeps the history. (A never-confirmed account with nothing in it is deleted too, but it isn't domain data:
+  [Principles](#principles) §4.) The log is also where a removal is remembered: joining through an invite link reads
+  the person's last removal, so a link made before it doesn't let them back in.
 - **Optimistic concurrency:** every mutable row carries a `version`. Updates require the expected version and fail
   with `409` otherwise. A parameter is one aggregate: its options and tag links have no version of their own, and
   every change to them takes the parameter's version.

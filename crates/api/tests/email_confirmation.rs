@@ -782,3 +782,141 @@ async fn turning_the_account_off_and_on_cancels_a_working_link() -> Result<()> {
     expect_that!(confirmed.session_cookie, none());
     Ok(())
 }
+
+const OTHER_EMAIL: &str = "grace@example.test";
+
+#[gtest]
+#[tokio::test]
+async fn an_account_that_never_confirmed_is_deleted_once_its_link_has_ended() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let token = token_of_mail(dir.path(), 1).await?;
+    app.clock.advance(domain::Duration::from_hours(24));
+
+    // Act
+    let other = register(&app, OTHER_EMAIL).await?;
+    let late = confirm(&app, &token).await?;
+    let left = (
+        app.count_rows("users").await?,
+        app.count_rows("teams").await?,
+        app.count_rows("heaps").await?,
+    );
+    let again = register(&app, EMAIL).await?;
+
+    // Assert
+    expect_that!(other.status, eq(StatusCode::ACCEPTED), "{}", other.body);
+    expect_that!(late.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(again.status, eq(StatusCode::ACCEPTED), "{}", again.body);
+    // Only the second registration's account is left: the first one's user, team and heap are gone.
+    expect_that!(left, eq((1, 1, 1)));
+    expect_that!(app.count_rows("users").await?, eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_confirmed_account_stays_when_its_link_has_ended() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    confirm(&app, &token_of_mail(dir.path(), 1).await?).await?;
+    app.clock.advance(domain::Duration::from_hours(25));
+
+    // Act
+    register(&app, OTHER_EMAIL).await?;
+    let signed_in = sign_in(&app, EMAIL, PASSWORD).await?;
+
+    // Assert
+    expect_that!(signed_in.status, eq(StatusCode::OK), "{}", signed_in.body);
+    expect_that!(app.count_rows("users").await?, eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_stays_while_its_link_works() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let token = token_of_mail(dir.path(), 1).await?;
+    app.clock.advance(domain::Duration::from_hours(23));
+
+    // Act
+    register(&app, OTHER_EMAIL).await?;
+    let confirmed = confirm(&app, &token).await?;
+
+    // Assert
+    expect_that!(confirmed.status, eq(StatusCode::OK), "{}", confirmed.body);
+    expect_that!(app.count_rows("users").await?, eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_turned_off_account_stays_when_its_link_has_ended() -> Result<()> {
+    // Arrange: Bo is an operator, made on the same database without mail so his account needs no confirming.
+    let dir = tempfile::tempdir()?;
+    let plain = TestApp::start().await?;
+    let (operator, _) = plain.register("bo@example.test").await?;
+    plain.services.grant_operator("bo").await?;
+    let app = plain.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    let accounts = app
+        .send(Method::GET, "/api/v1/operator/accounts", Some(&operator), None)
+        .await?;
+    let ada_id = accounts.body["accounts"]
+        .as_array()
+        .context("no accounts")?
+        .iter()
+        .find(|account| account["email"] == json!(EMAIL))
+        .and_then(|account| account["id"].as_str())
+        .context("no ada")?
+        .to_owned();
+    app.send(
+        Method::POST,
+        &format!("/api/v1/operator/accounts/{ada_id}/deactivate"),
+        Some(&operator),
+        None,
+    )
+    .await?;
+    app.clock.advance(domain::Duration::from_hours(25));
+
+    // Act
+    register(&app, OTHER_EMAIL).await?;
+
+    // Assert: Bo, Ada and Grace.
+    expect_that!(app.count_rows("users").await?, eq(3));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_stays_while_its_reset_link_works() -> Result<()> {
+    // Arrange: the reset link, made 30 minutes before the confirmation link ends, works for an hour.
+    let dir = tempfile::tempdir()?;
+    let app = TestApp::start().await?.with_mail(dir.path())?;
+    register(&app, EMAIL).await?;
+    app.clock.advance(domain::Duration::from_minutes(23 * 60 + 30));
+    let reset = app.make_reset_link("ada").await?;
+    app.clock.advance(domain::Duration::from_minutes(40));
+
+    // Act
+    register(&app, OTHER_EMAIL).await?;
+    let used = app
+        .send(
+            Method::POST,
+            &format!("/api/v1/password-resets/{reset}"),
+            None,
+            Some(json!({ "password": "another long password" })),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(used.status, eq(StatusCode::OK), "{}", used.body);
+    expect_that!(app.count_rows("users").await?, eq(2));
+    Ok(())
+}

@@ -38,6 +38,7 @@ pub mod teams;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod turns;
+pub mod unconfirmed_accounts;
 pub mod users;
 
 use std::time::Duration;

@@ -35,8 +35,11 @@ and don't use either on a server people use: see `MAIL_URL` in [configuration.md
 
 With mail set up, users can ask for a password reset link on the sign-in page ([accounts.md](accounts.md#resetting-a-password)), and a new account (open registration, or Create account through an invite link)
 confirms its address before it can sign in: a link is mailed to it, and it works for a day. Signing in again with the
-right password mails a fresh link, and a person who mistyped their address can correct it on the Check your mail
-card, which mails the link to the new address. Accounts made before mail was set up, or while it was off, and provider accounts
+right password mails a fresh link. An account that never confirmed, never signed in and belongs to no team but its own (so one made through an
+invite link stays while it is in the inviting team) is deleted on a later registration once a day has passed since
+its last link, and its address and username become free; `user confirm` works until then. A turned-off account and
+an operator stay. A person who mistyped their address can correct it on the Check your
+mail card, which mails the link to the new address. Accounts made before mail was set up, or while it was off, and provider accounts
 count as confirmed; with mail off, nobody has to confirm. If the mail doesn't come, confirm an account by hand:
 
 ```sh
