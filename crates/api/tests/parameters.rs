@@ -215,13 +215,30 @@ async fn a_member_gets_the_same_answer_for_a_real_and_an_unknown_option() -> Res
     let elsewhere = new_parameter(&app, &other, &other_heap, "Area", &["Infra", "Web"]).await?;
     let free = option_id(&customer, "Free");
 
+    let options = [
+        option_id(&customer, "Enterprise"),
+        option_id(&elsewhere, "Infra"),
+        uuid::Uuid::new_v4().to_string(),
+    ];
+    let team_options = format!("{}/options", app.team_url(&team).await?);
+
     // Act
-    let here = archive_option(&app, &member, &heap, &option_id(&customer, "Enterprise"), Some(&free)).await?;
-    let in_another_team = archive_option(&app, &member, &heap, &option_id(&elsewhere, "Infra"), Some(&free)).await?;
-    let unknown = archive_option(&app, &member, &heap, &uuid::Uuid::new_v4().to_string(), Some(&free)).await?;
+    let mut responses = Vec::new();
+    for option in &options {
+        responses.push(archive_option(&app, &member, &heap, option, Some(&free)).await?);
+        let in_team = app
+            .send(
+                Method::POST,
+                &format!("{team_options}/{option}/archive"),
+                Some(&member),
+                Some(json!({ "replacement_option_id": free })),
+            )
+            .await?;
+        responses.push(in_team);
+    }
 
     // Assert
-    for response in [&here, &in_another_team, &unknown] {
+    for response in &responses {
         expect_that!(response.status, eq(StatusCode::FORBIDDEN));
     }
     Ok(())

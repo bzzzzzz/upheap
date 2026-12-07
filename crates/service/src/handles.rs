@@ -2,7 +2,8 @@
 //!
 //! Each lookup checks the caller is a member of the team first, and answers [`ServiceError::NotFound`] otherwise, as
 //! for a handle nobody has, so handles can't be probed. The use case the caller then runs by ID checks its own
-//! permission as usual.
+//! permission as usual; only naming a member checks it first, before the username (see
+//! [`Services::resolve_member`]).
 
 use domain::handle::{Handle, ItemKey};
 use domain::permission::Permission;
