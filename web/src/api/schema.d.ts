@@ -2500,9 +2500,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The user whose username is `query`, users with a word of their display name starting with `query`, or, when `query` is the start of an email address
-         *     with at least its local part, `@` and one character of the domain, users whose email starts with it. Only for
-         *     admins of some team, to add members. Users who haven't confirmed their address aren't found.
+         * The user whose username is `query`, users with a word of their display name starting with `query`, and the user
+         *     whose email is `query`, typed in full. Only for admins of some team, to add members. Users who haven't confirmed
+         *     their address aren't found.
          */
         get: operations["find_users"];
         put?: never;
@@ -6178,7 +6178,7 @@ export interface components {
         /** @description Only what an admin needs to pick the right person. */
         UserMatch: {
             display_name: string;
-            /** @description Only when the query matched the start of the email, so a lookup by name never reveals addresses. */
+            /** @description Only when the query was the whole email, so a lookup never reveals an address the caller didn't already know. */
             email?: string | null;
             /** Format: uuid */
             id: string;
@@ -9910,7 +9910,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10081,7 +10081,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11095,7 +11095,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11513,7 +11513,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reopen_window_expired` or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14675,8 +14675,8 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description A username, the start of a word of the display name, or the start of an email address up to at least `@` and one more
-                 *     character. Ignores case. At least 3 characters.
+                 * @description A username, the start of a word of the display name, or a whole email address. Ignores case. At least 3
+                 *     characters.
                  */
                 query: string;
             };

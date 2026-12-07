@@ -51,6 +51,7 @@ pub mod work;
 
 use std::sync::{Arc, Mutex};
 
+use domain::item::MAX_HEAP_OPEN_ITEMS;
 use domain::sign_in::SignInLimit;
 use domain::{Duration, RunId, Timestamp, UserId};
 use store::DatabaseConnection;
@@ -164,6 +165,8 @@ pub struct Services {
     clock: Arc<dyn Clock>,
     /// Randomness for item keys.
     random: Arc<dyn RandomSource>,
+    /// The most non-closed items a heap may hold.
+    max_open_items: usize,
     settings: Arc<Settings>,
     /// Where mail goes, when the server has mail set up.
     mail: Option<Arc<MailSettings>>,
@@ -186,6 +189,7 @@ impl Services {
             db,
             clock,
             random: Arc::new(SystemRandom),
+            max_open_items: MAX_HEAP_OPEN_ITEMS,
             settings: Arc::new(settings),
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
@@ -198,6 +202,14 @@ impl Services {
     #[must_use]
     pub fn with_random(mut self, random: Arc<dyn RandomSource>) -> Self {
         self.random = random;
+        self
+    }
+
+    /// Caps a heap at `n` non-closed items in place of [`MAX_HEAP_OPEN_ITEMS`], so the cap can be tested without
+    /// making that many items.
+    #[must_use]
+    pub fn with_max_open_items(mut self, n: usize) -> Self {
+        self.max_open_items = n;
         self
     }
 

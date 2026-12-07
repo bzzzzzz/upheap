@@ -317,8 +317,9 @@ Ranking is a pure function in `domain`: the heap's policy, its non-closed items 
 blocking edges, and an `as_of` time go in; positions, contributors and held-back entries come out. Nothing about
 scores is stored. The module doc of `domain::ranking` explains the formula.
 
-1. The service loads everything the heap needs and ranks in memory on each request. Heaps are expected to hold at
-   most a few thousand open items, so this is cheap. A per-heap cache invalidated on write can be added if
+1. The service loads everything the heap needs and ranks in memory on each request. A heap holds at most 10,000
+   non-closed items (`MAX_HEAP_OPEN_ITEMS` in `crates/domain/src/item.rs`), and adding past it is refused with
+   `heap_full`, so this stays cheap. A per-heap cache invalidated on write can be added if
    measurements call for it.
 2. Each factor produces a weighted component, and the score combines them. The formula is a named version behind
    one function, set in code rather than stored per heap: tests pin orderings per version, so a formula change is an
@@ -624,12 +625,16 @@ registration and on every request.
 1. Every resource resolves to exactly one team, through its heap or directly (a team's tags and parameters). The
    service resolves the owning team first, then loads the caller's membership in it.
 2. A caller who isn't a member gets `404`, the same as for a resource that doesn't exist, so an outsider can't probe
-   for IDs. A member without the permission gets `403`.
+   for IDs. A member without the permission gets `403`. One thing can be confirmed: team slugs share one namespace
+   with usernames, so creating a team with a chosen slug tells whether a team or a user has it, though nothing else
+   of the team.
 3. Every repository query that loads heap-level data filters by the resolved heap, so an ID from another heap can
    never leak in; one sent in a request body is refused. A team tag's or team parameter's ID passes in the heaps of
    its team that see it, and in no other.
 4. Finding users to add is for admins of a shared team and is built so it can't list addresses: a name matches by
-   word prefix, an email only when typed in full, and a match shows the email only when the email matched.
+   word prefix, an email only when typed in full, and a match shows the email only when the email matched. An
+   account whose address isn't confirmed is never found, and adding one is refused: whoever registered it may still
+   move it to another address, so the admin wouldn't be adding the address's owner.
 5. An invite link is the one thing opened by holding its token, signed in or not. That shows the team's name and the
    maker's name and nothing else of the team. Joining checks the link under the team lock, so a revocation that
    commits while a join waits for the lock wins.

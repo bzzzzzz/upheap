@@ -9,7 +9,7 @@ use domain::handle::Handle;
 use domain::user::{DisplayName, Email, ItemOpening, User, UserQuery};
 use domain::{HeapId, Timestamp, UserId, Version};
 use sea_orm::ExprTrait;
-use sea_orm::sea_query::{BinOper, Expr, Func, LikeExpr};
+use sea_orm::sea_query::{BinOper, Expr, Func};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -109,24 +109,6 @@ pub async fn find_users_by_name(
         .filter(users::Column::UnconfirmedSince.is_null())
         .order_by_asc(users::Column::DisplayName)
         .order_by_asc(users::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await?;
-    to_users(db, rows).await
-}
-
-/// Up to `limit` users whose email starts with `prefix`, by email. Emails are stored lowercased. Only users whose
-/// address is confirmed are returned.
-pub async fn find_users_by_email_prefix(
-    db: &impl ConnectionTrait,
-    prefix: &str,
-    limit: u64,
-) -> Result<Vec<User>, StoreError> {
-    let pattern = format!("{}%", escape_like(prefix));
-    let rows = users::Entity::find()
-        .filter(Expr::col(users::Column::Email).like(LikeExpr::new(pattern).escape('\\')))
-        .filter(users::Column::UnconfirmedSince.is_null())
-        .order_by_asc(users::Column::Email)
         .limit(limit)
         .all(db)
         .await?;

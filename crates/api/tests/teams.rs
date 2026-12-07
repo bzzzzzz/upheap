@@ -281,6 +281,39 @@ async fn a_removed_member_loses_access_to_the_heaps() -> Result<()> {
     Ok(())
 }
 
+/// The permission is checked before the username, so a member who may not manage the team can't tell which
+/// usernames exist.
+#[gtest]
+#[tokio::test]
+async fn a_plain_member_gets_the_same_answer_for_a_real_and_an_unknown_username() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register("ada@example.test").await?;
+    let (grace, _) = app.register("grace@example.test").await?;
+    app.register("alan@example.test").await?;
+    let (team, _) = app.shared_heap(&ada).await?;
+    add_member(&app, &ada, &team, &user_id(&app, &grace).await?).await?;
+    let members = format!("{}/members", app.team_url(&team).await?);
+    let call = |method: Method, username: &str| {
+        let path = format!("{members}/{username}");
+        let body = (method == Method::PATCH).then(|| json!({ "role": "admin" }));
+        let (app, grace) = (&app, grace.clone());
+        async move { app.send(method, &path, Some(&grace), body).await }
+    };
+
+    // Act
+    let patch_real = call(Method::PATCH, "alan").await?;
+    let patch_unknown = call(Method::PATCH, "nobody").await?;
+    let delete_real = call(Method::DELETE, "alan").await?;
+    let delete_unknown = call(Method::DELETE, "nobody").await?;
+
+    // Assert
+    for response in [&patch_real, &patch_unknown, &delete_real, &delete_unknown] {
+        expect_that!(response.status, eq(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_member_can_leave() -> Result<()> {
@@ -456,7 +489,7 @@ fn found(response: &TestResponse) -> Vec<(String, Value)> {
 
 #[gtest]
 #[tokio::test]
-async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()> {
+async fn admins_find_users_by_the_start_of_a_name_or_by_a_whole_email() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada Lovelace").await?;
@@ -475,7 +508,8 @@ async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()>
     // Act
     let by_last_name = find("HOPPER").await?;
     let inside_a_word = find("opper").await?;
-    let by_email = find("grace@navy").await?;
+    let by_email = find("Grace@Navy.test").await?;
+    let start_of_an_email = find("grace@n").await?;
     let email_without_local_part = find("%40navy").await?;
     let email_text_without_at = find("example.test").await?;
     let percent = find("100%25").await?;
@@ -491,6 +525,7 @@ async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()>
         found(&by_email),
         elements_are![eq(&("Grace Hopper".to_owned(), json!("grace@navy.test")))]
     );
+    expect_that!(found(&start_of_an_email), is_empty());
     expect_that!(found(&email_without_local_part), is_empty());
     expect_that!(found(&email_text_without_at), is_empty());
     expect_that!(
@@ -549,11 +584,11 @@ async fn an_account_with_an_unconfirmed_address_is_not_found_until_it_confirms()
     };
 
     // Act
-    let by_email = find("grace@navy").await?;
+    let by_email = find("grace@navy.test").await?;
     let by_name = find("hopper").await?;
     let by_username = find(&grace).await?;
     app.services.confirm_email_by_operator(&grace).await?;
-    let confirmed_by_email = find("grace@navy").await?;
+    let confirmed_by_email = find("grace@navy.test").await?;
     let confirmed_by_name = find("hopper").await?;
     let confirmed_by_username = find(&grace).await?;
 
