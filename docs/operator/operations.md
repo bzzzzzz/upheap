@@ -17,7 +17,8 @@ Set up by hand on 2026-11-08:
 | Image repository | Artifact Registry `us-west1-docker.pkg.dev/upheap/upheap`, image `upheap-server`, tagged with the commit |
 | Image cleanup | Keeps the 10 most recent images and deletes the rest once they're 2 days old; set 2026-11-11 |
 | Cloud Run service | `upheap`, public, 1 CPU and 512 MiB, 80 requests per instance, at most 3 instances, startup probe on `/readyz`, startup CPU boost |
-| Configuration | `DATABASE_URL` from the Secret Manager secret `upheap-database-url` (Neon's pooled URL, `sslmode=require`), `BASE_URL=https://upheap-251561194444.us-west1.run.app`, `DATABASE_MAX_CONNECTIONS=3`, `ALLOW_REGISTRATION=false` |
+| Configuration | `DATABASE_URL` from the Secret Manager secret `upheap-database-url` (Neon's pooled URL, `sslmode=require`), `BASE_URL=https://upheap.barbashov.dev`, `DATABASE_MAX_CONNECTIONS=3`, `ALLOW_REGISTRATION=false` |
+| Domain | `upheap.barbashov.dev`, a Cloud Run domain mapping; DNS has a `CNAME` from `upheap` to `ghs.googlehosted.com` |
 | Runtime identity | The default compute service account, with `secretmanager.secretAccessor` on the secret |
 
 Every deploy pushes an image, so without cleanup the repository grows with each merge, and Artifact Registry's free
@@ -25,7 +26,9 @@ tier holds 0.5 GB. The cleanup is tight because this is still a test deployment:
 far back a rollback can go. Once real data goes in, loosen it, for example to keep 10 and delete after 30 days.
 Google applies the policy in the background, about once a day.
 
-Cloud Run's URL terminates TLS, so there is no reverse proxy; a mapped domain would change `BASE_URL`. Each instance
+Cloud Run terminates TLS for the mapped domain, with a certificate Google manages, so there is no reverse proxy. The
+service's own `run.app` address still answers, but `BASE_URL` is the mapped domain, because it is the address people
+open and the one links in mail and reset links point to. Each instance
 keeps a small pool through Neon's pooled endpoint (PgBouncer), because several instances may run at once. The
 startup probe uses `/readyz`, so no traffic reaches an instance before its migrations finish. Cold starts take about
 a second, mostly Neon waking; `--min-instances=1` removes them for about $5–10 a month if they turn out to bother
@@ -86,13 +89,17 @@ gcloud iam workload-identity-pools providers create-oidc upheap --location=globa
 gcloud iam service-accounts add-iam-policy-binding $DEPLOY_SA --role=roles/iam.workloadIdentityUser \
   --member=principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/$REPO_ID
 
+# The domain. Its DNS needs the CNAME the mapping lists (`gcloud beta run domain-mappings describe`).
+gcloud beta run domain-mappings create --service=upheap --domain=upheap.barbashov.dev --region=us-west1
+
 gh variable set GCP_PROJECT_ID --body $PROJECT_ID
 gh variable set GCP_PROJECT_NUMBER --body $PROJECT_NUMBER
 gh variable set GCP_REGION --body us-west1
 gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body $DEPLOY_SA
 gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER \
   --body projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/upheap
-gh variable set BASE_URL --body https://upheap-$PROJECT_NUMBER.us-west1.run.app
+# The address people open. Production maps a domain to the service; without one, use the service's run.app URL.
+gh variable set BASE_URL --body https://upheap.barbashov.dev
 ```
 
 ## Resetting a password
@@ -103,7 +110,7 @@ variables the command needs, the secret's value and the production address:
 
 ```sh
 docker run --rm -e DATABASE_URL="$(gcloud secrets versions access latest --secret=upheap-database-url)" \
-  -e BASE_URL=https://upheap-251561194444.us-west1.run.app \
+  -e BASE_URL=https://upheap.barbashov.dev \
   us-west1-docker.pkg.dev/upheap/upheap/upheap-server:<commit> user reset-link <username or email>
 ```
 
