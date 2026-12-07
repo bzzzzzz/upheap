@@ -29,7 +29,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
-use super::brief::{AboveHeap, BriefParts, KnownGoal, build_brief};
+use super::brief::{AboveHeap, BriefParts, KnownGoal, build_brief, random_marker};
 use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
@@ -44,6 +44,7 @@ use crate::agent::{
     make_root,
 };
 use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
+use crate::commands::doc::AuthorMarks;
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::show::item_text;
 use crate::commands::{SharedArgs, UsageError};
@@ -766,6 +767,24 @@ impl Shared<'_> {
             }
         };
         let above = self.read_above(&run, &handle.team, heap.parent_id).await;
+        let holder = item
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.opened_by.as_ref())
+            .map(|user| user.id);
+        let marker = match random_marker() {
+            Ok(marker) => marker,
+            Err(source) => {
+                let err = CliError::NoMarker(source);
+                let request = FinishRequestDto {
+                    cost_usd: None,
+                    failure: Some(format!("Couldn't start: {err}")),
+                    ..Default::default()
+                };
+                self.finish_and_print(&run, &request, None).await?;
+                return Err(err);
+            }
+        };
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,
@@ -774,7 +793,8 @@ impl Shared<'_> {
             heap_context: heap.context.as_deref(),
             heap_links: &heap.links,
             above: &above,
-            item_text: &item_text(&item, self.app.now()),
+            item_text: &item_text(&item, self.app.now(), AuthorMarks::RelativeTo(holder)),
+            marker: &marker,
             line: run.item.line.as_deref(),
             runs: run.item.runs,
             failed_runs: run.item.failed_runs,
