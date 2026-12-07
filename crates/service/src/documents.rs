@@ -293,7 +293,8 @@ impl Services {
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, as publishing does, so two uploads can't both pass the caps.
+        // Read again under the heap lock, with locking reads as publishing does: on MySQL a plain read would see the
+        // snapshot fixed by the first read above, and two uploads could both pass the caps.
         find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         if !store::documents::has_image(&txn, item_id, address.sha()).await? {
             let limits = self.document_limits();

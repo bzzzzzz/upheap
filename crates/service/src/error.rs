@@ -133,7 +133,7 @@ pub enum ServiceError {
     #[error("an item can hold at most {max} images")]
     TooManyItemImages { max: u32 },
     /// Uploading a new image that would take an item's images past the most bytes they may take together.
-    #[error("an item's images can take at most {} MiB together", max_bytes / (1024 * 1024))]
+    #[error("an item's images can take at most {max_bytes} bytes together")]
     ItemImagesTooLarge { max_bytes: u64 },
     /// Making a personal token for a user who has the most live ones they may.
     #[error("you have {max} live personal tokens, the most you can have; revoke one first")]

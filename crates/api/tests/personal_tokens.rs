@@ -308,20 +308,24 @@ async fn a_field_the_token_request_does_not_have_is_refused_and_no_token_is_made
 
 #[gtest]
 #[tokio::test]
-async fn a_user_has_at_most_fifty_live_tokens() -> Result<()> {
+async fn a_user_has_at_most_fifty_live_tokens_and_a_revoked_one_does_not_count() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, _) = app.register(EMAIL).await?;
-    for n in 0..50 {
+    let first = app.make_personal_token(&session, "token 0", None).await?;
+    for n in 1..50 {
         let made = app.make_personal_token(&session, &format!("token {n}"), None).await?;
         expect_that!(made.status, eq(StatusCode::CREATED));
     }
 
     // Act
     let one_more = app.make_personal_token(&session, "one more", None).await?;
+    revoke(&app, &session, &id_of(&first)?).await?;
+    let after_revoking = app.make_personal_token(&session, "after revoking", None).await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
     expect_that!(problem_code(&one_more), eq("too_many_personal_tokens"));
+    expect_that!(after_revoking.status, eq(StatusCode::CREATED));
     Ok(())
 }
