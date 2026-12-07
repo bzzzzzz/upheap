@@ -670,6 +670,16 @@ and not on what a teammate added while it worked.
 5. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
    hold, and what nobody holds.
+6. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
+   of its own: `ensure_not_held` then reads the origin's open turn the same way. The holder's agent acts on what the
+   holder sent, and its `became` may pass the turn on to the items made from the note, so a teammate can't rewrite
+   one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
+   item added without a split isn't held through its origin, and the items are open to everyone again once the
+   note's turn ends. The origin may be in another heap, whose lock isn't taken, so a note sent in the same instant
+   may be missed.
+7. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
+   tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
+   someone else holds is left as it is: its stage and its turn.
 
 ### Non-web client tokens
 

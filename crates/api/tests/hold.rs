@@ -121,6 +121,52 @@ impl World {
             .await
     }
 
+    /// A task with a context and a step that `session` splits from `note`, which isn't sent yet. Returns its key.
+    async fn split_task(&self, session: &str, note: &str, title: &str) -> Result<String> {
+        let note_id = self.get(session, note).await?["id"].clone();
+        let made = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/items", self.app.heap_url(&self.heap).await?),
+                Some(session),
+                Some(json!({
+                    "title": title,
+                    "need": "expected",
+                    "kind": "task",
+                    "description": "Done when: it works.",
+                    "origin": { "item_id": note_id, "age": "keep" },
+                })),
+            )
+            .await?;
+        anyhow::ensure!(made.status == StatusCode::CREATED, "split failed: {}", made.body);
+        let key = made.body["key"].as_str().context("no key")?.to_owned();
+        let step = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/steps", self.item_path(&key).await?),
+                Some(session),
+                Some(json!({ "title": "Do it" })),
+            )
+            .await?;
+        anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+        Ok(key)
+    }
+
+    /// Ada's run says `became` on `note`.
+    async fn ada_became_in_run(&self, run: &str, note: &str) -> Result<TestResponse> {
+        self.app
+            .send_with(
+                Method::POST,
+                &format!("{}/became", self.item_path(note).await?),
+                Some(&self.ada),
+                None,
+                &[CSRF, ("upheap-run", run)],
+            )
+            .await
+    }
+
     async fn comment(&self, session: &str, key: &str) -> Result<TestResponse> {
         self.app
             .send(
@@ -563,5 +609,151 @@ async fn a_run_whose_item_was_taken_back_and_sent_again_hears_the_run_refusal_no
     // Assert
     expect_that!(comment.status, eq(StatusCode::CONFLICT), "{}", comment.body);
     expect_that!(code(&comment), some(eq("run_over")), "{}", comment.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_task_split_from_a_held_note_is_held_with_it_until_the_note_s_turn_ends() -> Result<()> {
+    // Arrange: Ben splits a task from Ada's note, then Ada sends the note.
+    let w = world().await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let task = w.split_task(&w.ben, &note, "Rotate the certs").await?;
+    let sent = w.send(&w.ada, &note, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let refused = w
+        .edit(&w.ben, &task, json!({ "title": "Rotate all the certs" }))
+        .await?;
+    let by_holder = w
+        .edit(&w.ada, &task, json!({ "title": "Rotate the old certs" }))
+        .await?;
+    let taken_back = w.take_back(&w.ben, &note).await?;
+    let after = w
+        .edit(&w.ben, &task, json!({ "title": "Rotate all the certs" }))
+        .await?;
+
+    // Assert
+    expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
+    expect_that!(code(&refused), some(eq("item_held")));
+    expect_that!(title(&refused), contains_substring("Ada"));
+    expect_that!(refused.body["item_key"], eq(&json!(task)));
+    expect_that!(by_holder.status, eq(StatusCode::OK), "{}", by_holder.body);
+    expect_that!(taken_back.status, eq(StatusCode::OK), "{}", taken_back.body);
+    expect_that!(after.status, eq(StatusCode::OK), "{}", after.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn became_passes_a_sent_all_the_way_note_s_turn_only_to_tasks_the_holder_made() -> Result<()> {
+    // Arrange: Ben splits a task from Ada's note before she sends it all the way. Her run splits another.
+    let w = world().await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let bens = w.split_task(&w.ben, &note, "Rotate the certs").await?;
+    let sent = w.send(&w.ada, &note, json!({ "reach": "all_the_way" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let run = w.claim_for_ada().await?;
+    let note_id = w.get(&w.ada, &note).await?["id"].clone();
+    let made = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/items", w.app.heap_url(&w.heap).await?),
+            Some(&w.ada),
+            Some(json!({
+                "title": "Rotate the keys",
+                "need": "expected",
+                "kind": "task",
+                "description": "Done when: it works.",
+                "origin": { "item_id": note_id, "age": "keep" },
+            })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    anyhow::ensure!(made.status == StatusCode::CREATED, "split failed: {}", made.body);
+    let adas = made.body["key"].as_str().context("no key")?.to_owned();
+    let step = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/steps", w.item_path(&adas).await?),
+            Some(&w.ada),
+            Some(json!({ "title": "Do it" })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+
+    // Act
+    let became = w.ada_became_in_run(&run, &note).await?;
+
+    // Assert: only the task the holder's run made gets a turn.
+    expect_that!(became.status, eq(StatusCode::OK), "{}", became.body);
+    expect_that!(w.get(&w.ada, &bens).await?["turn"], eq(&Value::Null));
+    expect_that!(w.get(&w.ada, &adas).await?["turn"]["reach"], eq(&json!("all_the_way")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn became_leaves_a_made_task_another_person_holds_as_it_is() -> Result<()> {
+    // Arrange: Carl splits a task from Ada's note and sends it himself, then Ada sends the note all the way.
+    let w = world().await?;
+    let carl = w.app.register_as("carl@example.test", "Carl").await?.0;
+    let carl_id = user_id(&w.app, &carl).await?;
+    w.app.add_member(&w.team, &carl_id, Role::Admin).await?;
+    w.app.accept_heap(&carl, &w.heap).await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let task = w.split_task(&carl, &note, "Rotate the certs").await?;
+    let stage = w.get(&carl, &task).await?["stage"].clone();
+    let carl_sent = w.send(&carl, &task, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(
+        carl_sent.status == StatusCode::CREATED,
+        "send failed: {}",
+        carl_sent.body
+    );
+    let sent = w.send(&w.ada, &note, json!({ "reach": "all_the_way" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let run = w.claim_for_ada().await?;
+
+    // Act
+    let carls_edit = w.comment(&carl, &task).await?;
+    let became = w.ada_became_in_run(&run, &note).await?;
+
+    // Assert: Carl keeps working on the task he holds, and it keeps its stage and his open turn.
+    let item = w.get(&w.ada, &task).await?;
+    expect_that!(carls_edit.status, eq(StatusCode::CREATED), "{}", carls_edit.body);
+    expect_that!(became.status, eq(StatusCode::OK), "{}", became.body);
+    expect_that!(item["stage"], eq(&stage));
+    expect_that!(item["turn"]["opened_by"]["id"], eq(&json!(carl_id)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_closed_task_split_from_a_held_note_cant_be_reopened_and_rewritten_by_a_teammate() -> Result<()> {
+    // Arrange: Ben splits a task from Ada's note and closes it, then Ada sends the note.
+    let w = world().await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let task = w.split_task(&w.ben, &note, "Rotate the certs").await?;
+    let closed = w.edit(&w.ben, &task, json!({ "state": "wont_do" })).await?;
+    anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+    let sent = w.send(&w.ada, &note, json!({ "reach": "all_the_way" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let reopened = w
+        .edit(
+            &w.ben,
+            &task,
+            json!({ "state": "open", "title": "Rotate all the certs" }),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(reopened.status, eq(StatusCode::CONFLICT), "{}", reopened.body);
+    expect_that!(code(&reopened), some(eq("item_held")));
     Ok(())
 }
