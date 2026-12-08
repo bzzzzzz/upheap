@@ -37,6 +37,9 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
         heap: &heap,
     };
     let list = api.get_documents::<DocumentListDto>(&args.item, &at.key, None).await?;
+    let marks = api
+        .run_marks(app, &args.item, &at.key, out.mode() == Mode::Human)
+        .await?;
     let key = &at.key;
     match out.mode() {
         Mode::Json => out.json(&list.body)?,
@@ -49,7 +52,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
             if list.value.documents.is_empty() {
                 out.line(&format!("No documents on {key}."))?;
             }
-            for line in out.render_table(&document_rows(key, &list.value.documents)) {
+            for line in out.render_table(&document_rows(key, &list.value.documents, marks)) {
                 out.table_line("", &line)?;
             }
         }
