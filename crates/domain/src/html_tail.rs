@@ -3,8 +3,8 @@
 //! `<style>`) would swallow that script as text. [`close_left_open`] says what to put between them.
 //!
 //! This is the HTML tokenizer cut down to what decides where the block's markup ends. It doesn't know foreign content
-//! (`<svg>`, `<math>`) or the escaped states of script text; there a wrong guess only adds a stray closer, which the
-//! parser ignores or shows as a few characters.
+//! (`<svg>`, `<math>`) or the escaped states of script text. There a wrong guess can add a stray closer, which the
+//! parser ignores or shows as a few characters, or miss one, which leaves the frame at its default height as before.
 
 /// Elements whose content is read as text up to their own end tag: RCDATA (`textarea`, `title`) and raw text.
 /// `noscript` is raw text because the frame runs scripts. `plaintext` has no end tag and isn't here.
@@ -48,9 +48,19 @@ fn comment_end(text: &[u8]) -> Option<usize> {
     if text.starts_with(b"->") {
         return Some(2);
     }
-    let dashes = find(text, b"-->").map(|at| at + 3);
-    let bang = find(text, b"--!>").map(|at| at + 4);
-    dashes.into_iter().chain(bang).min()
+    let mut at = 0;
+    while let Some(offset) = find(&text[at..], b"--") {
+        let after_dashes = at + offset + 2;
+        let rest = &text[after_dashes..];
+        if rest.starts_with(b">") {
+            return Some(after_dashes + 1);
+        }
+        if rest.starts_with(b"!>") {
+            return Some(after_dashes + 2);
+        }
+        at = after_dashes - 1;
+    }
+    None
 }
 
 /// Skips a start tag at `rest[0]` and, if its element's content is read as text, that text and its end tag. Returns
@@ -87,17 +97,21 @@ fn skip_start_tag(rest: &[u8]) -> Result<usize, String> {
 /// end, what closes it.
 fn skip_tag(rest: &[u8], name_at: usize) -> Result<(String, usize), String> {
     let name = tag_name(rest, name_at);
-    let mut state = Attributes::Outside;
+    let mut state = Attributes::BeforeName;
     for (at, &b) in rest.iter().enumerate().skip(name_at + name.len()) {
         state = match state {
-            Attributes::Quoted(quote) if b == quote => Attributes::Outside,
+            Attributes::Quoted(quote) if b == quote => Attributes::BeforeName,
             Attributes::Quoted(_) => state,
             _ if b == b'>' => return Ok((name, at + 1)),
-            Attributes::Outside if b == b'=' => Attributes::BeforeValue,
-            Attributes::Outside => state,
+            Attributes::BeforeName if is_space(b) || b == b'/' => state,
+            // An `=` here starts an attribute named `=`, not a value.
+            Attributes::BeforeName => Attributes::Name,
+            Attributes::Name if b == b'=' => Attributes::BeforeValue,
+            Attributes::Name if b == b'/' => Attributes::BeforeName,
+            Attributes::Name => state,
             Attributes::BeforeValue if is_space(b) => state,
             Attributes::BeforeValue if b == b'"' || b == b'\'' => Attributes::Quoted(b),
-            Attributes::BeforeValue | Attributes::Unquoted if is_space(b) => Attributes::Outside,
+            Attributes::BeforeValue | Attributes::Unquoted if is_space(b) => Attributes::BeforeName,
             Attributes::BeforeValue | Attributes::Unquoted => Attributes::Unquoted,
         };
     }
@@ -110,8 +124,10 @@ fn skip_tag(rest: &[u8], name_at: usize) -> Result<(String, usize), String> {
 /// Where the tokenizer is inside a tag, after its name.
 #[derive(Clone, Copy)]
 enum Attributes {
-    /// Between attributes, or in an attribute's name.
-    Outside,
+    /// Before an attribute's name.
+    BeforeName,
+    /// In an attribute's name, or after it, where an `=` starts its value.
+    Name,
     /// After an attribute's `=`, before its value.
     BeforeValue,
     /// In a value quoted with this byte.
@@ -164,6 +180,9 @@ mod tests {
             "<textarea><b></textarea ></TEXTAREA>",
             "<!-- a --><!----><!--><!--->",
             "<!-- a --!> after",
+            "<!-- a -- b ---> after",
+            "<!-- a --> b --!>",
+            "<p =\"a\">x</p><a b='x'=\"y>z\">",
             "<div title='a > b' data-x=\"c\">x</div>",
             "<script>let s = '</scripts>';</script >",
             "trailing <",
@@ -221,6 +240,15 @@ mod tests {
         for (html, closer) in cases {
             expect_that!(close_left_open(html), eq(closer), "{html}");
         }
+    }
+
+    #[gtest]
+    fn scans_a_block_of_many_comments_in_linear_time() {
+        let html = "<!---->".repeat(40_000) + "<!-- open";
+
+        let closer = close_left_open(&html);
+
+        expect_that!(closer, eq("-->"));
     }
 
     #[gtest]
