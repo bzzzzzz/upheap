@@ -485,6 +485,10 @@ fn proxy_cli_settings(
                 ProxyAuthSettingsError::CliIdTokenHeaderReserved | ProxyAuthSettingsError::CliIdTokenHeaderIsProxys => {
                     "UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER can't be used"
                 }
+                ProxyAuthSettingsError::CliClientIdIsProxys => {
+                    "UPHEAP_PROXY_AUTH_CLI_CLIENT_ID can't be UPHEAP_PROXY_AUTH_AUDIENCE: the command-line client needs \
+                     its own public client"
+                }
                 _ => "UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER is not a valid header name",
             };
             anyhow::Error::new(error).context(context)
@@ -1268,6 +1272,18 @@ mod tests {
         );
         assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_ID_TOKEN_HEADER"), "{message}");
         assert!(message.contains("must differ from the proxy's"), "{message}");
+    }
+
+    #[test]
+    fn refuses_a_cli_client_id_equal_to_the_proxys_audience() {
+        for client_id in ["upheap", " upheap "] {
+            let message = format!(
+                "{:#}",
+                with_proxy(&[("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID", client_id)]).expect_err("the proxy's audience")
+            );
+            assert!(message.contains("UPHEAP_PROXY_AUTH_CLI_CLIENT_ID"), "{message}");
+            assert!(message.contains("UPHEAP_PROXY_AUTH_AUDIENCE"), "{message}");
+        }
     }
 
     #[test]

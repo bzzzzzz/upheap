@@ -163,6 +163,8 @@ pub enum ProxyAuthSettingsError {
     CliIdTokenHeaderReserved,
     #[error("the command-line client's ID token header name must differ from the proxy's")]
     CliIdTokenHeaderIsProxys,
+    #[error("the command-line client's client ID must differ from the proxy's audience")]
+    CliClientIdIsProxys,
     #[error("the command-line client's access token header name is not valid")]
     CliAccessTokenHeader(#[source] reqwest::header::InvalidHeaderName),
     #[error("the issuer is not a valid URL")]
@@ -238,8 +240,10 @@ impl ProxyAuth {
     }
 
     /// Lets the command-line client sign in with its own ID token, for audience `client_id`, in `id_token_header`.
-    /// `id_token_header` can't be Authorization or Cookie, or the proxy's header. `access_token_header` is only
-    /// published, and must be a header name. The caller passes the scopes ready to publish.
+    /// `id_token_header` can't be Authorization or Cookie, or the proxy's header. `client_id` can't be the proxy's
+    /// audience, compared trimmed: every such token would pass in the proxy's header too, which the browser-only
+    /// routes trust. `access_token_header` is only published, and must be a header name. The caller passes the scopes
+    /// ready to publish.
     pub fn with_cli(
         mut self,
         client_id: &str,
@@ -257,6 +261,9 @@ impl ProxyAuth {
         }
         if id_token_header == self.header {
             return Err(ProxyAuthSettingsError::CliIdTokenHeaderIsProxys);
+        }
+        if client_id.trim() == self.audience.as_str().trim() {
+            return Err(ProxyAuthSettingsError::CliClientIdIsProxys);
         }
         self.cli = Some(CliSignIn {
             client_id: ClientId::new(client_id.to_owned()),
