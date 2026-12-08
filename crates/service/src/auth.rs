@@ -181,8 +181,8 @@ impl Services {
     ///
     /// With mail set up, a taken address answers as a free one does ([`Registered::ConfirmationSent`] with the
     /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses
-    /// ([`Services::answer_taken_address`]). A taken username still fails with [`ServiceError::HandleTaken`], and a taken address with no mail set up with
-    /// [`ServiceError::EmailTaken`].
+    /// ([`Services::answer_taken_address`]). A taken username still fails with [`ServiceError::HandleTaken`], and a
+    /// taken address with no mail set up with [`ServiceError::EmailTaken`].
     ///
     /// Unlike every other path that mails, registering a free address has no count: the server has no client to key one
     /// by, and a cap for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
@@ -217,9 +217,10 @@ impl Services {
 
     /// Handles a registration whose address belongs to `owner`, on a server with mail set up, and returns the owner,
     /// so the caller answers as it would for a free address ([`Registered::ConfirmationSent`]). Mails the owner a
-    /// notice and makes nothing. The notices are counted per address with the sign-in limit's numbers, one count for every way to
-    /// register; past it the answer is the same and no mail goes, so the count reveals nothing either. Fails with
-    /// [`ServiceError::HandleTaken`] when `username` is taken, as a free address would.
+    /// notice and makes nothing. The notices are counted per address with the sign-in limit's numbers, one count for
+    /// every way to register, so repeating this can't flood the owner; past the limit the answer is the same and no
+    /// mail goes, so the count reveals nothing either. Fails with [`ServiceError::HandleTaken`] when `username` is
+    /// taken, as a free address would.
     pub(crate) async fn answer_taken_address(
         &self,
         mail: &MailSettings,
