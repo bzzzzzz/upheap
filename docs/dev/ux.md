@@ -1487,10 +1487,10 @@ page drops it.
 Account's last card, after Command line and before Sign out, holds one collapsed disclosure of changes to the account,
 like the ones on a tag or a member. It loads only when opened, and lists the user's password events, their address
 changes, the sign-in provider or an operator turning the account off and back on, the operator role given or taken
-away, and their own heap priority changes, newest first, each a sentence from the server and its time. It names no
-actor, since it is the user's own account, and holds nothing else of the account (not sign-ups or profile changes).
-A password change, an address change asked or a priority change adds its entry to an open History at once, and to a
-closed one by the time it is opened.
+away, and changes to their own settings (a heap's priority, the default heap, how items open), newest first, each a
+sentence from the server and its time. It names no actor, since it is the user's own account, and holds nothing else
+of the account (not sign-ups or profile changes). A password change, an address change asked or a settings change
+adds its entry to an open History at once, and to a closed one by the time it is opened.
 
 ## Conflicts and errors
 

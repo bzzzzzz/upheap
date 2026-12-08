@@ -1477,9 +1477,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "bearer": []
           }
         ]
       }
@@ -13582,7 +13579,9 @@
           "email_changed",
           "email_confirmed",
           "operator_granted",
-          "operator_removed"
+          "operator_removed",
+          "default_heap_changed",
+          "item_opening_changed"
         ]
       },
       "AccountHistory": {
