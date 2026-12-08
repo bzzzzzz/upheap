@@ -259,6 +259,12 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
   expect(requests.filter(({ fromApp, url }) => fromApp && /mermaid/i.test(url))).toEqual([]);
   expect(requests.filter(({ url }) => url.endsWith("/mermaid-frame.html"))).toHaveLength(1);
+  // The frame goes with the page's diagrams, so it never sees another document's.
+  const renderer = page.locator('iframe[src$="mermaid-frame.html"]');
+  await expect(renderer).toHaveCount(1);
+  await page.getByRole("link", { name: "Open the item" }).click();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/items/${key}$`));
+  await expect(renderer).toHaveCount(0);
 });
 
 test("a Mermaid diagram can't make its readers fetch an outside address", async ({
