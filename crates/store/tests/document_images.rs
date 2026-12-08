@@ -243,3 +243,25 @@ async fn only_items_with_an_image_older_than_the_cutoff_are_listed() -> Result<(
     expect_that!(items, elements_are![eq(&a)]);
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn an_old_image_uploaded_again_is_not_listed_and_keeps_its_bytes() -> Result<()> {
+    // Arrange
+    let (db, item, _, _) = two_items().await?;
+    let again = image(&db, item, "again", 20, 1).await?;
+    let once = image(&db, item, "once", 20, 1).await?;
+
+    // Act
+    image(&db, item, "again", 30, 2000).await?;
+    let listed = store::documents::list_unused_images_locking(&db, item, at(1000)?).await?;
+    let kept = store::documents::find_image(&db, item, &again).await?;
+
+    // Assert
+    expect_that!(
+        listed,
+        elements_are![matches_pattern!(UnusedImage { sha256: eq(&once), .. })]
+    );
+    expect_that!(kept.map(|(_, bytes)| bytes.len()), some(eq(20)));
+    Ok(())
+}
