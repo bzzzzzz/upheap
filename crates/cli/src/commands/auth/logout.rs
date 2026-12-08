@@ -94,15 +94,18 @@ async fn provider_logout(
     if let (Some(refresh_token), false) = (&refresh_token, args.local) {
         let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
         let client = app.provider_client(issuer, settings)?;
-        let ended = async {
-            match provider::discover(&client).await?.revocation {
-                Some(url) => provider::revoke(&client, url, settings, refresh_token)
-                    .await
-                    .map(|()| true),
-                None => Ok(false),
-            }
+        // A provider that can't be asked keeps the sign-in, as a revocation that fails does.
+        let endpoints = match provider::discover(&client).await {
+            Err(AuthError::Client(err)) => return Err(AuthError::Revoke(err).into()),
+            other => other?,
         };
-        revoked = ended.await.map_err(AuthError::Revoke)?;
+        endpoints.check_hosts(client.server(), &settings.provider_hosts)?;
+        if let Some(url) = endpoints.revocation {
+            provider::revoke(&client, url, settings, refresh_token)
+                .await
+                .map_err(AuthError::Revoke)?;
+            revoked = true;
+        }
     }
     auth::delete_tokens(&app.tokens, key).await?;
     forget_settings(app, key).await?;

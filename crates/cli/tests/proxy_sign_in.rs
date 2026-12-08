@@ -78,6 +78,8 @@ async fn login_finds_the_providers_settings_at_the_server_and_every_command_then
         eq(&format!("Signed in to {} as Sam Doe (@sam).\n", server.url))
     );
     expect_that!(login.exited(0), eq(true));
+    expect_that!(login.stderr, contains_substring(provider.issuer.as_str()));
+    expect_that!(login.stderr, contains_substring("upheap-cli"));
     let config = cli.config_text();
     expect_that!(config, contains_substring(format!("[servers.\"{}\"]", server.url)));
     expect_that!(
@@ -99,6 +101,34 @@ async fn login_finds_the_providers_settings_at_the_server_and_every_command_then
     expect_that!(added.stderr, eq(""));
     expect_that!(added.exited(0), eq(true));
     expect_that!(items.stdout, contains_substring("Check the proxy"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_server_that_publishes_another_issuer_than_the_one_signed_in_at_is_refused() -> Result<()> {
+    // Arrange: the config file records another issuer for the server.
+    let (provider, server, _switches, cli) = machine().await?;
+    std::fs::write(
+        cli.config_dir.path().join("config.toml"),
+        format!(
+            "[servers.\"{}\"]\nprovider_issuer = \"https://sso.other.test/realm\"\nprovider_client_id = \"upheap-cli\"\n\
+             id_token_header = \"x-cli-id-token\"\nscopes = \"openid\"\n",
+            server.url
+        ),
+    )?;
+    let before = cli.config_text();
+
+    // Act
+    let login = cli.run(&["auth", "login"]).await;
+
+    // Assert
+    expect_that!(login.exited(3), eq(true));
+    expect_that!(login.stderr, contains_substring(provider.issuer.as_str()));
+    expect_that!(login.stderr, contains_substring("https://sso.other.test/realm"));
+    expect_that!(login.stderr, contains_substring("upheap auth logout --server"));
+    expect_that!(cli.config_text(), eq(&before));
+    expect_that!(cli.stored_provider(&server)?, none());
     Ok(())
 }
 

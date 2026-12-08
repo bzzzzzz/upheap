@@ -69,6 +69,19 @@ pub enum AuthError {
     /// mistake at the proxy, or headers it doesn't expect.
     #[error("the sign-on proxy at {server} refused the identity provider's tokens")]
     ProxyRefused { server: String },
+    /// The identity provider names an endpoint the CLI won't use: `reason` says why, such as that it isn't https.
+    #[error("the identity provider names the endpoint {url}, {reason}")]
+    ProviderEndpoint { url: String, reason: &'static str },
+    /// The server publishes another issuer than the one it was signed in at.
+    #[error(
+        "{server} now sends you to sign in at {published}, but you signed in to it at {recorded}. If you expect the \
+         change, sign out and in again: upheap auth logout --server {server}, then upheap auth login --server {server}"
+    )]
+    IssuerChanged {
+        server: String,
+        published: String,
+        recorded: String,
+    },
     /// Signing out couldn't end the sign-in on the server, so it's kept, to try again.
     #[error("can't end the sign-in on the server, so it's kept")]
     Revoke(#[source] ClientError),

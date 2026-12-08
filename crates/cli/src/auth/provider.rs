@@ -5,6 +5,10 @@
 //!
 //! The CLI doesn't check the ID token: the server does, whenever it is sent. It only reads its `exp`, to know when to
 //! refresh. Nothing asks for a nonce, as nothing would check it.
+//!
+//! Every endpoint the discovery document names must be `https`, or `http` on this machine, since a code, a verifier or
+//! a refresh token goes there. After a sign-in, they must also be on the issuer's host or one the sign-in recorded,
+//! so a provider can't send a refresh token somewhere new unseen.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +22,7 @@ use super::pkce::Pkce;
 use super::store::{ProviderTokens, SignIn, TokenStore};
 use super::{AuthError, delete_tokens, load_tokens, lock_tokens, save_tokens};
 use crate::client::{ApiClient, ClientError, Credential};
-use crate::config::{ServerSettings, server_key};
+use crate::config::{ServerSettings, is_loopback, server_key};
 
 /// The header the ID token goes in when neither the server nor a flag names one.
 pub const DEFAULT_ID_TOKEN_HEADER: &str = "x-cli-id-token";
@@ -51,12 +55,61 @@ pub struct Endpoints {
     device: Option<Url>,
 }
 
-/// The endpoints of the provider `provider` is a client of: read from its discovery document at its issuer URL.
-pub async fn discover(provider: &ApiClient) -> Result<Endpoints, ClientError> {
+impl Endpoints {
+    /// The endpoints the provider names.
+    fn urls(&self) -> impl Iterator<Item = &Url> {
+        [
+            Some(&self.authorization),
+            Some(&self.token),
+            self.revocation.as_ref(),
+            self.device.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// The hosts of the endpoints that aren't the issuer's host, sorted and without repeats. Only the host counts, not
+    /// the port.
+    pub fn other_hosts(&self, issuer: &Url) -> Vec<String> {
+        let hosts: std::collections::BTreeSet<String> = self
+            .urls()
+            .filter(|url| url.host_str() != issuer.host_str())
+            .filter_map(|url| url.host_str().map(str::to_owned))
+            .collect();
+        hosts.into_iter().collect()
+    }
+
+    /// Fails with [`AuthError::ProviderEndpoint`] when an endpoint is on a host other than the issuer's that isn't in
+    /// `recorded`: the hosts [`Endpoints::other_hosts`] found at sign-in.
+    pub fn check_hosts(&self, issuer: &Url, recorded: &[String]) -> Result<(), AuthError> {
+        let unknown = self.urls().find(|url| {
+            url.host_str() != issuer.host_str()
+                && !url
+                    .host_str()
+                    .is_some_and(|host| recorded.iter().any(|recorded| recorded == host))
+        });
+        match unknown {
+            Some(url) => Err(AuthError::ProviderEndpoint {
+                url: url.to_string(),
+                reason: "which is on a host the provider didn't use at sign-in; if the provider moved it, sign in \
+                         again with `upheap auth login`",
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The endpoints of the provider `provider` is a client of: read from its discovery document at its issuer URL. Fails
+/// with [`AuthError::ProviderEndpoint`], before any request goes there, when an endpoint isn't `https` or on this
+/// machine.
+pub async fn discover(provider: &ApiClient) -> Result<Endpoints, AuthError> {
     let url = Url::parse(&format!("{}/{DISCOVERY_PATH}", server_key(provider.server())))
         .map_err(|_| unreadable(DISCOVERY_PATH, provider.server().as_str()))?;
     let document = provider.get_url::<Discovery>(url).await?;
-    let endpoint = |text: &str| Url::parse(text).map_err(|_| unreadable(DISCOVERY_PATH, &document.body));
+    let endpoint = |text: &str| -> Result<Url, AuthError> {
+        let url = Url::parse(text).map_err(|_| unreadable(DISCOVERY_PATH, &document.body))?;
+        check_scheme(url)
+    };
     Ok(Endpoints {
         authorization: endpoint(&document.value.authorization_endpoint)?,
         token: endpoint(&document.value.token_endpoint)?,
@@ -72,6 +125,17 @@ pub async fn discover(provider: &ApiClient) -> Result<Endpoints, ClientError> {
             .as_deref()
             .map(endpoint)
             .transpose()?,
+    })
+}
+
+/// `url`, when the CLI may send a code, a verifier or a token there: `https`, or `http` on this machine.
+fn check_scheme(url: Url) -> Result<Url, AuthError> {
+    if url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url)) {
+        return Ok(url);
+    }
+    Err(AuthError::ProviderEndpoint {
+        url: url.to_string(),
+        reason: "which isn't https; the CLI won't send anything there",
     })
 }
 
@@ -376,6 +440,7 @@ pub async fn provider_access(
         return Ok(credential(settings, &stored)?);
     }
     let endpoints = discover(provider).await?;
+    endpoints.check_hosts(provider.server(), &settings.provider_hosts)?;
     let form = TokenForm {
         grant_type: "refresh_token",
         client_id: &settings.provider_client_id,
@@ -496,6 +561,7 @@ mod tests {
             client_cert: None,
             client_key: None,
             client_cert_for_provider: false,
+            provider_hosts: Vec::new(),
         };
         let pkce = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned());
 
@@ -514,5 +580,82 @@ mod tests {
         )?;
         verify_that!(query["code_challenge_method"], eq("S256"))?;
         verify_that!(query.contains_key("nonce"), eq(false))
+    }
+
+    fn endpoints(authorization: &str, token: &str, revocation: Option<&str>) -> googletest::Result<Endpoints> {
+        Ok(Endpoints {
+            authorization: Url::parse(authorization)?,
+            token: Url::parse(token)?,
+            revocation: revocation.map(Url::parse).transpose()?,
+            device: None,
+        })
+    }
+
+    #[gtest]
+    fn an_endpoint_must_be_https_or_http_on_this_machine() -> googletest::Result<()> {
+        for refused in [
+            "file:///etc/passwd",
+            "smb://host/share",
+            "http://sso.example.test/token",
+        ] {
+            verify_that!(check_scheme(Url::parse(refused)?), err(anything()))?;
+        }
+        for accepted in [
+            "https://other.example.test/token",
+            "http://127.0.0.1:8080/token",
+            "http://localhost/token",
+        ] {
+            verify_that!(check_scheme(Url::parse(accepted)?), ok(anything()))?;
+        }
+        Ok(())
+    }
+
+    #[gtest]
+    fn the_other_hosts_are_sorted_and_without_repeats() -> googletest::Result<()> {
+        let issuer = Url::parse("https://sso.example.test/realm")?;
+        let endpoints = endpoints(
+            "https://sso.example.test/auth",
+            "https://z.example.test:8443/token",
+            Some("https://z.example.test/revoke"),
+        )?;
+        let device = Endpoints {
+            device: Some(Url::parse("https://a.example.test/device")?),
+            ..endpoints
+        };
+
+        verify_that!(
+            device.other_hosts(&issuer),
+            elements_are![eq("a.example.test"), eq("z.example.test")]
+        )?;
+        verify_that!(
+            self::endpoints("https://sso.example.test/auth", "https://sso.example.test/token", None)?
+                .other_hosts(&issuer),
+            is_empty()
+        )
+    }
+
+    #[gtest]
+    fn an_endpoint_on_a_host_not_recorded_is_refused() -> googletest::Result<()> {
+        let issuer = Url::parse("https://sso.example.test/realm")?;
+        let recorded = ["oauth.example.test".to_owned()];
+        let known = endpoints(
+            "https://sso.example.test/auth",
+            "https://oauth.example.test/token",
+            None,
+        )?;
+        let moved = endpoints(
+            "https://sso.example.test/auth",
+            "https://oauth.example.test/token",
+            Some("https://evil.example.test/revoke"),
+        )?;
+
+        verify_that!(known.check_hosts(&issuer, &recorded), ok(anything()))?;
+        verify_that!(
+            moved.check_hosts(&issuer, &recorded),
+            err(matches_pattern!(AuthError::ProviderEndpoint {
+                url: eq("https://evil.example.test/revoke"),
+                reason: anything(),
+            }))
+        )
     }
 }
