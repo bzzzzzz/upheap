@@ -258,3 +258,46 @@ async fn a_question_on_an_item_waits_only_for_the_person_whose_agent_asked() -> 
     expect_that!(ben_next.body["waiting_count"], eq(&json!(0)));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_question_on_a_task_split_from_a_held_note_waits_only_for_the_note_s_holder_in_the_queue_too() -> Result<()> {
+    // Arrange: Ben splits a task from Ada's note and asks a question on it, then Ada sends the note.
+    let w = world().await?;
+    let note = w.add("Certs are a mess").await?;
+    let note_id = w.get(&w.ada, &note).await?["id"].clone();
+    let made = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/items", w.app.heap_url(&w.heap).await?),
+            Some(&w.ben),
+            Some(json!({
+                "title": "Rotate the certs", "need": "expected", "kind": "task",
+                "origin": { "item_id": note_id, "age": "keep" },
+            })),
+        )
+        .await?;
+    anyhow::ensure!(made.status == StatusCode::CREATED, "split failed: {}", made.body);
+    let task = made.body["key"].as_str().context("no key")?.to_owned();
+    let asked = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/questions", w.item_path(&task).await?),
+            Some(&w.ben),
+            Some(json!({ "kind": "question", "text": "Which CA?" })),
+        )
+        .await?;
+    anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+    w.send(&note).await?;
+
+    // Act
+    let ada_next = w.next(&w.ada).await?;
+    let ben_next = w.next(&w.ben).await?;
+
+    // Assert
+    expect_that!(ada_next.body["waiting_count"], eq(&json!(1)), "{}", ada_next.body);
+    expect_that!(ben_next.body["waiting_count"], eq(&json!(0)), "{}", ben_next.body);
+    Ok(())
+}

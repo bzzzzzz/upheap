@@ -701,7 +701,7 @@ and not on what a teammate added while it worked.
    order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context and links.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
-   knowing the rule. An item held with its note (point 6) gives a teammate no actions at all, as taking it back is
+   knowing the rule. An item held with its note (point 7) gives a teammate no actions at all, as taking it back is
    done on the note, and `held_with_note` names the holder.
 5. **A send and a redo may carry `changed_at`,** the time of the newest history entry of the item the client read. The
    hold starts only when the turn is written, so what a teammate added between the read and the send is not yet held
@@ -711,15 +711,15 @@ and not on what a teammate added while it worked.
    `changed_at` the send goes on, so older clients and the list's quick send keep working.
 6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
-   hold, and what nobody holds; Waiting for me leaves out an item held with its note too.
-6. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
+   hold, and what nobody holds, so both leave out an item held with its note too.
+7. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
    of its own: `ensure_not_held` then reads the origin's open turn the same way. The holder's agent acts on what the
    holder sent, and its `became` may pass the turn on to the items made from the note, so a teammate can't rewrite
    one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
    item added without a split isn't held through its origin, and the items are open to everyone again once the
    note's turn ends. The origin may be in another heap, whose lock isn't taken, so a note sent in the same instant
    may be missed.
-7. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
+8. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
    tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
    someone else holds is left as it is: its stage and its turn. A made task that had a turn of someone else's open
    at any time since the send began gets no turn either: that person sent it before the note, so it wasn't held with

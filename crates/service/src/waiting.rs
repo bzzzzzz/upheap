@@ -13,6 +13,7 @@ use domain::turn::{Goal, Turn, with_agent};
 use domain::user::User;
 use domain::{HeapId, ItemId, Timestamp, TurnId, UserId};
 
+use crate::access::list_held_elsewhere;
 use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
 use crate::{Principal, ServiceError, Services};
@@ -196,21 +197,8 @@ impl Services {
             .collect();
         let open_turns: Vec<(HeapId, Turn)> =
             store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false).await?;
-        let mut held_elsewhere: HashSet<ItemId> = open_turns
-            .iter()
-            .filter(|(_, turn)| turn.is_held_by_another(principal.user_id))
-            .map(|(_, turn)| turn.item_id)
-            .collect();
-        // The items split from a held note, with no turn of their own, are held with it.
-        let held_notes: Vec<ItemId> = held_elsewhere.iter().copied().collect();
-        let own_turns: HashSet<ItemId> = open_turns.iter().map(|(_, turn)| turn.item_id).collect();
-        held_elsewhere.extend(
-            store::items::list_items_made_from(&self.db, &held_notes, false)
-                .await?
-                .into_iter()
-                .filter(|item| !own_turns.contains(&item.id))
-                .map(|item| item.id),
-        );
+        let held_elsewhere =
+            list_held_elsewhere(&self.db, open_turns.iter().map(|(_, turn)| turn), principal.user_id).await?;
         waiting.retain(|(_, question)| !held_elsewhere.contains(&question.item_id));
         let mut stuck: Vec<(HeapId, Turn)> = open_turns
             .into_iter()
