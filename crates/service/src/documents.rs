@@ -13,12 +13,14 @@ use domain::document::{
 };
 use domain::document_diff::{BlockSide, DiffBlock, diff_blocks};
 use domain::document_image::{ImageAddress, ImageType, image_destinations};
+use domain::handle::{Handle, ItemKey};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::question::last_reviewed_version;
 use domain::user::User;
-use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
+use domain::{DocumentId, DocumentVersionId, Duration, ItemId, Timestamp, UserId, ValidationError};
+use store::documents::UnusedImage;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
@@ -45,6 +47,15 @@ pub struct VersionSummaryView {
     pub version: DocumentVersion,
     /// Who published it. `None` only if the user can't be found, which users never being deleted rules out.
     pub created_by: Option<User>,
+}
+
+/// The images of one item that no version names, with where the item is.
+#[derive(Debug)]
+pub struct ItemUnusedImages {
+    pub team_slug: Handle,
+    pub heap_slug: Handle,
+    pub item_key: ItemKey,
+    pub images: Vec<UnusedImage>,
 }
 
 /// A version in full.
@@ -330,6 +341,60 @@ impl Services {
         store::documents::find_image(&self.db, item_id, address.sha())
             .await?
             .ok_or(ServiceError::NotFound)
+    }
+
+    /// The images of items that no version of any document of their item names and that were uploaded more than
+    /// `older_than` ago, item by item, each handed to `found` once its transaction is over, so that on an error the
+    /// items already handed over are what was removed. With `apply` it deletes them; without, it only reads them. Each item runs in
+    /// one transaction under its heap's lock, as publishing and uploading do, so a version published meanwhile either
+    /// committed before (its images are used) or waits until after. An item that moved to another heap since it was
+    /// first read is skipped. For the operator's command: no principal and no audit entry.
+    pub async fn remove_unused_document_images(
+        &self,
+        older_than: Duration,
+        apply: bool,
+        mut found: impl FnMut(ItemUnusedImages),
+    ) -> Result<(), ServiceError> {
+        // A cutoff before the first representable instant has no image older than it.
+        let Some(cutoff) = self.now().checked_sub(older_than) else {
+            return Ok(());
+        };
+        for item_id in store::documents::list_items_with_images_before(&self.db, cutoff).await? {
+            let Some(item) = store::items::find_item(&self.db, item_id).await? else {
+                continue;
+            };
+            // The heap's lock first, before any other read: on MySQL a transaction's first plain read fixes its snapshot.
+            let txn = self.db.begin().await.map_err(StoreError::from)?;
+            let Some(heap) = store::heaps::lock_heap(&txn, item.heap_id).await? else {
+                continue;
+            };
+            let Some(locked) = store::items::find_item_locking(&txn, item_id).await? else {
+                continue;
+            };
+            if locked.heap_id != heap.id {
+                tracing::info!(item_id = %item_id, "item moved to another heap, skipped");
+                continue;
+            }
+            let images = store::documents::list_unused_images_locking(&txn, item_id, cutoff).await?;
+            if images.is_empty() {
+                continue;
+            }
+            let team = store::teams::find_team(&txn, heap.team_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+            if apply {
+                let ids: Vec<_> = images.iter().map(|image| image.id).collect();
+                store::documents::delete_images(&txn, &ids).await?;
+                txn.commit().await.map_err(StoreError::from)?;
+            }
+            found(ItemUnusedImages {
+                team_slug: team.slug,
+                heap_slug: heap.slug,
+                item_key: locked.key,
+                images,
+            });
+        }
+        Ok(())
     }
 
     /// Checks the caller may read the item, as reading the item does.

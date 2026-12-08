@@ -1,5 +1,6 @@
-//! An item's documents, their versions and the blocks of each version. Every row is written once and never changed
-//! or deleted, so publishing never touches an existing row (architecture.md, Data model).
+//! An item's documents, their versions and the blocks of each version. Every row is written once and never changed,
+//! so publishing never touches an existing row (architecture.md, Data model). Rows are never deleted, except an image
+//! no version of its item names, which the operator's command removes (architecture.md, Principles §4).
 
 use domain::comment::CommentBody;
 use domain::document::{
@@ -460,21 +461,124 @@ pub async fn insert_image(
 /// read (`FOR SHARE`, which Postgres refuses with an aggregate, hence one row per image), so that under the heap's
 /// lock it sees what committed while the caller waited, not an older snapshot.
 pub async fn measure_item_images(db: &impl ConnectionTrait, item_id: ItemId) -> Result<(u64, u64), StoreError> {
-    // The length's SQL type differs by database (Postgres gives int4), and decoding is strict, so it is cast.
-    let length = match db.get_database_backend() {
-        DatabaseBackend::MySql => "CAST(LENGTH(bytes) AS SIGNED)",
-        _ => "CAST(LENGTH(bytes) AS BIGINT)",
-    };
     let lengths = document_images::Entity::find()
         .lock_shared()
         .select_only()
-        .expr(Expr::cust(length))
+        .expr(image_length(db))
         .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .into_tuple::<i64>()
         .all(db)
         .await?;
     let bytes = lengths.iter().map(|length| u64::try_from(*length).unwrap_or(0)).sum();
     Ok((lengths.len() as u64, bytes))
+}
+
+/// The byte length of an image's `bytes` column. Its SQL type differs by database (Postgres gives int4), and decoding
+/// is strict, so it is cast.
+fn image_length(db: &impl ConnectionTrait) -> sea_orm::sea_query::SimpleExpr {
+    Expr::cust(match db.get_database_backend() {
+        DatabaseBackend::MySql => "CAST(LENGTH(bytes) AS SIGNED)",
+        _ => "CAST(LENGTH(bytes) AS BIGINT)",
+    })
+}
+
+/// An image no version of its item names, as the operator's command lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedImage {
+    pub id: uuid::Uuid,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+/// The IDs of the items that have an image created before `cutoff`, in ID order.
+pub async fn list_items_with_images_before(
+    db: &impl ConnectionTrait,
+    cutoff: Timestamp,
+) -> Result<Vec<ItemId>, StoreError> {
+    let rows = document_images::Entity::find()
+        .select_only()
+        .column(document_images::Column::ItemId)
+        .distinct()
+        .filter(document_images::Column::CreatedAt.lt(cutoff.as_millis()))
+        .order_by_asc(document_images::Column::ItemId)
+        .into_tuple::<String>()
+        .all(db)
+        .await?;
+    rows.into_iter()
+        .map(|raw| {
+            let read = RowReader {
+                table: IMAGES,
+                id: &raw,
+            };
+            Ok(ItemId::from_uuid(read.uuid(&raw)?))
+        })
+        .collect()
+}
+
+/// The images of `item_id` created before `cutoff` that no version of any document of the item names, that is, whose
+/// `image:<sha256>` is in the source of none, in ID order. Reads their lengths, not their bytes. Locking reads, as
+/// [`measure_item_images`] reads, so that under the heap's lock they see what committed while the caller waited.
+pub async fn list_unused_images_locking(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    cutoff: Timestamp,
+) -> Result<Vec<UnusedImage>, StoreError> {
+    let old = document_images::Entity::find()
+        .lock_shared()
+        .select_only()
+        .column(document_images::Column::Id)
+        .column(document_images::Column::Sha256)
+        .expr(image_length(db))
+        .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(document_images::Column::CreatedAt.lt(cutoff.as_millis()))
+        .order_by_asc(document_images::Column::Id)
+        .into_tuple::<(String, String, i64)>()
+        .all(db)
+        .await?;
+    if old.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sources_query = document_versions::Entity::find()
+        .select_only()
+        .column(document_versions::Column::Source)
+        .join(
+            JoinType::InnerJoin,
+            document_versions::Entity::belongs_to(item_documents::Entity)
+                .from(document_versions::Column::DocumentId)
+                .to(item_documents::Column::Id)
+                .into(),
+        )
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())));
+    let sources = crate::items::shared_if(sources_query, true)
+        .into_tuple::<String>()
+        .all(db)
+        .await?;
+    old.into_iter()
+        .filter(|(_, sha, _)| {
+            let address = format!("image:{sha}");
+            !sources.iter().any(|source| source.contains(&address))
+        })
+        .map(|(id, sha256, length)| {
+            let read = RowReader { table: IMAGES, id: &id };
+            Ok(UnusedImage {
+                id: read.uuid(&id)?,
+                sha256,
+                bytes: u64::try_from(length).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// Deletes the images with `ids` and gives how many rows it deleted. Nothing references an image.
+pub async fn delete_images(db: &impl ConnectionTrait, ids: &[uuid::Uuid]) -> Result<u64, StoreError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let result = document_images::Entity::delete_many()
+        .filter(document_images::Column::Id.is_in(ids.iter().map(id_to_db)))
+        .exec(db)
+        .await?;
+    Ok(result.rows_affected)
 }
 
 /// Whether the item has the image with hash `sha`. Reads no bytes. A locking read, as

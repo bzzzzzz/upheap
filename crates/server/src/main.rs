@@ -4,11 +4,14 @@
 //! `upheap-server openapi` prints the OpenAPI document and exits.
 //! `upheap-server user reset-link <username or email>` makes a password reset link ([`user_command`]).
 //! `upheap-server team make-admin <team slug> <username>` makes a member an admin ([`team_command`]).
+//! `upheap-server document remove-unused-images [--apply]` lists, and removes, document images no version names
+//! ([`document_command`]).
 //! `upheap-server mail test <address>` sends a test mail ([`mail_command`]).
 
 mod assets;
 mod config;
 mod database;
+mod document_command;
 mod mail_command;
 mod serve;
 mod team_command;
@@ -55,6 +58,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         Some("user") => return Ok(user_command::run(&args[1..]).await),
         Some("mail") => return Ok(mail_command::run(&args[1..]).await),
+        Some("document") => return Ok(document_command::run(&args[1..]).await),
         Some("team") => return Ok(team_command::run(&args[1..]).await),
         _ => {}
     }
