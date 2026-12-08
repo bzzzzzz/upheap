@@ -49,9 +49,9 @@ pub struct Limits {
     pub max_connections: usize,
 }
 
-/// Serves `app` on `listener` until `shutdown` resolves, then stops accepting and waits for in-flight requests. It
-/// serves HTTPS, HTTP/1 and HTTP/2, when `tls` is given, and plain HTTP/1 otherwise; the listener must be
-/// nonblocking.
+/// Serves `app` on `listener` until `shutdown` resolves, then stops accepting and waits up to `limits.drain` for
+/// in-flight requests. It serves HTTPS, HTTP/1 and HTTP/2, when `tls` is given, and plain HTTP/1 otherwise; the
+/// listener must be nonblocking.
 ///
 /// The `limits` say how long a connection may be slow, in its first request and between requests, and how many may be
 /// open.
