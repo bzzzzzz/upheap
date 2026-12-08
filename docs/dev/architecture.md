@@ -23,10 +23,10 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
    commit in one transaction. A never-confirmed account with nothing in it is not domain data: nobody proved the
    address or signed in, so a person made nothing in it. It is a sign-up in flight, like an identity-provider sign-in
-   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own. A
-   document image no version of its item names isn't domain data either: nothing shows it and nobody reaches it from
-   the product, so the operator may delete it, never one younger than a day, since an upload comes before the version
-   that names it.
+   waiting for a username, and keeping it would let anyone fill the database and hold an address or username they
+   don't own. A document image no version of its item names isn't domain data either: nothing shows it and nobody
+   reaches it from the product, so the operator may delete it, never one younger than a day, since an upload comes
+   before the version that names it.
 5. **Single binary.** One executable serves the API and the embedded web app.
 
 ## Stack
@@ -515,10 +515,10 @@ a fixed time.
 
 Every secret the server hands out (a session, an OAuth code or token, a personal token, a reset, email change or
 confirmation link) is a random 256-bit value of which the database stores only the SHA-256, so a leaked database
-can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, sign-ins in flight) are
-authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration and reset opens its
-session in one place, which is where a turned-off account is refused; behind the sign-on proxy, it is refused at
-registration and on every request.
+can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, provider sign-ins waiting
+for a username) are authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration
+and reset opens its session in one place, which is where a turned-off account is refused; behind the sign-on proxy,
+it is refused at registration and on every request.
 
 1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
    included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a
@@ -543,9 +543,13 @@ registration and on every request.
      request carries one `Authorization` header. Such a proxy has to let `/api` through.
 3. **External identity provider:** one generic OpenID Connect provider per server. Discovery, PKCE, the nonce and
    the ID token's checks are security code, so the `openidconnect` crate does them.
-   - **Start and callback.** The start keeps the nonce and verifier on a row keyed by the hash of a random `state`,
-     and puts the `state` in a cookie, so the callback accepts an answer only from the browser that started, and only
-     for a few minutes.
+   - **Start and callback.** The start keeps the state, nonce, verifier and return path in the browser's `HttpOnly`
+     cookie and stores nothing, so anonymous starts can't grow a table. The callback accepts the provider's answer
+     only when its `state` matches the cookie's and the cookie hasn't ended: only the browser that started, for a few
+     minutes. The cookie isn't signed: it goes back only to the browser that started, and editing it only breaks that
+     browser's sign-in, since the provider checks the verifier, the ID token carries the nonce, and the return path
+     is checked again. A verified new identity is kept on a row, keyed by the hash of the state, until the username
+     is picked.
    - **Discovery is kept for a few minutes,** behind one lock, so starts that arrive together cause one fetch and
      anonymous starts can't make the server flood the provider. A failed fetch is tried again after a minute, not at
      the rate of the requests, and keys rotate, so a token signed by a key we don't have fetches it again, at most
@@ -879,10 +883,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
      made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
      after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
      Steps, comments, replies and document authors in the brief are marked relative to the turn's holder by user
-     ID, mark first, since anyone can set their display name to anything. A step is marked by who added it. The
-     commands an agent reads the item back with inside a run (`UPHEAP_RUN` set: `item show`, `comment list`,
-     `doc list`, `doc show`, `doc comments`) mark them the same way in human output, relative to the item's holder;
-     outside a run, and in JSON, nothing is marked.
+     ID, mark first, since anyone can set their display name to anything. A step is marked by who last wrote its
+     title or context, and a step made from a note by the note's author. The commands an agent reads the item back
+     with inside a run (`UPHEAP_RUN` set: `item show`, `comment list`, `doc list`, `doc show`, `doc comments`) mark
+     them the same way in human output, relative to the item's holder; outside a run, and in JSON, nothing is
+     marked.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

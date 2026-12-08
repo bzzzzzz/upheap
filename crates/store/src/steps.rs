@@ -240,6 +240,8 @@ pub async fn update_step(
             title: Set(saved.title.as_str().to_owned()),
             context: Set(saved.context.as_ref().map(|context| context.as_str().to_owned())),
             state: Set(saved.state.code().to_owned()),
+            edited_by: Set(saved.edited_by.map(|user| id_to_db(user.as_uuid()))),
+            edited_run_id: Set(saved.edited_run_id.map(|run| id_to_db(run.as_uuid()))),
             version: Set(version_to_db(saved.version, TABLE, &id)?),
             ..Default::default()
         })
@@ -269,6 +271,8 @@ fn to_row(step: &Step) -> Result<item_steps::ActiveModel, StoreError> {
         origin_id: Set(step.origin_id.map(|origin| id_to_db(origin.as_uuid()))),
         created_by: Set(step.created_by.map(|user| id_to_db(user.as_uuid()))),
         run_id: Set(step.run_id.map(|run| id_to_db(run.as_uuid()))),
+        edited_by: Set(step.edited_by.map(|user| id_to_db(user.as_uuid()))),
+        edited_run_id: Set(step.edited_run_id.map(|run| id_to_db(run.as_uuid()))),
         created_at: Set(step.created_at.as_millis()),
     })
 }
@@ -310,6 +314,16 @@ fn to_step(row: item_steps::Model) -> Result<Step, StoreError> {
             .transpose()?,
         run_id: row
             .run_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
+            .transpose()?,
+        edited_by: row
+            .edited_by
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(UserId::from_uuid))
+            .transpose()?,
+        edited_run_id: row
+            .edited_run_id
             .as_deref()
             .map(|raw| read.uuid(raw).map(RunId::from_uuid))
             .transpose()?,

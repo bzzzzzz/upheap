@@ -84,10 +84,10 @@ async fn start(State(state): State<AppState>, Query(query): Query<StartQuery>) -
     match state.services.start_oidc_sign_in(query.redirect.as_deref()).await? {
         OidcStart::Authorize {
             authorize_url,
-            state: sign_in_state,
+            cookie: sign_in,
         } => {
-            let cookie = oidc_cookie(&sign_in_state, &state.cookies)
-                .ok_or(ApiError::Internal("the sign-in state is not a cookie value"))?;
+            let cookie = oidc_cookie(&sign_in, &state.cookies)
+                .ok_or(ApiError::Internal("the sign-in cookie is not a cookie value"))?;
             let mut response = see_other(&authorize_url)?;
             response.headers_mut().append(header::SET_COOKIE, cookie);
             Ok(response)
@@ -124,17 +124,13 @@ async fn callback(
 ) -> Result<Response, ApiError> {
     let app_url = state.services.oidc_app_url()?;
     let cookies = &state.cookies;
-    let cookie_state = oidc_state(&headers);
+    let sign_in = oidc_state(&headers);
     let query = OidcCallbackQuery {
         code: query.code,
         state: query.state,
         error: query.error,
     };
-    match state
-        .services
-        .finish_oidc_sign_in(cookie_state.as_deref(), query)
-        .await?
-    {
+    match state.services.finish_oidc_sign_in(sign_in.as_deref(), query).await? {
         OidcCallback::SignedIn { grant, redirect } => {
             let mut response = see_other(&format!("{app_url}{}", redirect.as_deref().unwrap_or("/")))?;
             set_session(&mut response, &grant, cookies)?;
@@ -163,8 +159,8 @@ async fn pending(State(state): State<AppState>, headers: HeaderMap) -> Result<ax
             state.services.load_proxy_pending(token, audience).await?
         }
         None => {
-            let sign_in_state = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
-            state.services.load_oidc_pending(&sign_in_state).await?
+            let sign_in = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
+            state.services.load_oidc_pending(&sign_in).await?
         }
     };
     Ok(axum::Json(OidcPendingDto {
@@ -207,11 +203,8 @@ async fn register(
         };
         return Ok((StatusCode::CREATED, axum::Json(dto)).into_response());
     }
-    let sign_in_state = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
-    let registered = state
-        .services
-        .register_oidc_user(&sign_in_state, &body.username)
-        .await?;
+    let sign_in = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
+    let registered = state.services.register_oidc_user(&sign_in, &body.username).await?;
     let dto = OidcRegisteredDto {
         user: UserDto::from(&registered.grant.user),
         redirect: registered.redirect,
@@ -238,7 +231,7 @@ fn set_session(response: &mut Response, grant: &SessionGrant, cookies: &CookieSe
     Ok(())
 }
 
-/// To the sign-in page, told why, with the state cookie ended.
+/// To the sign-in page, told why, with the sign-in cookie ended.
 fn refusal(app_url: &str, refused: &OidcRefused, cookies: &CookieSettings) -> Result<Response, ApiError> {
     let mut query = form_urlencoded::Serializer::new(String::new());
     query.append_pair("sign_in_error", refused.reason.code());

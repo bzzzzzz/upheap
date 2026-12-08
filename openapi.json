@@ -20845,6 +20845,8 @@
           "origin",
           "created_by",
           "run_id",
+          "edited_by",
+          "edited_run_id",
           "allowed_actions"
         ],
         "properties": {
@@ -20868,9 +20870,28 @@
               },
               {
                 "$ref": "#/components/schemas/UserRef",
-                "description": "Who added it. `null` when unknown, as for a step added before steps recorded it."
+                "description": "Who wrote it: who added it, or the note's author for a step made from a note. `null` when unknown, as for a\nstep added before steps recorded it."
               }
             ]
+          },
+          "edited_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who last changed its title or context. `null` when nobody has since it was added (or since steps recorded\nit), or when unknown."
+              }
+            ]
+          },
+          "edited_run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run an agent last changed its title or context in; `null` when a person did, or nobody has."
           },
           "id": {
             "type": "string",
@@ -20899,7 +20920,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The run an agent added it in; `null` for a step a person added, or an unknown one."
+            "description": "The run an agent wrote it in, as `created_by` says (for a step made from a note, the run that added the note,\nmaybe on another item); `null` for a step a person wrote, or an unknown one."
           },
           "state": {
             "$ref": "#/components/schemas/StepState"

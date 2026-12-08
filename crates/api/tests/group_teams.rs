@@ -63,6 +63,7 @@ async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> 
     let request = oidc::parse_authorization(location)?;
     let code = h.provider.code_for(&request, claims);
     let state = request.state;
+    let cookie = oidc::oidc_cookie(&start.headers).context("no sign-in cookie")?;
     let answered = h
         .app
         .send_with(
@@ -70,15 +71,15 @@ async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> 
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={state}"))],
+            &[("cookie", &format!("upheap_oidc={cookie}"))],
         )
         .await?;
-    Ok((answered, state))
+    Ok((answered, cookie))
 }
 
 /// Sam's first sign-in with `groups`, through the username step. Returns their session.
 async fn first_sign_in(h: &Harness, groups: Value) -> Result<String> {
-    let (_, state) = sign_in(h, sam(groups)).await?;
+    let (_, cookie) = sign_in(h, sam(groups)).await?;
     let registered = h
         .app
         .send_with(
@@ -86,7 +87,7 @@ async fn first_sign_in(h: &Harness, groups: Value) -> Result<String> {
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={state}"))],
+            &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
         )
         .await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);

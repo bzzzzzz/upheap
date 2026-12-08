@@ -427,8 +427,12 @@ impl Services {
                 .flatten(),
             after: None,
         };
+        // The step's words are the note's, so its author is the note's (unknown when the note's is); who converted
+        // it is in the audit entry.
         let step = Step {
             origin_id: Some(note.id),
+            created_by: note.created_by,
+            run_id: note.created_run_id,
             ..Step::new(
                 StepId::from_uuid(self.new_id(now)),
                 task.id,

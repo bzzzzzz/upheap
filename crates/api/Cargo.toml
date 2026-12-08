@@ -27,6 +27,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+# The OIDC tests edit the sign-in cookie, which is base64url JSON.
+base64.workspace = true
 # The OIDC tests serve a fake provider with `axum::serve`.
 axum = { workspace = true, features = ["http1", "tokio"] }
 chrono.workspace = true

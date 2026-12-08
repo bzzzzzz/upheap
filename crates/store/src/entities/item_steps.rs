@@ -16,6 +16,8 @@ pub struct Model {
     pub origin_id: Option<String>,
     pub created_by: Option<String>,
     pub run_id: Option<String>,
+    pub edited_by: Option<String>,
+    pub edited_run_id: Option<String>,
     pub created_at: i64,
     pub version: i32,
 }
