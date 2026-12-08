@@ -58,7 +58,8 @@ pub fn item_directory(root: &Path, team: &str, heap: &str, key: &str) -> std::io
 const PREPARE_TRIES: usize = 5;
 
 /// Makes `dir`, which is under `root`, and its parents if they aren't there, and writes the marker, naming `server`. A
-/// directory that is there is used as it is, but a symlink where a directory should be is refused. `started` is an RFC 3339 UTC time, for a person reading the file.
+/// directory that is there is used as it is, but a symlink where a directory should be is refused. `started` is an
+/// RFC 3339 UTC time, for a person reading the file.
 ///
 /// Returns the marker, open and holding a shared lock: keep it for as long as the run goes on. A sweep, in this loop
 /// or another one on the same root, takes the lock exclusively before it removes a directory, so it skips this one.
