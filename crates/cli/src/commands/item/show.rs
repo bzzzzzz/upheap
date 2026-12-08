@@ -10,7 +10,7 @@ use clap::Args;
 
 use super::common::locate_item;
 use crate::commands::comment::comment_lines;
-use crate::commands::doc::{AuthorMarks, author_mark, document_rows};
+use crate::commands::doc::{AuthorMarks, author_mark, document_rows, publisher};
 use crate::commands::heap_api::{HeapApi, indented_context};
 use crate::commands::work::end_word;
 use crate::commands::work::run::format_duration;
@@ -130,7 +130,7 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks, out: &m
     }
     render_documents(item, marks, out)?;
     render_comments(item, marks, out)?;
-    render_steps(item, out)?;
+    render_steps(item, marks, out)?;
     render_questions(item, marks, out)?;
     render_turns(item, out)?;
     render_runs(item, out)
@@ -332,7 +332,7 @@ fn render_comments(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std:
 
 /// The task's steps, when it has any: a heading with the progress, and a line for each step in order, with its
 /// context under it. Dropped steps say so; they are not in the progress.
-fn render_steps(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+fn render_steps(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     // `null` (a list row) reads as no steps; `item show` reads a single item, which always has the array.
     let steps = item.steps.as_deref().unwrap_or_default();
     if steps.is_empty() {
@@ -355,7 +355,12 @@ fn render_steps(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
             StepStateDto::Dropped => "[-]",
             StepStateDto::Unknown => "[?]",
         };
-        let line = format!("{mark} {name:<width$}  {}", step.title);
+        let line = if matches!(marks, AuthorMarks::RelativeTo(_)) {
+            let author = publisher(step.created_by.as_ref(), step.run_id, marks);
+            format!("{mark} {name:<width$}  {author}: {}", step.title)
+        } else {
+            format!("{mark} {name:<width$}  {}", step.title)
+        };
         match step.state {
             StepStateDto::Dropped => out.line_parts(&[(line.trim_end(), Tone::Plain), ("  dropped", Tone::Dim)])?,
             StepStateDto::Open | StepStateDto::Ticked | StepStateDto::Unknown => out.line(&line)?,
@@ -747,5 +752,48 @@ mod tests {
         verify_that!(lines(&question, marks).last(), some(eq("→ (a teammate) A \"ok\"")))?;
         verify_that!(lines(&by_holder, marks).last(), some(eq("→ (the person) A \"ok\"")))?;
         verify_that!(lines(&question, AuthorMarks::Off).last(), some(eq("→ A \"ok\"")))
+    }
+
+    fn with_steps() -> googletest::Result<ItemDto> {
+        let holder = Uuid::from_u128(1);
+        let step = |number: u32, title: &str, created_by: Option<Uuid>, run_id: Option<Uuid>| {
+            json!({
+                "id": Uuid::from_u128(u128::from(number) + 100), "number": number, "title": title, "context": null,
+                "state": "open", "version": 1, "origin": null, "allowed_actions": [], "run_id": run_id,
+                "created_by": created_by.map(|id| json!({ "id": id, "display_name": "Ada" })),
+            })
+        };
+        let item = json!({
+            "id": Uuid::from_u128(50), "key": "k3x9a", "heap_id": Uuid::from_u128(51), "title": "Rotate the certs",
+            "description": null, "kind": "task", "stage": "as_written", "stage_choices": [], "state": "open",
+            "blocked_by": null, "need": "expected", "effort": null, "impact": null, "due": null, "tags": [],
+            "parameters": [], "created_at": 0, "created_label": "today", "created_by": null, "closed_at": null,
+            "closed_label": null, "closed_by": null, "closed_group": null, "step_progress": null, "version": 1,
+            "allowed_actions": [], "arrives_at": null,
+            "steps": [
+                step(1, "Inventory", None, None),
+                step(2, "Run in staging", Some(holder), Some(Uuid::from_u128(9))),
+            ],
+        });
+        Ok(serde_json::from_value(item)?)
+    }
+
+    #[gtest]
+    fn a_step_is_marked_by_account_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
+        let item = with_steps()?;
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        let marked = item_text(&item, now, AuthorMarks::RelativeTo(Some(Uuid::from_u128(1))));
+        let plain = item_text(&item, now, AuthorMarks::Off);
+
+        verify_that!(
+            marked,
+            contains_substring("[ ] k3x9a.1  (a teammate) Someone: Inventory")
+        )?;
+        verify_that!(
+            marked,
+            contains_substring("[ ] k3x9a.2  (the person's agent) Ada's agent: Run in staging")
+        )?;
+        verify_that!(plain, contains_substring("[ ] k3x9a.1  Inventory"))?;
+        verify_that!(plain, contains_substring("[ ] k3x9a.2  Run in staging"))
     }
 }

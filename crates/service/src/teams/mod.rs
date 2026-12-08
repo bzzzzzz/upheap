@@ -12,7 +12,7 @@ use domain::permission::{
 use domain::team::{Membership, Role, Team, TeamError};
 use domain::user::User;
 use domain::{HeapId, TeamId, Timestamp, UserId};
-pub use invite_links::{InvitationView, InviteLinkView, InviteViewer};
+pub use invite_links::{InvitationView, InviteLinkView, InviteRegistered, InviteViewer};
 pub use manage::{MakeAdminError, MemberAdded, OperatorAdmin, TeamPatch};
 use store::audit::NewAuditEntry;
 use store::{ConnectionTrait, StoreError};

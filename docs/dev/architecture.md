@@ -597,8 +597,8 @@ registration and on every request.
    - **Mail is limited on every path that sends it**, with the sign-in limit's numbers under a key of its own, so
      that no one address or account can be made to send much mail, and asking for mail never uses up sign-in
      attempts. Registering a free address is the exception (see `register`). With mail, a taken address answers as a
-     free one and mails its owner (counted), since a refusal would reveal the account; without mail it is refused,
-     since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
+     free one and mails its owner (counted), on open registration and through an invite link alike, since a refusal
+     would reveal the account; without mail it is refused, since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
      provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
      attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or
@@ -869,10 +869,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
      made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
      after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
-     Comments, replies and document authors in the brief are marked relative to the turn's holder by user ID, mark
-     first, since anyone can set their display name to anything. The commands an agent reads the item back with
-     inside a run (`UPHEAP_RUN` set: `item show`, `comment list`, `doc list`, `doc show`, `doc comments`) mark them
-     the same way in human output, relative to the item's holder; outside a run, and in JSON, nothing is marked.
+     Steps, comments, replies and document authors in the brief are marked relative to the turn's holder by user
+     ID, mark first, since anyone can set their display name to anything. A step is marked by who added it. The
+     commands an agent reads the item back with inside a run (`UPHEAP_RUN` set: `item show`, `comment list`,
+     `doc list`, `doc show`, `doc comments`) mark them the same way in human output, relative to the item's holder;
+     outside a run, and in JSON, nothing is marked.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

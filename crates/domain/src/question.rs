@@ -1300,6 +1300,8 @@ mod tests {
             context: None,
             state,
             origin_id: None,
+            created_by: None,
+            run_id: None,
             created_at: Timestamp::EPOCH,
             version: Version::INITIAL,
         }

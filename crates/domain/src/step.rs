@@ -6,7 +6,7 @@
 use crate::ids::coded_enum;
 use crate::item::{Item, ItemError, Kind, Title};
 use crate::text::{Context, parse_positive};
-use crate::{ItemId, StepId, Timestamp, Version};
+use crate::{ItemId, RunId, StepId, Timestamp, UserId, Version};
 
 /// The most steps one task has, dropped ones included. This is the size assumption that lets every response that
 /// carries an item carry all of its steps (architecture.md, Data model).
@@ -81,6 +81,10 @@ pub struct Step {
     pub state: StepState,
     /// The note this step was made from, when a note became it. Never changed.
     pub origin_id: Option<ItemId>,
+    /// Who added it; `None` for a step added before steps recorded it.
+    pub created_by: Option<UserId>,
+    /// The run it was added in; `None` for one a person added, or one added before steps recorded it.
+    pub run_id: Option<RunId>,
     pub created_at: Timestamp,
     pub version: Version,
 }
@@ -124,8 +128,16 @@ pub enum StepError {
 }
 
 impl Step {
-    /// A step added at `placement` at `now`.
-    pub fn new(id: StepId, item_id: ItemId, placement: StepPlacement, fields: NewStep, now: Timestamp) -> Self {
+    /// A step added by `created_by`, in `run_id` when an agent's run added it, at `placement` at `now`.
+    pub fn new(
+        id: StepId,
+        item_id: ItemId,
+        placement: StepPlacement,
+        fields: NewStep,
+        created_by: UserId,
+        run_id: Option<RunId>,
+        now: Timestamp,
+    ) -> Self {
         Self {
             id,
             item_id,
@@ -135,6 +147,8 @@ impl Step {
             context: fields.context,
             state: StepState::Open,
             origin_id: None,
+            created_by: Some(created_by),
+            run_id,
             created_at: now,
             version: Version::INITIAL,
         }
@@ -326,6 +340,8 @@ mod tests {
             context: None,
             state,
             origin_id: None,
+            created_by: None,
+            run_id: None,
             created_at: Timestamp::EPOCH,
             version: Version::INITIAL,
         }

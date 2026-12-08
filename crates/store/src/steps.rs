@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use domain::item::{ItemSummary, Title};
 use domain::step::{Step, StepNumber, StepProgress, StepState};
 use domain::text::Context;
-use domain::{ItemId, StepId, Version};
+use domain::{ItemId, RunId, StepId, UserId, Version};
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -267,6 +267,8 @@ fn to_row(step: &Step) -> Result<item_steps::ActiveModel, StoreError> {
         context: Set(step.context.as_ref().map(|context| context.as_str().to_owned())),
         state: Set(step.state.code().to_owned()),
         origin_id: Set(step.origin_id.map(|origin| id_to_db(origin.as_uuid()))),
+        created_by: Set(step.created_by.map(|user| id_to_db(user.as_uuid()))),
+        run_id: Set(step.run_id.map(|run| id_to_db(run.as_uuid()))),
         created_at: Set(step.created_at.as_millis()),
     })
 }
@@ -300,6 +302,16 @@ fn to_step(row: item_steps::Model) -> Result<Step, StoreError> {
             .origin_id
             .as_deref()
             .map(|raw| read.uuid(raw).map(ItemId::from_uuid))
+            .transpose()?,
+        created_by: row
+            .created_by
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(UserId::from_uuid))
+            .transpose()?,
+        run_id: row
+            .run_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
             .transpose()?,
         created_at: read.timestamp(row.created_at)?,
         version: read.version(row.version)?,

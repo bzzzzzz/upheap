@@ -914,7 +914,7 @@
           "auth"
         ],
         "summary": "Creates an account through the link, and joins its team as a member in the same act: the account, its personal\nteam and heap, the membership and the session are all made, or none is. Works whether registration is open or\nclosed on the server. Takes the same body as `/auth/register` and checks it the same way, and answers `409`\n`invite_link_ended` or `invite_link_revoked` when the link isn't working at this moment, even if the username is\nalso taken. Sets the session cookie, replacing any the caller had. The link keeps working for others.",
-        "description": "On a server with mail set up nobody is signed in: the account is made and joined, a confirmation link is mailed\nto its address, and the answer is `202` with no cookie.",
+        "description": "On a server with mail set up nobody is signed in: the account is made and joined, a confirmation link is mailed\nto its address, and the answer is `202` with no cookie. An address that already has an account gets the same\n`202`: nothing is made, nobody joins, and its owner is mailed a notice, so the link can't be used to test\naddresses.",
         "operationId": "register_by_invite",
         "parameters": [
           {
@@ -979,7 +979,7 @@
             }
           },
           "409": {
-            "description": "`invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`), or `handle_taken` (`field` `username`)",
+            "description": "`invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13579,7 +13579,9 @@
           "email_changed",
           "email_confirmed",
           "operator_granted",
-          "operator_removed"
+          "operator_removed",
+          "default_heap_changed",
+          "item_opening_changed"
         ]
       },
       "AccountHistory": {
@@ -20811,6 +20813,8 @@
           "state",
           "version",
           "origin",
+          "created_by",
+          "run_id",
           "allowed_actions"
         ],
         "properties": {
@@ -20826,6 +20830,17 @@
               "null"
             ],
             "description": "Markdown; `null` when there is none."
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who added it. `null` when unknown, as for a step added before steps recorded it."
+              }
+            ]
           },
           "id": {
             "type": "string",
@@ -20847,6 +20862,14 @@
                 "description": "The note this step was made from (`POST …/to-step`), in the task's team. `null` for a step that wasn't made\nfrom a note."
               }
             ]
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run an agent added it in; `null` for a step a person added, or an unknown one."
           },
           "state": {
             "$ref": "#/components/schemas/StepState"

@@ -357,7 +357,9 @@ export interface paths {
          *     `invite_link_ended` or `invite_link_revoked` when the link isn't working at this moment, even if the username is
          *     also taken. Sets the session cookie, replacing any the caller had. The link keeps working for others.
          * @description On a server with mail set up nobody is signed in: the account is made and joined, a confirmation link is mailed
-         *     to its address, and the answer is `202` with no cookie.
+         *     to its address, and the answer is `202` with no cookie. An address that already has an account gets the same
+         *     `202`: nothing is made, nobody joins, and its owner is mailed a notice, so the link can't be used to test
+         *     addresses.
          */
         post: operations["register_by_invite"];
         delete?: never;
@@ -2801,7 +2803,7 @@ export interface components {
          * @description What happened to the account.
          * @enum {string}
          */
-        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "default_heap_changed" | "item_opening_changed";
         /** @description A page of the caller's account history, newest first. */
         AccountHistory: {
             entries: components["schemas"]["AccountEvent"][];
@@ -5860,6 +5862,7 @@ export interface components {
             allowed_actions: components["schemas"]["StepAction"][];
             /** @description Markdown; `null` when there is none. */
             context?: string | null;
+            created_by: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
             /**
@@ -5869,6 +5872,11 @@ export interface components {
              */
             number: number;
             origin: null | components["schemas"]["ItemOrigin"];
+            /**
+             * Format: uuid
+             * @description The run an agent added it in; `null` for a step a person added, or an unknown one.
+             */
+            run_id: string | null;
             state: components["schemas"]["StepState"];
             title: string;
             /**
@@ -7456,7 +7464,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`), or `handle_taken` (`field` `username`) */
+            /** @description `invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`) */
             409: {
                 headers: {
                     [name: string]: unknown;

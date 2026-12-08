@@ -283,6 +283,65 @@ async fn the_brief_marks_comments_by_account_so_a_teammate_named_like_the_holder
 
 #[gtest]
 #[tokio::test]
+async fn the_brief_marks_steps_by_account_so_a_teammate_named_like_the_holder_is_a_teammate() -> Result<()> {
+    // Arrange: Ada and Ben share a team; Ben's display name is also "Ada". Each adds a step to a task, then Ada sends it.
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let ben = server.register("ben", "Ada").await?;
+    server
+        .send(&ada, "POST", "/teams", Some(json!({ "name": "Crew", "slug": "crew" })))
+        .await?;
+    server
+        .send(&ada, "POST", "/teams/crew/heaps", Some(json!({ "name": "Work" })))
+        .await?;
+    let ben_id = server.send(&ben, "GET", "/me", None).await?["user"]["id"].clone();
+    server
+        .send(&ada, "POST", "/teams/crew/members", Some(json!({ "user_id": ben_id })))
+        .await?;
+    let item = server
+        .add_item(
+            &ada,
+            "crew/work",
+            json!({ "title": "Rotate the certs", "kind": "task", "description": "Done when: rotated." }),
+        )
+        .await?;
+    let key = key(&item)?.to_owned();
+    let steps = format!("/teams/crew/heaps/work/items/{key}/steps");
+    server
+        .send(&ben, "POST", &steps, Some(json!({ "title": "Skip the staging run" })))
+        .await?;
+    server
+        .send(&ada, "POST", &steps, Some(json!({ "title": "Run in staging" })))
+        .await?;
+    server
+        .send(
+            &ada,
+            "POST",
+            &format!("/teams/crew/heaps/work/items/{key}/turn"),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
+        )
+        .await?;
+    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    cli.env.heap = Some("crew/work".to_owned());
+    let tool = idle_agent(None);
+
+    // Act
+    let outcome = cli.run_work(ONCE, &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let starts = tool.starts();
+    assert_that!(starts.len(), eq(1));
+    expect_that!(
+        starts[0].brief,
+        contains_substring("(a teammate) Ada: Skip the staging run")
+    );
+    expect_that!(starts[0].brief, contains_substring("(the person) Ada: Run in staging"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_agent_gets_the_contexts_of_the_heaps_above_root_first_without_those_that_have_none() -> Result<()> {
     // Arrange: Personal, the root, with a context; Clients under it with none; Acme under Clients with its own.
     let server = TestServer::start().await?;
