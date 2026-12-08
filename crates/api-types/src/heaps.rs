@@ -174,8 +174,7 @@ pub struct HeapPatchDto {
     /// slug stop working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
-    /// At most 20,000 characters, trimmed; blank or `null` clears it. Only an admin may change it, as the name and
-    /// slug.
+    /// At most 20,000 characters, trimmed; blank or `null` clears it. Needs an admin.
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable)]
     pub context: Option<Option<String>>,

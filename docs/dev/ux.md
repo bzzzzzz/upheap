@@ -204,8 +204,8 @@ The **Context** tab holds the Links card and, under it, the Context card. A heap
 that note above them.
 
 The Links card lists the heap's named links, each name a link that opens its address in a new tab, in the order saved.
-With none, everyone sees a muted line saying what links are for. A member who may edit the context sees Edit (not on
-an archived heap), which turns the card into a form: one row per link with a name field, an address field, buttons
+With none, everyone sees a muted line saying what links are for. Every member sees Edit (not on an archived heap),
+which turns the card into a form: one row per link with a name field, an address field, buttons
 to move it up or down and a button to remove it, an "Add a link" button that adds an empty row and focuses its name
 field, Save and Cancel. On a phone each field takes the full width of its row and the buttons sit on their own line.
 Edit on a heap with no links opens with no rows and focus on "Add a link"; Remove moves focus to the next row's name
@@ -217,8 +217,8 @@ their links with yours." Nothing shows what someone else saved meanwhile. Escape
 without asking, and Save and Cancel give focus back to Edit.
 
 The Context card shows the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds
-when there is none. Anyone who can open Settings sees the tab. An admin sees Edit (not on an archived heap); a member sees the context read-only,
-which turns the card into a form: an editor that grows with its text, Save and Cancel. A failed save keeps the form
+when there is none. Anyone who can open Settings sees the tab. An admin sees Edit (not on an archived heap), which turns
+the card into a form: an editor that grows with its text, Save and Cancel; a member sees the context read-only. A failed save keeps the form
 and the draft open and says why; Escape does nothing, so a long draft is never lost to a stray key. When someone else
 saved a different context meanwhile, it shows rendered above the kept draft, and Save again replaces it; when only
 the heap's other settings changed, the message says so and Save again saves the draft. Cancel drops the draft without

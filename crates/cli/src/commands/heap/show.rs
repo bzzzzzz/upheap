@@ -162,7 +162,12 @@ fn render(
             &format!("  None. Write one with: upheap heap edit {handle} --context-file <file>"),
             Tone::Dim,
         )?,
-        None => out.line_toned("  None. An admin of the team can write one.", Tone::Dim)?,
+        // Links are open to every member of an active heap, so their action without the context's means the reader
+        // isn't an admin; on an archived heap nobody writes either.
+        None if heap.allowed_actions.contains(&HeapActionDto::EditLinks) => {
+            out.line_toned("  None. An admin of the team can write one.", Tone::Dim)?;
+        }
+        None => out.line_toned("  None.", Tone::Dim)?,
     }
     Ok(())
 }
