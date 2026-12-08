@@ -18,6 +18,10 @@
 //! and `data:` images, and only the app may frame it. Its module scripts are fetched with CORS from that opaque
 //! origin, so everything under `/assets/` is sent with `Access-Control-Allow-Origin: *`. Those files are public build
 //! output, and a request for them from the frame carries no credentials.
+//!
+//! No page sends a `Referer`. The reset, confirmation, email-change and invite pages carry their token in the path,
+//! and the browser's default policy would put that path in the `Referer` of every request the page makes, where a
+//! proxy's request log keeps it. Nothing here reads `Referer`, and the CSRF check is a header of its own.
 
 use std::sync::LazyLock;
 
@@ -92,6 +96,7 @@ async fn serve(uri: Uri, request: HeaderMap) -> Response {
         [
             (header::X_FRAME_OPTIONS, frame_options),
             (header::CONTENT_SECURITY_POLICY, policy),
+            (header::REFERRER_POLICY, "no-referrer"),
         ],
         serve_file(path),
     )
@@ -156,7 +161,14 @@ mod tests {
              frame-src 'self'; frame-ancestors 'none'"
         );
         // Built or not, the app answers these with index.html or the note that it's missing.
-        for path in ["/", "/oauth/authorize?client_id=upheap-cli", "/login", "/favicon.svg"] {
+        for path in [
+            "/",
+            "/oauth/authorize?client_id=upheap-cli",
+            "/login",
+            "/favicon.svg",
+            "/reset/a-token",
+            "/invite/a-token",
+        ] {
             let response = serve(path.parse().or_fail()?, HeaderMap::new()).await;
 
             let headers = response.headers();
@@ -168,6 +180,12 @@ mod tests {
             expect_that!(
                 headers.get(header::CONTENT_SECURITY_POLICY).map(|v| v.as_bytes()),
                 some(eq(expected.as_bytes())),
+                "{path}"
+            );
+            // A link's token is in its page's path; the requests the page makes mustn't carry it.
+            expect_that!(
+                headers.get(header::REFERRER_POLICY).map(|v| v.as_bytes()),
+                some(eq(b"no-referrer")),
                 "{path}"
             );
         }

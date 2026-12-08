@@ -123,8 +123,7 @@ Reset, confirmation, email-change and invite links carry their token in the URL'
 web app makes for them. Upheap's own log records the route with `{token}` in place of the token, but whatever sits
 in front of it (Cloud Run, nginx, a load balancer) logs the whole path. Anyone who can read those logs can use a link
 that is still valid: an unused reset link is the account, an invite link is a way into the team until it expires.
-The token also reaches the log in the `Referer` of the requests a link's page makes (its scripts, its API calls),
-since the pages send no `Referrer-Policy`.
+The pages send `Referrer-Policy: no-referrer`, so the requests they make carry no `Referer` with the token.
 
 The paths, each followed by the token:
 
@@ -138,20 +137,16 @@ The paths, each followed by the token:
 So treat the proxy's request log as holding credentials:
 
 - **Limit who can read it** to the people who could make these links anyway: whoever runs the server.
-- **Keep the token out of it where the proxy can.** Mask it, or leave these requests out, in both the path and the
-  `Referer`. With nginx, log a masked copy:
+- **Keep the token out of it where the proxy can.** Mask it in the path, or leave these requests out. With nginx,
+  log a masked copy:
 
   ```nginx
   map $request_uri $masked_uri {
       "~^(?<head>/(reset|confirm|change-email|invite)/|/api/v1/(password-resets|email-confirmations|email-changes|invites)/)[^/?]+(?<tail>.*)$" "${head}TOKEN${tail}";
       default $request_uri;
   }
-  map $http_referer $masked_referer {
-      "~^(?<head>[^?#]*/(reset|confirm|change-email|invite)/)[^/?#]+(?<tail>.*)$" "${head}TOKEN${tail}";
-      default $http_referer;
-  }
   log_format masked '$remote_addr - $remote_user [$time_local] "$request_method $masked_uri $server_protocol" '
-                    '$status $body_bytes_sent "$masked_referer" "$http_user_agent"';
+                    '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
   access_log /var/log/nginx/upheap.log masked;
   ```
 
