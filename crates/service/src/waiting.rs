@@ -160,7 +160,8 @@ impl Services {
     /// date, soonest first.
     ///
     /// An item whose open turn is held by someone other than the caller, or that is held with the note it was split
-    /// from, has no rows, whatever it waits for; an item with no open turn, or one whose holder can't be traced, waits for every member.
+    /// from, has no rows, whatever it waits for; an item with no open turn, or one whose holder can't be traced, waits
+    /// for every member.
     ///
     /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked, and at most
     /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest
@@ -207,7 +208,7 @@ impl Services {
             store::items::list_items_made_from(&self.db, &held_notes, false)
                 .await?
                 .into_iter()
-                .filter(|item| item.made_in_split && !own_turns.contains(&item.id))
+                .filter(|item| !own_turns.contains(&item.id))
                 .map(|item| item.id),
         );
         waiting.retain(|(_, question)| !held_elsewhere.contains(&question.item_id));
