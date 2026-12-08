@@ -337,4 +337,37 @@ mod tests {
         );
         Ok(())
     }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_version_naming_an_image_removed_since_its_upload_is_refused_until_it_is_uploaded_again()
+    -> anyhow::Result<()> {
+        // Arrange: an image uploaded more than a day before the version that names it is published.
+        let (services, clock, sam, item_id, _) = item_in_ops_plans().await?;
+        let (address, _) = services.upload_document_image(sam, item_id, PNG.to_vec()).await?;
+        clock.advance(Duration::from_hours(25));
+        run_command(&services, true).await;
+        let source = format!("![]({address})");
+
+        // Act
+        let refused = services
+            .publish_document(sam, item_id, NewDocumentVersion::parse("Plan", &source)?)
+            .await;
+        services.upload_document_image(sam, item_id, PNG.to_vec()).await?;
+        let published = services
+            .publish_document(sam, item_id, NewDocumentVersion::parse("Plan", &source)?)
+            .await;
+
+        // Assert
+        let missing = vec![address.to_string()];
+        expect_that!(
+            refused,
+            err(matches_pattern!(service::ServiceError::Invalid(matches_pattern!(
+                domain::ValidationError::MissingImages { missing: eq(&missing) }
+            ))))
+        );
+        expect_that!(published, ok(anything()));
+        expect_that!(services.list_documents(sam, item_id).await?.len(), eq(1));
+        Ok(())
+    }
 }

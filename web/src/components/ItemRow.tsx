@@ -213,6 +213,8 @@ export function ItemRow({
           ? `watching pull request ${item.turn.watch.number}`
           : item.agent_state;
   const heldBy = useHeldBy(item);
+  // Who holds an item with no turn of its own through the note it was split from.
+  const heldWithNote = item.held_with_note?.holder ?? null;
   const readAloud = (
     <span className="sr-only">
       {item.kind === "task" && ", task"}
@@ -234,6 +236,7 @@ export function ItemRow({
           {item.agent_state === "stuck" && ", agent stuck"}
         </>
       )}
+      {heldWithNote && `, held with its note by ${heldWithNote.display_name}'s agent`}
     </span>
   );
   const coverClass =
@@ -307,8 +310,14 @@ export function ItemRow({
           </span>
           <span className="relative size-6 shrink-0 max-sm:hidden">
             {!selection &&
-              (item.turn ? (
-                <RobotMark item={item} turn={item.turn} heldBy={heldBy} link={link} itemOpen={itemOpen} />
+              (item.turn || heldWithNote ? (
+                <RobotMark
+                  item={item}
+                  turn={item.turn}
+                  heldBy={heldBy ?? heldWithNote}
+                  link={link}
+                  itemOpen={itemOpen}
+                />
               ) : (
                 canSend && <RobotButton item={item} sending={sending} onPress={onSend} />
               ))}
@@ -321,12 +330,13 @@ export function ItemRow({
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
             )}
             {/* The same slot says an agent has the item, with a mark: the two never show together. */}
-            {item.turn &&
-              (heldBy ||
-                item.agent_state === "running" ||
-                item.agent_state === "queued" ||
-                item.agent_state === "blocked" ||
-                item.agent_state === "watching") && <PhoneMark item={item} turn={item.turn} heldBy={heldBy} />}
+            {item.turn
+              ? (heldBy ||
+                  item.agent_state === "running" ||
+                  item.agent_state === "queued" ||
+                  item.agent_state === "blocked" ||
+                  item.agent_state === "watching") && <PhoneMark item={item} turn={item.turn} heldBy={heldBy} />
+              : heldWithNote && <PhoneMark item={item} turn={null} heldBy={heldWithNote} />}
             {/* The link covers the whole row, under the buttons and tags. */}
             {selection ? (
               <button
@@ -938,7 +948,8 @@ function Initials({ user, className }: { user: UserRef; className: string }) {
  * agent waits for the person, and a badge in the corner says where the turn goes, or an eye that it watches a pull
  * request. When someone else's agent holds the item, the badge is their initials in their avatar colour, and the top
  * right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches (ux.md,
- * The list §14). The tooltip is for the mouse; the
+ * The list §14). An item held with its note has no turn: the mark is the same without the dot, the eye or the
+ * state, and its tooltip says the note holds it. The tooltip is for the mouse; the
  * row's own link says the same in words. The tile is a second link to the item, above the row's link so the tooltip
  * shows, and a click on it opens the item as a click on the row does. Only the row's link takes the focus.
  */
@@ -950,18 +961,20 @@ function RobotMark({
   itemOpen,
 }: {
   item: Item;
-  turn: Turn;
+  turn: Turn | null;
   heldBy: UserRef | null;
   link: LinkProps;
   itemOpen: boolean;
 }) {
   const running = item.agent_state === "running";
-  const target = GOAL_LABELS[turn.going_to];
-  const title = heldBy
-    ? `With ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "PR #")} · going to: ${target}`
-    : item.agent_state === "stuck"
-      ? `Agent stuck: ${turn.failed_runs} runs failed`
-      : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : item.agent_state === "blocked" ? "Waits until unblocked" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
+  const target = turn && GOAL_LABELS[turn.going_to];
+  const title = !turn
+    ? `Held with its note by ${heldBy?.display_name}'s agent`
+    : heldBy
+      ? `With ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "PR #")} · going to: ${target}`
+      : item.agent_state === "stuck"
+        ? `Agent stuck: ${turn.failed_runs} runs failed`
+        : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : item.agent_state === "blocked" ? "Waits until unblocked" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
   return (
     <Link
       {...link}
@@ -1002,7 +1015,7 @@ function RobotMark({
             {item.agent_state === "watching" ? (
               <Eye className="size-[11px] text-agent" />
             ) : (
-              <TargetIcon goal={turn.going_to} className="size-[11px] text-agent" />
+              turn && <TargetIcon goal={turn.going_to} className="size-[11px] text-agent" />
             )}
           </span>
         </>
@@ -1015,9 +1028,9 @@ function RobotMark({
  * The phone's mark for an item with an agent, in the dot's slot before the title: a small robot, on a solid tile while
  * a run is live, then where the turn goes, or an eye while it watches a pull request. For an item someone else's agent
  * holds it shows in every agent state, and the holder's initials stand in place of where the turn goes (ux.md, The
- * list §14).
+ * list §14). An item held with its note has no turn: the mark is the robot and the holder's initials.
  */
-function PhoneMark({ item, turn, heldBy }: { item: Item; turn: Turn; heldBy: UserRef | null }) {
+function PhoneMark({ item, turn, heldBy }: { item: Item; turn: Turn | null; heldBy: UserRef | null }) {
   return (
     <span aria-hidden="true" className="flex shrink-0 items-center gap-1 sm:hidden">
       {item.agent_state === "running" ? (
@@ -1032,7 +1045,7 @@ function PhoneMark({ item, turn, heldBy }: { item: Item; turn: Turn; heldBy: Use
       ) : item.agent_state === "watching" ? (
         <Eye className="size-[13px] text-agent" />
       ) : (
-        <TargetIcon goal={turn.going_to} className="size-[13px] text-agent" />
+        turn && <TargetIcon goal={turn.going_to} className="size-[13px] text-agent" />
       )}
     </span>
   );

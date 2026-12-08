@@ -312,6 +312,33 @@ async fn doc_revise_leaves_image_addresses_alone() -> Result<()> {
     Ok(())
 }
 
+#[gtest]
+#[tokio::test]
+async fn doc_add_naming_an_image_address_the_item_lacks_is_refused_with_the_address_and_a_hint() -> Result<()> {
+    // Arrange: the address of an image never uploaded to this item.
+    let (_server, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    let address = address_of(PNG);
+    let path = file(&dir, "plan.md", &format!("# Plan\n\n![a]({address})\n"))?;
+
+    // Act
+    let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
+    let listed = cli.run(&["doc", "list", &item, "--quiet"]).await;
+
+    // Assert
+    expect_that!(added.exited(3), eq(true));
+    expect_that!(
+        added.stderr,
+        contains_substring(format!("error: the item has no image {address} (missing_image)"))
+    );
+    expect_that!(
+        added.stderr,
+        contains_substring("hint: where the source names the image by its address")
+    );
+    expect_that!(listed.stdout, eq(""));
+    Ok(())
+}
+
 const BLOCKS_V1: &str = "# Plan\n\nBlock A.\n\nBlock B.\n";
 const BLOCKS_V2: &str = "# Plan\n\nBlock A.\n\nBlock B, edited.\n";
 

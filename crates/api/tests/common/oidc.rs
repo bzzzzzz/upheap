@@ -717,3 +717,15 @@ fn id_token(shared: &Shared, grant: &Grant) -> Option<String> {
         .ok()
         .map(|token| token.to_string())
 }
+
+/// The value of the `upheap_oidc` cookie the response headers set, when it isn't the one that clears it.
+pub fn oidc_cookie(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|value| value.strip_prefix("upheap_oidc="))
+        .and_then(|rest| rest.split(';').next())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}

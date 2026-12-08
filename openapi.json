@@ -5696,7 +5696,7 @@
             }
           },
           "422": {
-            "description": "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)",
+            "description": "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6468,7 +6468,7 @@
             }
           },
           "422": {
-            "description": "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)",
+            "description": "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16451,6 +16451,24 @@
           }
         }
       },
+      "HeldWithNote": {
+        "type": "object",
+        "description": "The open turn of the note an item was split from, which holds the item for the caller.",
+        "required": [
+          "holder",
+          "opened_label"
+        ],
+        "properties": {
+          "holder": {
+            "$ref": "#/components/schemas/UserRef",
+            "description": "The person whose agent has the note."
+          },
+          "opened_label": {
+            "type": "string",
+            "description": "How long ago the turn opened, as `turn.opened_label` says it."
+          }
+        }
+      },
       "Invitation": {
         "type": "object",
         "description": "What someone holding an invite link sees of it. Nothing else of the team or the maker is given: no IDs, no\nmembers, no maker username or email.",
@@ -16708,6 +16726,7 @@
           "holder",
           "origin",
           "added_in_run",
+          "held_with_note",
           "changed_at",
           "version",
           "allowed_actions"
@@ -16917,6 +16936,17 @@
           "heap_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "held_with_note": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HeldWithNote",
+                "description": "The note this item was split from holds it for the caller: its open turn is someone else's and the item has\nnone of its own, so only that person may change it, and taking it back is done on the note (`origin`). `null`\notherwise, and for the holder. `allowed_actions` already say what the caller may do."
+              }
+            ]
           },
           "holder": {
             "oneOf": [

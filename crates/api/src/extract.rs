@@ -389,18 +389,18 @@ pub(crate) const OIDC_COOKIE: &str = "upheap_oidc";
 /// The cookie of a sign-in through the provider reaches only the endpoints that read it.
 const OIDC_COOKIE_PATH: &str = "/api/v1/auth/oidc";
 
-/// The state of the sign-in through the provider this browser started, from the `Cookie` header, if there is one.
+/// The sign-in cookie of the provider sign-in this browser started, from the `Cookie` header, if there is one.
 pub(crate) fn oidc_state(headers: &HeaderMap) -> Option<String> {
     cookie_value(headers, OIDC_COOKIE)
 }
 
-/// A `Set-Cookie` value that keeps `state` for the 15 minutes a sign-in through the provider lasts. `Secure` when
-/// the session cookie is.
-pub(crate) fn oidc_cookie(state: &str, settings: &CookieSettings) -> Option<HeaderValue> {
+/// A `Set-Cookie` value that keeps the sign-in `value` for the 15 minutes a sign-in through the provider lasts.
+/// `Secure` when the session cookie is.
+pub(crate) fn oidc_cookie(value: &str, settings: &CookieSettings) -> Option<HeaderValue> {
     let secure = if settings.secure { "; Secure" } else { "" };
     let max_age = domain::oidc::PENDING_SIGN_IN_LIFETIME.as_seconds_ceil();
     HeaderValue::from_str(&format!(
-        "{OIDC_COOKIE}={state}; Path={OIDC_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        "{OIDC_COOKIE}={value}; Path={OIDC_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
     .ok()
 }

@@ -940,9 +940,16 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
         ..Settings::default()
     });
     let path = documents_path(&app, &heap, &key).await?;
-    let image = |c: char| format!("![a](image:{})", c.to_string().repeat(64));
-    let two = format!("{}\n\n{}\n\n{}\n", image('a'), image('b'), image('a'));
-    let three = format!("{two}\n{}\n", image('c'));
+    let mut addresses = Vec::new();
+    for n in 1..=3 {
+        let uploaded = upload(&app, &session, &heap, &key, &png_with(n)).await?;
+        addresses.push(format!(
+            "![a]({})",
+            uploaded.body["address"].as_str().context("no address")?
+        ));
+    }
+    let two = format!("{}\n\n{}\n\n{}\n", addresses[0], addresses[1], addresses[0]);
+    let three = format!("{two}\n{}\n", addresses[2]);
     let huge = "a".repeat(1_048_577);
 
     // Act
@@ -1358,5 +1365,47 @@ async fn a_document_has_at_most_five_hundred_versions() -> Result<()> {
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
     expect_that!(one_more.body["code"], eq(&json!("too_many_versions")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_version_naming_an_image_the_item_lacks_is_refused_and_nothing_is_written() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let uploaded = upload(&app, &session, &heap, &key, PNG).await?;
+    let have = uploaded.body["address"].as_str().context("no address")?.to_owned();
+    let lacked = format!("image:{}", "a".repeat(64));
+    let source = format!(
+        "![a]({have})\n\n![b]({lacked})\n\n![c](image:nope)\n\n`![d](image:{})`\n",
+        "b".repeat(64)
+    );
+    let first = publish(&app, &session, &path, "Plan", &format!("![a]({have})\n")).await?;
+    let versions = format!("{path}/1/versions");
+
+    // Act
+    let new_document = publish(&app, &session, &path, "Plan", &source).await?;
+    let new_version = publish(&app, &session, &versions, "Plan", &source).await?;
+    let listed = get(&app, &session, &path).await?;
+
+    // Assert
+    expect_that!(first.status, eq(StatusCode::CREATED));
+    for refused in [&new_document, &new_version] {
+        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+        expect_that!(refused.body["code"], eq(&json!("missing_image")));
+        expect_that!(refused.body["field"], eq(&json!("source")));
+        expect_that!(
+            refused.body["title"],
+            eq(&json!(format!(
+                "the item has no image {lacked}\nthe item has no image image:nope"
+            )))
+        );
+    }
+    expect_that!(listed.body["documents"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(
+        listed.body["documents"][0]["versions"].as_array().map(Vec::len),
+        some(eq(1))
+    );
     Ok(())
 }

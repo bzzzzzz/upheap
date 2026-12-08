@@ -4040,6 +4040,13 @@ export interface components {
             team_slug: string;
             title: string;
         };
+        /** @description The open turn of the note an item was split from, which holds the item for the caller. */
+        HeldWithNote: {
+            /** @description The person whose agent has the note. */
+            holder: components["schemas"]["UserRef"];
+            /** @description How long ago the turn opened, as `turn.opened_label` says it. */
+            opened_label: string;
+        };
         /**
          * @description What someone holding an invite link sees of it. Nothing else of the team or the maker is given: no IDs, no
          *     members, no maker username or email.
@@ -4233,6 +4240,7 @@ export interface components {
             goal_choices: components["schemas"]["Goal"][];
             /** Format: uuid */
             heap_id: string;
+            held_with_note: null | components["schemas"]["HeldWithNote"];
             holder: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
@@ -6533,6 +6541,7 @@ export type HeapWeightsResult = components['schemas']['HeapWeightsResult'];
 export type HeldBack = components['schemas']['HeldBack'];
 export type HeldBackGap = components['schemas']['HeldBackGap'];
 export type HeldItem = components['schemas']['HeldItem'];
+export type HeldWithNote = components['schemas']['HeldWithNote'];
 export type Invitation = components['schemas']['Invitation'];
 export type InvitationAction = components['schemas']['InvitationAction'];
 export type InviteLink = components['schemas']['InviteLink'];
@@ -10408,7 +10417,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10868,7 +10877,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
             422: {
                 headers: {
                     [name: string]: unknown;

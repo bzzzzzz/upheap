@@ -88,6 +88,7 @@ pub struct BlockView {
 
 impl Services {
     /// Publishes the next document of an item as its version 1, on an open or a closed item.
+    /// [`ValidationError::MissingImages`] if its source names an `image:` address the item has no image for.
     pub async fn publish_document(
         &self,
         principal: Principal,
@@ -98,7 +99,7 @@ impl Services {
     }
 
     /// Publishes the next version of document `number` of an item. [`ServiceError::NotFound`] if the item has no
-    /// such document.
+    /// such document, and [`ValidationError::MissingImages`] as [`Services::publish_document`] fails with it.
     pub async fn publish_document_version(
         &self,
         principal: Principal,
@@ -137,6 +138,21 @@ impl Services {
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
+        // Under the heap's lock, which removing unused images takes too, so an image found here is still there when
+        // the version that names it commits, and from then on the version keeps it.
+        let mut missing = Vec::new();
+        for destination in &images {
+            let found = match ImageAddress::parse(destination) {
+                Some(address) => store::documents::has_image(&txn, item_id, address.sha()).await?,
+                None => false,
+            };
+            if !found {
+                missing.push(destination.clone());
+            }
+        }
+        if !missing.is_empty() {
+            return Err(ValidationError::MissingImages { missing }.into());
+        }
         let (document, version) = self
             .write_document_version(&txn, &access.heap, principal, &item, existing, &new)
             .await?;
