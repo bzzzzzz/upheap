@@ -1477,9 +1477,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "bearer": []
           }
         ]
       }

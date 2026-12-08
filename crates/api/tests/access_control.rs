@@ -3049,3 +3049,58 @@ fn every_endpoint_is_in_the_table() -> Result<()> {
     );
     Ok(())
 }
+
+/// The OpenAPI document offers the bearer scheme on an operation exactly when its handler takes a token: every
+/// operation that lists the session scheme is called with a working personal token and nothing else, and answers
+/// `401 unauthenticated` if and only if the document leaves the bearer scheme off. Path parameters are a made-up ID
+/// and bodies are empty, so most calls fail later, on what they name; only the `401` counts.
+#[gtest]
+#[tokio::test]
+async fn the_bearer_scheme_is_offered_exactly_where_a_token_is_taken() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, _) = app.register("ada@example.test").await?;
+    let made = app.make_personal_token(&session, "ci", None).await?;
+    let token = made.body["secret"].as_str().context("no secret")?.to_owned();
+    let spec = serde_json::to_value(api::openapi())?;
+    let paths = spec["paths"].as_object().context("spec has no paths")?;
+    let made_up = "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40";
+    let mut mismatches = Vec::new();
+
+    // Act
+    for (path, item) in paths {
+        let url = path
+            .split('/')
+            .map(|segment| if segment.starts_with('{') { made_up } else { segment })
+            .collect::<Vec<_>>()
+            .join("/");
+        for (method, operation) in item.as_object().into_iter().flatten() {
+            let schemes: BTreeSet<&str> = operation["security"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|requirement| requirement.as_object())
+                .flat_map(|requirement| requirement.keys().map(String::as_str))
+                .collect();
+            if !schemes.contains("session") {
+                continue;
+            }
+            let method = Method::from_bytes(method.to_uppercase().as_bytes())?;
+            let body = matches!(method, Method::POST | Method::PUT | Method::PATCH).then(|| json!({}));
+            let response = app.send_bearer(method.clone(), &url, &token, body).await?;
+            let refused = Outcome::of(&response) == Outcome::problem(StatusCode::UNAUTHORIZED, "unauthenticated");
+            let offered = schemes.contains("bearer");
+            if refused == offered {
+                let says = if offered { "offers" } else { "leaves off" };
+                mismatches.push(format!(
+                    "{method} {path}: the document {says} the bearer scheme, but a token got {}",
+                    response.status
+                ));
+            }
+        }
+    }
+
+    // Assert
+    expect_that!(mismatches, is_empty());
+    Ok(())
+}

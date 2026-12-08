@@ -113,9 +113,11 @@ impl utoipa::Modify for SessionCookieScheme {
 }
 
 /// Routes that take `SessionUser`, the cookie only: the bearer scheme is not added to them. Beside the OAuth prefix,
-/// which is skipped the same way.
+/// which is skipped the same way. `the_bearer_scheme_is_offered_exactly_where_a_token_is_taken` in the access control
+/// tests fails when this list and the handlers disagree.
 const SESSION_ONLY_PATHS: &[&str] = &[
     "/api/v1/invites/{token}/join",
+    "/api/v1/me/email-changes",
     "/api/v1/me/password",
     "/api/v1/me/personal-tokens",
     "/api/v1/me/personal-tokens/{id}",
