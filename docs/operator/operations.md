@@ -117,6 +117,39 @@ docker run --rm -e DATABASE_URL="$(gcloud secrets versions access latest --secre
 It prints the link on stdout; give it to the person yourself. `BASE_URL` has to be the address people open, or the
 link points elsewhere.
 
+## Removing unused document images
+
+An item keeps every image uploaded to it, whether a version of one of its documents names it or not. The limits
+([configuration.md](configuration.md)) stop an item growing without end, but an item at its limit takes no new images
+and the unnamed ones keep their bytes in the database. The command lists the images no version of their item names, and
+with `--apply` deletes them. It takes the same environment variables as the server (at least `DATABASE_URL` and
+`BASE_URL`), so on Cloud Run run the image locally as above:
+
+```sh
+upheap-server document remove-unused-images            # lists them, changes nothing
+upheap-server document remove-unused-images --apply    # deletes them
+```
+
+An image counts as unused when `image:<sha256>` is in the source of no version of any document of its item. Every
+version counts, old ones too, and a version of another item doesn't. The match is plain text, so an image named only
+in a code block stays. An image uploaded less than 24 hours ago is never removed, since an upload comes before the
+version that names it; no flag changes that. It runs beside a server of the same version, runs no migrations and
+starts no server. It takes each heap's lock while it reads an item, as uploads and publishes do, so a version
+published meanwhile is seen.
+
+It prints a line for each image, `<team slug>/<heap slug>/<item key> <sha256> <bytes>`, then a summary: `Would remove 3
+images (1234567 bytes) from 2 items. Run again with --apply to remove them.`, or with `--apply` `Removed 3 images
+(1234567 bytes) from 2 items.`, or `No unused images older than 24 hours.` Nothing is written to the item's History. If
+it fails halfway, what it already removed stays removed and the lines already printed show which. Exit codes: `0` done
+or nothing to remove, `1` anything else, a database a version behind included, `2` wrong arguments, `5` the database
+can't be reached.
+
+Someone who uploads an image and publishes a version naming it more than 24 hours later may find the command ran in
+between and removed it, so the version shows a broken image. Uploading the same bytes again gives the same address and
+fixes every version that names it. Uploading an image the item already has doesn't make it new, so a publish retried
+long after its upload can meet the same gap even though its images were just uploaded; uploading them once more after
+the version is published fixes it the same way.
+
 ## Request logs hold sign-in links
 
 Reset, confirmation, email-change and invite links carry their token in the URL's path, and so do the API calls the

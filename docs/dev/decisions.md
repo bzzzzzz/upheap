@@ -717,7 +717,7 @@ per version.
 **Consequences.** One backup holds everything, and it works on every host the server runs on today. The limits keep
 the database's size sane. An unchanged image keeps its block's key across versions, and a source read back with
 `doc show` publishes again with no upload. Moving the bytes to a disk or an object store later is a migration of every
-stored image. Uploads no version names stay; nothing cleans them up.
+stored image. Uploads no version names stay until the operator removes them with the command.
 
 ## 56. A heap's list can include its direct children's items, by each person's choice
 

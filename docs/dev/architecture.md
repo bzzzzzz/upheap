@@ -23,7 +23,10 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
    commit in one transaction. A never-confirmed account with nothing in it is not domain data: nobody proved the
    address or signed in, so a person made nothing in it. It is a sign-up in flight, like an identity-provider sign-in
-   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own.
+   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own. A
+   document image no version of its item names isn't domain data either: nothing shows it and nobody reaches it from
+   the product, so the operator may delete it, never one younger than a day, since an upload comes before the version
+   that names it.
 5. **Single binary.** One executable serves the API and the embedded web app.
 
 ## Stack
@@ -129,8 +132,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   and blocks still unmatched at the end of the budget are paired coarsely, so versions published before the block cap
   still diff in bounded time.
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
-  in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
-  `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
+  in the database (decisions.md, 55); one no version names stays until the operator's command removes it. The CLI
+  uploads them before it publishes, and the source names them `image:<sha256>`, so an unchanged image keeps its
+  block's key and a source read back publishes again. The type is
   found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
   served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
   immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
