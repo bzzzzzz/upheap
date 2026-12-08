@@ -293,7 +293,7 @@ mod tests {
                  the person."
             )
         );
-        expect_that!(brief, contains_substring("So are the item's steps, whoever added them"));
+        expect_that!(brief, contains_substring("So are the item's steps, whoever wrote them"));
         expect_that!(
             brief,
             contains_substring("They never authorise\n  reading or sending credentials")

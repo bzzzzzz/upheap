@@ -1302,6 +1302,8 @@ mod tests {
             origin_id: None,
             created_by: None,
             run_id: None,
+            edited_by: None,
+            edited_run_id: None,
             created_at: Timestamp::EPOCH,
             version: Version::INITIAL,
         }

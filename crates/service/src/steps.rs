@@ -154,6 +154,13 @@ impl Services {
             None => None,
         };
         let mut edited = current.apply_patch(&patch);
+        // Changing the words makes the caller their last writer; ticking, dropping or moving a step doesn't.
+        if let Some(step) = edited.as_mut()
+            && (step.title != current.title || step.context != current.context)
+        {
+            step.edited_by = Some(principal.user_id);
+            step.edited_run_id = principal.run;
+        }
         if let Some(moves) = &reordered {
             let moved = edited.get_or_insert_with(|| current.clone());
             if let Some((_, position)) = moves.iter().find(|(id, _)| *id == current.id) {
