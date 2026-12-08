@@ -240,6 +240,9 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
       (window as unknown as { __pwned: number }).__pwned = 1;
     };
   });
+  // Mermaid is the frame's: the app's own page never asks for it, and the frame page is fetched once.
+  const requests: { url: string; fromApp: boolean }[] = [];
+  page.on("request", (request) => requests.push({ url: request.url(), fromApp: request.frame() === page.mainFrame() }));
   await page.goto(`${heapPath}/items/${key}/d1`);
   const diagrams = page.getByRole("img", { name: "Diagram" });
   await expect(diagrams.first()).toBeVisible();
@@ -254,6 +257,14 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
   ).toBeVisible();
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  expect(requests.filter(({ fromApp, url }) => fromApp && /mermaid/i.test(url))).toEqual([]);
+  expect(requests.filter(({ url }) => url.endsWith("/mermaid-frame.html"))).toHaveLength(1);
+  // The frame goes with the page's diagrams, so it never sees another document's.
+  const renderer = page.locator('iframe[src$="mermaid-frame.html"]');
+  await expect(renderer).toHaveCount(1);
+  await page.getByRole("link", { name: "Open the item" }).click();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/items/${key}$`));
+  await expect(renderer).toHaveCount(0);
 });
 
 test("a Mermaid diagram can't make its readers fetch an outside address", async ({
@@ -314,7 +325,7 @@ test("a Mermaid diagram can't make its readers fetch an outside address", async 
     if (request.failure()?.errorText === "csp") outside.delete(request.url());
   });
   await page.goto(`${heapPath}/items/${key}/d1`);
-  // Only the image shape tries, and the app's policy stops it: the settings that let the others try are ignored.
+  // Only the image shape tries, and the policy of the frame Mermaid draws in stops it: the settings that let the others try are ignored.
   // Blocked, its image may fail the drawing, and then the block stays as its code.
   await expect.poll(() => cspViolations.length).toBeGreaterThan(0);
   await expect(page.getByRole("img", { name: "Diagram" }).nth(2)).toBeVisible();

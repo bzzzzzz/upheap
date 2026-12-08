@@ -71,8 +71,9 @@ first heap.
 1. **TLS.** Put a TLS-terminating reverse proxy in front and set `BASE_URL` to its `https://` address. Cookies are
    `Secure` unless `BASE_URL` starts with `http://`. If the proxy must reach Upheap over TLS too, have the server
    serve HTTPS itself: [Serving HTTPS](configuration.md#serving-https). The proxy must not add `X-Frame-Options: DENY`
-   or its own `frame-ancestors` or `Content-Security-Policy` to responses under `/api/v1/`, or the HTML blocks of
-   documents show blank. Nothing else has to be set up for them. The proxy's request log holds working reset and
+   or its own `frame-ancestors` or `Content-Security-Policy` to responses under `/api/v1/` or to `/mermaid-frame.html`,
+   or remove `Access-Control-Allow-Origin` from those under `/assets/`, or the HTML blocks of documents show blank and
+   their diagrams show as code. Nothing else has to be set up for them. The proxy's request log holds working reset and
    invite links: limit who reads it, and mask them where it can
    ([Request logs hold sign-in links](operations.md#request-logs-hold-sign-in-links)).
 2. **The database.** SQLite is enough for a small team. For more, point `DATABASE_URL` at Postgres
