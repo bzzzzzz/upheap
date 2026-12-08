@@ -317,6 +317,7 @@ async fn input_errors_come_before_the_link_is_checked() -> Result<()> {
     Ok(())
 }
 
+/// With no mail set up, nothing can be said to the owner, so a taken address is refused.
 #[gtest]
 #[tokio::test]
 async fn a_taken_email_or_username_is_refused_and_leaves_nothing() -> Result<()> {
@@ -342,6 +343,70 @@ async fn a_taken_email_or_username_is_refused_and_leaves_nothing() -> Result<()>
     expect_that!(username.body["field"], eq(&json!("username")));
     expect_that!(username.body["hint"], eq(&json!("sam-2")));
     expect_that!(after, eq(before));
+    Ok(())
+}
+
+/// With mail set up, a link held by many can't be used to learn which addresses have accounts.
+#[gtest]
+#[tokio::test]
+async fn with_mail_a_taken_address_answers_as_a_free_one_and_mails_its_owner() -> Result<()> {
+    // Arrange
+    let setup = setup().await?;
+    let (_, token) = make_link(&setup).await?;
+    setup.app.register_as("sam@example.test", "Sam").await?;
+    let dir = tempfile::tempdir()?;
+    let app = setup.app.with_mail(dir.path())?;
+    let before = counts(&app).await?;
+    let taken_email = json!({ "email": "sam@example.test", "username": "grace", "display_name": "G",
+        "password": PASSWORD });
+
+    // Act
+    let taken = register_through(&app, &token, taken_email).await?;
+    let notices = common::wait_for_mails(dir.path(), 1).await?;
+    let after_taken = counts(&app).await?;
+    let free = register_through(&app, &token, form("nia")).await?;
+    common::wait_for_mails(dir.path(), 2).await?;
+
+    // Assert
+    expect_that!(taken.status, eq(StatusCode::ACCEPTED), "{}", taken.body);
+    expect_that!(taken.status, eq(free.status));
+    expect_that!(taken.body, eq(&json!({ "email": "sam@example.test" })));
+    expect_that!(free.body, eq(&json!({ "email": "nia@example.test" })));
+    expect_that!(taken.session_cookie, none());
+    expect_that!(after_taken, eq(before));
+    expect_that!(notices.len(), eq(1));
+    expect_that!(notices[0], contains_substring("To: sam@example.test"));
+    expect_that!(
+        notices[0],
+        contains_substring("Subject: Someone tried to sign up with your Upheap address")
+    );
+    expect_that!(notices[0], not(contains_substring("/confirm/")));
+    expect_that!(std::fs::read_dir(dir.path())?.count(), eq(2));
+    Ok(())
+}
+
+/// The owner is told, not the caller: a taken username still says so, and a link that stopped working still wins.
+#[gtest]
+#[tokio::test]
+async fn with_mail_a_taken_address_still_hears_about_the_username_and_the_link() -> Result<()> {
+    // Arrange
+    let setup = setup().await?;
+    let (link_id, token) = make_link(&setup).await?;
+    setup.app.register_as("sam@example.test", "Sam").await?;
+    let dir = tempfile::tempdir()?;
+    let app = setup.app.with_mail(dir.path())?;
+    let taken_both = json!({ "email": "sam@example.test", "username": "sam", "display_name": "G",
+        "password": PASSWORD });
+
+    // Act
+    let username = register_through(&app, &token, taken_both.clone()).await?;
+    revoke(&setup, &link_id).await?;
+    let revoked = register_through(&app, &token, taken_both).await?;
+
+    // Assert
+    assert_problem(&username, StatusCode::CONFLICT, "handle_taken").await;
+    assert_problem(&revoked, StatusCode::CONFLICT, "invite_link_revoked").await;
+    expect_that!(std::fs::read_dir(dir.path())?.count(), eq(0));
     Ok(())
 }
 

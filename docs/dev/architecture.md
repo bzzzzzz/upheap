@@ -597,8 +597,8 @@ registration and on every request.
    - **Mail is limited on every path that sends it**, with the sign-in limit's numbers under a key of its own, so
      that no one address or account can be made to send much mail, and asking for mail never uses up sign-in
      attempts. Registering a free address is the exception (see `register`). With mail, a taken address answers as a
-     free one and mails its owner (counted), since a refusal would reveal the account; without mail it is refused,
-     since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
+     free one and mails its owner (counted), on open registration and through an invite link alike, since a refusal
+     would reveal the account; without mail it is refused, since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
      provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
      attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or
