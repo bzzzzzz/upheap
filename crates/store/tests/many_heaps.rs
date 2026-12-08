@@ -1,12 +1,13 @@
-//! Search and the closed list read any number of heaps: their `IN` lists are chunked, and the rows of the chunks
-//! merge in the order one query would give. 2,000 heaps span four chunks, so these tests check the merge across
-//! chunks; a single `IN` list of 2,000 IDs would also pass on every backend's bound-parameter limit.
+//! Search, the closed list and the history read any number of heaps: their `IN` lists are chunked, and the rows of
+//! the chunks merge in the order one query would give. 2,000 heaps span four chunks, so these tests check the merge
+//! across chunks; a single `IN` list of 2,000 IDs would also pass on every backend's bound-parameter limit.
 //!
 //! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result};
+use domain::audit::{AuditAction, EntityType};
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Description, Item, ItemState, Kind, Need, NewItem, Title};
@@ -17,6 +18,7 @@ use domain::validation::Field;
 use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
 use googletest::prelude::*;
 use store::DatabaseConnection;
+use store::audit::{AuditCursor, AuditQuery, AuditScope, NewAuditEntry};
 use uuid::Uuid;
 
 const HEAPS: usize = 2_000;
@@ -28,6 +30,7 @@ fn at(millis: i64) -> Result<Timestamp> {
 struct Fixture {
     db: DatabaseConnection,
     user: UserId,
+    team: TeamId,
     heaps: Vec<HeapId>,
 }
 
@@ -75,6 +78,7 @@ async fn team_with_heaps() -> Result<Fixture> {
     Ok(Fixture {
         db,
         user: user.id,
+        team: team.id,
         heaps,
     })
 }
@@ -173,5 +177,87 @@ async fn the_closed_list_over_more_heaps_than_one_chunk_keeps_the_most_recent_ac
         closed.iter().map(|item| item.id).collect::<Vec<_>>(),
         elements_are![eq(&newest), eq(&middle)]
     );
+    Ok(())
+}
+
+/// Records an entry of `action` about a new entity in `heap_id` at `created_at`, and returns its ID.
+async fn add_entry(f: &Fixture, heap_id: HeapId, action: AuditAction, created_at: i64) -> Result<Uuid> {
+    let entry = NewAuditEntry {
+        id: Uuid::now_v7(),
+        team_id: f.team,
+        heap_id: Some(heap_id),
+        actor: f.user,
+        action,
+        entity_type: EntityType::Item,
+        entity_id: Uuid::now_v7(),
+        diff: serde_json::json!({}),
+        run_id: None,
+        created_at: at(created_at)?,
+    };
+    store::audit::insert_audit_entry(&f.db, &entry).await?;
+    Ok(entry.id)
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_history_over_more_heaps_than_one_chunk_pages_through_every_chunk_in_order() -> Result<()> {
+    // Arrange: two groups, the first spanning two chunks and the second reading item creations only.
+    let f = team_with_heaps().await?;
+    let all = AuditAction::ALL.to_vec();
+    let groups = vec![
+        (f.heaps[..HEAPS / 2].to_vec(), all.clone()),
+        (f.heaps[HEAPS / 2..].to_vec(), vec![AuditAction::ItemCreated]),
+    ];
+    let mut expected = Vec::new();
+    // Interleaved across chunks, with entries of different chunks in the same millisecond.
+    for (number, (heap, created_at)) in [
+        (0, 50),
+        (HEAPS - 1, 50),
+        (499, 40),
+        (500, 50),
+        (HEAPS / 2, 30),
+        (999, 30),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let action = if number % 2 == 0 {
+            AuditAction::ItemCreated
+        } else {
+            AuditAction::ItemUpdated
+        };
+        let id = add_entry(&f, f.heaps[heap], action, created_at).await?;
+        // The second group doesn't read updates.
+        if heap < HEAPS / 2 || action == AuditAction::ItemCreated {
+            expected.push((created_at, id));
+        }
+    }
+    expected.sort_by(|a, b| b.cmp(a));
+    let expected: Vec<Uuid> = expected.into_iter().map(|(_, id)| id).collect();
+    let query = AuditQuery {
+        scope: AuditScope::Heaps(&groups),
+        entity_id: None,
+        actions: &all,
+        after: None,
+        limit: 2,
+    };
+
+    // Act
+    let mut paged = Vec::new();
+    let mut after = None;
+    loop {
+        let page = store::audit::list_audit_entries(&f.db, AuditQuery { after, ..query }).await?;
+        let Some(last) = page.last() else { break };
+        after = Some(AuditCursor {
+            created_at: last.created_at,
+            id: last.id,
+        });
+        paged.extend(page.iter().map(|entry| entry.id));
+    }
+    let whole = store::audit::list_audit_entries(&f.db, AuditQuery { limit: 100, ..query }).await?;
+
+    // Assert
+    expect_that!(whole.iter().map(|entry| entry.id).collect::<Vec<_>>(), eq(&expected));
+    expect_that!(paged, eq(&expected));
     Ok(())
 }
