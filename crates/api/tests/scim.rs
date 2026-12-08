@@ -112,15 +112,16 @@ fn sam() -> Claims {
     Claims::verified("subject-sam", "sam@example.test", "Sam Doe").with_claim("groups", json!([]))
 }
 
-/// Starts a sign-in at the provider and returns the callback's answer after it vouched for `claims`, and the state.
+/// Starts a sign-in at the provider and returns the callback's answer after it vouched for `claims`, and the sign-in
+/// cookie.
 async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> {
-    let (code, state) = start_sign_in(h, claims).await?;
-    let answered = callback(h, &code, &state).await?;
-    Ok((answered, state))
+    let (code, state, cookie) = start_sign_in(h, claims).await?;
+    let answered = callback(h, &code, &state, &cookie).await?;
+    Ok((answered, cookie))
 }
 
-/// Starts a sign-in at the provider and returns the code it gave for `claims`, and the state.
-async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String)> {
+/// Starts a sign-in at the provider and returns the code it gave for `claims`, the state and the sign-in cookie.
+async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String, String)> {
     let start = h
         .app
         .send_with(Method::GET, "/api/v1/auth/oidc/start", None, None, &[])
@@ -128,18 +129,20 @@ async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String)> 
     let location = start.headers.get(header::LOCATION).context("no Location")?.to_str()?;
     let request = oidc::parse_authorization(location)?;
     let code = h.provider.code_for(&request, claims);
-    Ok((code, request.state))
+    let cookie = oidc::oidc_cookie(&start.headers).context("no sign-in cookie")?;
+    Ok((code, request.state, cookie))
 }
 
-/// The provider's redirect back to the callback with `code` and `state`, from the browser that started the sign-in.
-async fn callback(h: &Harness, code: &str, state: &str) -> Result<TestResponse> {
+/// The provider's redirect back to the callback with `code` and `state`, from the browser that started the sign-in,
+/// with its `cookie`.
+async fn callback(h: &Harness, code: &str, state: &str, cookie: &str) -> Result<TestResponse> {
     h.app
         .send_with(
             Method::GET,
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={state}"))],
+            &[("cookie", &format!("upheap_oidc={cookie}"))],
         )
         .await
 }
@@ -151,21 +154,21 @@ async fn first_sign_in(h: &Harness, claims: Claims) -> Result<String> {
 
 /// A first sign-in through the username step, registering `username`. Returns their session.
 async fn first_sign_in_as(h: &Harness, claims: Claims, username: &str) -> Result<String> {
-    let (_, state) = sign_in(h, claims).await?;
-    let registered = register(h, &state, username).await?;
+    let (_, cookie) = sign_in(h, claims).await?;
+    let registered = register(h, &cookie, username).await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
     registered.session_cookie.context("no session cookie")
 }
 
-/// The username step of the sign-in `state` names, from the browser that started it, registering `username`.
-async fn register(h: &Harness, state: &str, username: &str) -> Result<TestResponse> {
+/// The username step of the sign-in `cookie` belongs to, registering `username`.
+async fn register(h: &Harness, cookie: &str, username: &str) -> Result<TestResponse> {
     h.app
         .send_with(
             Method::POST,
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": username })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={state}"))],
+            &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
         )
         .await
 }
@@ -1123,12 +1126,12 @@ async fn a_provider_sign_in_during_the_deactivation_of_the_last_record_is_refuse
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
         let first = first_sign_in_as(&h, claims.clone(), &format!("person{round}")).await?;
         let user_id = user_id_of(&me(&h.app, &first).await?)?;
-        let (code, state) = start_sign_in(&h, claims).await?;
+        let (code, state, cookie) = start_sign_in(&h, claims).await?;
         let off = json!([{ "op": "replace", "value": { "active": false } }]);
 
         // Act
         let path = format!("/scim/v2/Users/{record}");
-        let (signed_in, deactivated) = race(round, callback(&h, &code, &state), patch(&h, &path, off)).await;
+        let (signed_in, deactivated) = race(round, callback(&h, &code, &state, &cookie), patch(&h, &path, off)).await;
         let (signed_in, deactivated) = (signed_in?, deactivated?);
         let left_signed_in = match &signed_in.session_cookie {
             Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
@@ -1159,13 +1162,13 @@ async fn a_first_provider_sign_in_during_the_deactivation_of_the_record_is_refus
         let email = format!("person{round}@example.test");
         let record = push_user(&h, &email, Some(&subject), true).await?;
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let (_, state) = sign_in(&h, claims).await?;
+        let (_, cookie) = sign_in(&h, claims).await?;
         let off = json!([{ "op": "replace", "value": { "active": false } }]);
 
         // Act
         let path = format!("/scim/v2/Users/{record}");
         let username = format!("person{round}");
-        let (registered, deactivated) = race(round, register(&h, &state, &username), patch(&h, &path, off)).await;
+        let (registered, deactivated) = race(round, register(&h, &cookie, &username), patch(&h, &path, off)).await;
         let (registered, deactivated) = (registered?, deactivated?);
         let left_signed_in = match &registered.session_cookie {
             Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
@@ -1194,7 +1197,7 @@ async fn a_first_provider_sign_in_during_the_creation_of_an_inactive_record_is_r
         let subject = format!("subject-{round}");
         let email = format!("person{round}@example.test");
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let (_, state) = sign_in(&h, claims).await?;
+        let (_, cookie) = sign_in(&h, claims).await?;
         let inactive = json!({
             "schemas": [USER_SCHEMA], "userName": email, "externalId": subject, "active": false
         });
@@ -1203,7 +1206,7 @@ async fn a_first_provider_sign_in_during_the_creation_of_an_inactive_record_is_r
         let username = format!("person{round}");
         let (registered, created) = race(
             round,
-            register(&h, &state, &username),
+            register(&h, &cookie, &username),
             scim(&h, Method::POST, "/scim/v2/Users", Some(inactive)),
         )
         .await;
@@ -1237,13 +1240,13 @@ async fn a_first_provider_sign_in_while_an_inactive_record_moves_onto_the_person
         let email = format!("person{round}@example.test");
         let record = push_user(&h, &email, Some(&format!("elsewhere-{round}")), false).await?;
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let (_, state) = sign_in(&h, claims).await?;
+        let (_, cookie) = sign_in(&h, claims).await?;
         let moved = json!([{ "op": "replace", "path": "externalId", "value": subject }]);
 
         // Act
         let path = format!("/scim/v2/Users/{record}");
         let username = format!("person{round}");
-        let (registered, patched) = race(round, register(&h, &state, &username), patch(&h, &path, moved)).await;
+        let (registered, patched) = race(round, register(&h, &cookie, &username), patch(&h, &path, moved)).await;
         let (registered, patched) = (registered?, patched?);
         let left_signed_in = match &registered.session_cookie {
             Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
