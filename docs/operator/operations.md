@@ -148,7 +148,7 @@ Someone who uploads an image and publishes a version naming it more than 24 hour
 between and removed it. The publish is then refused (`missing_image`, naming the address) and nothing is written;
 uploading the same bytes again gives the same address, and the publish goes through. Uploading an image the item
 already has doesn't make it new, so a publish retried long after its upload can meet the same refusal even though its
-images were just uploaded; the CLI's hint says to put the file's path back in the source, so it uploads it again. A
+images were just uploaded; running the same command again uploads them, since the item no longer has them. A
 version published before publishing checked its images may still name one that is gone and show it broken; uploading
 the same bytes again fixes every version that names it.
 

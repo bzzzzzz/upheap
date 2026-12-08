@@ -331,7 +331,10 @@ async fn doc_add_naming_an_image_address_the_item_lacks_is_refused_with_the_addr
         added.stderr,
         contains_substring(format!("error: the item has no image {address} (missing_image)"))
     );
-    expect_that!(added.stderr, contains_substring("hint: put the image's file path back"));
+    expect_that!(
+        added.stderr,
+        contains_substring("hint: where the source names the image by its address")
+    );
     expect_that!(listed.stdout, eq(""));
     Ok(())
 }

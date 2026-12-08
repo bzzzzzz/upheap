@@ -66,7 +66,9 @@ The title is `--title`, or else the rest of the first `# ` line of the file. A p
 `revise` adds a version and the earlier ones stay readable. An image the file names by a local path, `![mockup](./mockup.png)`, is uploaded by `add` and `revise`, and its path
 is replaced by its address, `image:` and its hash, so the published source names it wherever it is read. A relative
 path is from the file's folder, or the current folder with `--file -`. PNG, JPEG, GIF and WebP are accepted; SVG is
-not. A source that already has `image:` addresses, as `doc show` prints it, publishes again with no upload. An `image:` address the item has no image for is refused (`missing_image`), naming the address, and nothing is published: put the image's file path back in its place, so `add` or `revise` uploads it, and publish again. A ` ```html `
+not. A source that already has `image:` addresses, as `doc show` prints it, publishes again with no upload. An
+`image:` address the item has no image for is refused (`missing_image`), naming the address, and nothing is published:
+put the image's file path back in its place, so `add` or `revise` uploads it, and publish again. A ` ```html `
 block holds a mockup or widget: HTML with inline CSS and SVG, shown live in a sandboxed frame in the web app, where it
 can't reach your session. Scripts don't run; interaction is CSS only (`:hover`, `:checked`, `<details>`). Every block
 shows who published it above its frame. Images go in only as `data:` URLs, a block holds at most 256 KB (a bigger one

@@ -337,6 +337,7 @@ mod tests {
         );
         Ok(())
     }
+
     #[gtest]
     #[tokio::test]
     async fn a_version_naming_an_image_removed_since_its_upload_is_refused_until_it_is_uploaded_again()

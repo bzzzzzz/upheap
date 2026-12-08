@@ -398,8 +398,8 @@ impl CliError {
         }
         if self.problem().is_some_and(|problem| problem.code == "missing_image") {
             return Some(
-                "put the image's file path back in the source in place of that address, so upheap uploads it, and \
-                 publish again"
+                "where the source names the image by its address, put the image's file path back in its place, so \
+                 upheap uploads it; then publish again"
                     .to_owned(),
             );
         }
@@ -757,8 +757,8 @@ mod tests {
         expect_that!(
             error.to_message().last(),
             some(eq(
-                "hint: put the image's file path back in the source in place of that address, so upheap uploads it, \
-                 and publish again"
+                "hint: where the source names the image by its address, put the image's file path back in its place, \
+                 so upheap uploads it; then publish again"
             ))
         );
     }
