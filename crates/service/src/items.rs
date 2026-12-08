@@ -115,6 +115,9 @@ pub struct ItemView {
     /// The note each of the steps was made from, by step number, for the steps whose note the caller may see. Empty
     /// where `steps` is `None`.
     pub step_origins: HashMap<StepNumber, ItemOrigin>,
+    /// Who added each of the steps, by step number, for the steps whose author is known. Empty where `steps` is
+    /// `None`.
+    pub step_creators: HashMap<StepNumber, User>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     pub not_sent: Option<NotSent>,
     /// The time of the newest entry of the item's history, as a response for one item reads it. `None` in lists, and on
@@ -563,6 +566,7 @@ impl Services {
                 agent_state: AgentState::None,
                 origin: None,
                 step_origins: HashMap::new(),
+                step_creators: HashMap::new(),
                 not_sent: None,
                 changed_at: None,
             }
@@ -838,6 +842,7 @@ impl Services {
                     agent_state: AgentState::None,
                     origin: None,
                     step_origins: HashMap::new(),
+                    step_creators: HashMap::new(),
                     not_sent: None,
                     changed_at: None,
                 }
@@ -958,6 +963,8 @@ impl Services {
                 item.id,
                 placement,
                 fields,
+                principal.user_id,
+                principal.run,
                 now,
             ));
         }
@@ -1059,6 +1066,11 @@ impl Services {
         );
         let values = describe_values(&item, &parameters);
         let blocked = item.state.kind() == StateKind::Blocked;
+        // The creator added every step.
+        let step_creators = steps
+            .iter()
+            .filter_map(|step| Some((step.number, created_by.clone()?)))
+            .collect();
         // New items have no closer and nothing made from them, and their blocker is not gone.
         Ok(ItemView {
             became: Some(Vec::new()),
@@ -1095,6 +1107,7 @@ impl Services {
             turn,
             origin,
             step_origins: HashMap::new(),
+            step_creators,
             not_sent,
             // The time of its `item_created` entry.
             changed_at: Some(now),
@@ -1616,6 +1629,21 @@ pub(crate) async fn build_item_view(
         }
         step_origins.insert(step.number, ItemOrigin { item: note, heap, team });
     }
+    let creator_ids: Vec<UserId> = steps
+        .iter()
+        .filter_map(|step| step.created_by)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let creators: HashMap<UserId, User> = store::users::list_users(db, &creator_ids)
+        .await?
+        .into_iter()
+        .map(|user| (user.id, user))
+        .collect();
+    let step_creators = steps
+        .iter()
+        .filter_map(|step| Some((step.number, pick_user(&creators, step.created_by)?)))
+        .collect();
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();
     let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some())
@@ -1655,6 +1683,7 @@ pub(crate) async fn build_item_view(
         became_steps: Some(became_steps),
         became_heaps: Some(became_heaps),
         step_origins,
+        step_creators,
         not_sent: None,
         changed_at,
         created_by,

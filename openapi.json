@@ -13579,7 +13579,9 @@
           "email_changed",
           "email_confirmed",
           "operator_granted",
-          "operator_removed"
+          "operator_removed",
+          "default_heap_changed",
+          "item_opening_changed"
         ]
       },
       "AccountHistory": {
@@ -20811,6 +20813,8 @@
           "state",
           "version",
           "origin",
+          "created_by",
+          "run_id",
           "allowed_actions"
         ],
         "properties": {
@@ -20826,6 +20830,17 @@
               "null"
             ],
             "description": "Markdown; `null` when there is none."
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef",
+                "description": "Who added it. `null` when unknown, as for a step added before steps recorded it."
+              }
+            ]
           },
           "id": {
             "type": "string",
@@ -20847,6 +20862,14 @@
                 "description": "The note this step was made from (`POST …/to-step`), in the task's team. `null` for a step that wasn't made\nfrom a note."
               }
             ]
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run an agent added it in; `null` for a step a person added, or an unknown one."
           },
           "state": {
             "$ref": "#/components/schemas/StepState"

@@ -1,5 +1,6 @@
 //! The account history on `GET /me/history`: the caller's password changes, reset links made for them and passwords
-//! set with a link, and their own heap priority changes, worded by the server, newest first, and nobody else's.
+//! set with a link, and their own settings (heap priority, default heap, how items open), worded by the server, newest
+//! first, and nobody else's.
 
 mod common;
 
@@ -376,6 +377,138 @@ async fn an_entry_without_a_name_says_a_heap_once_the_person_has_left_its_team()
     expect_that!(
         field(entries(&listed), "description"),
         elements_are![eq(&"You changed your priority for a heap from 1 to 3.")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn default_heap_changes_are_listed_with_the_heaps_names() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register(EMAIL).await?;
+    let (team, first) = app.shared_heap(&ada).await?;
+    let team_url = app.team_url(&team).await?;
+    let made = app
+        .send(
+            Method::POST,
+            &format!("{team_url}/heaps"),
+            Some(&ada),
+            Some(json!({ "name": "Second" })),
+        )
+        .await?;
+    let second = made.body["id"].as_str().context("no heap id")?.to_owned();
+
+    // Act
+    app.set_default(&ada, &first).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    app.set_default(&ada, &second).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    app.clear_default(&ada, &second).await?;
+    let listed = history(&app, &ada, "").await?;
+
+    // Assert
+    expect_that!(field(entries(&listed), "kind"), each(eq(&"default_heap_changed")));
+    expect_that!(
+        field(entries(&listed), "description"),
+        elements_are![
+            eq(&"You cleared your default heap."),
+            eq(&"You changed your default heap from Shared to Second."),
+            eq(&"You made Shared your default heap."),
+        ]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_default_heap_entry_without_names_reads_the_heaps_current_name() -> Result<()> {
+    // Arrange: an entry written before the names were recorded, then the heap renamed.
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register(EMAIL).await?;
+    let (_, heap) = app.shared_heap(&ada).await?;
+    app.set_default(&ada, &heap).await?;
+    app.strip_audit_names(&user_id(&app, &ada).await?).await?;
+    let heap_path = app.heap_url(&heap).await?;
+    let read = app.send(Method::GET, &heap_path, Some(&ada), None).await?;
+    app.patch(&ada, &heap_path, &read.body["version"], json!({ "name": "Renamed" }))
+        .await?;
+
+    // Act
+    let listed = history(&app, &ada, "").await?;
+
+    // Assert
+    expect_that!(
+        field(entries(&listed), "description"),
+        elements_are![eq(&"You made Renamed your default heap.")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn item_opening_changes_are_listed() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register(EMAIL).await?;
+    let put = async |way: &str| {
+        app.send(
+            Method::PUT,
+            "/api/v1/me/item-opening",
+            Some(&ada),
+            Some(json!({ "item_opening": way })),
+        )
+        .await
+    };
+
+    // Act
+    put("full_screen").await?;
+    app.clock.advance(Duration::from_minutes(1));
+    put("pane").await?;
+    let listed = history(&app, &ada, "").await?;
+
+    // Assert
+    expect_that!(field(entries(&listed), "kind"), each(eq(&"item_opening_changed")));
+    expect_that!(
+        field(entries(&listed), "description"),
+        elements_are![
+            eq(&"You set items to open beside the list."),
+            eq(&"You set items to open full screen."),
+        ]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_default_heap_of_a_team_the_person_left_is_not_named_when_replaced() -> Result<()> {
+    // Arrange: Bob's default is a heap of Ada's team; he is removed and the heap renamed.
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register(EMAIL).await?;
+    let (bob, _) = app.register("bob@example.test").await?;
+    let bob_id = user_id(&app, &bob).await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    app.add_member(&team, &bob_id, Role::Member).await?;
+    app.set_default(&bob, &heap).await?;
+    let removed = app
+        .send(Method::DELETE, &app.member_url(&team, &bob_id).await?, Some(&ada), None)
+        .await?;
+    anyhow::ensure!(removed.status.is_success(), "remove: {}", removed.body);
+    let heap_path = app.heap_url(&heap).await?;
+    let read = app.send(Method::GET, &heap_path, Some(&ada), None).await?;
+    app.patch(&ada, &heap_path, &read.body["version"], json!({ "name": "Secret" }))
+        .await?;
+    let (_, own) = app.shared_heap(&bob).await?;
+
+    // Act
+    app.clock.advance(Duration::from_minutes(1));
+    app.set_default(&bob, &own).await?;
+    let listed = history(&app, &bob, "").await?;
+
+    // Assert
+    expect_that!(
+        field(entries(&listed), "description")[0],
+        eq("You changed your default heap to Shared.")
     );
     Ok(())
 }

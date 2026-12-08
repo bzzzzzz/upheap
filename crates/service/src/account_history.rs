@@ -1,18 +1,18 @@
 //! A user's account history: the password changes, reset links and resets recorded about them, the address changes
 //! asked and made, the address confirmations, the sign-in provider's turn-offs and turn-ons, an operator's
-//! turn-offs, turn-ons and role changes, and their own heap priority changes (architecture.md, Authentication and
-//! authorization).
+//! turn-offs, turn-ons and role changes, and their own settings: heap priorities, the default heap and how items open
+//! (architecture.md, Authentication and authorization).
 //!
-//! The entries are the audit log's, in the user's personal team where their account entries go. A heap priority
-//! change is recorded there and not in the heap's team, since the value is private to the user. Each entry's sentence
-//! is made from its diff on reading, so a wording fix reaches old entries. A user reads their own history; an operator
-//! reads anyone's, worded for the operator.
+//! The entries are the audit log's, in the user's personal team where their account entries go. A heap priority or
+//! default heap change is recorded there and not in the heap's team, since the value is private to the user. Each
+//! entry's sentence is made from its diff on reading, so a wording fix reaches old entries. A user reads their own
+//! history; an operator reads anyone's, worded for the operator.
 
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::{AuditAction, AuditField};
 use domain::due::describe_time;
-use domain::user::User;
+use domain::user::{ItemOpening, User};
 use domain::{HeapId, TeamId, Timestamp, UserId};
 use jiff::tz::TimeZone;
 use serde_json::Value;
@@ -47,11 +47,13 @@ pub enum AccountEventKind {
     EmailConfirmed,
     OperatorGranted,
     OperatorRemoved,
+    DefaultHeapChanged,
+    ItemOpeningChanged,
 }
 
 impl AccountEventKind {
     /// Every kind. The actions the history reads are derived from it, so a new kind is read as soon as it's listed.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::PasswordChanged,
         Self::PasswordResetLinkMade,
         Self::PasswordReset,
@@ -63,6 +65,8 @@ impl AccountEventKind {
         Self::EmailConfirmed,
         Self::OperatorGranted,
         Self::OperatorRemoved,
+        Self::DefaultHeapChanged,
+        Self::ItemOpeningChanged,
     ];
 
     /// The audit action a kind is recorded as.
@@ -79,6 +83,8 @@ impl AccountEventKind {
             Self::EmailConfirmed => AuditAction::EmailConfirmed,
             Self::OperatorGranted => AuditAction::OperatorGranted,
             Self::OperatorRemoved => AuditAction::OperatorRemoved,
+            Self::DefaultHeapChanged => AuditAction::DefaultHeapChanged,
+            Self::ItemOpeningChanged => AuditAction::ItemOpeningChanged,
         }
     }
 
@@ -120,8 +126,8 @@ enum Voice<'a> {
 
 impl Services {
     /// The caller's own password changes, reset links made for them, passwords set with one, address changes asked
-    /// and made, the sign-in provider's and an operator's turn-offs and turn-ons, and heap priority changes, newest
-    /// first. `limit` is clamped to 1..=[`crate::audit_log::MAX_AUDIT_PAGE`].
+    /// and made, the sign-in provider's and an operator's turn-offs and turn-ons, and changes to their own settings,
+    /// newest first. `limit` is clamped to 1..=[`crate::audit_log::MAX_AUDIT_PAGE`].
     pub async fn list_account_history(
         &self,
         principal: Principal,
@@ -195,7 +201,7 @@ impl Services {
                 Some(AccountEvent {
                     id: entry.id,
                     kind,
-                    description: describe_account_event(kind, &entry.diff, heap_name(&entry.diff, &names), voice),
+                    description: describe_account_event(kind, &entry.diff, &names, voice),
                     created_at: entry.created_at,
                     created_label: describe_time(entry.created_at, tz),
                 })
@@ -225,8 +231,9 @@ impl Services {
             .collect())
     }
 
-    /// The current names of the heaps that priority entries without a recorded name point to, by heap ID. Only heaps
-    /// of teams the caller is still in: a heap they left may have been renamed since, and that name isn't theirs to see.
+    /// The current names of the heaps that priority and default heap entries without a recorded name point to, by heap
+    /// ID. Only heaps of teams the caller is still in: a heap they left may have been renamed since, and that name
+    /// isn't theirs to see.
     async fn heap_names_for(
         &self,
         principal: Principal,
@@ -234,9 +241,18 @@ impl Services {
     ) -> Result<HashMap<HeapId, String>, ServiceError> {
         let ids: Vec<HeapId> = entries
             .iter()
-            .filter(|entry| entry.action == AuditAction::HeapPriorityChanged)
-            .filter(|entry| recorded_name(&entry.diff).is_none())
-            .filter_map(|entry| diff_heap_id(&entry.diff))
+            .flat_map(|entry| match entry.action {
+                AuditAction::HeapPriorityChanged if recorded_name(&entry.diff).is_none() => {
+                    vec![diff_heap_id(&entry.diff)]
+                }
+                AuditAction::DefaultHeapChanged => ["before", "after"]
+                    .into_iter()
+                    .filter(|side| side_name(&entry.diff, side).is_none())
+                    .map(|side| side_heap_id(&entry.diff, side))
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .flatten()
             .collect();
         if ids.is_empty() {
             return Ok(HashMap::new());
@@ -259,9 +275,22 @@ fn recorded_name(diff: &Value) -> Option<&str> {
     diff.get(AuditField::Name.code()).and_then(Value::as_str)
 }
 
+fn parse_heap_id(id: &Value) -> Option<HeapId> {
+    Some(HeapId::from_uuid(id.as_str()?.parse().ok()?))
+}
+
 fn diff_heap_id(diff: &Value) -> Option<HeapId> {
-    let id = diff.get(AuditField::HeapId.code())?.as_str()?;
-    Some(HeapId::from_uuid(id.parse().ok()?))
+    parse_heap_id(diff.get(AuditField::HeapId.code())?)
+}
+
+/// One side, `before` or `after`, of a default heap entry's recorded name.
+fn side_name<'a>(diff: &'a Value, side: &str) -> Option<&'a str> {
+    diff.get(AuditField::Name.code())?.get(side)?.as_str()
+}
+
+/// One side, `before` or `after`, of a default heap entry's heap.
+fn side_heap_id(diff: &Value, side: &str) -> Option<HeapId> {
+    parse_heap_id(diff.get(AuditField::HeapId.code())?.get(side)?)
 }
 
 /// The heap's name for a priority entry: the one recorded with it, else the heap's current name.
@@ -269,9 +298,41 @@ fn heap_name<'a>(diff: &'a Value, current: &'a HashMap<HeapId, String>) -> Optio
     recorded_name(diff).or_else(|| current.get(&diff_heap_id(diff)?).map(String::as_str))
 }
 
+/// The sentence for a default heap entry. Each side names its heap by the name recorded with it, else the heap's
+/// current name; a side without a heap is no default. A new default is "a heap" without a name, and a replaced one
+/// without a name is left out.
+fn describe_default_heap(diff: &Value, current: &HashMap<HeapId, String>) -> String {
+    let Some(heap_ids) = diff.get(AuditField::HeapId.code()) else {
+        return "You changed your default heap.".to_owned();
+    };
+    // `None` for no heap, `Some(None)` for a heap without a name.
+    let heap = |side: &str| -> Option<Option<&str>> {
+        let id = heap_ids.get(side).filter(|id| !id.is_null())?;
+        Some(side_name(diff, side).or_else(|| current.get(&parse_heap_id(id)?).map(String::as_str)))
+    };
+    match (heap("before"), heap("after")) {
+        (None, Some(after)) => format!("You made {} your default heap.", after.unwrap_or("a heap")),
+        (Some(Some(before)), Some(after)) => {
+            format!(
+                "You changed your default heap from {before} to {}.",
+                after.unwrap_or("a heap")
+            )
+        }
+        (Some(None), Some(after)) => format!("You changed your default heap to {}.", after.unwrap_or("a heap")),
+        (Some(_), None) => "You cleared your default heap.".to_owned(),
+        (None, None) => "You changed your default heap.".to_owned(),
+    }
+}
+
 /// The sentence for an account entry. The count of ended sign-ins comes from the diff; without a readable one the
-/// sentence leaves it out. A priority change names the heap by `heap_name`, or "a heap" without one.
-fn describe_account_event(kind: AccountEventKind, diff: &Value, heap_name: Option<&str>, voice: Voice<'_>) -> String {
+/// sentence leaves it out. A priority or default heap change names the heap by the name recorded with it, else its
+/// name in `current_heap_names`, else "a heap".
+fn describe_account_event(
+    kind: AccountEventKind,
+    diff: &Value,
+    current_heap_names: &HashMap<HeapId, String>,
+    voice: Voice<'_>,
+) -> String {
     let ended = diff.get(AuditField::EndedSignIns.code()).and_then(Value::as_u64);
     let made_by = diff.get(AuditField::MadeBy.code()).and_then(Value::as_str);
     let by_operator = made_by == Some("operator");
@@ -318,7 +379,7 @@ fn describe_account_event(kind: AccountEventKind, diff: &Value, heap_name: Optio
         (AccountEventKind::AccountDeactivated, None) => "Turned off by your sign-in provider.".to_owned(),
         (AccountEventKind::AccountReactivated, _) => "Turned back on by your sign-in provider.".to_owned(),
         (AccountEventKind::HeapPriorityChanged, _) => {
-            let heap = heap_name.unwrap_or("a heap");
+            let heap = heap_name(diff, current_heap_names).unwrap_or("a heap");
             let priority = diff.get(AuditField::Priority.code());
             let number = |side: &str| priority.and_then(|p| p.get(side)).and_then(Value::as_i64);
             match (number("before"), number("after")) {
@@ -326,6 +387,17 @@ fn describe_account_event(kind: AccountEventKind, diff: &Value, heap_name: Optio
                     format!("You changed your priority for {heap} from {before} to {after}.")
                 }
                 _ => format!("You changed your priority for {heap}."),
+            }
+        }
+        (AccountEventKind::DefaultHeapChanged, _) => describe_default_heap(diff, current_heap_names),
+        (AccountEventKind::ItemOpeningChanged, _) => {
+            let after = diff
+                .get(AuditField::ItemOpening.code())
+                .and_then(|way| way.get("after"));
+            match after.and_then(Value::as_str).and_then(ItemOpening::from_code) {
+                Some(ItemOpening::FullScreen) => "You set items to open full screen.".to_owned(),
+                Some(ItemOpening::Pane) => "You set items to open beside the list.".to_owned(),
+                None => "You changed how items open.".to_owned(),
             }
         }
         (AccountEventKind::EmailChangeAsked, _) => {
@@ -374,15 +446,84 @@ mod tests {
     use super::*;
 
     fn describe(kind: AccountEventKind, diff: Value) -> String {
-        describe_account_event(kind, &diff, None, Voice::Own)
+        describe_account_event(kind, &diff, &HashMap::new(), Voice::Own)
     }
 
     fn describe_for_operator(kind: AccountEventKind, diff: Value, by: Option<&str>) -> String {
-        describe_account_event(kind, &diff, None, Voice::Operator { by })
+        describe_account_event(kind, &diff, &HashMap::new(), Voice::Operator { by })
     }
 
-    fn describe_heap(diff: Value, name: Option<&str>) -> String {
-        describe_account_event(AccountEventKind::HeapPriorityChanged, &diff, name, Voice::Own)
+    /// A priority entry, with `name` recorded in it.
+    fn describe_heap(mut diff: Value, name: Option<&str>) -> String {
+        if let Some(name) = name {
+            diff["name"] = json!(name);
+        }
+        describe(AccountEventKind::HeapPriorityChanged, diff)
+    }
+
+    const OLD: &str = "00000000-0000-0000-0000-000000000014";
+    const NEW: &str = "00000000-0000-0000-0000-000000000015";
+
+    fn describe_default(diff: Value, current: &[(&str, &str)]) -> String {
+        let current = current
+            .iter()
+            .map(|(id, name)| (HeapId::from_uuid(id.parse().unwrap()), (*name).to_owned()))
+            .collect();
+        describe_account_event(AccountEventKind::DefaultHeapChanged, &diff, &current, Voice::Own)
+    }
+
+    #[test]
+    fn a_default_heap_change_names_the_recorded_heaps() {
+        let set = json!({ "heap_id": { "before": null, "after": NEW }, "name": { "before": null, "after": "Garden" } });
+        let moved = json!({
+            "heap_id": { "before": OLD, "after": NEW },
+            "name": { "before": "Launch", "after": "Garden" },
+        });
+        let cleared =
+            json!({ "heap_id": { "before": OLD, "after": null }, "name": { "before": "Launch", "after": null } });
+        assert_eq!(
+            describe_default(set, &[(NEW, "Renamed")]),
+            "You made Garden your default heap."
+        );
+        assert_eq!(
+            describe_default(moved, &[]),
+            "You changed your default heap from Launch to Garden."
+        );
+        assert_eq!(describe_default(cleared, &[]), "You cleared your default heap.");
+    }
+
+    #[test]
+    fn a_default_heap_change_without_names_reads_the_current_names_or_says_a_heap() {
+        let moved = json!({ "heap_id": { "before": OLD, "after": NEW } });
+        assert_eq!(
+            describe_default(moved.clone(), &[(NEW, "Garden")]),
+            "You changed your default heap to Garden."
+        );
+        assert_eq!(
+            describe_default(
+                json!({ "heap_id": { "before": OLD, "after": NEW }, "name": { "before": null, "after": null } }),
+                &[(OLD, "Launch")]
+            ),
+            "You changed your default heap from Launch to a heap."
+        );
+        assert_eq!(describe_default(json!({}), &[]), "You changed your default heap.");
+    }
+
+    #[test]
+    fn an_item_opening_change_says_how_items_open_now() {
+        let opening = |before, after| json!({ "item_opening": { "before": before, "after": after } });
+        assert_eq!(
+            describe(AccountEventKind::ItemOpeningChanged, opening("pane", "full_screen")),
+            "You set items to open full screen."
+        );
+        assert_eq!(
+            describe(AccountEventKind::ItemOpeningChanged, opening("full_screen", "pane")),
+            "You set items to open beside the list."
+        );
+        assert_eq!(
+            describe(AccountEventKind::ItemOpeningChanged, opening("pane", "sideways")),
+            "You changed how items open."
+        );
     }
 
     #[test]
@@ -597,7 +738,7 @@ mod tests {
     #[test]
     fn the_role_changes_read_the_same_in_both_views() {
         for voice in [Voice::Own, Voice::Operator { by: None }] {
-            let say = |kind| describe_account_event(kind, &json!({}), None, voice);
+            let say = |kind| describe_account_event(kind, &json!({}), &HashMap::new(), voice);
             assert_eq!(
                 say(AccountEventKind::OperatorGranted),
                 "Made an operator from the server."

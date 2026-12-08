@@ -118,7 +118,8 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
                 .iter()
                 .map(|step| {
                     let origin = view.step_origins.remove(&step.number).map(to_item_origin_dto);
-                    StepDto::new(step, &allowance.step_actions, origin)
+                    let created_by = view.step_creators.get(&step.number).map(UserRefDto::from);
+                    StepDto::new(step, &allowance.step_actions, origin, created_by)
                 })
                 .collect()
         }),

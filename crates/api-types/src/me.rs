@@ -158,6 +158,10 @@ pub enum AccountEventKindDto {
     OperatorGranted,
     /// The server's shell took the operator role from the account.
     OperatorRemoved,
+    /// The user set, changed or cleared their default heap.
+    DefaultHeapChanged,
+    /// The user changed how items open from a list.
+    ItemOpeningChanged,
     /// A kind this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
     /// schema.
     #[serde(other, skip_serializing)]

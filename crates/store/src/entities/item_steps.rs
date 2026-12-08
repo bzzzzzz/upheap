@@ -14,6 +14,8 @@ pub struct Model {
     pub state: String,
     /// The note that became this step.
     pub origin_id: Option<String>,
+    pub created_by: Option<String>,
+    pub run_id: Option<String>,
     pub created_at: i64,
     pub version: i32,
 }

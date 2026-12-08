@@ -2802,7 +2802,7 @@ export interface components {
          * @description What happened to the account.
          * @enum {string}
          */
-        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "default_heap_changed" | "item_opening_changed";
         /** @description A page of the caller's account history, newest first. */
         AccountHistory: {
             entries: components["schemas"]["AccountEvent"][];
@@ -5861,6 +5861,7 @@ export interface components {
             allowed_actions: components["schemas"]["StepAction"][];
             /** @description Markdown; `null` when there is none. */
             context?: string | null;
+            created_by: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
             /**
@@ -5870,6 +5871,11 @@ export interface components {
              */
             number: number;
             origin: null | components["schemas"]["ItemOrigin"];
+            /**
+             * Format: uuid
+             * @description The run an agent added it in; `null` for a step a person added, or an unknown one.
+             */
+            run_id: string | null;
             state: components["schemas"]["StepState"];
             title: string;
             /**
