@@ -23,7 +23,10 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
    commit in one transaction. A never-confirmed account with nothing in it is not domain data: nobody proved the
    address or signed in, so a person made nothing in it. It is a sign-up in flight, like an identity-provider sign-in
-   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own.
+   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own. A
+   document image no version of its item names isn't domain data either: nothing shows it and nobody reaches it from
+   the product, so the operator may delete it, never one younger than a day, since an upload comes before the version
+   that names it.
 5. **Single binary.** One executable serves the API and the embedded web app.
 
 ## Stack
@@ -129,8 +132,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   and blocks still unmatched at the end of the budget are paired coarsely, so versions published before the block cap
   still diff in bounded time.
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
-  in the database (decisions.md, 55). The CLI uploads them before it publishes, and the source names them
-  `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes again. The type is
+  in the database (decisions.md, 55); one no version names stays until the operator's command removes it. The CLI
+  uploads them before it publishes, and the source names them `image:<sha256>`, so an unchanged image keeps its
+  block's key and a source read back publishes again. The type is
   found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
   served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
   immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
@@ -597,8 +601,8 @@ registration and on every request.
    - **Mail is limited on every path that sends it**, with the sign-in limit's numbers under a key of its own, so
      that no one address or account can be made to send much mail, and asking for mail never uses up sign-in
      attempts. Registering a free address is the exception (see `register`). With mail, a taken address answers as a
-     free one and mails its owner (counted), since a refusal would reveal the account; without mail it is refused,
-     since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
+     free one and mails its owner (counted), on open registration and through an invite link alike, since a refusal
+     would reveal the account; without mail it is refused, since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
      provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
      attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or

@@ -1,5 +1,6 @@
-//! An item's documents, their versions and the blocks of each version. Every row is written once and never changed
-//! or deleted, so publishing never touches an existing row (architecture.md, Data model).
+//! An item's documents, their versions and the blocks of each version. Every row is written once and never changed,
+//! so publishing never touches an existing row (architecture.md, Data model). Rows are never deleted, except an image
+//! no version of its item names, which the operator's command removes (architecture.md, Principles §4).
 
 use domain::comment::CommentBody;
 use domain::document::{
@@ -460,21 +461,127 @@ pub async fn insert_image(
 /// read (`FOR SHARE`, which Postgres refuses with an aggregate, hence one row per image), so that under the heap's
 /// lock it sees what committed while the caller waited, not an older snapshot.
 pub async fn measure_item_images(db: &impl ConnectionTrait, item_id: ItemId) -> Result<(u64, u64), StoreError> {
-    // The length's SQL type differs by database (Postgres gives int4), and decoding is strict, so it is cast.
-    let length = match db.get_database_backend() {
-        DatabaseBackend::MySql => "CAST(LENGTH(bytes) AS SIGNED)",
-        _ => "CAST(LENGTH(bytes) AS BIGINT)",
-    };
     let lengths = document_images::Entity::find()
         .lock_shared()
         .select_only()
-        .expr(Expr::cust(length))
+        .expr(image_length(db))
         .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .into_tuple::<i64>()
         .all(db)
         .await?;
     let bytes = lengths.iter().map(|length| u64::try_from(*length).unwrap_or(0)).sum();
     Ok((lengths.len() as u64, bytes))
+}
+
+/// The byte length of an image's `bytes` column. Its SQL type differs by database (Postgres gives int4), and decoding
+/// is strict, so it is cast.
+fn image_length(db: &impl ConnectionTrait) -> sea_orm::sea_query::SimpleExpr {
+    Expr::cust(match db.get_database_backend() {
+        DatabaseBackend::MySql => "CAST(LENGTH(bytes) AS SIGNED)",
+        _ => "CAST(LENGTH(bytes) AS BIGINT)",
+    })
+}
+
+/// An image no version of its item names, as the operator's command lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedImage {
+    pub id: uuid::Uuid,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+/// The IDs of the items that have an image created before `cutoff`, in ID order.
+pub async fn list_items_with_images_before(
+    db: &impl ConnectionTrait,
+    cutoff: Timestamp,
+) -> Result<Vec<ItemId>, StoreError> {
+    let rows = document_images::Entity::find()
+        .select_only()
+        .column(document_images::Column::ItemId)
+        .distinct()
+        .filter(document_images::Column::CreatedAt.lt(cutoff.as_millis()))
+        .order_by_asc(document_images::Column::ItemId)
+        .into_tuple::<String>()
+        .all(db)
+        .await?;
+    rows.into_iter()
+        .map(|raw| {
+            let read = RowReader {
+                table: IMAGES,
+                id: &raw,
+            };
+            Ok(ItemId::from_uuid(read.uuid(&raw)?))
+        })
+        .collect()
+}
+
+/// The images of `item_id` created before `cutoff` that no version of any document of the item names, that is, whose
+/// `image:<sha256>` is in the source of none, in ID order. Reads their lengths, not their bytes, and no source: the
+/// database looks for each image's address in the item's sources, one query per image (an item's images are capped).
+/// Locking reads, as [`measure_item_images`] reads, so that under the heap's lock they see what committed while the
+/// caller waited.
+pub async fn list_unused_images_locking(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    cutoff: Timestamp,
+) -> Result<Vec<UnusedImage>, StoreError> {
+    let old = document_images::Entity::find()
+        .lock_shared()
+        .select_only()
+        .column(document_images::Column::Id)
+        .column(document_images::Column::Sha256)
+        .expr(image_length(db))
+        .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(document_images::Column::CreatedAt.lt(cutoff.as_millis()))
+        .order_by_asc(document_images::Column::Id)
+        .into_tuple::<(String, String, i64)>()
+        .all(db)
+        .await?;
+    let mut unused = Vec::new();
+    for (id, sha256, length) in old {
+        if is_image_named(db, item_id, &sha256).await? {
+            continue;
+        }
+        let read = RowReader { table: IMAGES, id: &id };
+        unused.push(UnusedImage {
+            id: read.uuid(&id)?,
+            sha256,
+            bytes: u64::try_from(length).unwrap_or(0),
+        });
+    }
+    Ok(unused)
+}
+
+/// Whether the source of some version of a document of `item_id` holds `image:<sha>`, with a locking read. The hash is
+/// hex, so it has no `LIKE` wildcards; MySQL and SQLite match `LIKE` without regard to case, which only keeps more.
+async fn is_image_named(db: &impl ConnectionTrait, item_id: ItemId, sha: &str) -> Result<bool, StoreError> {
+    let query = document_versions::Entity::find()
+        .select_only()
+        .column(document_versions::Column::Id)
+        .join(
+            JoinType::InnerJoin,
+            document_versions::Entity::belongs_to(item_documents::Entity)
+                .from(document_versions::Column::DocumentId)
+                .to(item_documents::Column::Id)
+                .into(),
+        )
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(document_versions::Column::Source.like(format!("%image:{sha}%")))
+        .limit(1);
+    let found = crate::items::shared_if(query, true)
+        .into_tuple::<String>()
+        .one(db)
+        .await?;
+    Ok(found.is_some())
+}
+
+/// Deletes the images with `ids`. Nothing references an image.
+pub async fn delete_images(db: &impl ConnectionTrait, ids: &[uuid::Uuid]) -> Result<(), StoreError> {
+    document_images::Entity::delete_many()
+        .filter(document_images::Column::Id.is_in(ids.iter().map(id_to_db)))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 /// Whether the item has the image with hash `sha`. Reads no bytes. A locking read, as

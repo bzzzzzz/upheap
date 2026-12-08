@@ -27,7 +27,7 @@ use tokio::sync::Semaphore;
 
 use crate::email_confirmation::{Registered, taken_address_mail};
 use crate::handles::free_username;
-use crate::{Principal, ServiceError, Services};
+use crate::{MailSettings, Principal, ServiceError, Services};
 
 /// A session token as sent to the client. Never log it.
 #[derive(Clone, PartialEq, Eq)]
@@ -180,11 +180,9 @@ impl Services {
     /// heap is `personal`.
     ///
     /// With mail set up, a taken address answers as a free one does ([`Registered::ConfirmationSent`] with the
-    /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses. The
-    /// notices are counted per address with the sign-in limit's numbers; past it the answer is the same and no mail
-    /// goes. A taken
-    /// username still fails with [`ServiceError::HandleTaken`], and a taken address with no mail set up with
-    /// [`ServiceError::EmailTaken`].
+    /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses
+    /// ([`Services::answer_taken_address`]). A taken username still fails with [`ServiceError::HandleTaken`], and a
+    /// taken address with no mail set up with [`ServiceError::EmailTaken`].
     ///
     /// Unlike every other path that mails, registering a free address has no count: the server has no client to key one
     /// by, and a cap for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
@@ -199,30 +197,7 @@ impl Services {
         if let Some(mail) = &self.mail
             && let Some(owner) = store::users::find_user_by_email(&self.db, &account.email).await?
         {
-            if store::teams::find_team_by_slug(&self.db, &account.username)
-                .await?
-                .is_some()
-            {
-                return Err(ServiceError::HandleTaken {
-                    field: Field::Username,
-                    hint: free_username(&self.db, &account.username).await?,
-                });
-            }
-            // Counted per address as every other mail is, so repeating this can't flood the owner. Past the limit the
-            // answer stays the same and only the mail is skipped, so the count reveals nothing either.
-            match self
-                .count_sign_in_attempt(&sha256_hex(&format!("taken-registration:{}", owner.email.as_str())))
-                .await
-            {
-                Ok(()) => {
-                    self.send_later(mail, taken_address_mail(&owner, mail), owner.id, "registration attempt");
-                    tracing::info!(user_id = %owner.id, "registration with a taken address; owner mailed");
-                }
-                Err(ServiceError::TooManySignInAttempts { .. }) => {
-                    tracing::info!(user_id = %owner.id, "registration with a taken address; mail limit reached");
-                }
-                Err(error) => return Err(error),
-            }
+            let owner = self.answer_taken_address(mail, owner, &account.username).await?;
             return Ok(Registered::ConfirmationSent(owner));
         }
 
@@ -238,6 +213,40 @@ impl Services {
             self.delete_ended_unconfirmed_accounts().await;
         }
         Ok(self.registered(access))
+    }
+
+    /// Handles a registration whose address belongs to `owner`, on a server with mail set up, and returns the owner,
+    /// so the caller answers as it would for a free address ([`Registered::ConfirmationSent`]). Mails the owner a
+    /// notice and makes nothing. The notices are counted per address with the sign-in limit's numbers, one count for
+    /// every way to register, so repeating this can't flood the owner; past the limit the answer is the same and no
+    /// mail goes, so the count reveals nothing either. Fails with [`ServiceError::HandleTaken`] when `username` is
+    /// taken, as a free address would.
+    pub(crate) async fn answer_taken_address(
+        &self,
+        mail: &MailSettings,
+        owner: User,
+        username: &Handle,
+    ) -> Result<User, ServiceError> {
+        if store::teams::find_team_by_slug(&self.db, username).await?.is_some() {
+            return Err(ServiceError::HandleTaken {
+                field: Field::Username,
+                hint: free_username(&self.db, username).await?,
+            });
+        }
+        match self
+            .count_sign_in_attempt(&sha256_hex(&format!("taken-registration:{}", owner.email.as_str())))
+            .await
+        {
+            Ok(()) => {
+                self.send_later(mail, taken_address_mail(&owner, mail), owner.id, "registration attempt");
+                tracing::info!(user_id = %owner.id, "registration with a taken address; owner mailed");
+            }
+            Err(ServiceError::TooManySignInAttempts { .. }) => {
+                tracing::info!(user_id = %owner.id, "registration with a taken address; mail limit reached");
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(owner)
     }
 
     /// Housekeeping after a registration made an account: deletes up to 10 accounts that never confirmed their

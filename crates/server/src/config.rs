@@ -36,6 +36,12 @@ pub struct Config {
     /// `UPHEAP_MAX_CONNECTIONS`, default `512`: the most connections served at once, counted from accept. One past
     /// it is closed at once. Kept under the common 1024-descriptor limit, with room for the database and files.
     pub max_connections: usize,
+    /// `UPHEAP_IDLE_TIMEOUT_SECS`, default `620`: how long a connection may go without a request before it is closed;
+    /// for HTTP/1 also how long a request's headers may take to arrive. Longer than the 600 s Google's load
+    /// balancers keep an idle connection to a backend, so a proxy never sends a request down a connection the server
+    /// has just closed; nginx, ALB and Caddy keep theirs for less. A server reached without a proxy should set it
+    /// short.
+    pub idle_timeout: Duration,
     /// `ALLOW_REGISTRATION`, default `true`.
     pub allow_registration: bool,
     /// `UPHEAP_PASSWORD_SIGN_IN`, default `true`. `false` makes the OpenID Connect provider the only way to sign in.
@@ -135,6 +141,7 @@ impl Config {
             .context("BIND_ADDR must be an address such as 0.0.0.0:8080")?;
         let tls = tls_files(&lookup)?;
         let max_connections = positive_number(&lookup, "UPHEAP_MAX_CONNECTIONS", 512)?;
+        let idle_timeout = Duration::from_secs(positive_number::<u64>(&lookup, "UPHEAP_IDLE_TIMEOUT_SECS", 620)?);
         let allow_registration = match lookup("ALLOW_REGISTRATION").as_deref() {
             None | Some("true") => true,
             Some("false") => false,
@@ -240,6 +247,7 @@ impl Config {
             bind_addr,
             tls,
             max_connections,
+            idle_timeout,
             allow_registration,
             password_sign_in,
             session_ttl_days,
@@ -639,6 +647,15 @@ mod tests {
         assert_eq!(config(&base)?.max_connections, 512);
         let config = config(&[base[0], base[1], ("UPHEAP_MAX_CONNECTIONS", "64")])?;
         assert_eq!(config.max_connections, 64);
+        Ok(())
+    }
+
+    #[test]
+    fn sets_the_idle_timeout() -> anyhow::Result<()> {
+        let base = [("DATABASE_URL", "sqlite://x.db"), ("BASE_URL", "https://x")];
+        assert_eq!(config(&base)?.idle_timeout, Duration::from_secs(620));
+        let config = config(&[base[0], base[1], ("UPHEAP_IDLE_TIMEOUT_SECS", "10")])?;
+        assert_eq!(config.idle_timeout, Duration::from_secs(10));
         Ok(())
     }
 

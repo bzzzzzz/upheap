@@ -34,7 +34,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 use super::manage::{MemberAdded, lock_team_for};
 use super::{TeamDetail, load_team_detail};
 use crate::access::authorize_team;
-use crate::auth::{Registration, random_token, validate_registration};
+use crate::auth::{Registration, SessionGrant, random_token, validate_registration};
 use crate::email_confirmation::Registered;
 use crate::{Principal, ServiceError, Services};
 
@@ -50,6 +50,16 @@ pub struct InviteLinkView {
     /// How many people have joined the team through the link, ever, including those who have since left.
     pub joined_count: u32,
     pub allowed_actions: Vec<InviteLinkAction>,
+}
+
+/// What registering through an invite link did.
+#[derive(Debug)]
+pub enum InviteRegistered {
+    /// Made, joined and signed in, with the link's team as the new member sees it: the server has no mail set up.
+    SignedIn(SessionGrant, Box<TeamDetail>),
+    /// Nobody is signed in: a confirmation link went to the address, or, when the address already has an account,
+    /// a notice went to its owner. The two answer alike.
+    ConfirmationSent(User),
 }
 
 /// An invite link as someone holding it sees it: what the team and the maker are called, and where the link stands.
@@ -174,13 +184,16 @@ impl Services {
     /// Checks come in this order: the token, the input (as [`Services::register`] does), the link at this moment,
     /// then whether the email and username are free. So a link that ended while the form was open says so, even if
     /// the username was also taken. Fails with [`ServiceError::NotFound`] for an unknown token, and with
-    /// [`ServiceError::InviteLink`] when the link ended or was revoked. Returns the link's team as the new member
-    /// sees it.
+    /// [`ServiceError::InviteLink`] when the link ended or was revoked.
+    ///
+    /// With mail set up, a taken address answers as a free one does, makes nothing, joins nobody and mails the owner
+    /// a notice, as [`Services::register`] does and under the same count, so a widely shared link can't be used to
+    /// test addresses. With no mail set up it fails with [`ServiceError::EmailTaken`].
     pub async fn register_through_invite(
         &self,
         token: &InviteToken,
         registration: Registration<'_>,
-    ) -> Result<(Registered, TeamDetail), ServiceError> {
+    ) -> Result<InviteRegistered, ServiceError> {
         self.ensure_password_sign_in()?;
         // Only to learn which team to lock: see the module doc.
         let found = store::invite_links::find_invite_link_by_token(&self.db, token)
@@ -200,6 +213,14 @@ impl Services {
         // A new user has never been removed from any team. Before the user is made, so that an ended link wins over
         // a taken username.
         link.check_join(now, None)?;
+        if let Some(mail) = &self.mail
+            && let Some(owner) = store::users::find_user_by_email(&txn, &account.email).await?
+        {
+            // Makes nothing and joins nobody: the transaction ends unused.
+            drop(txn);
+            let owner = self.answer_taken_address(mail, owner, &account.username).await?;
+            return Ok(InviteRegistered::ConfirmationSent(owner));
+        }
         let (user, _, _) = self.insert_account(&txn, account, now).await?;
         let user_id = user.id;
         let access = self.open_new_account(&txn, user, now).await?;
@@ -214,7 +235,10 @@ impl Services {
             invite_link_id = %link.id,
             "user registered through invite link"
         );
-        Ok((self.registered(access), detail))
+        Ok(match self.registered(access) {
+            Registered::SignedIn(grant) => InviteRegistered::SignedIn(grant, Box::new(detail)),
+            Registered::ConfirmationSent(user) => InviteRegistered::ConfirmationSent(user),
+        })
     }
 
     /// Makes a link that works for a week. Admins only. Fails with [`domain::team::TeamError::PersonalTeam`] on a

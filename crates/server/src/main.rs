@@ -4,11 +4,14 @@
 //! `upheap-server openapi` prints the OpenAPI document and exits.
 //! `upheap-server user reset-link <username or email>` makes a password reset link ([`user_command`]).
 //! `upheap-server team make-admin <team slug> <username>` makes a member an admin ([`team_command`]).
+//! `upheap-server document remove-unused-images [--apply]` lists, and removes, document images no version names
+//! ([`document_command`]).
 //! `upheap-server mail test <address>` sends a test mail ([`mail_command`]).
 
 mod assets;
 mod config;
 mod database;
+mod document_command;
 mod mail_command;
 mod serve;
 mod team_command;
@@ -36,10 +39,9 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// How long a new connection has to send its first request, or finish a TLS handshake, before it is closed.
 const FIRST_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(10);
-/// How long an idle HTTP/1 connection is kept open for its next request. Longer than the 600 s Google's load balancers
-/// keep an idle connection to a backend, so a proxy never sends a request down a connection the server has just
-/// closed; nginx, ALB and Caddy keep theirs for less.
-const IDLE_TIMEOUT: StdDuration = StdDuration::from_secs(620);
+/// How long a graceful close waits for open requests. As long as the API's request timeout, so a request in flight
+/// finishes.
+const DRAIN_WITHIN: StdDuration = StdDuration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -55,6 +57,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         Some("user") => return Ok(user_command::run(&args[1..]).await),
         Some("mail") => return Ok(mail_command::run(&args[1..]).await),
+        Some("document") => return Ok(document_command::run(&args[1..]).await),
         Some("team") => return Ok(team_command::run(&args[1..]).await),
         _ => {}
     }
@@ -158,7 +161,8 @@ async fn run(config: Config) -> anyhow::Result<()> {
         shutdown_signal(),
         serve::Limits {
             first_request: FIRST_REQUEST_TIMEOUT,
-            idle: IDLE_TIMEOUT,
+            idle: config.idle_timeout,
+            drain: DRAIN_WITHIN,
             max_connections: config.max_connections,
         },
     )
