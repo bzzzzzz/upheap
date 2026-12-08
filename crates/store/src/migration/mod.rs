@@ -74,6 +74,7 @@ mod m20270108_000068_item_opening;
 mod m20270109_000069_heap_links;
 mod m20270110_000070_run_comments_shown;
 mod m20270111_000071_users_unconfirmed_since_index;
+mod m20270112_000072_identity_synced_issued_at;
 
 pub struct Migrator;
 
@@ -152,6 +153,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270109_000069_heap_links::Migration),
             Box::new(m20270110_000070_run_comments_shown::Migration),
             Box::new(m20270111_000071_users_unconfirmed_since_index::Migration),
+            Box::new(m20270112_000072_identity_synced_issued_at::Migration),
         ]
     }
 }

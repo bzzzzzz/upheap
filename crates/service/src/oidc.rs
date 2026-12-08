@@ -773,6 +773,8 @@ pub struct IdentityClaims {
     pub id_token: String,
     /// `None` when the groups weren't asked for.
     pub groups: Option<Groups>,
+    /// When the token was issued (`iat`), in milliseconds since the Unix epoch.
+    pub issued_at: i64,
 }
 
 impl IdentityClaims {
@@ -801,6 +803,7 @@ impl IdentityClaims {
                 .and_then(|name| name.get(None))
                 .map(|name| name.as_str().trim().to_owned()),
             groups: groups_claim.map(|claim| read_groups(&compact, claim)),
+            issued_at: claims.issue_time().timestamp_millis(),
             id_token: compact,
         })
     }

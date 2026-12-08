@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::StoreError;
-use crate::codes::{RowReader, id_to_db};
+use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
 use crate::entities::audit_log;
 
 const TABLE: &str = "audit_log";
@@ -103,8 +103,7 @@ pub enum AuditScope<'a> {
     },
     /// Everything recorded about several heaps and what is in them, as [`AuditScope::Heap`] reads one. The heaps come
     /// in groups, a team's each, with the actions to read for that group. The query's own `actions` still apply to
-    /// every group. A group's heaps go in one `IN` list, which holds while a person views far fewer heaps than a
-    /// backend's bound-parameter limit.
+    /// every group.
     Heaps(&'a [(Vec<HeapId>, Vec<AuditAction>)]),
 }
 
@@ -129,36 +128,31 @@ pub struct AuditQuery<'a> {
 
 /// The entries `query` asks for, newest first; entries made in the same millisecond come in reverse order of their
 /// IDs, which is the reverse order they were made in.
+///
+/// [`AuditScope::Heaps`] is read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order, cursor
+/// and `limit`, and the rows merged in that order. Groups with the same actions are joined first, so their action
+/// lists don't add up in the bound parameters.
 pub async fn list_audit_entries(
     db: &impl ConnectionTrait,
     query: AuditQuery<'_>,
 ) -> Result<Vec<AuditEntry>, StoreError> {
-    // `Condition::any()` of nothing matches every row.
-    if query.actions.is_empty() || matches!(query.scope, AuditScope::Heaps(groups) if groups.is_empty()) {
+    if query.actions.is_empty() {
         return Ok(Vec::new());
     }
-    let mut select = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in(query.actions.iter().map(|action| action.code())));
-    select = match query.scope {
-        AuditScope::Heap(heap_id) => select.filter(audit_log::Column::HeapId.eq(id_to_db(heap_id.as_uuid()))),
-        AuditScope::Team(team_id) => select
-            .filter(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
-            .filter(
+    let scope = match query.scope {
+        AuditScope::Heaps(groups) => return list_heaps_entries(db, &query, groups).await,
+        AuditScope::Heap(heap_id) => Condition::all().add(audit_log::Column::HeapId.eq(id_to_db(heap_id.as_uuid()))),
+        AuditScope::Team(team_id) => Condition::all()
+            .add(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+            .add(
                 Condition::any()
                     .add(audit_log::Column::HeapId.is_null())
                     .add(audit_log::Column::EntityType.eq(EntityType::Heap.code())),
             ),
-        AuditScope::Heaps(groups) => select.filter(groups.iter().fold(Condition::any(), |any, (heaps, actions)| {
-            any.add(
-                Condition::all()
-                    .add(audit_log::Column::HeapId.is_in(heaps.iter().map(|heap| id_to_db(heap.as_uuid()))))
-                    .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code()))),
-            )
-        })),
-        AuditScope::Entity { entity_id, teams } => select
-            .filter(audit_log::Column::HeapId.is_not_null())
-            .filter(audit_log::Column::EntityId.eq(id_to_db(&entity_id)))
-            .filter(teams.iter().fold(Condition::any(), |any, (team_id, actions)| {
+        AuditScope::Entity { entity_id, teams } => Condition::all()
+            .add(audit_log::Column::HeapId.is_not_null())
+            .add(audit_log::Column::EntityId.eq(id_to_db(&entity_id)))
+            .add(teams.iter().fold(Condition::any(), |any, (team_id, actions)| {
                 any.add(
                     Condition::all()
                         .add(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
@@ -166,6 +160,46 @@ pub async fn list_audit_entries(
                 )
             })),
     };
+    read_entries(db, &query, scope).await
+}
+
+/// The entries of `query` in the heaps of `groups`, as [`list_audit_entries`] reads them.
+async fn list_heaps_entries(
+    db: &impl ConnectionTrait,
+    query: &AuditQuery<'_>,
+    groups: &[(Vec<HeapId>, Vec<AuditAction>)],
+) -> Result<Vec<AuditEntry>, StoreError> {
+    // Groups come a team's each, but their actions are a role's, so joining them leaves a group or two.
+    let mut joined: Vec<(Vec<HeapId>, &[AuditAction])> = Vec::new();
+    for (heaps, actions) in groups {
+        match joined.iter_mut().find(|(_, joined)| *joined == actions.as_slice()) {
+            Some((joined, _)) => joined.extend_from_slice(heaps),
+            None => joined.push((heaps.clone(), actions)),
+        }
+    }
+    let mut entries = Vec::new();
+    for (heaps, actions) in &joined {
+        for chunk in heaps.chunks(IN_LIST_CHUNK) {
+            let scope = Condition::all()
+                .add(audit_log::Column::HeapId.is_in(chunk.iter().map(|heap| id_to_db(heap.as_uuid()))))
+                .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code())));
+            entries.extend(read_entries(db, query, scope).await?);
+        }
+    }
+    entries.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+    entries.truncate(usize::try_from(query.limit).unwrap_or(usize::MAX));
+    Ok(entries)
+}
+
+/// The entries of `query` within `scope`, which stands in for `query.scope`.
+async fn read_entries(
+    db: &impl ConnectionTrait,
+    query: &AuditQuery<'_>,
+    scope: Condition,
+) -> Result<Vec<AuditEntry>, StoreError> {
+    let mut select = audit_log::Entity::find()
+        .filter(audit_log::Column::Action.is_in(query.actions.iter().map(|action| action.code())))
+        .filter(scope);
     if let Some(entity_id) = query.entity_id {
         select = select.filter(audit_log::Column::EntityId.eq(id_to_db(&entity_id)));
     }
