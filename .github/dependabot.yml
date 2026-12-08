@@ -1,0 +1,61 @@
+# Keeps the pins fresh: the workflows' actions (pinned to commits), the Dockerfile's images (pinned by digest), and
+# the Rust and npm lockfiles. One pull request a week per ecosystem with every update in it, except that a new major
+# version of a crate or an npm package comes on its own, since it may need code changes. A 0.x crate's breaking
+# release counts as minor and comes in the group; split it out by hand if it doesn't build. A version is proposed only
+# once it is a week old, so a hijacked release has time to be found and pulled first. A security update for a known
+# advisory comes on its own and at once, as soon as GitHub has it (Dependabot security updates, operations.md).
+#
+# Dependabot's pull requests don't get auto-merge, which is only for the owner's, and the ones that change a workflow
+# have to be merged by hand anyway.
+
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        patterns: ["*"]
+    ignore:
+      # The Rust and Node versions are set in the workflows too (RUST_TOOLCHAIN, node-version), so a new version is
+      # a change to all of them, by hand. Digests and patch releases come here.
+      - dependency-name: rust
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      crates:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      packages:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
