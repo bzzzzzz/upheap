@@ -356,7 +356,11 @@ fn render_steps(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io
             StepStateDto::Unknown => "[?]",
         };
         let line = if matches!(marks, AuthorMarks::RelativeTo(_)) {
-            let author = publisher(step.created_by.as_ref(), step.run_id, marks);
+            // Marked by who last wrote its words: the last editor when there is one, else who added it.
+            let author = match &step.edited_by {
+                Some(editor) => publisher(Some(editor), step.edited_run_id, marks),
+                None => publisher(step.created_by.as_ref(), step.run_id, marks),
+            };
             format!("{mark} {name:<width$}  {author}: {}", step.title)
         } else {
             format!("{mark} {name:<width$}  {}", step.title)

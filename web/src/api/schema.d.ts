@@ -5864,6 +5864,12 @@ export interface components {
             /** @description Markdown; `null` when there is none. */
             context?: string | null;
             created_by: null | components["schemas"]["UserRef"];
+            edited_by: null | components["schemas"]["UserRef"];
+            /**
+             * Format: uuid
+             * @description The run an agent last changed its title or context in; `null` when a person did, or nobody has.
+             */
+            edited_run_id: string | null;
             /** Format: uuid */
             id: string;
             /**

@@ -85,6 +85,10 @@ pub struct Step {
     pub created_by: Option<UserId>,
     /// The run it was added in; `None` for one a person added, or one added before steps recorded it.
     pub run_id: Option<RunId>,
+    /// Who last changed its title or context; `None` when nobody has since it was added, or since steps recorded it.
+    pub edited_by: Option<UserId>,
+    /// The run its title or context was last changed in; `None` when a person changed them, or nobody has.
+    pub edited_run_id: Option<RunId>,
     pub created_at: Timestamp,
     pub version: Version,
 }
@@ -149,6 +153,8 @@ impl Step {
             origin_id: None,
             created_by: Some(created_by),
             run_id,
+            edited_by: None,
+            edited_run_id: None,
             created_at: now,
             version: Version::INITIAL,
         }
@@ -342,6 +348,8 @@ mod tests {
             origin_id: None,
             created_by: None,
             run_id: None,
+            edited_by: None,
+            edited_run_id: None,
             created_at: Timestamp::EPOCH,
             version: Version::INITIAL,
         }

@@ -460,18 +460,28 @@ pub struct StepDto {
     #[serde(default)]
     #[schema(required = true)]
     pub run_id: Option<Uuid>,
+    /// Who last changed its title or context. `null` when nobody has since it was added (or since steps recorded
+    /// it), or when unknown.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub edited_by: Option<UserRefDto>,
+    /// The run an agent last changed its title or context in; `null` when a person did, or nobody has.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub edited_run_id: Option<Uuid>,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<StepActionDto>,
 }
 
 impl StepDto {
     /// `step` with the `actions` the caller may take on it, the note it was made from when the caller may see it, and
-    /// the user who added it when known.
+    /// the users who added it and last changed its words, when known.
     pub fn new(
         step: &Step,
         actions: &[StepAction],
         origin: Option<ItemOriginDto>,
         created_by: Option<UserRefDto>,
+        edited_by: Option<UserRefDto>,
     ) -> Self {
         Self {
             id: *step.id.as_uuid(),
@@ -483,6 +493,8 @@ impl StepDto {
             origin,
             created_by,
             run_id: step.run_id.map(|run| *run.as_uuid()),
+            edited_by,
+            edited_run_id: step.edited_run_id.map(|run| *run.as_uuid()),
             allowed_actions: actions.iter().copied().map(Into::into).collect(),
         }
     }

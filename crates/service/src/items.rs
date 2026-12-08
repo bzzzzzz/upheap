@@ -118,6 +118,9 @@ pub struct ItemView {
     /// Who added each of the steps, by step number, for the steps whose author is known. Empty where `steps` is
     /// `None`.
     pub step_creators: HashMap<StepNumber, User>,
+    /// Who last changed the title or context of each of the steps, by step number, for the steps edited since they
+    /// were added whose editor is known. Empty where `steps` is `None`.
+    pub step_editors: HashMap<StepNumber, User>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     pub not_sent: Option<NotSent>,
     /// The time of the newest entry of the item's history, as a response for one item reads it. `None` in lists, and on
@@ -567,6 +570,7 @@ impl Services {
                 origin: None,
                 step_origins: HashMap::new(),
                 step_creators: HashMap::new(),
+                step_editors: HashMap::new(),
                 not_sent: None,
                 changed_at: None,
             }
@@ -843,6 +847,7 @@ impl Services {
                     origin: None,
                     step_origins: HashMap::new(),
                     step_creators: HashMap::new(),
+                    step_editors: HashMap::new(),
                     not_sent: None,
                     changed_at: None,
                 }
@@ -1108,6 +1113,8 @@ impl Services {
             origin,
             step_origins: HashMap::new(),
             step_creators,
+            // Nobody has edited a step of a new item.
+            step_editors: HashMap::new(),
             not_sent,
             // The time of its `item_created` entry.
             changed_at: Some(now),
@@ -1631,7 +1638,8 @@ pub(crate) async fn build_item_view(
     }
     let creator_ids: Vec<UserId> = steps
         .iter()
-        .filter_map(|step| step.created_by)
+        .flat_map(|step| [step.created_by, step.edited_by])
+        .flatten()
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1643,6 +1651,10 @@ pub(crate) async fn build_item_view(
     let step_creators = steps
         .iter()
         .filter_map(|step| Some((step.number, pick_user(&creators, step.created_by)?)))
+        .collect();
+    let step_editors = steps
+        .iter()
+        .filter_map(|step| Some((step.number, pick_user(&creators, step.edited_by)?)))
         .collect();
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();
@@ -1684,6 +1696,7 @@ pub(crate) async fn build_item_view(
         became_heaps: Some(became_heaps),
         step_origins,
         step_creators,
+        step_editors,
         not_sent: None,
         changed_at,
         created_by,

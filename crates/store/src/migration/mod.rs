@@ -76,6 +76,7 @@ mod m20270110_000070_run_comments_shown;
 mod m20270111_000071_users_unconfirmed_since_index;
 mod m20270112_000072_identity_synced_issued_at;
 mod m20270113_000073_step_authors;
+mod m20270114_000074_step_editors;
 
 pub struct Migrator;
 
@@ -156,6 +157,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270111_000071_users_unconfirmed_since_index::Migration),
             Box::new(m20270112_000072_identity_synced_issued_at::Migration),
             Box::new(m20270113_000073_step_authors::Migration),
+            Box::new(m20270114_000074_step_editors::Migration),
         ]
     }
 }
