@@ -66,10 +66,11 @@ pub struct AppState {
     pub cookies: CookieSettings,
 }
 
-/// How the session cookie is issued.
+/// How the session cookie, and the provider sign-in's, are issued.
 #[derive(Clone, Debug)]
 pub struct CookieSettings {
-    /// Adds the `Secure` attribute. On unless the server is reached over plain HTTP.
+    /// Adds the `Secure` attribute and the `__Host-` prefix to the names. On unless the server is reached over plain
+    /// HTTP.
     pub secure: bool,
     /// Lifetime of the cookie; matches the session lifetime.
     pub max_age: Duration,
@@ -107,7 +108,10 @@ impl utoipa::Modify for SessionCookieScheme {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
             "session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(extract::SESSION_COOKIE))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                extract::SESSION_COOKIE,
+                "Named `__Host-heap_session` when the server is reached over HTTPS.",
+            ))),
         );
     }
 }

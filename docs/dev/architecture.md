@@ -520,8 +520,10 @@ for a username) are authentication plumbing, not domain data, so ending one dele
 and reset opens its session in one place, which is where a turned-off account is refused; behind the sign-on proxy,
 it is refused at registration and on every request.
 
-1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
-   included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a
+1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Over HTTPS the session cookie and the
+   provider sign-in's are named `__Host-…`, which a browser takes only from this host, so a sibling subdomain can't
+   plant one that signs the person in to another account. Every state-changing request, sign-in included, carries a
+   custom header. Browsers only let same-origin scripts set one, and the server never approves a
    CORS preflight, so the header and `SameSite=Lax` block cross-site request forgery without a per-session token.
 2. **Non-web clients:** the OAuth 2.0 authorization code flow with PKCE against the server's own endpoints.
    - The client opens the web app's consent page and listens on a loopback redirect. The page checks the request with

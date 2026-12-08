@@ -71,7 +71,7 @@ async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> 
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={cookie}"))],
+            &[("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await?;
     Ok((answered, cookie))
@@ -87,7 +87,7 @@ async fn first_sign_in(h: &Harness, groups: Value) -> Result<String> {
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
+            &[CSRF, ("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);

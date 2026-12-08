@@ -142,7 +142,7 @@ async fn callback(h: &Harness, code: &str, state: &str, cookie: &str) -> Result<
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={cookie}"))],
+            &[("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await
 }
@@ -168,7 +168,7 @@ async fn register(h: &Harness, cookie: &str, username: &str) -> Result<TestRespo
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": username })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
+            &[CSRF, ("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await
 }
@@ -740,7 +740,7 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
         .get_all(header::SET_COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .filter(|value| value.starts_with("upheap_oidc="))
+        .filter(|value| value.starts_with("__Host-upheap_oidc="))
         .collect();
     expect_that!(state_cookies, elements_are![contains_substring("Max-Age=0")]);
     let link = h.app.with_registration_closed().make_reset_link("sam").await?;

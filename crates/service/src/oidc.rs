@@ -501,6 +501,7 @@ impl Services {
                 opened => opened?,
             };
             txn.commit().await.map_err(StoreError::from)?;
+            self.delete_expired_sessions().await;
             tracing::info!(user_id = %grant.user.id, "user signed in through the provider");
             return Ok(OidcCallback::SignedIn { grant, redirect });
         }
@@ -664,8 +665,8 @@ impl Services {
     }
 }
 
-/// What the `upheap_oidc` cookie holds from the start to the username step. It isn't signed: it goes back only to the
-/// browser that started, and editing it only breaks that browser's sign-in.
+/// What the provider sign-in's cookie holds from the start to the username step. It isn't signed: it goes back only
+/// to the browser that started, and editing it only breaks that browser's sign-in.
 #[derive(Serialize, Deserialize)]
 struct SignInCookie {
     state: String,
