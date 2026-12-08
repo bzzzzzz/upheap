@@ -130,8 +130,8 @@ pub struct AuditQuery<'a> {
 /// IDs, which is the reverse order they were made in.
 ///
 /// [`AuditScope::Heaps`] is read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order, cursor
-/// and `limit`, and the rows merged in that order. Groups with the same actions share a query, so a query's actions
-/// stay as few as the roles that grant them.
+/// and `limit`, and the rows merged in that order. Groups with the same actions are joined first, so their action
+/// lists don't add up in the bound parameters.
 pub async fn list_audit_entries(
     db: &impl ConnectionTrait,
     query: AuditQuery<'_>,
@@ -140,6 +140,7 @@ pub async fn list_audit_entries(
         return Ok(Vec::new());
     }
     let scope = match query.scope {
+        AuditScope::Heaps(groups) => return list_heaps_entries(db, &query, groups).await,
         AuditScope::Heap(heap_id) => Condition::all().add(audit_log::Column::HeapId.eq(id_to_db(heap_id.as_uuid()))),
         AuditScope::Team(team_id) => Condition::all()
             .add(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
@@ -158,30 +159,17 @@ pub async fn list_audit_entries(
                         .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code()))),
                 )
             })),
-        AuditScope::Heaps(groups) => {
-            let mut entries = Vec::new();
-            for chunk in heap_chunks(groups) {
-                // `Condition::any()` of nothing would match every row, but a chunk is never empty.
-                let scope = chunk.iter().fold(Condition::any(), |any, (heaps, actions)| {
-                    any.add(
-                        Condition::all()
-                            .add(audit_log::Column::HeapId.is_in(heaps.iter().map(|heap| id_to_db(heap.as_uuid()))))
-                            .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code()))),
-                    )
-                });
-                entries.extend(read_entries(db, &query, scope).await?);
-            }
-            entries.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
-            entries.truncate(usize::try_from(query.limit).unwrap_or(usize::MAX));
-            return Ok(entries);
-        }
     };
     read_entries(db, &query, scope).await
 }
 
-/// The heaps of `groups` in chunks of at most [`IN_LIST_CHUNK`] heaps, each chunk a list of (heaps, actions). Groups
-/// with the same actions are joined first, and a group bigger than the room left in a chunk is split across chunks.
-fn heap_chunks(groups: &[(Vec<HeapId>, Vec<AuditAction>)]) -> Vec<Vec<(Vec<HeapId>, &[AuditAction])>> {
+/// The entries of `query` in the heaps of `groups`, as [`list_audit_entries`] reads them.
+async fn list_heaps_entries(
+    db: &impl ConnectionTrait,
+    query: &AuditQuery<'_>,
+    groups: &[(Vec<HeapId>, Vec<AuditAction>)],
+) -> Result<Vec<AuditEntry>, StoreError> {
+    // Groups come a team's each, but their actions are a role's, so joining them leaves a group or two.
     let mut joined: Vec<(Vec<HeapId>, &[AuditAction])> = Vec::new();
     for (heaps, actions) in groups {
         match joined.iter_mut().find(|(_, joined)| *joined == actions.as_slice()) {
@@ -189,26 +177,18 @@ fn heap_chunks(groups: &[(Vec<HeapId>, Vec<AuditAction>)]) -> Vec<Vec<(Vec<HeapI
             None => joined.push((heaps.clone(), actions)),
         }
     }
-    let mut chunks = Vec::new();
-    let mut chunk = Vec::new();
-    let mut size = 0;
-    for (heaps, actions) in joined {
-        let mut rest = heaps.as_slice();
-        while !rest.is_empty() {
-            let (part, after) = rest.split_at(rest.len().min(IN_LIST_CHUNK - size));
-            chunk.push((part.to_vec(), actions));
-            size += part.len();
-            rest = after;
-            if size == IN_LIST_CHUNK {
-                chunks.push(std::mem::take(&mut chunk));
-                size = 0;
-            }
+    let mut entries = Vec::new();
+    for (heaps, actions) in &joined {
+        for chunk in heaps.chunks(IN_LIST_CHUNK) {
+            let scope = Condition::all()
+                .add(audit_log::Column::HeapId.is_in(chunk.iter().map(|heap| id_to_db(heap.as_uuid()))))
+                .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code())));
+            entries.extend(read_entries(db, query, scope).await?);
         }
     }
-    if !chunk.is_empty() {
-        chunks.push(chunk);
-    }
-    chunks
+    entries.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+    entries.truncate(usize::try_from(query.limit).unwrap_or(usize::MAX));
+    Ok(entries)
 }
 
 /// The entries of `query` within `scope`, which stands in for `query.scope`.

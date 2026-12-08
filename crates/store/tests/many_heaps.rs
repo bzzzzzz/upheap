@@ -1,6 +1,6 @@
 //! Search, the closed list and the history read any number of heaps: their `IN` lists are chunked, and the rows of
-//! the chunks merge in the order one query would give. 2,000 heaps span four chunks, so these tests check the merge across
-//! chunks; a single `IN` list of 2,000 IDs would also pass on every backend's bound-parameter limit.
+//! the chunks merge in the order one query would give. 2,000 heaps span four chunks, so these tests check the merge
+//! across chunks; a single `IN` list of 2,000 IDs would also pass on every backend's bound-parameter limit.
 //!
 //! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
