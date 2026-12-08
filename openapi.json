@@ -7049,7 +7049,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come) or `heap_archived`",
+            "description": "`version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come), `placement_out_of_range` (the item can't be placed further that way until the placements around it are reset) or `heap_archived`",
             "content": {
               "application/json": {
                 "schema": {

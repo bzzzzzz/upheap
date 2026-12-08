@@ -3,7 +3,7 @@
 use crate::handle::Handle;
 use crate::parameter::Weight;
 use crate::run::RunLink;
-use crate::text::{Context, Name, parse_required};
+use crate::text::{Context, Name, parse_name};
 use crate::validation::{Field, ValidationError};
 use crate::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -220,10 +220,10 @@ impl HeapLink {
     pub const NAME_MAX_CHARS: usize = 200;
 
     pub fn parse(name: &str, url: &str) -> Result<Self, ValidationError> {
-        let name = parse_required(name, Field::LinkName, Self::NAME_MAX_CHARS)?;
-        if name.contains(['\n', '\r']) {
+        if name.trim().contains(['\n', '\r']) {
             return Err(ValidationError::MultipleLines { field: Field::LinkName });
         }
+        let name = parse_name(name, Field::LinkName, Self::NAME_MAX_CHARS)?;
         let url = RunLink::parse_with_userinfo(url, Field::Url)?.as_str().to_owned();
         Ok(Self { name, url })
     }

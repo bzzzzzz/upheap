@@ -339,7 +339,7 @@ async fn move_item(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_forbidden`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come) or `heap_archived`", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come), `placement_out_of_range` (the item can't be placed further that way until the placements around it are reset) or `heap_archived`", body = Problem),
         (status = 400, description = "A body that isn't an `anchor` and a `side`", body = Problem),
         (status = 422, description = "`anchor_not_ranked`: the anchor is missing, the item itself, in another heap, closed or a reminder to come", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),

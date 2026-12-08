@@ -256,6 +256,37 @@ pub async fn find_item_summary_locking(
         .transpose()
 }
 
+/// The blocking edges of `heap_id`: each blocked item with the item it waits for, with a locking read (`FOR SHARE` on
+/// MySQL and Postgres) like [`find_item_summary_locking`], so a check that follows chains after
+/// [`crate::heaps::lock_heap`] sees writes that committed while it waited for the lock.
+///
+/// `blocked_by_item_id` is set only while an item is blocked, so the edges are exactly the ones a chain follows.
+/// There is one row per blocked non-closed item of the heap, which the heap's open-item limit bounds; if heaps grow
+/// far beyond that, walk the chain with a recursive query instead.
+pub async fn list_blocking_edges_locking(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+) -> Result<HashMap<ItemId, ItemId>, StoreError> {
+    let rows = items::Entity::find()
+        .select_only()
+        .columns([items::Column::Id, items::Column::BlockedByItemId])
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::BlockedByItemId.is_not_null())
+        .lock_shared()
+        .into_tuple::<(String, String)>()
+        .all(db)
+        .await?;
+    rows.iter()
+        .map(|(id, blocker)| {
+            let read = RowReader { table: TABLE, id };
+            Ok((
+                ItemId::from_uuid(read.uuid(id)?),
+                ItemId::from_uuid(read.uuid(blocker)?),
+            ))
+        })
+        .collect()
+}
+
 /// The items of `heap_id` that wait for `blocker`, with locking reads (`FOR SHARE` on MySQL and Postgres) like
 /// [`find_item_locking`], oldest first. A write that closes `blocker` calls it after [`crate::heaps::lock_heap`].
 pub async fn list_items_blocked_by_locking(

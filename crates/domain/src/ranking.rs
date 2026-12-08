@@ -303,18 +303,22 @@ pub enum PlaceError {
     /// The item isn't among the ranked items, as a reminder to come isn't.
     #[error("the item isn't among the ranked items")]
     ItemNotRanked,
+    /// The multiplier would leave `MIN_PLACEMENT..=MAX_PLACEMENT`.
+    #[error("the item can't be placed any further that way; reset the placements around it")]
+    OutOfRange,
 }
 
 /// The multiplier that puts `item` right above or below `anchor_id` when `items` are ranked at `as_of`.
 ///
 /// `items` are the ranked items of the heap, and `item` must be one of them. The heap is ranked with the item's own
 /// placement cleared and every other item's in effect, and the item is left out of the order it is placed in. Its target score is halfway between the anchor's and the neighbour's on that
-/// side, a tenth past the anchor when there is none, and the next representable score past the anchor when the
+/// side, a tenth of the anchor's unplaced score past the anchor when there is none, and the next representable score past the anchor when the
 /// halfway score isn't strictly past it (equal scores). The multiplier scales the item's unplaced score, the one it
 /// has with no placement anywhere, to the target; a second ranking with every placement cleared gives it, since
-/// that is the score `rank` multiplies.
+/// that is the score `rank` multiplies. A multiplier outside `MIN_PLACEMENT..=MAX_PLACEMENT` is refused with
+/// [`PlaceError::OutOfRange`].
 // The inputs are the ones `rank` takes, plus what is placed where; grouping them would only rename them.
-#[allow(clippy::too_many_arguments, clippy::expect_used)]
+#[allow(clippy::too_many_arguments)]
 pub fn placement_for(
     formula: FormulaVersion,
     policy: &HeapPolicy,
@@ -340,6 +344,21 @@ pub fn placement_for(
         .position(|ranked| ranked.item_id == anchor_id)
         .ok_or(PlaceError::AnchorNotRanked)?;
     let anchor_score = others[anchor].score;
+    // The multiplier scales the score `rank` multiplies, the item's with no placement anywhere.
+    let all_cleared: Vec<ItemForRanking<'_>> = items
+        .iter()
+        .map(|other| ItemForRanking {
+            placement: None,
+            ..*other
+        })
+        .collect();
+    let unplaced = rank(formula, policy, parameters, tag_order, &all_cleared, as_of);
+    let unplaced_score_of = |id: ItemId| {
+        unplaced
+            .iter()
+            .find(|ranked| ranked.item_id == id)
+            .map(|ranked| ranked.score.max(FLOOR))
+    };
     let neighbour = match side {
         PlaceSide::Above => anchor.checked_sub(1),
         PlaceSide::Below => anchor.checked_add(1),
@@ -347,7 +366,10 @@ pub fn placement_for(
     .and_then(|index| others.get(index));
     let target = match (neighbour, side) {
         (Some(neighbour), _) => (anchor_score + neighbour.score) / 2.0,
-        (None, PlaceSide::Above) => anchor_score * BEYOND_ANCHOR,
+        // Stepping by the anchor's unplaced score, not its placed one, keeps repeated top placements from compounding.
+        (None, PlaceSide::Above) => {
+            anchor_score + (BEYOND_ANCHOR - 1.0) * unplaced_score_of(anchor_id).unwrap_or(FLOOR)
+        }
         (None, PlaceSide::Below) => anchor_score / BEYOND_ANCHOR,
     };
     let beyond_neighbour = |target: f64| {
@@ -362,20 +384,7 @@ pub fn placement_for(
         PlaceSide::Below if target < anchor_score && beyond_neighbour(target) => target,
         PlaceSide::Below => anchor_score.next_down(),
     };
-    // The multiplier scales the score `rank` multiplies, the item's with no placement anywhere.
-    let all_cleared: Vec<ItemForRanking<'_>> = items
-        .iter()
-        .map(|other| ItemForRanking {
-            placement: None,
-            ..*other
-        })
-        .collect();
-    let unplaced_score = rank(formula, policy, parameters, tag_order, &all_cleared, as_of)
-        .iter()
-        .find(|ranked| ranked.item_id == item.id)
-        .ok_or(PlaceError::ItemNotRanked)?
-        .score
-        .max(FLOOR);
+    let unplaced_score = unplaced_score_of(item.id).ok_or(PlaceError::ItemNotRanked)?;
     let mut multiplier = target.max(FLOOR) / unplaced_score;
     // The division can round back onto the anchor's score; step until the product is strictly past it.
     let is_past_anchor = |multiplier: f64| match side {
@@ -391,14 +400,21 @@ pub fn placement_for(
             PlaceSide::Below => multiplier.next_down(),
         };
     }
-    Ok(Placement::new(multiplier)
-        .expect("both sides are clamped to FLOOR and the scores are finite, so the ratio is finite and positive"))
+    if !(MIN_PLACEMENT..=MAX_PLACEMENT).contains(&multiplier) {
+        return Err(PlaceError::OutOfRange);
+    }
+    Placement::new(multiplier).ok_or(PlaceError::OutOfRange)
 }
+
+/// The smallest and largest multiplier `placement_for` returns.
+const MIN_PLACEMENT: f64 = 1e-12;
+const MAX_PLACEMENT: f64 = 1e12;
 
 /// How many representable multipliers are tried past the first, when the product lands on the anchor's score.
 const MAX_TIE_STEPS: usize = 8;
 
-/// How far past the anchor an item is placed when nothing sits on that side of it.
+/// How far past the anchor an item is placed when nothing sits on that side of it: above, by this factor less one of
+/// the anchor's unplaced score; below, by dividing its score.
 const BEYOND_ANCHOR: f64 = 1.1;
 
 /// What keeps `item` from ranking higher: a low need, no due date and unset sizes and a tag low in the order, each only while its factor
@@ -1204,6 +1220,87 @@ mod tests {
                 contributor.label
             );
         }
+    }
+
+    #[gtest]
+    fn repeated_placements_above_the_top_stay_in_range() {
+        let mut items = vec![item(1, -10), item(2, -5)];
+        let policy = HeapPolicy::default();
+
+        for round in 0..10_000 {
+            let (moved, anchor) = if round % 2 == 0 { (1, 2) } else { (2, 1) };
+            let moved_item = *items.iter().find(|i| i.id == id(moved)).expect("in items");
+            let placement = placement_for(
+                CURRENT_FORMULA,
+                &policy,
+                &[],
+                &[],
+                &items,
+                &moved_item,
+                id(anchor),
+                PlaceSide::Above,
+                day(0),
+            );
+            expect_that!(placement, ok(anything()), "round {round}");
+            let Ok(placement) = placement else { return };
+            items
+                .iter_mut()
+                .find(|i| i.id == id(moved))
+                .expect("in items")
+                .placement = Some(placement.get());
+            let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+            expect_that!(order(&ranked)[0], eq(id(moved)), "round {round}");
+        }
+    }
+
+    #[gtest]
+    fn placing_above_an_unplaced_top_item_goes_a_tenth_past_it() {
+        let items = [item(1, -10), item(2, -5)];
+        let top_score = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0))[0].score;
+
+        let placement = placement_for(
+            CURRENT_FORMULA,
+            &HeapPolicy::default(),
+            &[],
+            &[],
+            &items,
+            &items[1],
+            id(1),
+            PlaceSide::Above,
+            day(0),
+        )
+        .expect("placeable");
+
+        let unplaced_score = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0))
+            .iter()
+            .find(|r| r.item_id == id(2))
+            .expect("ranked")
+            .score;
+        expect_that!(
+            unplaced_score * placement.get(),
+            near(top_score * 1.1, top_score * 1e-9)
+        );
+    }
+
+    #[gtest]
+    fn a_multiplier_outside_the_range_is_refused() {
+        let mut items = vec![item(1, -10), item(2, -5)];
+        // The anchor carries a huge multiplier, so the item's multiplier to get past it is far over the range.
+        items[0].placement = Some(1e13);
+
+        let placed = placement_for(
+            CURRENT_FORMULA,
+            &HeapPolicy::default(),
+            &[],
+            &[],
+            &items,
+            &items[1],
+            id(1),
+            PlaceSide::Above,
+            day(0),
+        );
+
+        expect_that!(placed, err(eq(PlaceError::OutOfRange)));
     }
 
     #[gtest]
