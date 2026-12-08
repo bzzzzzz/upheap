@@ -192,3 +192,103 @@ async fn a_heap_with_children_keeps_itself_and_the_child_with_the_higher_priorit
     expect_that!(list["heaps_left_out"], eq(&json!(1)));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_filter_on_a_team_parameters_option_leaves_out_the_children_without_it_before_the_cap() -> Result<()> {
+    // Arrange: a team parameter used by the parent and two of its four children. The children without it have the
+    // highest priority, one with no parameters and one with a parameter of its own.
+    let w = world([1, 1, 1]).await?;
+    let parent = &w.heaps[0];
+    let team = w.app.heap_url(parent).await?;
+    let team = team.split("/heaps/").next().context("heap url")?.to_owned();
+    let tier = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{team}/parameters"),
+            Some(&w.session),
+            Some(json!({ "name": "Tier", "options": ["Gold"] })),
+        )
+        .await?;
+    anyhow::ensure!(tier.status == StatusCode::CREATED, "parameter failed: {}", tier.body);
+    let tier_id = tier.body["id"].as_str().context("parameter id")?;
+    let gold = tier.body["options"][0]["id"].as_str().context("option")?;
+    let use_tier = async |heap: &str| -> Result<()> {
+        let used = w
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/parameters/{tier_id}/use", w.app.heap_url(heap).await?),
+                Some(&w.session),
+                None,
+            )
+            .await?;
+        anyhow::ensure!(used.status == StatusCode::OK, "use failed: {}", used.body);
+        Ok(())
+    };
+    use_tier(parent).await?;
+    w.app
+        .new_item(
+            &w.session,
+            parent,
+            json!({ "title": "In parent", "parameter_values": { tier_id: gold } }),
+        )
+        .await?;
+    for (name, priority, uses_tier, own_parameter) in [
+        ("Tier low", 1, true, false),
+        ("Tier mid", 2, true, false),
+        ("No parameters", 3, false, false),
+        ("Own parameter", 3, false, true),
+    ] {
+        let made = w
+            .app
+            .send(
+                Method::POST,
+                &format!("{team}/heaps"),
+                Some(&w.session),
+                Some(json!({ "name": name, "parent_id": parent })),
+            )
+            .await?;
+        anyhow::ensure!(made.status == StatusCode::CREATED, "heap failed: {}", made.body);
+        let child = made.body["id"].as_str().context("id")?;
+        let set = w.app.set_priority(&w.session, child, priority).await?;
+        anyhow::ensure!(set.status == StatusCode::OK, "priority failed: {}", set.body);
+        let mut item = json!({ "title": name });
+        if uses_tier {
+            use_tier(child).await?;
+            item["parameter_values"] = json!({ tier_id: gold });
+        }
+        if own_parameter {
+            let own = w
+                .app
+                .send(
+                    Method::POST,
+                    &format!("{}/parameters", w.app.heap_url(child).await?),
+                    Some(&w.session),
+                    Some(json!({ "name": "Area", "options": ["Web"] })),
+                )
+                .await?;
+            anyhow::ensure!(own.status == StatusCode::CREATED, "own parameter failed: {}", own.body);
+        }
+        w.app.new_item(&w.session, child, item).await?;
+    }
+
+    // Act
+    let list = get(
+        &w.app,
+        &w.session,
+        &format!("{}/items?children=direct&param={gold}", w.app.heap_url(parent).await?),
+    )
+    .await?;
+
+    // Assert: of the two children that use the parameter, the cap keeps the one with the higher priority.
+    expect_that!(
+        titles(&list, "ranked", |row| &row["item"]["title"]),
+        elements_are![eq("In parent"), eq("Tier mid")]
+    );
+    expect_that!(list["child_heaps"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(list["child_heaps"][0]["name"], eq(&json!("Tier mid")));
+    expect_that!(list["heaps_left_out"], eq(&json!(1)));
+    Ok(())
+}

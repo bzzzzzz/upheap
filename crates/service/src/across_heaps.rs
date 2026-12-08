@@ -427,18 +427,19 @@ impl Services {
             })
             .collect();
         if !view.filter.options.is_empty() {
-            let mut kept = Vec::with_capacity(heaps.len());
-            for other in heaps {
-                let fits = other.id == parent.heap.id
+            let child_ids: Vec<_> = heaps
+                .iter()
+                .filter(|other| other.id != parent.heap.id)
+                .map(|other| other.id)
+                .collect();
+            let child_parameters = store::parameters::list_parameters_of_heaps(&self.db, &child_ids).await?;
+            heaps.retain(|other| {
+                other.id == parent.heap.id
                     || view.filter.can_match_in(
                         &parent_parameters,
-                        &store::parameters::list_parameters(&self.db, other.id).await?,
-                    );
-                if fits {
-                    kept.push(other);
-                }
-            }
-            heaps = kept;
+                        child_parameters.get(&other.id).map_or(&[], Vec::as_slice),
+                    )
+            });
         }
         let heap_ids: Vec<_> = heaps.iter().map(|heap| heap.id).collect();
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;

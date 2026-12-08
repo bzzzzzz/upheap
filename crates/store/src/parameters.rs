@@ -151,6 +151,15 @@ pub async fn list_parameters_locking(db: &impl ConnectionTrait, heap_id: HeapId)
     load_heap(db, heap_id, Lock::Share).await
 }
 
+/// [`list_parameters`] for each of `heap_ids`, read per chunk of heap IDs rather than one heap at a time. Every heap
+/// asked for has an entry, empty when it has no parameters.
+pub async fn list_parameters_of_heaps(
+    db: &impl ConnectionTrait,
+    heap_ids: &[HeapId],
+) -> Result<HashMap<HeapId, Vec<Parameter>>, StoreError> {
+    load_heaps(db, heap_ids, Lock::None).await
+}
+
 /// Writes `parameter` with its options and tag links if the stored row still has version `expected`, and returns
 /// it with its new version. Tags it no longer has are marked removed at `now`. `heap_tags` is ignored: a heap's
 /// links are written by [`change_heap_links`] and [`set_heap_links`]. A team parameter's own weight is written as
@@ -647,44 +656,69 @@ async fn load_one(db: &impl ConnectionTrait, id: ParameterId, lock: Lock) -> Res
 }
 
 async fn load_heap(db: &impl ConnectionTrait, heap_id: HeapId, lock: Lock) -> Result<Vec<Parameter>, StoreError> {
-    let heap = id_to_db(heap_id.as_uuid());
-    let query = parameters::Entity::find().filter(parameters::Column::HeapId.eq(heap.as_str()));
-    let rows = locked(query, lock).all(db).await?;
-    let mut parameters = assemble(db, rows, child_lock(lock)).await?;
+    Ok(load_heaps(db, &[heap_id], lock)
+        .await?
+        .remove(&heap_id)
+        .unwrap_or_default())
+}
 
-    let uses = locked(
-        heap_parameters::Entity::find().filter(heap_parameters::Column::HeapId.eq(heap.as_str())),
-        lock,
-    )
-    .all(db)
-    .await?;
-    if !uses.is_empty() {
-        let team_rows = locked(
-            parameters::Entity::find()
-                .filter(parameters::Column::Id.is_in(uses.iter().map(|u| u.parameter_id.as_str()))),
+/// The parameters of each of `heap_ids`, as [`list_parameters`] gives one heap's, read per chunk of heap IDs. Every
+/// heap asked for has an entry, empty when it has no parameters. A team parameter used by several of the heaps is
+/// read once and given to each with that heap's weight, stop time and links.
+async fn load_heaps(
+    db: &impl ConnectionTrait,
+    heap_ids: &[HeapId],
+    lock: Lock,
+) -> Result<HashMap<HeapId, Vec<Parameter>>, StoreError> {
+    let mut of_heap: HashMap<HeapId, Vec<Parameter>> = heap_ids.iter().map(|id| (*id, Vec::new())).collect();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let ids: Vec<String> = chunk.iter().map(|id| id_to_db(id.as_uuid())).collect();
+        let query = parameters::Entity::find().filter(parameters::Column::HeapId.is_in(ids.iter().map(String::as_str)));
+        let rows = locked(query, lock).all(db).await?;
+        for parameter in assemble(db, rows, child_lock(lock)).await? {
+            if let ParameterOwner::Heap(heap_id) = parameter.owner {
+                of_heap.entry(heap_id).or_default().push(parameter);
+            }
+        }
+
+        let uses = locked(
+            heap_parameters::Entity::find()
+                .filter(heap_parameters::Column::HeapId.is_in(ids.iter().map(String::as_str))),
             lock,
         )
         .all(db)
         .await?;
+        if uses.is_empty() {
+            continue;
+        }
+        let used: BTreeSet<&str> = uses.iter().map(|u| u.parameter_id.as_str()).collect();
+        let mut team_rows = Vec::new();
+        for used in used.into_iter().collect::<Vec<_>>().chunks(IN_LIST_CHUNK) {
+            let query = parameters::Entity::find().filter(parameters::Column::Id.is_in(used.iter().copied()));
+            team_rows.extend(locked(query, lock).all(db).await?);
+        }
         let heap_links = locked(
             heap_parameter_tags::Entity::find()
-                .filter(heap_parameter_tags::Column::HeapId.eq(heap.as_str()))
+                .filter(heap_parameter_tags::Column::HeapId.is_in(ids.iter().map(String::as_str)))
                 .filter(heap_parameter_tags::Column::RemovedAt.is_null()),
             lock,
         )
         .all(db)
         .await?;
-        for mut team_parameter in assemble(db, team_rows, child_lock(lock)).await? {
-            let id = id_to_db(team_parameter.id.as_uuid());
-            let heap_use = uses
-                .iter()
-                .find(|u| u.parameter_id == id)
-                .map(to_use)
-                .transpose()?
-                .ok_or_else(|| StoreError::corrupt(USES_TABLE, &id, "a use row of no parameter asked for"))?;
+        let team_parameters: HashMap<String, Parameter> = assemble(db, team_rows, child_lock(lock))
+            .await?
+            .into_iter()
+            .map(|parameter| (id_to_db(parameter.id.as_uuid()), parameter))
+            .collect();
+        for row in &uses {
+            let Some(team_parameter) = team_parameters.get(&row.parameter_id) else {
+                continue;
+            };
+            let heap_use = to_use(row)?;
+            let mut team_parameter = team_parameter.clone();
             team_parameter.heap_tags = heap_links
                 .iter()
-                .filter(|link| link.parameter_id == id)
+                .filter(|link| link.heap_id == row.heap_id && link.parameter_id == row.parameter_id)
                 .map(|link| {
                     let read = RowReader {
                         table: "heap_parameter_tags",
@@ -695,11 +729,13 @@ async fn load_heap(db: &impl ConnectionTrait, heap_id: HeapId, lock: Lock) -> Re
                 .collect::<Result<_, _>>()?;
             team_parameter.weight = heap_use.weight;
             team_parameter.archived_at = team_parameter.archived_at.or(heap_use.stopped_at);
-            parameters.push(team_parameter);
+            of_heap.entry(heap_use.heap_id).or_default().push(team_parameter);
         }
     }
-    parameters.sort_by_cached_key(|parameter| (parameter.name.to_key(), parameter.id));
-    Ok(parameters)
+    for parameters in of_heap.values_mut() {
+        parameters.sort_by_cached_key(|parameter| (parameter.name.to_key(), parameter.id));
+    }
+    Ok(of_heap)
 }
 
 /// The parameters of `rows`, with their options and tag links read with `lock`.
@@ -712,20 +748,28 @@ async fn assemble(
         return Ok(Vec::new());
     }
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-    let options = locked(
-        parameter_options::Entity::find().filter(parameter_options::Column::ParameterId.is_in(ids.iter().copied())),
-        lock,
-    )
-    .all(db)
-    .await?;
-    let links = locked(
-        parameter_tags::Entity::find()
-            .filter(parameter_tags::Column::ParameterId.is_in(ids.iter().copied()))
-            .filter(parameter_tags::Column::RemovedAt.is_null()),
-        lock,
-    )
-    .all(db)
-    .await?;
+    let (mut options, mut links) = (Vec::new(), Vec::new());
+    for chunk in ids.chunks(IN_LIST_CHUNK) {
+        options.extend(
+            locked(
+                parameter_options::Entity::find()
+                    .filter(parameter_options::Column::ParameterId.is_in(chunk.iter().copied())),
+                lock,
+            )
+            .all(db)
+            .await?,
+        );
+        links.extend(
+            locked(
+                parameter_tags::Entity::find()
+                    .filter(parameter_tags::Column::ParameterId.is_in(chunk.iter().copied()))
+                    .filter(parameter_tags::Column::RemovedAt.is_null()),
+                lock,
+            )
+            .all(db)
+            .await?,
+        );
+    }
 
     let mut options_of: HashMap<&str, Vec<&parameter_options::Model>> = HashMap::new();
     for option in &options {

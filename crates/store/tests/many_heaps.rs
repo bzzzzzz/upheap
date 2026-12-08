@@ -1,4 +1,4 @@
-//! Search, the closed list and the history read any number of heaps: their `IN` lists are chunked, and the rows of
+//! Search, the closed list, the history and the parameters of many heaps read any number of heaps: their `IN` lists are chunked, and the rows of
 //! the chunks merge in the order one query would give. 2,000 heaps span four chunks, so these tests check the merge
 //! across chunks; a single `IN` list of 2,000 IDs would also pass on every backend's bound-parameter limit.
 //!
@@ -11,14 +11,16 @@ use domain::audit::{AuditAction, EntityType};
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Description, Item, ItemState, Kind, Need, NewItem, Title};
+use domain::parameter::{NewParameter, OptionLabel, Parameter, ParameterName, ParameterOption, ParameterOwner, Weight};
 use domain::team::Team;
 use domain::text::Name;
 use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
+use domain::{HeapId, ItemId, OptionId, ParameterId, TeamId, Timestamp, UserId, Version};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use store::audit::{AuditCursor, AuditQuery, AuditScope, NewAuditEntry};
+use store::parameters::HeapUse;
 use uuid::Uuid;
 
 const HEAPS: usize = 2_000;
@@ -259,5 +261,72 @@ async fn the_history_over_more_heaps_than_one_chunk_pages_through_every_chunk_in
     // Assert
     expect_that!(whole.iter().map(|entry| entry.id).collect::<Vec<_>>(), eq(&expected));
     expect_that!(paged, eq(&expected));
+    Ok(())
+}
+
+/// Inserts a parameter named `name` with one option, owned by `owner`.
+async fn add_parameter(f: &Fixture, owner: ParameterOwner, name: &str) -> Result<Parameter> {
+    let parameter = Parameter::new(
+        ParameterId::from_uuid(Uuid::now_v7()),
+        owner,
+        NewParameter {
+            name: ParameterName::parse(name)?,
+            weight: Weight::DEFAULT,
+            options: vec![ParameterOption {
+                id: OptionId::from_uuid(Uuid::now_v7()),
+                label: OptionLabel::parse("High")?,
+            }],
+            tags: BTreeSet::new(),
+        },
+        at(0)?,
+    )?;
+    store::parameters::insert_parameter(&f.db, &parameter).await?;
+    Ok(parameter)
+}
+
+/// Gives `heap_id` a use of the team parameter at `weight`, stopped at `stopped_at` when given.
+async fn use_parameter(
+    f: &Fixture,
+    heap_id: HeapId,
+    parameter: &Parameter,
+    weight: u8,
+    stopped_at: Option<i64>,
+) -> Result<()> {
+    store::parameters::ensure_heap_use(&f.db, heap_id, parameter.id, at(1)?).await?;
+    let heap_use = HeapUse {
+        heap_id,
+        parameter_id: parameter.id,
+        weight: Weight::parse(weight.into())?,
+        stopped_at: stopped_at.map(at).transpose()?,
+    };
+    store::parameters::update_heap_use(&f.db, &heap_use).await?;
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_parameters_of_more_heaps_than_one_chunk_are_each_heaps_own_view() -> Result<()> {
+    // Arrange: own parameters in the first and last chunks, and a team parameter used by heaps of two chunks with
+    // different weights, stopped in one.
+    let f = team_with_heaps().await?;
+    let (first, middle, last) = (f.heaps[0], f.heaps[HEAPS / 2], f.heaps[HEAPS - 1]);
+    add_parameter(&f, ParameterOwner::Heap(first), "Area").await?;
+    add_parameter(&f, ParameterOwner::Heap(last), "Size").await?;
+    let tier = add_parameter(&f, ParameterOwner::Team(f.team), "Tier").await?;
+    use_parameter(&f, first, &tier, 25, None).await?;
+    use_parameter(&f, middle, &tier, 75, Some(2)).await?;
+
+    // Act
+    let read = store::parameters::list_parameters_of_heaps(&f.db, &f.heaps).await?;
+
+    // Assert: each heap's entry is what reading that heap alone gives, and every other heap has an empty entry.
+    expect_that!(read.len(), eq(HEAPS));
+    for heap in [first, middle, last] {
+        let alone = store::parameters::list_parameters(&f.db, heap).await?;
+        expect_that!(read.get(&heap), some(eq(&alone)));
+    }
+    expect_that!(read.get(&first).map(Vec::len), some(eq(2)));
+    expect_that!(read.get(&middle).map(|p| p[0].weight.get()), some(eq(75)));
+    expect_that!(read.get(&f.heaps[1]), some(is_empty()));
     Ok(())
 }
