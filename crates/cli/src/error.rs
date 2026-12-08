@@ -196,6 +196,7 @@ impl CliError {
             ) => 3,
             Self::QuestionRefused { .. } => 3,
             Self::Auth(AuthError::NotSignedIn { .. } | AuthError::PasswordChanged { .. }) => 4,
+            Self::Auth(AuthError::ProviderEndpoint { .. } | AuthError::IssuerChanged { .. }) => 3,
             Self::Auth(AuthError::Store(_) | AuthError::Lock { .. } | AuthError::RefreshNotKept(_)) => 6,
             Self::Auth(
                 AuthError::ProviderIncomplete { .. }

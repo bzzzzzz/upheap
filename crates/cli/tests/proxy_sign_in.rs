@@ -78,6 +78,13 @@ async fn login_finds_the_providers_settings_at_the_server_and_every_command_then
         eq(&format!("Signed in to {} as Sam Doe (@sam).\n", server.url))
     );
     expect_that!(login.exited(0), eq(true));
+    expect_that!(
+        login.stderr,
+        contains_substring(format!(
+            "sends you to sign in at the identity provider {}, as client upheap-cli.",
+            provider.issuer
+        ))
+    );
     let config = cli.config_text();
     expect_that!(config, contains_substring(format!("[servers.\"{}\"]", server.url)));
     expect_that!(
@@ -99,6 +106,50 @@ async fn login_finds_the_providers_settings_at_the_server_and_every_command_then
     expect_that!(added.stderr, eq(""));
     expect_that!(added.exited(0), eq(true));
     expect_that!(items.stdout, contains_substring("Check the proxy"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_server_that_publishes_another_issuer_than_the_one_signed_in_at_is_refused() -> Result<()> {
+    // Arrange: the config file records another issuer for the server.
+    let (provider, server, _switches, cli) = machine().await?;
+    std::fs::write(
+        cli.config_dir.path().join("config.toml"),
+        format!(
+            "[servers.\"{}\"]\nprovider_issuer = \"https://sso.other.test/realm\"\nprovider_client_id = \"upheap-cli\"\n\
+             id_token_header = \"x-cli-id-token\"\nscopes = \"openid\"\n",
+            server.url
+        ),
+    )?;
+    let before = cli.config_text();
+
+    // Act
+    let login = cli.run(&["auth", "login"]).await;
+
+    // Assert
+    expect_that!(login.exited(3), eq(true));
+    expect_that!(login.stderr, contains_substring(provider.issuer.as_str()));
+    expect_that!(login.stderr, contains_substring("https://sso.other.test/realm"));
+    expect_that!(login.stderr, contains_substring("upheap auth logout --server"));
+    expect_that!(cli.config_text(), eq(&before));
+    expect_that!(cli.stored_provider(&server)?, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_login_to_a_server_signed_in_to_before_doesnt_name_the_provider_again() -> Result<()> {
+    // Arrange
+    let (_provider, _server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+
+    // Act
+    let again = cli.run(&["auth", "login"]).await;
+
+    // Assert
+    expect_that!(again.exited(0), eq(true));
+    expect_that!(again.stderr, not(contains_substring("sends you to sign in")));
     Ok(())
 }
 
@@ -556,5 +607,78 @@ async fn login_falls_back_to_the_server_when_only_the_settings_are_redirected() 
     expect_that!(login.exited(0), eq(true));
     expect_that!(cli.stored(&server)?, some(anything()));
     expect_that!(heaps.stdout, eq("ada/personal\n"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_token_endpoint_on_another_host_is_recorded_at_sign_in_and_refreshed_at() -> Result<()> {
+    // Arrange
+    let (provider, _server, _switches, cli) = machine().await?;
+    provider.endpoints_on_localhost();
+
+    // Act
+    let login = cli.run(&["auth", "login"]).await;
+    let_two_hours_pass(&cli);
+    let heaps = cli.run(&["heap", "list", "--quiet"]).await;
+
+    // Assert
+    expect_that!(login.exited(0), eq(true));
+    expect_that!(
+        cli.config_text(),
+        contains_substring("provider_hosts = [\"localhost\"]")
+    );
+    expect_that!(heaps.stdout, eq("sam/personal\n"));
+    expect_that!(heaps.exited(0), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_refresh_at_a_token_endpoint_that_moved_to_another_host_is_refused_and_keeps_the_sign_in() -> Result<()> {
+    // Arrange: nothing but the issuer's host was recorded, then the provider moves its token endpoint.
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    let signed_in = cli.stored_provider(&server)?.context("signed in")?;
+    provider.endpoints_on_localhost();
+    let_two_hours_pass(&cli);
+
+    // Act
+    let heaps = cli.run(&["heap", "list"]).await;
+
+    // Assert
+    expect_that!(heaps.exited(3), eq(true));
+    expect_that!(
+        heaps.stderr,
+        contains_substring(format!(
+            "{}token",
+            provider.issuer.replacen("127.0.0.1", "localhost", 1)
+        ))
+    );
+    expect_that!(
+        cli.stored_provider(&server)?.map(|tokens| tokens.refresh_token),
+        some(eq(&signed_in.refresh_token))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_logout_does_not_call_a_revocation_endpoint_that_moved_to_another_host() -> Result<()> {
+    // Arrange
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    provider.endpoints_on_localhost();
+
+    // Act
+    let logout = cli.run(&["auth", "logout"]).await;
+
+    // Assert
+    expect_that!(logout.exited(0), eq(true));
+    expect_that!(logout.stdout, eq(&format!("Signed out of {}.\n", server.url)));
+    expect_that!(logout.stderr, contains_substring("forgotten here only"));
+    expect_that!(provider.revoked(), is_empty());
+    expect_that!(cli.stored_provider(&server)?, none());
+    expect_that!(cli.config_text(), not(contains_substring("servers")));
     Ok(())
 }

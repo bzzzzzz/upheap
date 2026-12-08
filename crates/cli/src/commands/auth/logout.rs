@@ -94,15 +94,31 @@ async fn provider_logout(
     if let (Some(refresh_token), false) = (&refresh_token, args.local) {
         let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
         let client = app.provider_client(issuer, settings)?;
-        let ended = async {
-            match provider::discover(&client).await?.revocation {
-                Some(url) => provider::revoke(&client, url, settings, refresh_token)
-                    .await
-                    .map(|()| true),
-                None => Ok(false),
+        // A provider that can't be asked keeps the sign-in, as a revocation that fails does.
+        let endpoints = match provider::discover(&client).await {
+            Ok(endpoints) => Some(endpoints),
+            Err(AuthError::Client(err)) => return Err(AuthError::Revoke(err).into()),
+            // An endpoint the CLI won't send the refresh token to: the sign-in is forgotten here only, and the note says
+            // why.
+            Err(err @ AuthError::ProviderEndpoint { .. }) => {
+                out.note(&format!("Not asking the identity provider to end the sign-in: {err}."))?;
+                None
             }
+            Err(err) => return Err(err.into()),
         };
-        revoked = ended.await.map_err(AuthError::Revoke)?;
+        match endpoints.and_then(|endpoints| endpoints.revocation) {
+            Some(url) if provider::known_host(&url, client.server(), &settings.provider_hosts) => {
+                provider::revoke(&client, url, settings, refresh_token)
+                    .await
+                    .map_err(AuthError::Revoke)?;
+                revoked = true;
+            }
+            Some(url) => out.note(&format!(
+                "Not asking the identity provider to end the sign-in: its revocation endpoint {url} is on a host it \
+                 didn't use at sign-in."
+            ))?,
+            None => {}
+        }
     }
     auth::delete_tokens(&app.tokens, key).await?;
     forget_settings(app, key).await?;

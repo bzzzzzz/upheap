@@ -51,6 +51,11 @@ pub struct ServerSettings {
     /// Whether requests to the identity provider present the certificate too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub client_cert_for_provider: bool,
+    /// The hosts, other than the issuer's, that the provider's endpoints were on at sign-in, such as a token endpoint
+    /// on another domain. Later requests to an endpoint on any other host are refused. Empty when all were on the
+    /// issuer's host, and then not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_hosts: Vec<String>,
 }
 
 impl ServerSettings {
@@ -380,6 +385,7 @@ mod tests {
             client_cert: Some(PathBuf::from("/etc/upheap/client.pem")),
             client_key: Some(PathBuf::from("/etc/upheap/client.key")),
             client_cert_for_provider: true,
+            provider_hosts: Vec::new(),
         };
         let plain = ServerSettings {
             client_cert: None,
@@ -429,6 +435,7 @@ mod tests {
             client_cert: Some(PathBuf::from("/c.pem")),
             client_key: Some(PathBuf::from("/k.pem")),
             client_cert_for_provider: false,
+            provider_hosts: Vec::new(),
         };
         let identity = ClientIdentity {
             cert: PathBuf::from("/c.pem"),

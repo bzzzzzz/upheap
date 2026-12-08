@@ -21,6 +21,12 @@ back to a port on your machine. You sign in as you do for any other app of the c
 tokens in the keychain, and the server's settings in `config.toml`, in a `servers` table of its own
 ([reference.md](reference.md)).
 
+Before the first sign-in the CLI prints the identity provider and client ID the server named, so you can check that
+it is where you expect to sign in: if it isn't, stop with Ctrl-C. If the server later names another provider than the
+one you signed in at, login is refused (exit 3). If you expect the change, sign out and in again: `upheap auth logout`
+(with `--local` if the old provider is gone), then `upheap auth login`. The provider's endpoints must be https, or on
+this machine.
+
 The first time you use the server, you also need an account on it: open the server in a browser once, pick a username,
 and run `upheap auth login` again. Until you do, login stops with that hint and keeps no tokens, and leaves the
 config file and any earlier sign-in as they were.
@@ -78,7 +84,10 @@ provider before they run out, so you aren't sent to the browser again until the 
 
 When the provider refuses a refresh, or the proxy sends the CLI to its sign-in page, the command exits 4 with `not
 signed in`: run `upheap auth login` again. When the provider can't be reached, the command exits 5 and the sign-in is
-kept for the next try.
+kept for the next try. Each sign-in notes the hosts the provider's endpoints are on. When the provider later moves
+its token endpoint to another host, the command exits 3 with a message that names it, and the sign-in is kept: sign in
+again. Sign out still works, but doesn't send the refresh token to a new host: it forgets the sign-in here only, and
+says so.
 
 `UPHEAP_TOKEN` doesn't work behind such a proxy: a personal token is an Upheap token, which the proxy refuses. For
 a machine without a browser, sign in with `--device`.

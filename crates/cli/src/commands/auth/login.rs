@@ -246,6 +246,7 @@ async fn provider_route(
             client_cert,
             client_key,
             client_cert_for_provider,
+            provider_hosts: Vec::new(),
         }));
     }
     let published = match client.get_public::<OidcProviderDto>(&["auth", "oidc"]).await {
@@ -269,6 +270,16 @@ async fn provider_route(
         }
         Err(err) => return Err(err.into()),
     };
+    if let (Some(cli), Some(table)) = (&published, app.config.servers.get(key))
+        && cli.issuer != table.provider_issuer
+    {
+        return Err(AuthError::IssuerChanged {
+            server: key.to_owned(),
+            published: cli.issuer.clone(),
+            recorded: table.provider_issuer.clone(),
+        }
+        .into());
+    }
     Ok(match published {
         Some(cli) => Route::Provider(ServerSettings {
             provider_issuer: cli.issuer,
@@ -279,6 +290,7 @@ async fn provider_route(
             client_cert,
             client_key,
             client_cert_for_provider,
+            provider_hosts: Vec::new(),
         }),
         None => Route::Upheap { probe_refused: false },
     })
@@ -294,11 +306,20 @@ async fn provider_login(
     out: &mut Output,
     client: &ApiClient,
     key: &str,
-    settings: ServerSettings,
+    mut settings: ServerSettings,
 ) -> Result<(), CliError> {
+    if args.issuer.is_none() && !app.config.servers.contains_key(key) {
+        out.note(&format!(
+            "{key} sends you to sign in at the identity provider {}, as client {}. If that isn't where you \
+             expect to sign in, stop with Ctrl-C and don't use this server.",
+            settings.provider_issuer, settings.provider_client_id
+        ))?;
+        out.note("")?;
+    }
     let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
-    let provider = app.provider_client(issuer, &settings)?;
+    let provider = app.provider_client(issuer.clone(), &settings)?;
     let endpoints = provider::discover(&provider).await?;
+    settings.provider_hosts = endpoints.other_hosts(&issuer);
 
     let tokens = if args.device {
         device_tokens(app, out, key, &provider, &endpoints, &settings).await?
