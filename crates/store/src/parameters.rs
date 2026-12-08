@@ -663,8 +663,8 @@ async fn load_heap(db: &impl ConnectionTrait, heap_id: HeapId, lock: Lock) -> Re
 }
 
 /// The parameters of each of `heap_ids`, as [`list_parameters`] gives one heap's, read per chunk of heap IDs. Every
-/// heap asked for has an entry, empty when it has no parameters. A team parameter used by several of the heaps is
-/// read once and given to each with that heap's weight, stop time and links.
+/// heap asked for has an entry, empty when it has no parameters. A team parameter used by several heaps of a chunk
+/// is read once for the chunk and given to each with that heap's weight, stop time and links.
 async fn load_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],

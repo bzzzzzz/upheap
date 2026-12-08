@@ -1,6 +1,7 @@
-//! Search, the closed list, the history and the parameters of many heaps read any number of heaps: their `IN` lists are chunked, and the rows of
-//! the chunks merge in the order one query would give. 2,000 heaps span four chunks, so these tests check the merge
-//! across chunks; a single `IN` list of 2,000 IDs would also pass on every backend's bound-parameter limit.
+//! Search, the closed list, the history and the parameters of many heaps read any number of heaps: their `IN` lists
+//! are chunked, and the rows of the chunks merge as one query would give them. 2,000 heaps span four chunks, so these
+//! tests check the merge across chunks; a single `IN` list of 2,000 IDs would also pass on every backend's
+//! bound-parameter limit.
 //!
 //! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
@@ -12,11 +13,12 @@ use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Description, Item, ItemState, Kind, Need, NewItem, Title};
 use domain::parameter::{NewParameter, OptionLabel, Parameter, ParameterName, ParameterOption, ParameterOwner, Weight};
+use domain::tag::{NewTag, Tag, TagColor, TagName, TagOwner};
 use domain::team::Team;
 use domain::text::Name;
 use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, OptionId, ParameterId, TeamId, Timestamp, UserId, Version};
+use domain::{HeapId, ItemId, OptionId, ParameterId, TagId, TeamId, Timestamp, UserId, Version};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use store::audit::{AuditCursor, AuditQuery, AuditScope, NewAuditEntry};
@@ -315,6 +317,23 @@ async fn the_parameters_of_more_heaps_than_one_chunk_are_each_heaps_own_view() -
     let tier = add_parameter(&f, ParameterOwner::Team(f.team), "Tier").await?;
     use_parameter(&f, first, &tier, 25, None).await?;
     use_parameter(&f, middle, &tier, 75, Some(2)).await?;
+    let mut links = Vec::new();
+    for (heap, name) in [(first, "Ops"), (middle, "Web")] {
+        let tag = Tag::new(
+            TagId::from_uuid(Uuid::now_v7()),
+            TagOwner::Heap(heap),
+            NewTag {
+                name: TagName::parse(name)?,
+                description: None,
+                color: None,
+            },
+            TagColor::Blue,
+            at(0)?,
+        );
+        store::tags::insert_tag(&f.db, &tag).await?;
+        store::parameters::set_heap_links(&f.db, heap, tier.id, &BTreeSet::from([tag.id]), at(1)?).await?;
+        links.push(tag.id);
+    }
 
     // Act
     let read = store::parameters::list_parameters_of_heaps(&f.db, &f.heaps).await?;
@@ -326,7 +345,23 @@ async fn the_parameters_of_more_heaps_than_one_chunk_are_each_heaps_own_view() -
         expect_that!(read.get(&heap), some(eq(&alone)));
     }
     expect_that!(read.get(&first).map(Vec::len), some(eq(2)));
-    expect_that!(read.get(&middle).map(|p| p[0].weight.get()), some(eq(75)));
+    let tier_in = |heap: &HeapId| read.get(heap).and_then(|p| p.iter().find(|p| p.id == tier.id));
+    expect_that!(
+        tier_in(&first).map(|p| p.heap_tags.clone()),
+        some(eq(&BTreeSet::from([links[0]])))
+    );
+    expect_that!(
+        tier_in(&first).map(|p| (p.weight.get(), p.archived_at)),
+        some(eq((25, None)))
+    );
+    expect_that!(
+        tier_in(&middle).map(|p| p.heap_tags.clone()),
+        some(eq(&BTreeSet::from([links[1]])))
+    );
+    expect_that!(
+        tier_in(&middle).map(|p| (p.weight.get(), p.archived_at)),
+        some(eq((75, Some(at(2)?))))
+    );
     expect_that!(read.get(&f.heaps[1]), some(is_empty()));
     Ok(())
 }
