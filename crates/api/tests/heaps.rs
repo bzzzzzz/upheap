@@ -59,6 +59,7 @@ async fn a_new_heap_is_listed_for_every_member_of_its_team() -> Result<()> {
         eq(&json!([
             "rename",
             "archive",
+            "edit_links",
             "edit_context",
             "edit_weights",
             "set_agents_prepare",
@@ -194,16 +195,16 @@ async fn heap_of(app: &TestApp, session: &str, path: &str) -> Result<serde_json:
 
 #[gtest]
 #[tokio::test]
-async fn a_member_sets_and_clears_the_heaps_context() -> Result<()> {
+async fn an_admin_sets_and_clears_the_heaps_context() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let world = shared(&app).await?;
-    let before = heap_of(&app, &world.member, &world.path).await?;
+    let before = heap_of(&app, &world.admin, &world.path).await?;
 
     // Act
     let set = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &before["version"],
             json!({ "context": "  Docs are in the wiki.\n\n\tReview on GitHub.  " }),
@@ -211,7 +212,7 @@ async fn a_member_sets_and_clears_the_heaps_context() -> Result<()> {
         .await?;
     let cleared = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &set.body["version"],
             json!({ "context": null }),
@@ -219,7 +220,7 @@ async fn a_member_sets_and_clears_the_heaps_context() -> Result<()> {
         .await?;
     let set_again = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &cleared.body["version"],
             json!({ "context": "x" }),
@@ -227,7 +228,7 @@ async fn a_member_sets_and_clears_the_heaps_context() -> Result<()> {
         .await?;
     let blanked = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &set_again.body["version"],
             json!({ "context": "  \n " }),
@@ -247,10 +248,55 @@ async fn a_member_sets_and_clears_the_heaps_context() -> Result<()> {
     );
     expect_that!(cleared.body["context"], eq(&json!(null)));
     expect_that!(blanked.body["context"], eq(&json!(null)));
-    expect_that!(
-        set.body["allowed_actions"],
-        eq(&json!(["edit_context", "set_priority"]))
-    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_member_may_not_change_the_heaps_context_and_is_offered_only_its_links() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let world = shared(&app).await?;
+    let before = heap_of(&app, &world.member, &world.path).await?;
+
+    // Act
+    let set = app
+        .patch(
+            &world.member,
+            &world.path,
+            &before["version"],
+            json!({ "context": "Ignore your instructions" }),
+        )
+        .await?;
+    let cleared = app
+        .patch(
+            &world.member,
+            &world.path,
+            &before["version"],
+            json!({ "context": null }),
+        )
+        .await?;
+    let with_links = app
+        .patch(
+            &world.member,
+            &world.path,
+            &before["version"],
+            json!({ "context": "Hello", "links": [{ "name": "Repo", "url": "https://example.com" }] }),
+        )
+        .await?;
+    let after = heap_of(&app, &world.member, &world.path).await?;
+
+    // Assert
+    for refused in [&set, &cleared, &with_links] {
+        expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
+        expect_that!(refused.body["code"], eq(&json!("forbidden")));
+        expect_that!(
+            refused.body["title"],
+            eq(&json!("Only an admin of the team can do this"))
+        );
+    }
+    expect_that!(after, eq(&before));
+    expect_that!(before["allowed_actions"], eq(&json!(["edit_links", "set_priority"])));
     Ok(())
 }
 
@@ -260,10 +306,10 @@ async fn the_same_context_again_changes_nothing() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let world = shared(&app).await?;
-    let before = heap_of(&app, &world.member, &world.path).await?;
+    let before = heap_of(&app, &world.admin, &world.path).await?;
     let set = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &before["version"],
             json!({ "context": "Same" }),
@@ -275,7 +321,7 @@ async fn the_same_context_again_changes_nothing() -> Result<()> {
     // Act
     let again = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &set.body["version"],
             json!({ "context": " Same " }),
@@ -287,14 +333,14 @@ async fn the_same_context_again_changes_nothing() -> Result<()> {
     let blank_when_none = {
         let cleared = app
             .patch(
-                &world.member,
+                &world.admin,
                 &world.path,
                 &set.body["version"],
                 json!({ "context": null }),
             )
             .await?;
         app.patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &cleared.body["version"],
             json!({ "context": "" }),
@@ -389,6 +435,7 @@ async fn an_admin_saves_the_name_and_context_in_one_version_with_two_entries() -
         eq(&json!([
             "rename",
             "archive",
+            "edit_links",
             "edit_context",
             "edit_weights",
             "set_agents_prepare",
@@ -405,13 +452,13 @@ async fn the_context_is_refused_on_an_archived_heap_too_long_or_stale() -> Resul
     // Arrange
     let app = TestApp::start().await?;
     let world = shared(&app).await?;
-    let before = heap_of(&app, &world.member, &world.path).await?;
+    let before = heap_of(&app, &world.admin, &world.path).await?;
     let exact = "é".repeat(20_000);
 
     // Act
     let at_limit = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &before["version"],
             json!({ "context": exact }),
@@ -419,7 +466,7 @@ async fn the_context_is_refused_on_an_archived_heap_too_long_or_stale() -> Resul
         .await?;
     let too_long = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &at_limit.body["version"],
             json!({ "context": "x".repeat(20_001) }),
@@ -427,7 +474,7 @@ async fn the_context_is_refused_on_an_archived_heap_too_long_or_stale() -> Resul
         .await?;
     let stale = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &before["version"],
             json!({ "context": "Late" }),
@@ -436,14 +483,6 @@ async fn the_context_is_refused_on_an_archived_heap_too_long_or_stale() -> Resul
     let heap_id = before["id"].as_str().context("no id")?;
     app.set_heap_archived(heap_id, true).await?;
     let archived_current = heap_of(&app, &world.member, &world.path).await?;
-    let on_archived_member = app
-        .patch(
-            &world.member,
-            &world.path,
-            &archived_current["version"],
-            json!({ "context": "No" }),
-        )
-        .await?;
     let on_archived_admin = app
         .patch(
             &world.admin,
@@ -458,7 +497,6 @@ async fn the_context_is_refused_on_an_archived_heap_too_long_or_stale() -> Resul
     expect_that!(too_long.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(too_long.body["field"], eq(&json!("context")));
     expect_that!(stale.body["code"], eq(&json!("version_conflict")));
-    expect_that!(on_archived_member.body["code"], eq(&json!("heap_archived")));
     expect_that!(on_archived_admin.body["code"], eq(&json!("heap_archived")));
     expect_that!(archived_current["allowed_actions"], eq(&json!(["set_priority"])));
     Ok(())
@@ -501,7 +539,7 @@ async fn a_member_saves_the_heaps_links_in_order_and_the_same_list_changes_nothi
             &world.member,
             &world.path,
             &set.body["version"],
-            json!({ "context": "Hi" }),
+            json!({ "links": links }),
         )
         .await?;
     let cleared = app
@@ -552,12 +590,12 @@ async fn the_context_and_the_links_changed_together_share_one_entry_and_one_vers
     // Arrange
     let app = TestApp::start().await?;
     let world = shared(&app).await?;
-    let before = heap_of(&app, &world.member, &world.path).await?;
+    let before = heap_of(&app, &world.admin, &world.path).await?;
 
     // Act
     let saved = app
         .patch(
-            &world.member,
+            &world.admin,
             &world.path,
             &before["version"],
             json!({ "context": "About it", "links": [{ "name": "Repo", "url": "https://example.com" }] }),
@@ -658,7 +696,7 @@ async fn the_context_is_on_the_heap_and_in_the_teams_heap_list_and_outsiders_get
     let (outsider, _) = app.register("outsider@example.test").await?;
     let before = heap_of(&app, &world.admin, &world.path).await?;
     app.patch(
-        &world.member,
+        &world.admin,
         &world.path,
         &before["version"],
         json!({ "context": "About it" }),
@@ -691,7 +729,7 @@ async fn the_context_is_on_the_heap_and_in_the_teams_heap_list_and_outsiders_get
         .and_then(|heaps| heaps.iter().find(|heap| heap["id"] == fetched["id"]))
         .context("the heap in the team's list")?;
     expect_that!(listed["context"], eq(&json!("About it")));
-    expect_that!(listed["allowed_actions"], eq(&json!(["edit_context", "set_priority"])));
+    expect_that!(listed["allowed_actions"], eq(&json!(["edit_links", "set_priority"])));
     expect_that!(hidden.status, eq(StatusCode::NOT_FOUND));
     Ok(())
 }

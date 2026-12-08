@@ -3883,7 +3883,7 @@ export interface components {
          * @description An action the caller can take on a heap.
          * @enum {string}
          */
-        HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
+        HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_links" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
         /** @description A named place that may be useful for the heap's work: a repository, docs, a dashboard. */
         HeapLink: {
             /** @description 1 to 200 characters, one line. Unique within the heap. */
@@ -3910,8 +3910,8 @@ export interface components {
             /** @description Whether agents prepare new notes. Needs an admin. */
             agents_prepare?: boolean | null;
             /**
-             * @description At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug
-             *     need an admin.
+             * @description At most 20,000 characters, trimmed; blank or `null` clears it. Only an admin may change it, as the name and
+             *     slug.
              */
             context?: string | null;
             /**

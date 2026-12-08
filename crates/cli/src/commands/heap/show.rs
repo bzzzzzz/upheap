@@ -1,7 +1,7 @@
 //! `upheap heap show [<heap>]`: a heap's name, where it sits in its team's tree, your priority for it, its ranking
 //! weights, its links and its context.
 
-use api_types::heaps::{HeapDto, HeapWeightsDto};
+use api_types::heaps::{HeapActionDto, HeapDto, HeapWeightsDto};
 use api_types::me::MeDto;
 use api_types::parameters::{ParameterDto, ParameterListDto};
 use api_types::tags::TagListDto;
@@ -158,10 +158,11 @@ fn render(
                 out.line(&line)?;
             }
         }
-        None => out.line_toned(
+        None if heap.allowed_actions.contains(&HeapActionDto::EditContext) => out.line_toned(
             &format!("  None. Write one with: upheap heap edit {handle} --context-file <file>"),
             Tone::Dim,
         )?,
+        None => out.line_toned("  None. An admin of the team can write one.", Tone::Dim)?,
     }
     Ok(())
 }

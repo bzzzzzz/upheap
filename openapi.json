@@ -16109,6 +16109,7 @@
           "archive",
           "unarchive",
           "edit_context",
+          "edit_links",
           "edit_weights",
           "set_agents_prepare",
           "set_priority",
@@ -16180,7 +16181,7 @@
               "string",
               "null"
             ],
-            "description": "At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug\nneed an admin."
+            "description": "At most 20,000 characters, trimmed; blank or `null` clears it. Only an admin may change it, as the name and\nslug."
           },
           "links": {
             "type": [

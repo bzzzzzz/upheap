@@ -18,10 +18,10 @@ pub struct EditArgs {
     /// team/heap, or a heap slug only one of your teams has. Without it, the default heap
     #[arg(value_name = "HEAP")]
     pub heap: Option<String>,
-    /// The heap's context, read from this file, or from stdin for `-`
+    /// The heap's context, read from this file, or from stdin for `-`. Only an admin of the team may change it
     #[arg(long, value_name = "FILE")]
     pub context_file: Option<String>,
-    /// Clear the heap's context
+    /// Clear the heap's context. Only an admin of the team may
     #[arg(long)]
     pub no_context: bool,
     /// Add a named link, or change the address of the one with that name: NAME=URL (repeatable)
