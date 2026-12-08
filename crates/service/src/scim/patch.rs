@@ -2,10 +2,10 @@
 //!
 //! Understood: `active`, `userName` and `externalId` of a user, `displayName`, `externalId` and `members` of a group,
 //! and `members[value eq "<id>"]`. A `replace` or `add` with no path and an object value applies each key as a path.
-//! A path may carry its core schema as a prefix (`urn:ietf:params:scim:schemas:core:2.0:User:active`). A path or key
-//! besides those changes nothing, and so does removing a required attribute, except one that ends in `active`: that
-//! is refused, so a deactivation the server can't read is never answered as done. The resource's `members` are
-//! `[{"value": <id>}]`.
+//! A path or no-path key may carry the core schema of the resource being patched as a prefix
+//! (`urn:ietf:params:scim:schemas:core:2.0:User:active`). Any other path or key changes nothing, as does removing a
+//! required attribute; but an unknown one whose last part is `active` is refused, so a deactivation the server can't
+//! read is never answered as done. The resource's `members` are `[{"value": <id>}]`.
 
 use serde_json::{Map, Value, json};
 
@@ -25,7 +25,7 @@ pub(crate) enum PatchError {
     Value(&'static str),
     Filter,
     NoTarget,
-    Path(&'static str),
+    Path,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,9 +106,7 @@ fn apply_path(
         // Ignoring an unknown path would answer a deactivation the server didn't apply as done.
         let last = path.rsplit([':', '.']).next().unwrap_or(path);
         if last.eq_ignore_ascii_case("active") {
-            return Err(PatchError::Path(
-                "active is understood only as active, or with the core schema in front",
-            ));
+            return Err(PatchError::Path);
         }
         return Ok(());
     };
@@ -331,7 +329,6 @@ mod tests {
 
     #[gtest]
     fn refuses_an_unknown_path_or_key_that_ends_in_active() {
-        let refused = PatchError::Path("active is understood only as active, or with the core schema in front");
         let cases = [
             json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:active", "value": false }]),
             json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:core:2.0:Group:active", "value": false }]),
@@ -340,7 +337,7 @@ mod tests {
         for operations in cases {
             expect_that!(
                 patched(user(), Resource::User, operations.clone()),
-                err(eq(&refused)),
+                err(eq(&PatchError::Path)),
                 "{operations}"
             );
         }

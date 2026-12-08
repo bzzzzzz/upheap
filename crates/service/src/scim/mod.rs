@@ -114,7 +114,9 @@ impl From<patch::PatchError> for ScimError {
             patch::PatchError::Value(detail) => Self::InvalidValue(detail),
             patch::PatchError::Filter => Self::InvalidFilter,
             patch::PatchError::NoTarget => Self::NoTarget("remove needs a path"),
-            patch::PatchError::Path(detail) => Self::InvalidPath(detail),
+            patch::PatchError::Path => {
+                Self::InvalidPath("active is understood only as active, or with the core schema in front")
+            }
         }
     }
 }

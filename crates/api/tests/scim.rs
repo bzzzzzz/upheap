@@ -833,7 +833,7 @@ async fn a_deactivation_sent_as_a_string_or_with_the_schema_in_its_path_ends_the
 
 #[gtest]
 #[tokio::test]
-async fn a_deactivation_on_a_path_the_server_doesnt_know_is_refused_and_changes_nothing() -> Result<()> {
+async fn a_deactivation_on_an_unknown_path_or_with_an_unreadable_value_is_refused_and_changes_nothing() -> Result<()> {
     // Arrange
     let h = harness().await?;
     let session = first_sign_in(&h, sam()).await?;
@@ -851,9 +851,18 @@ async fn a_deactivation_on_a_path_the_server_doesnt_know_is_refused_and_changes_
     )
     .await?;
 
+    let not_a_boolean = patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{ "op": "replace", "path": "active", "value": "no" }]),
+    )
+    .await?;
+
     // Assert: the provider is told, rather than answered as if it were done.
     expect_that!(refused.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(refused.body["scimType"], eq(&json!("invalidPath")));
+    expect_that!(not_a_boolean.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(not_a_boolean.body["scimType"], eq(&json!("invalidValue")));
     expect_that!(me(&h.app, &session).await?.status, eq(StatusCode::OK));
     Ok(())
 }
