@@ -4,6 +4,7 @@ use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::team::Membership;
+use domain::turn::Turn;
 use domain::{HeapId, ItemId, TeamId, Version};
 use store::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, StoreError, TransactionTrait};
 
@@ -224,6 +225,24 @@ pub(crate) async fn authorize_heap_write_under_team(
     })
 }
 
+/// The open turn of the note `item` was split from, when the item was made in a split. It holds the item while the
+/// item has none of its own (architecture.md, Held items). `None` for an item added without a split, and when the
+/// note has no open turn. `lock` reads it with a locking read (see [`store::turns::find_open_turn_locking`]).
+pub(crate) async fn find_origin_turn(
+    db: &impl ConnectionTrait,
+    item: &Item,
+    lock: bool,
+) -> Result<Option<Turn>, StoreError> {
+    let Some(origin) = item.origin_id.filter(|_| item.made_in_split) else {
+        return Ok(None);
+    };
+    if lock {
+        store::turns::find_open_turn_locking(db, origin).await
+    } else {
+        store::turns::find_open_turn(db, origin).await
+    }
+}
+
 /// Refuses a write to `item` when another person's agent has it: its open turn was opened by someone other than the
 /// caller ([`ServiceError::ItemHeld`], naming them).
 ///
@@ -243,11 +262,8 @@ pub(crate) async fn ensure_not_held(
     item: &Item,
 ) -> Result<(), ServiceError> {
     let mut turn = store::turns::find_open_turn_locking(db, item.id).await?;
-    if turn.is_none()
-        && item.made_in_split
-        && let Some(origin) = item.origin_id
-    {
-        turn = store::turns::find_open_turn_locking(db, origin).await?;
+    if turn.is_none() {
+        turn = find_origin_turn(db, item, true).await?;
     }
     let Some(turn) = turn else {
         return Ok(());
