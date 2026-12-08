@@ -1,0 +1,27 @@
+# cargo-deny, for the scheduled advisories check (.github/workflows/advisories.yml):
+#
+#     cargo deny check advisories sources
+#
+# Only advisories and sources are checked; licenses and bans aren't.
+
+[advisories]
+# An advisory is ignored here only when it can't reach Upheap, when no fixed version exists, or until the upgrade
+# that fixes it lands, so that a failed run always means a new advisory.
+yanked = "deny"
+ignore = [
+    # Marvin: timing of RSA private-key operations. rsa comes in through openidconnect, which uses it in the server
+    # only to verify ID token signatures with the provider's public key; only the tests sign. No fixed 0.9 release.
+    { id = "RUSTSEC-2023-0071", reason = "only public-key verification outside the tests" },
+    # chrono is unmaintained, with no fixed version. oauth2, openidconnect and sea-orm need it, and Upheap uses it where
+    # their types do.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no replacement for the crates that need it" },
+    # The SQLite that libsqlite3-sys 0.37 bundles can return stale memory for a database and -wal file pair a less
+    # trusted party crafted; the server opens only its own database. Fixed in 0.39, which needs a newer sqlx and
+    # sea-orm. Remove this once the lockfile has it.
+    { id = "RUSTSEC-2026-0459", reason = "until the sqlx and sea-orm upgrade that brings libsqlite3-sys 0.39" },
+]
+
+[sources]
+# Every crate comes from crates.io.
+unknown-registry = "deny"
+unknown-git = "deny"

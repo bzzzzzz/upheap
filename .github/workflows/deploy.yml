@@ -4,7 +4,9 @@
 # Google Cloud is reached through Workload Identity Federation, so no key is stored here; the repository variables
 # below come from the one-time setup in operations.md.
 #
-# This is the only job that holds a cloud credential, so its actions are pinned to commits, not tags.
+# This is the only job that holds a cloud credential. Its actions are pinned to commits, as in every workflow here, and
+# the image is built with no cache: any job on main can write the Actions cache, CI's among them, so restoring from it
+# would put what such a job wrote into the production image. Every deploy builds from scratch.
 
 name: Deploy
 
@@ -56,14 +58,12 @@ jobs:
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      # The layer cache lets an unchanged web app or dependency set skip its stage.
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: true
           tags: ${{ env.IMAGE }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          no-cache: true
 
       # Every setting listed here is set again on each deploy, so a manual change to one is undone. Settings not
       # listed keep their values on the service; the public (allUsers) binding is one, as it isn't part of a revision.

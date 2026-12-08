@@ -90,6 +90,7 @@ Checks:
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 (cd web && npm run typecheck && npm run lint && npm run format:check)
 scripts/check-workflow-secrets.py   # after changing a workflow
+cargo deny check advisories sources && (cd web && npm audit --omit=dev --audit-level=moderate)   # advisories, as the daily workflow runs them (cargo install --locked cargo-deny)
 ```
 
 CI runs the same tests with [cargo-nextest](https://nexte.st) (`.github/workflows/ci.yml`), which runs the test
