@@ -707,7 +707,9 @@ and not on what a teammate added while it worked.
    back: under the heap lock, a later entry by someone else (read with a locking read, for the reason in point 2)
    refuses with `item_changed`, so an agent never works on what its sender didn't see. Comments and steps don't change
    the item's `version`, so `If-Match` can't catch them; the audit log records every write about the item. Without
-   `changed_at` the send goes on, so older clients and the list's quick send keep working.
+   `changed_at` the send goes on, so older clients keep working. Sends from a list row (the robot) and bulk sends pass
+   none on purpose, and only the item page's Send is checked: a row shows the title and fields, never the context,
+   comments or steps, so the check would protect nothing the sender read.
 6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
    hold, and what nobody holds.
