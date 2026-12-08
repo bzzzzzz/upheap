@@ -164,14 +164,28 @@ fn build_smtp(url: &str) -> Result<(Transport, String), MailerError> {
 
 /// Writes `message` as a new `<uuid v7>.eml` in `dir`. On Unix the file is made with mode 0600, so it is never
 /// readable by anyone else: it holds links that sign people in.
+///
+/// The mail is written to `<uuid v7>.eml.tmp` first and renamed once whole. A rename within a directory is atomic,
+/// so whoever reads `*.eml` (the tests, an operator watching the folder) never sees an empty or partial mail.
 async fn write_mail(dir: &Path, message: &Message) -> std::io::Result<()> {
+    let name = format!("{}.eml", Uuid::now_v7());
+    let (temp, path) = (dir.join(format!("{name}.tmp")), dir.join(name));
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
-    let mut file = options.open(dir.join(format!("{}.eml", Uuid::now_v7()))).await?;
-    file.write_all(&message.formatted()).await?;
-    file.flush().await
+    let mut file = options.open(&temp).await?;
+    let written = async {
+        file.write_all(&message.formatted()).await?;
+        file.flush().await?;
+        drop(file);
+        tokio::fs::rename(&temp, &path).await
+    }
+    .await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await;
+    }
+    written
 }
 
 fn boxed(error: impl std::error::Error + Send + Sync + 'static) -> SendError {
@@ -301,6 +315,38 @@ mod tests {
         expect_that!(text, contains_substring("Subject: Hello Ana"));
         expect_that!(text, contains_substring("text/plain"));
         expect_that!(text, contains_substring("A line of text."));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_file_mailer_leaves_only_whole_eml_files_behind() -> Result<()> {
+        // Arrange
+        let dir = tempfile::tempdir().or_fail()?;
+        let mailer = Mailer::new(&format!("file://{}", dir.path().display()), FROM).or_fail()?;
+        let mail = |n: usize| Mail {
+            to: "ana@example.com".into(),
+            subject: format!("Mail {n}"),
+            body: format!("Body {n}"),
+        };
+
+        // Act
+        for n in 0..3 {
+            mailer.send(mail(n)).await.or_fail()?;
+        }
+
+        // Assert
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .or_fail()?
+            .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect::<std::result::Result<_, _>>()
+            .or_fail()?;
+        verify_that!(names, each(ends_with(".eml")))?;
+        verify_that!(names, len(eq(3)))?;
+        for name in &names {
+            let text = std::fs::read_to_string(dir.path().join(name)).or_fail()?;
+            expect_that!(text, contains_substring("Body "));
+        }
         Ok(())
     }
 

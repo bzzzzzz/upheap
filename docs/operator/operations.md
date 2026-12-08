@@ -49,8 +49,8 @@ workflow instead. Settings the workflow doesn't list keep their value on the ser
 The workflow signs in through Workload Identity Federation, not a service-account key in a repository secret:
 GitHub's OIDC token is exchanged for the `github-deploy` service account, so there is no key to leak or rotate. Only `deploy.yml`, run from `main`
 of this repository, can sign in; the repository is matched by its numeric id, which a renamed or recreated
-repository wouldn't share. The deploy job's actions are pinned to commits, since they run while it holds the
-credential.
+repository wouldn't share. The deploy's actions are pinned to commits, like every workflow's, and its image is built
+with no cache ([Pinned inputs and advisories](#pinned-inputs-and-advisories)).
 
 ### One-time setup
 
@@ -342,6 +342,29 @@ gh api -X POST repos/bzzzzzz/upheap/rulesets --input - <<'EOF'
  "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}}, "bypass_actors": [],
  "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}]}
 EOF
+```
+
+## Pinned inputs and advisories
+
+What the workflows and the image are built from is pinned, so a moved tag upstream can't change it: every action to a
+commit, and every image in the Dockerfile to a digest. Once the setting below is on, the repository refuses a workflow
+that uses an action by tag or branch ("require actions to be pinned to a full-length commit SHA"). Dependabot proposes the updates once a week
+(`.github/dependabot.yml`), and its pull requests are merged by hand.
+
+Any job that runs on `main` can write the Actions cache, so the deploy builds its image with no cache, and the
+release builds use none either: nothing CI's actions or tests could write reaches what ships.
+
+Advisories reach the owner two ways. Dependabot alerts and security updates watch GitHub's advisory database and open
+a pull request for each fix. The Advisories workflow (`.github/workflows/advisories.yml`) runs `cargo deny check
+advisories sources` and `npm audit --omit=dev --audit-level=moderate` every day, and its failure mail is the alert;
+`deny.toml` lists the advisories it ignores and why. It runs by hand from the Actions tab too.
+
+Turning on the pinning rule, Dependabot alerts and security updates:
+
+```sh
+gh api -X PUT repos/bzzzzzz/upheap/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=true
+gh api -X PUT repos/bzzzzzz/upheap/vulnerability-alerts
+gh api -X PUT repos/bzzzzzz/upheap/automated-security-fixes
 ```
 
 ## Cautions
