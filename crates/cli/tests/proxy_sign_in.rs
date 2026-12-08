@@ -78,8 +78,13 @@ async fn login_finds_the_providers_settings_at_the_server_and_every_command_then
         eq(&format!("Signed in to {} as Sam Doe (@sam).\n", server.url))
     );
     expect_that!(login.exited(0), eq(true));
-    expect_that!(login.stderr, contains_substring(provider.issuer.as_str()));
-    expect_that!(login.stderr, contains_substring("upheap-cli"));
+    expect_that!(
+        login.stderr,
+        contains_substring(format!(
+            "sends you to sign in at the identity provider {}, as client upheap-cli.",
+            provider.issuer
+        ))
+    );
     let config = cli.config_text();
     expect_that!(config, contains_substring(format!("[servers.\"{}\"]", server.url)));
     expect_that!(
@@ -129,6 +134,22 @@ async fn a_server_that_publishes_another_issuer_than_the_one_signed_in_at_is_ref
     expect_that!(login.stderr, contains_substring("upheap auth logout --server"));
     expect_that!(cli.config_text(), eq(&before));
     expect_that!(cli.stored_provider(&server)?, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_login_to_a_server_signed_in_to_before_doesnt_name_the_provider_again() -> Result<()> {
+    // Arrange
+    let (_provider, _server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+
+    // Act
+    let again = cli.run(&["auth", "login"]).await;
+
+    // Assert
+    expect_that!(again.exited(0), eq(true));
+    expect_that!(again.stderr, not(contains_substring("sends you to sign in")));
     Ok(())
 }
 

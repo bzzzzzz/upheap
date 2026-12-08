@@ -485,6 +485,7 @@ pub async fn provider_access(
         }
         // The old refresh token is spent and the new one can't be kept: nobody can use this sign-in again, so end it.
         if let Some(url) = endpoints.revocation
+            && known_host(&url, provider.server(), &settings.provider_hosts)
             && let Err(revoke_err) = revoke(provider, url, settings, &fresh.refresh_token).await
         {
             tracing::warn!(error = %revoke_err, "can't revoke the refreshed sign-in that couldn't be kept");

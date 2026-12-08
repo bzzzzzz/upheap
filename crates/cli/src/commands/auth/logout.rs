@@ -96,19 +96,27 @@ async fn provider_logout(
         let client = app.provider_client(issuer, settings)?;
         // A provider that can't be asked keeps the sign-in, as a revocation that fails does.
         let endpoints = match provider::discover(&client).await {
+            Ok(endpoints) => Some(endpoints),
             Err(AuthError::Client(err)) => return Err(AuthError::Revoke(err).into()),
-            other => other?,
+            // An endpoint the CLI won't send the refresh token to: the sign-in is forgotten here only, and the note says
+            // why.
+            Err(err @ AuthError::ProviderEndpoint { .. }) => {
+                out.note(&format!("Not asking the identity provider to end the sign-in: {err}."))?;
+                None
+            }
+            Err(err) => return Err(err.into()),
         };
-        match endpoints.revocation {
+        match endpoints.and_then(|endpoints| endpoints.revocation) {
             Some(url) if provider::known_host(&url, client.server(), &settings.provider_hosts) => {
                 provider::revoke(&client, url, settings, refresh_token)
                     .await
                     .map_err(AuthError::Revoke)?;
                 revoked = true;
             }
-            Some(url) => {
-                tracing::warn!(%url, "the revocation endpoint is on a host the provider didn't use at sign-in; not calling it");
-            }
+            Some(url) => out.note(&format!(
+                "Not asking the identity provider to end the sign-in: its revocation endpoint {url} is on a host it \
+                 didn't use at sign-in."
+            ))?,
             None => {}
         }
     }
