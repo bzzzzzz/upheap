@@ -601,8 +601,8 @@ impl Services {
         Ok(found.map(|user_id| (user_id, Some(previous.as_str()))))
     }
 
-    /// The sign-in of a token not synced yet: syncs the person's groups and sets their last sign-in, in one
-    /// transaction. No personal-team lock: no session is opened, and every request checks deactivation.
+    /// The sign-in of a token not synced yet: syncs the person's groups, unless a token issued later was synced
+    /// already, and sets their last sign-in, in one transaction. No personal-team lock: no session is opened, and every request checks deactivation.
     async fn sync_proxy_sign_in(
         &self,
         proxy: &ProxyAuth,
@@ -628,6 +628,12 @@ impl Services {
             store::scim::lock_external_id(&txn, &claims.subject).await?;
             store::identities::move_identity(&txn, proxy.issuer(), previous, &claims.subject).await?;
         }
+        // A token issued before one already synced may still be valid, and would put back a membership the newer one
+        // removed: its groups are left out. What SCIM pushed still applies, since it doesn't come from the token.
+        let newest =
+            store::identities::advance_synced_issued_at(&txn, proxy.issuer(), &claims.subject, claims.issued_at)
+                .await?;
+        let groups = groups.filter(|_| newest);
         self.sync_sign_in_groups(&txn, user_id, &claims.subject, groups, now)
             .await?;
         match self.refuse_deactivated(&txn, user_id).await {

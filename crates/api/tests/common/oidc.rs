@@ -86,6 +86,8 @@ pub struct TokenFault {
     pub expires_in: Option<chrono::Duration>,
     /// Sign with the key the provider doesn't publish.
     pub wrong_key: bool,
+    /// Issued this long before now, instead of now.
+    pub issued_before: Option<chrono::Duration>,
 }
 
 impl Claims {
@@ -680,7 +682,7 @@ fn id_token(shared: &Shared, grant: &Grant) -> Option<String> {
     let expires_in = fault.expires_in.unwrap_or(chrono::Duration::hours(1));
     let nonce = fault.nonce.as_ref().unwrap_or(&grant.nonce);
     // Issued before it expired, even when it has.
-    let issued_at = now.min(now + expires_in - chrono::Duration::minutes(1));
+    let issued_at = now.min(now + expires_in - chrono::Duration::minutes(1)) - fault.issued_before.unwrap_or_default();
     let claims = IdTokenClaims::<ExtraClaims, CoreGenderClaim>::new(
         IssuerUrl::new(issuer.clone()).ok()?,
         vec![Audience::new(audience.to_owned())],

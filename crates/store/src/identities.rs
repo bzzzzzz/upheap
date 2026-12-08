@@ -4,7 +4,7 @@
 
 use domain::{Timestamp, UserId};
 use sea_orm::sea_query::{Expr, Query};
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
@@ -24,6 +24,7 @@ pub async fn insert_identity(
         provider: Set(provider.to_owned()),
         subject: Set(subject.to_owned()),
         created_at: Set(now.as_millis()),
+        synced_issued_at: Set(None),
     };
     user_identities::Entity::insert(row).exec_without_returning(db).await?;
     Ok(())
@@ -134,4 +135,41 @@ pub async fn list_identity_subjects(
             Ok((UserId::from_uuid(read.uuid(&row.user_id)?), row.subject))
         })
         .collect()
+}
+
+/// Records that the groups of an ID token issued at `issued_at` (milliseconds since the Unix epoch) are being synced
+/// for the identity `subject` at `provider`, unless a token issued later was synced already. Returns whether the
+/// token is the newest synced, so its groups apply: `false` for one issued strictly before the recorded one, which
+/// leaves the record as it is. The caller holds the lock that serializes the person's syncs, so the read and the
+/// write can't interleave with another sync's; the write still only moves forward.
+pub async fn advance_synced_issued_at(
+    db: &impl ConnectionTrait,
+    provider: &str,
+    subject: &str,
+    issued_at: i64,
+) -> Result<bool, StoreError> {
+    let synced = user_identities::Entity::find()
+        .select_only()
+        .column(user_identities::Column::SyncedIssuedAt)
+        .filter(user_identities::Column::Provider.eq(provider))
+        .filter(user_identities::Column::Subject.eq(subject))
+        .into_tuple::<Option<i64>>()
+        .one(db)
+        .await?
+        .flatten();
+    if synced.is_some_and(|synced| issued_at < synced) {
+        return Ok(false);
+    }
+    user_identities::Entity::update_many()
+        .col_expr(user_identities::Column::SyncedIssuedAt, Expr::value(issued_at))
+        .filter(user_identities::Column::Provider.eq(provider))
+        .filter(user_identities::Column::Subject.eq(subject))
+        .filter(
+            Condition::any()
+                .add(user_identities::Column::SyncedIssuedAt.is_null())
+                .add(user_identities::Column::SyncedIssuedAt.lt(issued_at)),
+        )
+        .exec(db)
+        .await?;
+    Ok(true)
 }
