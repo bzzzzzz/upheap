@@ -5860,6 +5860,7 @@ export interface components {
             allowed_actions: components["schemas"]["StepAction"][];
             /** @description Markdown; `null` when there is none. */
             context?: string | null;
+            created_by: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
             /**
@@ -5869,6 +5870,11 @@ export interface components {
              */
             number: number;
             origin: null | components["schemas"]["ItemOrigin"];
+            /**
+             * Format: uuid
+             * @description The run an agent added it in; `null` for a step a person added, or an unknown one.
+             */
+            run_id: string | null;
             state: components["schemas"]["StepState"];
             title: string;
             /**

@@ -429,7 +429,15 @@ impl Services {
         };
         let step = Step {
             origin_id: Some(note.id),
-            ..Step::new(StepId::from_uuid(self.new_id(now)), task.id, placement, fields, now)
+            ..Step::new(
+                StepId::from_uuid(self.new_id(now)),
+                task.id,
+                placement,
+                fields,
+                principal.user_id,
+                principal.run,
+                now,
+            )
         };
         store::steps::insert_step(&txn, &step).await?;
         let entry = self.item_audit_entry(

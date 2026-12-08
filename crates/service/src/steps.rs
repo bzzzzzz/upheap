@@ -70,7 +70,15 @@ impl Services {
         if let Some(previous) = placement.position.checked_sub(1) {
             store::steps::shift_positions_after(&txn, item.id, previous).await?;
         }
-        let step = Step::new(StepId::from_uuid(self.new_id(now)), item.id, placement, fields, now);
+        let step = Step::new(
+            StepId::from_uuid(self.new_id(now)),
+            item.id,
+            placement,
+            fields,
+            principal.user_id,
+            principal.run,
+            now,
+        );
         store::steps::insert_step(&txn, &step).await?;
         let entry = self.item_audit_entry(
             &access.heap,
