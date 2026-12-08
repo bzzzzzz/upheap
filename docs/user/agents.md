@@ -128,10 +128,10 @@ and offers the same.
 
 A send can be refused when someone else changed the item after you read it, so your agent doesn't work on text you
 never saw. The item's Send to an agent and Changes asked forms in the web app do this for you: the refusal names the
-change, the item reloads, and sending again goes through. The robot on a list row and the bulk send don't check. On the
-command line, `upheap item show` prints `Changed at`, the time of the newest change to the item; pass it to `upheap
-item send --changed-at`, and a send refused as changed prints the value to use next. A send without `--changed-at` is
-never refused for this.
+change, the item reloads, and sending again goes through. The robot on a list row and the bulk send don't check; open
+the item to send with the check. On the command line, `upheap item show` prints `Changed at`, the time of the newest
+change to the item; pass it to `upheap item send --changed-at`, and a send refused as changed prints the value to use
+next. A send without `--changed-at` is never refused for this.
 
 A blocked item can be sent too. The agent holds it but doesn't start: `item send` says the turn waits until the item
 is unblocked, and the list and the item say "waits until unblocked". When its blocker is closed as done, the item is
