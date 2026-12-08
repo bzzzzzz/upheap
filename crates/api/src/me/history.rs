@@ -30,6 +30,8 @@ fn to_kind_dto(kind: AccountEventKind) -> AccountEventKindDto {
         AccountEventKind::EmailConfirmed => AccountEventKindDto::EmailConfirmed,
         AccountEventKind::OperatorGranted => AccountEventKindDto::OperatorGranted,
         AccountEventKind::OperatorRemoved => AccountEventKindDto::OperatorRemoved,
+        AccountEventKind::DefaultHeapChanged => AccountEventKindDto::DefaultHeapChanged,
+        AccountEventKind::ItemOpeningChanged => AccountEventKindDto::ItemOpeningChanged,
     }
 }
 
