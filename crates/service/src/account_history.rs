@@ -4,9 +4,9 @@
 //! (architecture.md, Authentication and authorization).
 //!
 //! The entries are the audit log's, in the user's personal team where their account entries go. A heap priority or
-//! default heap change is recorded there and not in the heap's team, since the value is private to the user. Each entry's sentence
-//! is made from its diff on reading, so a wording fix reaches old entries. A user reads their own history; an operator
-//! reads anyone's, worded for the operator.
+//! default heap change is recorded there and not in the heap's team, since the value is private to the user. Each
+//! entry's sentence is made from its diff on reading, so a wording fix reaches old entries. A user reads their own
+//! history; an operator reads anyone's, worded for the operator.
 
 use std::collections::{HashMap, HashSet};
 
@@ -232,8 +232,8 @@ impl Services {
     }
 
     /// The current names of the heaps that priority and default heap entries without a recorded name point to, by heap
-    /// ID. Only heaps of teams the caller is still in: a heap they left may have been renamed since, and that name isn't
-    /// theirs to see.
+    /// ID. Only heaps of teams the caller is still in: a heap they left may have been renamed since, and that name
+    /// isn't theirs to see.
     async fn heap_names_for(
         &self,
         principal: Principal,
@@ -299,22 +299,26 @@ fn heap_name<'a>(diff: &'a Value, current: &'a HashMap<HeapId, String>) -> Optio
 }
 
 /// The sentence for a default heap entry. Each side names its heap by the name recorded with it, else the heap's
-/// current name, else "a heap"; a side without a heap is no default.
+/// current name; a side without a heap is no default. A new default is "a heap" without a name, and a replaced one
+/// without a name is left out.
 fn describe_default_heap(diff: &Value, current: &HashMap<HeapId, String>) -> String {
     let Some(heap_ids) = diff.get(AuditField::HeapId.code()) else {
         return "You changed your default heap.".to_owned();
     };
-    let heap = |side: &str| -> Option<&str> {
+    // `None` for no heap, `Some(None)` for a heap without a name.
+    let heap = |side: &str| -> Option<Option<&str>> {
         let id = heap_ids.get(side).filter(|id| !id.is_null())?;
-        Some(
-            side_name(diff, side)
-                .or_else(|| current.get(&parse_heap_id(id)?).map(String::as_str))
-                .unwrap_or("a heap"),
-        )
+        Some(side_name(diff, side).or_else(|| current.get(&parse_heap_id(id)?).map(String::as_str)))
     };
     match (heap("before"), heap("after")) {
-        (None, Some(after)) => format!("You made {after} your default heap."),
-        (Some(before), Some(after)) => format!("You changed your default heap from {before} to {after}."),
+        (None, Some(after)) => format!("You made {} your default heap.", after.unwrap_or("a heap")),
+        (Some(Some(before)), Some(after)) => {
+            format!(
+                "You changed your default heap from {before} to {}.",
+                after.unwrap_or("a heap")
+            )
+        }
+        (Some(None), Some(after)) => format!("You changed your default heap to {}.", after.unwrap_or("a heap")),
         (Some(_), None) => "You cleared your default heap.".to_owned(),
         (None, None) => "You changed your default heap.".to_owned(),
     }
@@ -391,8 +395,8 @@ fn describe_account_event(
                 .get(AuditField::ItemOpening.code())
                 .and_then(|way| way.get("after"));
             match after.and_then(Value::as_str).and_then(ItemOpening::from_code) {
-                Some(ItemOpening::FullScreen) => "Items now open full screen.".to_owned(),
-                Some(ItemOpening::Pane) => "Items now open beside the list.".to_owned(),
+                Some(ItemOpening::FullScreen) => "You set items to open full screen.".to_owned(),
+                Some(ItemOpening::Pane) => "You set items to open beside the list.".to_owned(),
                 None => "You changed how items open.".to_owned(),
             }
         }
@@ -493,7 +497,7 @@ mod tests {
         let moved = json!({ "heap_id": { "before": OLD, "after": NEW } });
         assert_eq!(
             describe_default(moved.clone(), &[(NEW, "Garden")]),
-            "You changed your default heap from a heap to Garden."
+            "You changed your default heap to Garden."
         );
         assert_eq!(
             describe_default(
@@ -510,11 +514,11 @@ mod tests {
         let opening = |before, after| json!({ "item_opening": { "before": before, "after": after } });
         assert_eq!(
             describe(AccountEventKind::ItemOpeningChanged, opening("pane", "full_screen")),
-            "Items now open full screen."
+            "You set items to open full screen."
         );
         assert_eq!(
             describe(AccountEventKind::ItemOpeningChanged, opening("full_screen", "pane")),
-            "Items now open beside the list."
+            "You set items to open beside the list."
         );
         assert_eq!(
             describe(AccountEventKind::ItemOpeningChanged, opening("pane", "sideways")),

@@ -658,18 +658,16 @@ impl Services {
         store::users::set_default_heap(&txn, principal.user_id, after).await?;
         // The names, for account history. The replaced default may be a heap of a team the caller has left: its name
         // now isn't theirs to see, so it is left unnamed.
-        let name_of = async |id: Option<HeapId>| -> Result<Option<String>, ServiceError> {
-            let Some(id) = id else { return Ok(None) };
-            if id == heap_id {
-                return Ok(Some(access.heap.name.as_str().to_owned()));
-            }
-            match authorize_heap(&txn, principal, id, Permission::ViewHeap).await {
-                Ok(other) => Ok(Some(other.heap.name.as_str().to_owned())),
-                Err(ServiceError::NotFound) => Ok(None),
-                Err(error) => Err(error),
-            }
+        let name = access.heap.name.as_str();
+        let before_name = match before {
+            Some(id) if id == heap_id => Some(name.to_owned()),
+            Some(id) => match authorize_heap(&txn, principal, id, Permission::ViewHeap).await {
+                Ok(replaced) => Some(replaced.heap.name.as_str().to_owned()),
+                Err(ServiceError::NotFound) => None,
+                Err(error) => return Err(error),
+            },
+            None => None,
         };
-        let names = (name_of(before).await?, name_of(after).await?);
         let entry = self.team_audit_entry(
             principal,
             personal_team,
@@ -681,7 +679,7 @@ impl Services {
                     "before": before.map(|id| id.to_string()),
                     "after": after.map(|id| id.to_string()),
                 },
-                AuditField::Name.code(): { "before": names.0, "after": names.1 },
+                AuditField::Name.code(): { "before": before_name, "after": after.map(|_| name) },
             }),
             self.now(),
         );

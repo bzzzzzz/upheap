@@ -472,8 +472,8 @@ async fn item_opening_changes_are_listed() -> Result<()> {
     expect_that!(
         field(entries(&listed), "description"),
         elements_are![
-            eq(&"Items now open beside the list."),
-            eq(&"Items now open full screen."),
+            eq(&"You set items to open beside the list."),
+            eq(&"You set items to open full screen."),
         ]
     );
     Ok(())
@@ -508,7 +508,7 @@ async fn a_default_heap_of_a_team_the_person_left_is_not_named_when_replaced() -
     // Assert
     expect_that!(
         field(entries(&listed), "description")[0],
-        eq("You changed your default heap from a heap to Shared.")
+        eq("You changed your default heap to Shared.")
     );
     Ok(())
 }
