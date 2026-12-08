@@ -236,8 +236,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   the address on it, out of the queue but not waiting for the person. The server never reaches GitHub: the loop that
   runs the agents reads each watched pull request with the person's own `gh`, and fires the watch when something
   came, which adds a comment and puts the item back in the queue. A comment or review counts only from the repository's
-  owner, members and collaborators (or a comment by the person), since anyone can comment on a public pull request
-  and the fired comment is the person's own; a merge, a close, a conflict or a failed check always counts.
+  owner, members, collaborators and bots (or a comment by the person), since anyone can comment on a public pull
+  request and the fired comment is the person's own. A bot is a GitHub App, which can write only where the
+  repository's owner installed it. A merge, a close, a conflict or a failed check always counts.
 - **State and `closed_at`:** in the database, `closed_at` and `closed_by` are set exactly when the state is closed
   (done, won't do or became). In `domain`, the state is an enum where only the closed variants carry them, so an
   open item with a close time can't be built. The store converts between the two and rejects rows that break the

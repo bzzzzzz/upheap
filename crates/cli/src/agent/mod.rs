@@ -173,26 +173,59 @@ pub struct PullRequestError(pub String);
 
 /// The pull requests a machine can read, with its own `gh`.
 pub trait PullRequests: Send + Sync {
-    /// What `gh pr view --json state,mergeable,comments,reviews,statusCheckRollup -- <url>` prints, as JSON text. The
-    /// address comes after `--`, so `gh` never reads it as a flag.
+    /// The pull request at `url` as JSON text, in the shape `gh pr view --json
+    /// state,mergeable,comments,reviews,statusCheckRollup` prints, with each comment's and review's author also
+    /// carrying its GraphQL `__typename` (`User`, `Bot` and others).
     fn view(&self, url: &str) -> Pin<Box<dyn Future<Output = Result<String, PullRequestError>> + Send + '_>>;
 }
 
 /// The pull requests of this machine: `gh`, signed in as the person.
 pub struct SystemPullRequests;
 
+/// What [`SystemPullRequests`] asks GitHub's GraphQL API. `gh pr view --json` leaves out whether an author is a bot,
+/// and shows a GitHub App as `CONTRIBUTOR` or `NONE` with the `[bot]` cut from its login, so the loop asks for the
+/// author's `__typename` itself. The newest comments and reviews come, since only new ones count.
+const PULL_REQUEST_QUERY: &str = "query($url: URI!) { resource(url: $url) { __typename ... on PullRequest {
+  state mergeable
+  comments(last: 100) { nodes { author { __typename login } authorAssociation createdAt url viewerDidAuthor } }
+  reviews(last: 100) { nodes { author { __typename login } authorAssociation submittedAt state } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(last: 100) { nodes { __typename
+    ... on CheckRun { name conclusion completedAt detailsUrl }
+    ... on StatusContext { context state startedAt: createdAt targetUrl } } } } } } }
+} } }";
+
+/// Turns [`PULL_REQUEST_QUERY`]'s answer into the shape `gh pr view --json` prints, with `gh`'s own `--jq`. An address
+/// that names nothing `gh`'s account can see (GitHub doesn't tell that from no access), or something other than a pull
+/// request, is an error, not a pull request with nothing on it.
+const PULL_REQUEST_SHAPE: &str = r#".data.resource
+  | if . == null then error("no pull request at this address that gh's account can read")
+    elif .__typename != "PullRequest" then error("the address isn't a pull request") else . end
+  | { state, mergeable, comments: .comments.nodes, reviews: .reviews.nodes,
+      statusCheckRollup: (.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // []) }"#;
+
+/// The host of `url`, which `gh api` needs to know where to ask: `github.com` for `https://github.com/o/r/pull/1`.
+fn host(url: &str) -> &str {
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    after_scheme.split('/').next().unwrap_or_default()
+}
+
 impl PullRequests for SystemPullRequests {
     fn view(&self, url: &str) -> Pin<Box<dyn Future<Output = Result<String, PullRequestError>> + Send + '_>> {
         let url = url.to_owned();
         Box::pin(async move {
+            // `-f` passes the address as a plain string: `-F` would read a value that starts with `@` as a file.
             let output = tokio::process::Command::new("gh")
                 .args([
-                    "pr",
-                    "view",
-                    "--json",
-                    "state,mergeable,comments,reviews,statusCheckRollup",
-                    "--",
-                    &url,
+                    "api",
+                    "graphql",
+                    "--hostname",
+                    host(&url),
+                    "-f",
+                    &format!("query={PULL_REQUEST_QUERY}"),
+                    "-f",
+                    &format!("url={url}"),
+                    "--jq",
+                    PULL_REQUEST_SHAPE,
                 ])
                 .stdin(std::process::Stdio::null())
                 .output()
