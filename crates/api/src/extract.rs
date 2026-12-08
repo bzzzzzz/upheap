@@ -394,8 +394,8 @@ pub(crate) fn oidc_state(headers: &HeaderMap) -> Option<String> {
     cookie_value(headers, OIDC_COOKIE)
 }
 
-/// A `Set-Cookie` value that keeps the sign-in `value` for the 15 minutes a sign-in through the provider lasts. `Secure` when
-/// the session cookie is.
+/// A `Set-Cookie` value that keeps the sign-in `value` for the 15 minutes a sign-in through the provider lasts.
+/// `Secure` when the session cookie is.
 pub(crate) fn oidc_cookie(value: &str, settings: &CookieSettings) -> Option<HeaderValue> {
     let secure = if settings.secure { "; Secure" } else { "" };
     let max_age = domain::oidc::PENDING_SIGN_IN_LIFETIME.as_seconds_ceil();

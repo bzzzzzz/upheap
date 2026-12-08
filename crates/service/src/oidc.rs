@@ -343,8 +343,8 @@ impl Services {
         self.settings.oidc.as_ref().ok_or(ServiceError::NotFound)
     }
 
-    /// Starts a sign-in: stores nothing, and says where to send the browser and what the cookie holds. `redirect` is kept only if it is an app path
-    /// ([`is_app_path`]). A provider that can't be reached refuses the sign-in.
+    /// Starts a sign-in: stores nothing, and says where to send the browser and what the cookie holds. `redirect` is
+    /// kept only if it is an app path ([`is_app_path`]). A provider that can't be reached refuses the sign-in.
     pub async fn start_oidc_sign_in(&self, redirect: Option<&str>) -> Result<OidcStart, ServiceError> {
         let oidc = self.oidc()?;
         let redirect = redirect.filter(|path| is_app_path(path));

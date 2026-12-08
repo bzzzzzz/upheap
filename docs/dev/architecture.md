@@ -513,10 +513,10 @@ a fixed time.
 
 Every secret the server hands out (a session, an OAuth code or token, a personal token, a reset, email change or
 confirmation link) is a random 256-bit value of which the database stores only the SHA-256, so a leaked database
-can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, provider sign-ins waiting for a username) are
-authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration and reset opens its
-session in one place, which is where a turned-off account is refused; behind the sign-on proxy, it is refused at
-registration and on every request.
+can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, provider sign-ins waiting
+for a username) are authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration
+and reset opens its session in one place, which is where a turned-off account is refused; behind the sign-on proxy,
+it is refused at registration and on every request.
 
 1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
    included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a

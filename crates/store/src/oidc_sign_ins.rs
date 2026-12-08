@@ -50,7 +50,8 @@ pub struct OidcSignIn {
     pub expires_at: Timestamp,
 }
 
-/// Stores a verified sign-in. Fails with [`StoreError::Duplicate`] on a state collision, which 256 random bits make a bug.
+/// Stores a verified sign-in. Fails with [`StoreError::Duplicate`] on a state collision, which 256 random bits make a
+/// bug.
 pub async fn insert_oidc_sign_in(db: &impl ConnectionTrait, sign_in: &NewOidcSignIn<'_>) -> Result<(), StoreError> {
     let identity = sign_in.identity;
     let groups = identity

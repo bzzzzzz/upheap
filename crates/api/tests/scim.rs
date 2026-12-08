@@ -112,7 +112,8 @@ fn sam() -> Claims {
     Claims::verified("subject-sam", "sam@example.test", "Sam Doe").with_claim("groups", json!([]))
 }
 
-/// Starts a sign-in at the provider and returns the callback's answer after it vouched for `claims`, and the sign-in cookie.
+/// Starts a sign-in at the provider and returns the callback's answer after it vouched for `claims`, and the sign-in
+/// cookie.
 async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> {
     let (code, state, cookie) = start_sign_in(h, claims).await?;
     let answered = callback(h, &code, &state, &cookie).await?;
@@ -132,7 +133,8 @@ async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String, S
     Ok((code, request.state, cookie))
 }
 
-/// The provider's redirect back to the callback with `code` and `state`, from the browser that started the sign-in, with its `cookie`.
+/// The provider's redirect back to the callback with `code` and `state`, from the browser that started the sign-in,
+/// with its `cookie`.
 async fn callback(h: &Harness, code: &str, state: &str, cookie: &str) -> Result<TestResponse> {
     h.app
         .send_with(
