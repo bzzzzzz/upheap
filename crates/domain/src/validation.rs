@@ -91,6 +91,10 @@ pub enum ValidationError {
     /// A document's version names more distinct images than a version may.
     #[error("a version may use at most {max} images")]
     TooManyImages { max: usize },
+    /// A document's version names `image:` addresses the item has no image for, or that aren't addresses at all: each
+    /// such destination once, sorted.
+    #[error("{}", missing.iter().map(|address| format!("the item has no image {address}")).collect::<Vec<_>>().join("\n"))]
+    MissingImages { missing: Vec<String> },
     /// A document's version has more top-level blocks than a version may.
     #[error("a version may have at most {max} blocks")]
     TooManyBlocks { max: usize },

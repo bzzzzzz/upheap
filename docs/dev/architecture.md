@@ -134,7 +134,9 @@ The tables and columns are in the migrations. These are the conventions they fol
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55); one no version names stays until the operator's command removes it. The CLI
   uploads them before it publishes, and the source names them `image:<sha256>`, so an unchanged image keeps its
-  block's key and a source read back publishes again. The type is
+  block's key and a source read back publishes again. A publish naming an `image:` the item doesn't have is refused,
+  checked under the heap's lock the remover takes too, so a version published since never names an image
+  that is gone. The type is
   found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
   served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
   immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
