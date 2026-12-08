@@ -354,7 +354,7 @@ fn render_steps(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io
             StepStateDto::Dropped => "[-]",
             StepStateDto::Unknown => "[?]",
         };
-        let line = if author_mark(step.created_by.as_ref(), step.run_id, marks).is_some() {
+        let line = if matches!(marks, AuthorMarks::RelativeTo(_)) {
             let author = publisher(step.created_by.as_ref(), step.run_id, marks);
             format!("{mark} {name:<width$}  {author}: {}", step.title)
         } else {
