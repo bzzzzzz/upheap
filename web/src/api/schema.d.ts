@@ -1491,8 +1491,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
-         *     page's height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
+         * An `html` block of a version of a document, as a page: the content of its fence, then what closes a comment, a tag or
+         *     a `<textarea>` it leaves open, so the script after it isn't read as text, then a script that reports the page's
+         *     height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
          *     nothing in it acts as the reader. `{document}` and `{version}` are numbers, `{key}` is the block's key in that
          *     version. Only a block of kind `frame` is served: no other kind is ever sent as HTML.
          * @description Only to a frame (`Sec-Fetch-Dest: iframe`): opened as the page of a tab, the block would be the top of it, and no
