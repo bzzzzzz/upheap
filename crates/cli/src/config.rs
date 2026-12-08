@@ -127,7 +127,7 @@ pub async fn update_config<T: Send + 'static>(
 fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -> Result<T, ConfigError> {
     let lock_path = dir.join("config.lock");
     let lock = || -> std::io::Result<std::fs::File> {
-        std::fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
         let file = std::fs::File::options()
             .create(true)
             .truncate(false)
@@ -144,7 +144,7 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
     let changed = change(&mut config);
     let path = dir.join(CONFIG_FILE);
     let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
         // Plain strings and tables of them always serialize.
         let text = toml::to_string(&config).map_err(std::io::Error::other)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -160,6 +160,32 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
 }
 
 const CONFIG_FILE: &str = "config.toml";
+
+/// Makes `dir` and its parents if they aren't there, readable by this user only on Unix. A directory an older version
+/// made with wider permissions is tightened too.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)
+}
+
+/// Opens the log at `path` for appending, making it if it isn't there, readable by this user only on Unix. A log an
+/// older version made with wider permissions is tightened too.
+pub fn open_private_log(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(file)
+}
 
 /// Why the command line, environment and config file don't say what a command needs. These are checked before any
 /// request.
@@ -439,5 +465,29 @@ mod tests {
             load_config(dir.path()),
             err(matches_pattern!(ConfigError::Parse { .. }))
         )
+    }
+
+    #[cfg(unix)]
+    #[gtest]
+    fn a_new_log_and_directory_are_private_and_older_ones_are_tightened() -> googletest::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.permissions().mode() & 0o777);
+        let root = tempfile::tempdir()?;
+        let nested = root.path().join("a/b");
+        let log = nested.join("upheap.log");
+
+        create_private_dir(&nested)?;
+        open_private_log(&log)?;
+
+        verify_that!(mode(&nested)?, eq(0o700))?;
+        verify_that!(mode(&log)?, eq(0o600))?;
+
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644))?;
+        create_private_dir(&nested)?;
+        open_private_log(&log)?;
+
+        verify_that!(mode(&nested)?, eq(0o700))?;
+        verify_that!(mode(&log)?, eq(0o600))
     }
 }

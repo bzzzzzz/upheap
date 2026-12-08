@@ -63,6 +63,10 @@ const LIMIT_MARGIN: Duration = Duration::from_secs(60);
 /// How long the loop holds when the tool didn't say when its limit resets.
 const LIMIT_FALLBACK: Duration = Duration::from_secs(30 * 60);
 
+/// The longest the loop holds for a limit. The reset time comes from the tool's output, so a wrong or hostile one
+/// can't stop the loop for longer.
+const LIMIT_LONGEST: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 /// The longest title a run's line shows, in characters.
 const TITLE_WIDTH: usize = 40;
 
@@ -825,17 +829,17 @@ impl Shared<'_> {
         // Registered before the directory is made or touched, and kept until the run is recorded below, so a sweep
         // never takes the directory of a run that is starting or running.
         let dir = self.root.as_deref().map(|root| {
-            kept::item_directory(root, &handle.team, &handle.heap, &run.item.key).map_err(|source| {
-                ToolError::NoDirectory {
+            kept::item_directory(root, &handle.team, &handle.heap, &run.item.key)
+                .map(|dir| (root, dir))
+                .map_err(|source| ToolError::NoDirectory {
                     dir: root.to_owned(),
                     source,
-                }
-            })
+                })
         });
         let _live = dir
             .as_ref()
             .and_then(|dir| dir.as_ref().ok())
-            .map(|dir| self.live_dirs.register(dir.clone()));
+            .map(|(_, dir)| self.live_dirs.register(dir.clone()));
         // The marker stays open and locked until the tool is gone, so no sweep, in this loop or another, takes the
         // directory meanwhile.
         let mut marker = None;
@@ -845,7 +849,7 @@ impl Shared<'_> {
                 let started = self.app.now();
                 (self.drive_tool(&run, start).await, Some(started))
             }
-            Some(Ok(dir)) => match self.prepare_directory(&run, &dir).await {
+            Some(Ok((root, dir))) => match self.prepare_directory(root, &run, &dir).await {
                 Ok(locked) => {
                     marker = Some(locked);
                     let start = ToolStart {
@@ -937,16 +941,16 @@ impl Shared<'_> {
 
     /// Makes `dir` if it isn't there and writes the marker that says a run started in it now. Returns the marker, which
     /// holds a lock for as long as it is kept.
-    async fn prepare_directory(&self, run: &RunDto, dir: &Path) -> Result<std::fs::File, ToolError> {
+    async fn prepare_directory(&self, root: &Path, run: &RunDto, dir: &Path) -> Result<std::fs::File, ToolError> {
         let (id, started) = (
             run.id.to_string(),
             jiff::Timestamp::from_second(self.app.now().as_second()),
         );
         let made = {
-            let dir = dir.to_owned();
+            let (root, dir) = (root.to_owned(), dir.to_owned());
             let started = started.map_or_else(|_| String::new(), |at| at.to_string());
             let server = server_key(&self.server);
-            tokio::task::spawn_blocking(move || kept::prepare(&dir, &id, &started, &server)).await
+            tokio::task::spawn_blocking(move || kept::prepare(&root, &dir, &id, &started, &server)).await
         };
         made.unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
             .map_err(|source| ToolError::NoDirectory {
@@ -1085,14 +1089,10 @@ impl Shared<'_> {
             tokio::task::spawn_blocking(move || {
                 // What an interrupted sweep renamed and did not finish deleting.
                 for left in kept::leftovers(&root) {
-                    let removed = if left.is_dir() {
-                        // Its delete most likely failed because something still wrote into it.
-                        leftovers::end_inside(&left);
-                        kept::delete(&left)
-                    } else {
-                        std::fs::remove_file(&left)
-                    };
-                    match removed {
+                    // A directory's delete most likely failed because something still wrote into it.
+                    match kept::clear_leftover(&left, |dir| {
+                        leftovers::end_inside(dir);
+                    }) {
                         Ok(()) => tracing::info!(dir = %left.display(), "cleared a half-removed directory"),
                         Err(err) => {
                             tracing::warn!(dir = %left.display(), error = %err, "couldn't clear a half-removed directory");
@@ -1707,13 +1707,15 @@ impl Shared<'_> {
 
 /// When claiming may start again after `limit`: a minute past its reset, or half an hour from `now` without one. Never
 /// less than a minute from `now`: a reset that has passed by this machine's clock (a skewed clock, a stale time) would
-/// otherwise start run after run at the limit, and a limited run never makes its turn stuck.
+/// otherwise start run after run at the limit, and a limited run never makes its turn stuck. Never more than
+/// [`LIMIT_LONGEST`] from `now`.
 fn hold_end(limit: &UsageLimit, now: jiff::Timestamp) -> jiff::Timestamp {
     let after = |from: jiff::Timestamp, wait: Duration| from.checked_add(wait).unwrap_or(from);
-    match limit.resets_at {
+    let end = match limit.resets_at {
         Some(at) => after(at.max(now), LIMIT_MARGIN),
         None => after(now, LIMIT_FALLBACK),
-    }
+    };
+    end.min(after(now, LIMIT_LONGEST))
 }
 
 /// Locks `mutex`. A worker that panicked while writing leaves nothing half-done worth refusing for, so poison is
@@ -1918,6 +1920,20 @@ mod tests {
         expect_that!(hold_end(&limit(Some(later(3600))), now), eq(later(3660)));
         expect_that!(hold_end(&limit(Some(later(-3600))), now), eq(later(60)));
         expect_that!(hold_end(&limit(None), now), eq(later(30 * 60)));
+    }
+
+    #[gtest]
+    fn a_reset_a_year_away_holds_for_at_most_a_week() {
+        let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        let limit = UsageLimit {
+            resets_at: Some(now.checked_add(jiff::SignedDuration::from_hours(365 * 24)).unwrap()),
+            window: None,
+        };
+
+        expect_that!(
+            hold_end(&limit, now),
+            eq(now.checked_add(jiff::SignedDuration::from_hours(7 * 24)).unwrap())
+        );
     }
 
     #[gtest]

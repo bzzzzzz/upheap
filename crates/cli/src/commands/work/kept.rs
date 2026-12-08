@@ -57,16 +57,16 @@ pub fn item_directory(root: &Path, team: &str, heap: &str, key: &str) -> std::io
 /// How many times [`prepare`] tries again when a sweep took the directory away while it was making it.
 const PREPARE_TRIES: usize = 5;
 
-/// Makes `dir` and its parents if they aren't there, and writes the marker, naming `server`. A directory that is there
-/// is used as it is. `started` is an RFC 3339 UTC time, for a person reading the file.
+/// Makes `dir`, which is under `root`, and its parents if they aren't there, and writes the marker, naming `server`. A
+/// directory that is there is used as it is, but a symlink where a directory should be is refused. `started` is an RFC 3339 UTC time, for a person reading the file.
 ///
 /// Returns the marker, open and holding a shared lock: keep it for as long as the run goes on. A sweep, in this loop
 /// or another one on the same root, takes the lock exclusively before it removes a directory, so it skips this one.
-pub fn prepare(dir: &Path, run_id: &str, started: &str, server: &str) -> std::io::Result<File> {
+pub fn prepare(root: &Path, dir: &Path, run_id: &str, started: &str, server: &str) -> std::io::Result<File> {
     let mut tries = 0;
     loop {
         tries += 1;
-        match lock_marker(dir) {
+        match lock_marker(root, dir) {
             Ok(Some(mut marker)) => {
                 // Written whole every time, so its modification time moves even though the text may not.
                 marker.set_len(0)?;
@@ -84,8 +84,31 @@ pub fn prepare(dir: &Path, run_id: &str, started: &str, server: &str) -> std::io
 
 /// Makes `dir`, opens its marker and takes a shared lock on it. `None` when, once the lock is held, the marker at
 /// `dir` is no longer the file that was locked: a sweep renamed the directory away meanwhile.
-fn lock_marker(dir: &Path) -> std::io::Result<Option<File>> {
-    std::fs::create_dir_all(dir)?;
+///
+/// `root` itself may be reached through a symlink, but each part of `dir` below it must be a real directory, checked
+/// before anything is made in it: a link planted there would otherwise send what is made to wherever it points.
+fn lock_marker(root: &Path, dir: &Path) -> std::io::Result<Option<File>> {
+    std::fs::create_dir_all(root)?;
+    let below = dir
+        .strip_prefix(root)
+        .map_err(|_| Error::other("the directory is not under the root"))?;
+    let mut part = root.to_owned();
+    for name in below {
+        part.push(name);
+        match std::fs::create_dir(&part) {
+            Err(err) if err.kind() != ErrorKind::AlreadyExists => return Err(err),
+            _ => {}
+        }
+        if !is_real_directory(&part) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "{} is not a real directory (a symlink or a file): remove it and run again",
+                    part.display()
+                ),
+            ));
+        }
+    }
     let path = dir.join(MARKER);
     let marker = File::options().create(true).truncate(false).write(true).open(&path)?;
     marker.lock_shared()?;
@@ -200,6 +223,18 @@ pub fn leftovers(root: &Path) -> Vec<PathBuf> {
         .filter(|entry| entry.file_name().to_string_lossy().starts_with(REMOVING))
         .map(|entry| entry.path())
         .collect()
+}
+
+/// Clears one of the [`leftovers`]. A real directory has what runs in it ended by `end_inside`, then is deleted.
+/// Anything else, a symlink to anything included, is unlinked: a link is never followed, so what it points at is left
+/// alone.
+pub fn clear_leftover(left: &Path, end_inside: impl FnOnce(&Path)) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(left)?.is_dir() {
+        end_inside(left);
+        delete(left)
+    } else {
+        std::fs::remove_file(left)
+    }
 }
 
 /// How many times [`delete`] tries before it gives up, and how long it waits between tries.
@@ -540,7 +575,7 @@ mod tests {
         // The marker is locked as a run in another loop on the same root holds it: this loop's set doesn't know it.
         let root = tempfile::tempdir()?;
         let dir = root.path().join("ada/work/k3x9a");
-        let marker = prepare(&dir, "run-1", "t", "s")?;
+        let marker = prepare(root.path(), &dir, "run-1", "t", "s")?;
         let listed = modified(&dir);
         let live = LiveDirs::default();
 
@@ -562,7 +597,7 @@ mod tests {
             .open(dir.join(MARKER))?
             .set_modified(listed)?;
         // Another run starts there after the sweep listed it.
-        drop(prepare(&dir, "run-2", "t", "s")?);
+        drop(prepare(root.path(), &dir, "run-2", "t", "s")?);
 
         verify_that!(
             LiveDirs::default()
@@ -577,12 +612,12 @@ mod tests {
     fn preparing_after_the_directory_was_renamed_away_makes_a_fresh_one() -> googletest::Result<()> {
         let root = tempfile::tempdir()?;
         let dir = root.path().join("ada/work/k3x9a");
-        drop(prepare(&dir, "run-1", "t", "s")?);
+        drop(prepare(root.path(), &dir, "run-1", "t", "s")?);
         let live = LiveDirs::default();
         let away = rename_away_once_free(&live, root.path(), &dir, modified(&dir))?;
         live.remove_emptied_parents(&dir);
 
-        let marker = prepare(&dir, "run-2", "t", "s")?;
+        let marker = prepare(root.path(), &dir, "run-2", "t", "s")?;
 
         verify_that!(dir.join(MARKER).is_file(), eq(true))?;
         verify_that!(away.join(MARKER).is_file(), eq(true))?;
@@ -594,12 +629,12 @@ mod tests {
         // Arrange: a sweep holds the marker's lock; a run starts preparing and waits on it.
         let root = tempfile::tempdir()?;
         let dir = root.path().join("ada/work/k3x9a");
-        drop(prepare(&dir, "run-1", "t", "s")?);
+        drop(prepare(root.path(), &dir, "run-1", "t", "s")?);
         let sweeping = File::open(dir.join(MARKER))?;
         lock_once_free(&sweeping)?;
         let preparing = {
-            let dir = dir.clone();
-            std::thread::spawn(move || prepare(&dir, "run-2", "t", "s"))
+            let (root, dir) = (root.path().to_owned(), dir.clone());
+            std::thread::spawn(move || prepare(&root, &dir, "run-2", "t", "s"))
         };
         std::thread::sleep(Duration::from_millis(200));
 
@@ -691,6 +726,7 @@ mod tests {
         let dir = root.path().join("ada/work/k3x9a");
 
         drop(prepare(
+            root.path(),
             &dir,
             "run-1",
             "2026-11-12T10:00:00Z",
@@ -698,6 +734,7 @@ mod tests {
         )?);
         std::fs::write(dir.join("left.txt"), "kept")?;
         drop(prepare(
+            root.path(),
             &dir,
             "run-2",
             "2026-11-12T11:00:00Z",
@@ -722,9 +759,64 @@ mod tests {
         std::fs::write(root.path().join("ada/work/k3x9a"), "")?;
 
         verify_that!(
-            prepare(&root.path().join("ada/work/k3x9a"), "r", "t", "s"),
+            prepare(root.path(), &root.path().join("ada/work/k3x9a"), "r", "t", "s"),
             err(anything())
         )
+    }
+
+    #[cfg(unix)]
+    #[gtest]
+    fn a_run_directory_through_a_symlink_is_refused() -> googletest::Result<()> {
+        // Arrange: the team directory is a link to somewhere else.
+        let root = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        std::os::unix::fs::symlink(elsewhere.path(), root.path().join("ada"))?;
+
+        // Act
+        let prepared = prepare(root.path(), &root.path().join("ada/work/k3x9a"), "r", "t", "s");
+
+        // Assert
+        verify_that!(prepared, err(anything()))?;
+        verify_that!(std::fs::read_dir(elsewhere.path())?.count(), eq(0))
+    }
+
+    #[cfg(unix)]
+    #[gtest]
+    fn a_symlinked_leftover_is_unlinked_and_nothing_is_ended() -> googletest::Result<()> {
+        // Arrange
+        let root = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        std::fs::write(target.path().join("keep.txt"), "kept")?;
+        let left = root.path().join(format!("{REMOVING}x"));
+        std::os::unix::fs::symlink(target.path(), &left)?;
+        let mut ended = Vec::new();
+
+        // Act
+        let cleared = clear_leftover(&left, |dir| ended.push(dir.to_owned()));
+
+        // Assert
+        verify_that!(cleared, ok(anything()))?;
+        verify_that!(std::fs::symlink_metadata(&left), err(anything()))?;
+        verify_that!(std::fs::read_to_string(target.path().join("keep.txt"))?, eq("kept"))?;
+        verify_that!(ended, is_empty())
+    }
+
+    #[gtest]
+    fn a_leftover_directory_is_ended_inside_and_deleted() -> googletest::Result<()> {
+        // Arrange
+        let root = tempfile::tempdir()?;
+        let left = root.path().join(format!("{REMOVING}x"));
+        std::fs::create_dir(&left)?;
+        std::fs::write(left.join("file.txt"), "")?;
+        let mut ended = Vec::new();
+
+        // Act
+        let cleared = clear_leftover(&left, |dir| ended.push(dir.to_owned()));
+
+        // Assert
+        verify_that!(cleared, ok(anything()))?;
+        verify_that!(ended, elements_are![eq(&left)])?;
+        verify_that!(left.exists(), eq(false))
     }
 
     #[gtest]
