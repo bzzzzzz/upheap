@@ -824,9 +824,9 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
     let (_, member_id) = team_and_user(&app, &member).await?;
     app.add_member(&team, &member_id, Role::Member).await?;
     let path = app.heap_url(&heap).await?;
-    let current = app.send(Method::GET, &path, Some(&member), None).await?;
+    let current = app.send(Method::GET, &path, Some(&admin), None).await?;
     app.patch(
-        &member,
+        &admin,
         &path,
         &current.body["version"],
         json!({ "context": "Docs in the wiki" }),

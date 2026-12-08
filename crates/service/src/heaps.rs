@@ -284,8 +284,8 @@ impl Services {
     }
 
     /// Changes the heap's name, slug, context, links, prepare setting or parent if it is still at version `expected`. The
-    /// name, slug and parent need [`Permission::ManageHeaps`], the prepare setting [`Permission::ConfigureHeap`] and
-    /// the context and the links [`Permission::EditItems`]; a patch that sets a field the caller may not change fails with
+    /// name, slug and parent need [`Permission::ManageHeaps`], the context and the prepare setting
+    /// [`Permission::ConfigureHeap`] and the links [`Permission::EditItems`]; a patch that sets a field the caller may not change fails with
     /// [`ServiceError::Forbidden`] and saves nothing. An archived heap is read-only, so
     /// this fails with [`ServiceError::HeapArchived`]. A patch that changes nothing succeeds without an audit entry
     /// or a new version. A save moves the version once; a name, slug or prepare change writes `heap_updated`, a context
@@ -946,10 +946,11 @@ fn check_patch_roles(role: domain::team::Role, patch: &HeapPatch) -> Result<(), 
     if renames || (patch.context.is_none() && patch.links.is_none() && patch.agents_prepare.is_none()) {
         require(role, Permission::ManageHeaps)?;
     }
-    if patch.agents_prepare.is_some() {
+    // Every agent run in the heap reads the context as its instructions, so only an admin writes it.
+    if patch.context.is_some() || patch.agents_prepare.is_some() {
         require(role, Permission::ConfigureHeap)?;
     }
-    if patch.context.is_some() || patch.links.is_some() {
+    if patch.links.is_some() {
         require(role, Permission::EditItems)?;
     }
     Ok(())
