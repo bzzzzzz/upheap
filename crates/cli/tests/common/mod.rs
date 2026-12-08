@@ -982,7 +982,7 @@ impl AgentTools for StandIn {
 
 type ViewResult = Result<String, PullRequestError>;
 
-/// The pull requests of a machine for tests: what `answer` says for each address plays `gh pr view`. Keeps the
+/// The pull requests of a machine for tests: what `answer` says for each address plays `gh`. Keeps the
 /// addresses it was asked about.
 #[derive(Clone)]
 pub struct StandInPullRequests {
