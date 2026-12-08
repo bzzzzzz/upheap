@@ -111,14 +111,30 @@ async fn remove_unused_images(
     let told = match result {
         Err(error) => writeln!(stderr, "can't remove unused images: {error}").map(|()| EXIT_UNEXPECTED),
         Ok(()) if images == 0 => writeln!(stdout, "No unused images older than 24 hours.").map(|()| 0),
-        Ok(()) if apply => writeln!(stdout, "Removed {images} images ({bytes} bytes) from {items} items.").map(|()| 0),
-        Ok(()) => writeln!(
-            stdout,
-            "Would remove {images} images ({bytes} bytes) from {items} items. Run again with --apply to remove them."
-        )
-        .map(|()| 0),
+        Ok(()) => {
+            let what = format!(
+                "{} ({bytes} bytes) from {}",
+                counted(images, "image"),
+                counted(items, "item")
+            );
+            if apply {
+                writeln!(stdout, "Removed {what}.")
+            } else {
+                writeln!(stdout, "Would remove {what}. Run again with --apply to remove them.")
+            }
+            .map(|()| 0)
+        }
     };
     written.and(told).unwrap_or(EXIT_UNEXPECTED)
+}
+
+/// `count` and `noun`, plural unless the count is one.
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 #[cfg(test)]
@@ -275,7 +291,7 @@ mod tests {
             eq(&(
                 0,
                 format!(
-                    "{line}Would remove 1 images ({} bytes) from 1 items. Run again with --apply to remove them.\n",
+                    "{line}Would remove 1 image ({} bytes) from 1 item. Run again with --apply to remove them.\n",
                     other.len()
                 ),
                 String::new()
@@ -286,7 +302,7 @@ mod tests {
             applied,
             eq(&(
                 0,
-                format!("{line}Removed 1 images ({} bytes) from 1 items.\n", other.len()),
+                format!("{line}Removed 1 image ({} bytes) from 1 item.\n", other.len()),
                 String::new()
             ))
         );
