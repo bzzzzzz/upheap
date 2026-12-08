@@ -520,6 +520,25 @@ async fn an_older_token_never_synced_doesnt_put_the_person_back() -> Result<()> 
     Ok(())
 }
 
+#[gtest]
+#[tokio::test]
+async fn an_older_token_doesnt_undo_the_groups_of_the_registration() -> Result<()> {
+    // Arrange: Sam left the group before registering, and holds back a token from before that names it.
+    let h = harness().await?;
+    let app = ops_managed_by_sre(&h).await?;
+    let older = token(&h, issued_before(sam(), 10))?;
+    let newer = token(&h, sam().with_claim("groups", json!([])))?;
+    register(&app, &newer).await?;
+
+    // Act
+    let held_back = get(&app, "/api/v1/me", Some(&older)).await?;
+
+    // Assert
+    expect_that!(held_back.status, eq(StatusCode::OK));
+    expect_that!(in_ops(&held_back), eq(false));
+    Ok(())
+}
+
 /// `claims` in a token issued `minutes` before now.
 fn issued_before(mut claims: Claims, minutes: i64) -> Claims {
     claims.fault.issued_before = Some(ChronoDuration::minutes(minutes));

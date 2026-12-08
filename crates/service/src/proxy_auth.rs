@@ -489,8 +489,12 @@ impl ProxyAuth {
         if nbf.is_some_and(|nbf| nbf * 1000.0 > (now.as_millis() + LEEWAY.as_millis()) as f64) {
             return Err(Failure::Refused("the ID token is not valid yet"));
         }
-        let identity = IdentityClaims::read(claims, token.to_owned(), &self.subject_claim, Some(&self.groups_claim))
-            .ok_or(Failure::Refused("the ID token has no usable subject claim"))?;
+        let mut identity =
+            IdentityClaims::read(claims, token.to_owned(), &self.subject_claim, Some(&self.groups_claim))
+                .ok_or(Failure::Refused("the ID token has no usable subject claim"))?;
+        // An `iat` ahead of the clock would be kept as the newest synced and leave out the groups of every token issued
+        // until then, so it counts as now.
+        identity.issued_at = identity.issued_at.min(now.as_millis() + LEEWAY.as_millis());
         Ok((claims.expiration().timestamp_millis(), identity))
     }
 }
@@ -535,7 +539,7 @@ impl Services {
     /// and who has no account yet. [`ServiceError::NotFound`] when proxy mode is off or the person has an account.
     /// Fails with [`ServiceError::ProxySignInRefused`] when no account can be made for them.
     pub async fn load_proxy_pending(&self, token: &str, audience: Audience) -> Result<OidcPending, ServiceError> {
-        let (_, verified) = self.new_proxy_identity(token, audience).await?;
+        let (_, verified, _) = self.new_proxy_identity(token, audience).await?;
         Ok(OidcPending {
             display_name: verified.display_name,
             email: verified.email,
@@ -551,7 +555,7 @@ impl Services {
         audience: Audience,
         username: &str,
     ) -> Result<User, ServiceError> {
-        let (proxy, verified) = self.new_proxy_identity(token, audience).await?;
+        let (proxy, verified, issued_at) = self.new_proxy_identity(token, audience).await?;
         let username = Handle::parse(username, Field::Username)?;
         let team_name = Name::parse(verified.display_name.as_str())?;
 
@@ -560,6 +564,8 @@ impl Services {
         let made = self
             .insert_identity_user(&txn, proxy.issuer(), &verified, username, team_name, now)
             .await?;
+        // The groups were synced from this token, so an older one mustn't undo them.
+        store::identities::advance_synced_issued_at(&txn, proxy.issuer(), &verified.subject, issued_at).await?;
         // As `open_session` does in `register_oidc_user`: a person SCIM deactivated is not registered.
         self.refuse_deactivated(&txn, made.user.id).await?;
         store::users::touch_last_sign_in(&txn, made.user.id, now).await?;
@@ -602,7 +608,8 @@ impl Services {
     }
 
     /// The sign-in of a token not synced yet: syncs the person's groups, unless a token issued later was synced
-    /// already, and sets their last sign-in, in one transaction. No personal-team lock: no session is opened, and every request checks deactivation.
+    /// already, and sets their last sign-in, in one transaction. No personal-team lock: no session is opened, and
+    /// every request checks deactivation.
     async fn sync_proxy_sign_in(
         &self,
         proxy: &ProxyAuth,
@@ -659,19 +666,20 @@ impl Services {
     }
 
     /// Checks `token` for `audience` and what the username step needs of a person who has no account: a verified email
-    /// no account has, and a display name.
+    /// no account has, and a display name. Returns them with when the token was issued.
     async fn new_proxy_identity(
         &self,
         token: &str,
         audience: Audience,
-    ) -> Result<(&ProxyAuth, VerifiedIdentity), ServiceError> {
+    ) -> Result<(&ProxyAuth, VerifiedIdentity, i64), ServiceError> {
         let proxy = self.proxy()?;
         let Verified { claims, .. } = self.verify_proxy(proxy, token, audience).await?;
         if self.find_proxy_account(proxy, &claims).await?.is_some() {
             return Err(ServiceError::NotFound);
         }
+        let issued_at = claims.issued_at;
         match self.new_identity(claims, None).await? {
-            NewIdentity::Verified(identity) => Ok((proxy, identity)),
+            NewIdentity::Verified(identity) => Ok((proxy, identity, issued_at)),
             NewIdentity::Refused(IdentityRefusal { reason, log, .. }) => {
                 tracing::info!(reason = reason.code(), "proxy sign-in refused: {log}");
                 Err(ServiceError::ProxySignInRefused(reason))
