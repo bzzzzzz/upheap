@@ -173,7 +173,7 @@ async fn an_unused_old_image_is_listed_with_its_length_and_deleting_it_leaves_th
     // Act
     let listed = store::documents::list_unused_images_locking(&db, item, at(1000)?).await?;
     let ids: Vec<_> = listed.iter().map(|image| image.id).collect();
-    let deleted = store::documents::delete_images(&db, &ids).await?;
+    store::documents::delete_images(&db, &ids).await?;
 
     // Assert
     expect_that!(
@@ -184,10 +184,8 @@ async fn an_unused_old_image_is_listed_with_its_length_and_deleting_it_leaves_th
             ..
         })]
     );
-    expect_that!(deleted, eq(1));
     expect_that!(store::documents::find_image(&db, item, &unused).await?, none());
     expect_that!(store::documents::find_image(&db, item, &used).await?, some(anything()));
-    expect_that!(store::documents::delete_images(&db, &[]).await?, eq(0));
     Ok(())
 }
 

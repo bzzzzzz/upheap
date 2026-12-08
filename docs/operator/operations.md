@@ -146,7 +146,9 @@ can't be reached.
 
 Someone who uploads an image and publishes a version naming it more than 24 hours later may find the command ran in
 between and removed it, so the version shows a broken image. Uploading the same bytes again gives the same address and
-fixes every version that names it.
+fixes every version that names it. Uploading an image the item already has doesn't make it new, so a publish retried
+long after its upload can meet the same gap even though its images were just uploaded; uploading them once more after
+the version is published fixes it the same way.
 
 ## Request logs hold sign-in links
 

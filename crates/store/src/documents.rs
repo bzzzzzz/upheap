@@ -516,8 +516,10 @@ pub async fn list_items_with_images_before(
 }
 
 /// The images of `item_id` created before `cutoff` that no version of any document of the item names, that is, whose
-/// `image:<sha256>` is in the source of none, in ID order. Reads their lengths, not their bytes. Locking reads, as
-/// [`measure_item_images`] reads, so that under the heap's lock they see what committed while the caller waited.
+/// `image:<sha256>` is in the source of none, in ID order. Reads their lengths, not their bytes, and no source: the
+/// database looks for each image's address in the item's sources, one query per image (an item's images are capped).
+/// Locking reads, as [`measure_item_images`] reads, so that under the heap's lock they see what committed while the
+/// caller waited.
 pub async fn list_unused_images_locking(
     db: &impl ConnectionTrait,
     item_id: ItemId,
@@ -535,12 +537,27 @@ pub async fn list_unused_images_locking(
         .into_tuple::<(String, String, i64)>()
         .all(db)
         .await?;
-    if old.is_empty() {
-        return Ok(Vec::new());
+    let mut unused = Vec::new();
+    for (id, sha256, length) in old {
+        if is_image_named(db, item_id, &sha256).await? {
+            continue;
+        }
+        let read = RowReader { table: IMAGES, id: &id };
+        unused.push(UnusedImage {
+            id: read.uuid(&id)?,
+            sha256,
+            bytes: u64::try_from(length).unwrap_or(0),
+        });
     }
-    let sources_query = document_versions::Entity::find()
+    Ok(unused)
+}
+
+/// Whether the source of some version of a document of `item_id` holds `image:<sha>`, with a locking read. The hash is
+/// hex, so it has no `LIKE` wildcards; MySQL and SQLite match `LIKE` without regard to case, which only keeps more.
+async fn is_image_named(db: &impl ConnectionTrait, item_id: ItemId, sha: &str) -> Result<bool, StoreError> {
+    let query = document_versions::Entity::find()
         .select_only()
-        .column(document_versions::Column::Source)
+        .column(document_versions::Column::Id)
         .join(
             JoinType::InnerJoin,
             document_versions::Entity::belongs_to(item_documents::Entity)
@@ -548,37 +565,23 @@ pub async fn list_unused_images_locking(
                 .to(item_documents::Column::Id)
                 .into(),
         )
-        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())));
-    let sources = crate::items::shared_if(sources_query, true)
+        .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(document_versions::Column::Source.like(format!("%image:{sha}%")))
+        .limit(1);
+    let found = crate::items::shared_if(query, true)
         .into_tuple::<String>()
-        .all(db)
+        .one(db)
         .await?;
-    old.into_iter()
-        .filter(|(_, sha, _)| {
-            let address = format!("image:{sha}");
-            !sources.iter().any(|source| source.contains(&address))
-        })
-        .map(|(id, sha256, length)| {
-            let read = RowReader { table: IMAGES, id: &id };
-            Ok(UnusedImage {
-                id: read.uuid(&id)?,
-                sha256,
-                bytes: u64::try_from(length).unwrap_or(0),
-            })
-        })
-        .collect()
+    Ok(found.is_some())
 }
 
-/// Deletes the images with `ids` and gives how many rows it deleted. Nothing references an image.
-pub async fn delete_images(db: &impl ConnectionTrait, ids: &[uuid::Uuid]) -> Result<u64, StoreError> {
-    if ids.is_empty() {
-        return Ok(0);
-    }
-    let result = document_images::Entity::delete_many()
+/// Deletes the images with `ids`. Nothing references an image.
+pub async fn delete_images(db: &impl ConnectionTrait, ids: &[uuid::Uuid]) -> Result<(), StoreError> {
+    document_images::Entity::delete_many()
         .filter(document_images::Column::Id.is_in(ids.iter().map(id_to_db)))
         .exec(db)
         .await?;
-    Ok(result.rows_affected)
+    Ok(())
 }
 
 /// Whether the item has the image with hash `sha`. Reads no bytes. A locking read, as

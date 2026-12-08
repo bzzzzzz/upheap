@@ -372,7 +372,6 @@ impl Services {
                 continue;
             };
             if locked.heap_id != heap.id {
-                tracing::info!(item_id = %item_id, "item moved to another heap, skipped");
                 continue;
             }
             let images = store::documents::list_unused_images_locking(&txn, item_id, cutoff).await?;
