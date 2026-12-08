@@ -35,7 +35,7 @@ pub async fn run(args: WatchArgs, app: &App, out: &mut Output) -> Result<(), Cli
         Mode::Json => out.json(&watching.body)?,
         Mode::Quiet => {}
         Mode::Human => out.line(&format!(
-            "Watching: {} comes back when the pull request gets a comment or review from the repository's own people, a failed check or a merge conflict, or is merged or closed.",
+            "Watching: {} comes back when the pull request gets a comment or review from the repository's own people or bots, a failed check or a merge conflict, or is merged or closed.",
             watching.value.item.key
         ))?,
     }

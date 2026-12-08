@@ -842,3 +842,12 @@ mod processes {
         verify_that!(run_dir.join("CLAUDE.md").exists(), eq(false))
     }
 }
+
+#[gtest]
+fn gh_is_asked_at_the_host_of_the_pull_request() {
+    expect_that!(host("https://github.com/o/r/pull/1"), eq("github.com"));
+    expect_that!(
+        host("https://ghe.example.com:8443/o/r/pull/1"),
+        eq("ghe.example.com:8443")
+    );
+}

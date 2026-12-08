@@ -196,13 +196,21 @@ fn turn_end_text(turn: &ItemTurnDto) -> String {
 }
 
 /// Whose agent has the item and where it stands, as `Ada's, queued since 14:02, no run`; none when no agent has
-/// it. An unknown holder reads `an agent`, and an unknown person `its person`.
+/// it. An unknown holder reads `an agent`, and an unknown person `its person`. An item with no turn of its own that
+/// the note it was split from holds reads `Held with its note by Ada's agent, since 14:02`.
 fn agent_text(item: &ItemDto) -> Option<String> {
     let holder = item.holder.as_ref().map(|holder| holder.display_name.as_str());
     let whose = holder.map_or_else(|| "an agent".to_owned(), |name| format!("{name}'s"));
     let turn = item.turn.as_ref();
     let state = match item.agent_state {
-        AgentStateDto::None => return None,
+        AgentStateDto::None => {
+            return item.held_with_note.as_ref().map(|held| {
+                format!(
+                    "Held with its note by {}'s agent, since {}",
+                    held.holder.display_name, held.opened_label
+                )
+            });
+        }
         AgentStateDto::Running => ", in a run".to_owned(),
         AgentStateDto::Queued => {
             // Queued since the send only while no run has had it; after a run it may have been back in the queue
@@ -729,7 +737,21 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
+    use super::super::common::tests::held_item;
     use super::*;
+
+    #[gtest]
+    fn the_agent_row_says_the_item_is_held_with_its_note() -> googletest::Result<()> {
+        verify_that!(
+            agent_text(&held_item("none", None, Some("Ada"))?),
+            some(eq("Held with its note by Ada's agent, since 14:02"))
+        )?;
+        verify_that!(
+            agent_text(&held_item("running", Some("Ben"), None)?),
+            some(eq("Ben's, in a run"))
+        )?;
+        verify_that!(agent_text(&held_item("none", None, None)?), none())
+    }
 
     fn answered(replied_by: Uuid) -> googletest::Result<QuestionDto> {
         Ok(serde_json::from_value(json!({
