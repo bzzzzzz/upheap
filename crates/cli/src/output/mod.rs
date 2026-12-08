@@ -233,7 +233,11 @@ fn json_for(body: &str, terminal: bool) -> std::borrow::Cow<'_, str> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct TableLine(String);
 
-/// `text` with every control character (C0, DEL and C1: escape sequences, newlines, carriage returns) shown as U+FFFD.
+/// `text` with every control character (C0, DEL and C1: escape sequences, newlines, carriage returns), the bidi
+/// embeddings, overrides and isolates, and the zero-width space, word joiner and BOM shown as U+FFFD. The bidi ones can
+/// reorder how a row reads, and the zero-width ones hide a difference between two names that look the same. The bidi
+/// marks (LRM, RLM, ALM) and the zero-width joiner and non-joiner stay: Hebrew, Arabic, Persian, Indic scripts and emoji
+/// sequences need them, and they can't reorder or hide text.
 ///
 /// Titles, names and labels come from other people through the server, which doesn't strip them. Printed raw, an
 /// escape sequence would run in the reader's terminal (clear the screen, write the clipboard) and a newline could
@@ -241,8 +245,19 @@ pub struct TableLine(String);
 /// not DEL and C1, which [`json_for`] escapes on a terminal.
 fn defuse(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+        .map(|c| {
+            if c.is_control() || is_invisible(c) {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
         .collect()
+}
+
+/// Whether `c` is one of the bidi or zero-width characters [`defuse`] replaces.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}')
 }
 
 /// What `render` prints in human mode, without colour, as text.
@@ -353,6 +368,12 @@ mod tests {
         let lines = output.render_table(&rows);
 
         expect_that!(defuse("a\u{1b}[2Jb\r\u{9b}c"), eq("a\u{FFFD}[2Jb\u{FFFD}\u{FFFD}c"));
+        // Bidi controls and zero-width characters can reorder or hide text; the joiners are left for emoji and scripts.
+        expect_that!(
+            defuse("a\u{202E}b\u{2066}c\u{200B}d"),
+            eq("a\u{FFFD}b\u{FFFD}c\u{FFFD}d")
+        );
+        expect_that!(defuse("\u{1F468}\u{200D}\u{1F469}"), eq("\u{1F468}\u{200D}\u{1F469}"));
         // The colour codes are the only escape left: bold on, the defused text, bold off.
         expect_that!(
             lines,

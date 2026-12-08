@@ -18,12 +18,7 @@ fn init_logging(env: &cli::Environment) {
     let Some(dir) = &env.config_dir else {
         return;
     };
-    let opened = std::fs::create_dir_all(dir).and_then(|()| {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("upheap.log"))
-    });
+    let opened = cli::create_private_dir(dir).and_then(|()| cli::open_private_log(&dir.join("upheap.log")));
     let Ok(file) = opened else {
         return;
     };

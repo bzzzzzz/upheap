@@ -41,7 +41,12 @@ fn set_up_directory(dir: &Path, instructions_file: &str) -> std::io::Result<()> 
     // `create_dir_all` succeeds on a directory that is there, which is the point: it is an item's, kept between runs.
     // It fails on a file in the way, which is a `NoDirectory` error to the caller.
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(instructions_file), WORKSPACE_INSTRUCTIONS)
+    // Written beside it and renamed over it, which replaces the name: a symlink or a hard link an agent left there
+    // would send a write in place to the file it links to.
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut file, WORKSPACE_INSTRUCTIONS.as_bytes())?;
+    file.persist(dir.join(instructions_file)).map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// How long a tool that was told to stop has to end before it is killed.
@@ -376,9 +381,9 @@ async fn open_log(path: PathBuf) -> Option<tokio::fs::File> {
         let path = path.clone();
         tokio::task::spawn_blocking(move || {
             if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
+                crate::config::create_private_dir(dir)?;
             }
-            std::fs::OpenOptions::new().create(true).append(true).open(path)
+            crate::config::open_private_log(&path)
         })
         .await
     };
@@ -509,4 +514,75 @@ fn path_with_this_binary_first() -> std::ffi::OsString {
     };
     let dirs = std::iter::once(dir).chain(std::env::split_paths(&current));
     std::env::join_paths(dirs).unwrap_or(current)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use googletest::prelude::*;
+
+    use super::*;
+
+    #[gtest]
+    fn an_instructions_file_that_is_a_symlink_is_replaced_and_its_target_left_alone() -> googletest::Result<()> {
+        // Arrange: the instructions file is a link to a file elsewhere.
+        let dir = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        let target = elsewhere.path().join("target.md");
+        std::fs::write(&target, "mine")?;
+        std::os::unix::fs::symlink(&target, dir.path().join("CLAUDE.md"))?;
+
+        // Act
+        set_up_directory(dir.path(), "CLAUDE.md")?;
+
+        // Assert
+        verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
+        verify_that!(
+            std::fs::symlink_metadata(dir.path().join("CLAUDE.md"))?.is_file(),
+            eq(true)
+        )?;
+        verify_that!(
+            std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
+            eq(WORKSPACE_INSTRUCTIONS)
+        )
+    }
+
+    #[gtest]
+    fn an_instructions_file_that_is_a_hard_link_is_replaced_and_the_other_name_left_alone() -> googletest::Result<()> {
+        // Arrange: the instructions file is another name for a file elsewhere.
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("target.md");
+        std::fs::write(&target, "mine")?;
+        std::fs::hard_link(&target, dir.path().join("CLAUDE.md"))?;
+
+        // Act
+        set_up_directory(dir.path(), "CLAUDE.md")?;
+
+        // Assert
+        verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
+        verify_that!(
+            std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
+            eq(WORKSPACE_INSTRUCTIONS)
+        )
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_new_run_log_is_private() -> googletest::Result<()> {
+        // Arrange
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("runs/run.log");
+
+        // Act
+        let opened = open_log(path.clone()).await;
+
+        // Assert
+        verify_that!(opened, some(anything()))?;
+        verify_that!(std::fs::metadata(&path)?.permissions().mode() & 0o777, eq(0o600))?;
+        verify_that!(
+            std::fs::metadata(path.parent().unwrap())?.permissions().mode() & 0o777,
+            eq(0o700)
+        )
+    }
 }
