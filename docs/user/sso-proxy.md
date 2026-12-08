@@ -23,7 +23,7 @@ tokens in the keychain, and the server's settings in `config.toml`, in a `server
 
 Before the first sign-in the CLI prints the identity provider and client ID the server named, so you can check that
 it is where you expect to sign in. If the server later names another provider than the one you signed in at, login
-is refused. If you expect the change, sign out and in again: `upheap auth logout`, then `upheap auth login`. The
+is refused. If you expect the change, sign out and in again: `upheap auth logout` (with `--local` if the old provider is gone), then `upheap auth login`. The
 provider's endpoints must be https (or on this machine) and, after the first sign-in, on the hosts it used then.
 
 The first time you use the server, you also need an account on it: open the server in a browser once, pick a username,

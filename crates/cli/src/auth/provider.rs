@@ -78,25 +78,15 @@ impl Endpoints {
             .collect();
         hosts.into_iter().collect()
     }
+}
 
-    /// Fails with [`AuthError::ProviderEndpoint`] when an endpoint is on a host other than the issuer's that isn't in
-    /// `recorded`: the hosts [`Endpoints::other_hosts`] found at sign-in.
-    pub fn check_hosts(&self, issuer: &Url, recorded: &[String]) -> Result<(), AuthError> {
-        let unknown = self.urls().find(|url| {
-            url.host_str() != issuer.host_str()
-                && !url
-                    .host_str()
-                    .is_some_and(|host| recorded.iter().any(|recorded| recorded == host))
-        });
-        match unknown {
-            Some(url) => Err(AuthError::ProviderEndpoint {
-                url: url.to_string(),
-                reason: "which is on a host the provider didn't use at sign-in; if the provider moved it, sign in \
-                         again with `upheap auth login`",
-            }),
-            None => Ok(()),
-        }
-    }
+/// Whether `url` is on the issuer's host or on one of `recorded`: the hosts [`Endpoints::other_hosts`] found at
+/// sign-in.
+pub fn known_host(url: &Url, issuer: &Url, recorded: &[String]) -> bool {
+    url.host_str() == issuer.host_str()
+        || url
+            .host_str()
+            .is_some_and(|host| recorded.iter().any(|known| known == host))
 }
 
 /// The endpoints of the provider `provider` is a client of: read from its discovery document at its issuer URL. Fails
@@ -135,7 +125,7 @@ fn check_scheme(url: Url) -> Result<Url, AuthError> {
     }
     Err(AuthError::ProviderEndpoint {
         url: url.to_string(),
-        reason: "which isn't https; the CLI won't send anything there",
+        reason: "which isn't https; the CLI won't send anything there".to_owned(),
     })
 }
 
@@ -440,7 +430,15 @@ pub async fn provider_access(
         return Ok(credential(settings, &stored)?);
     }
     let endpoints = discover(provider).await?;
-    endpoints.check_hosts(provider.server(), &settings.provider_hosts)?;
+    if !known_host(&endpoints.token, provider.server(), &settings.provider_hosts) {
+        return Err(AuthError::ProviderEndpoint {
+            url: endpoints.token.to_string(),
+            reason: format!(
+                "which is on a host the provider didn't use at sign-in; if the provider moved it, sign in again with \
+                 `upheap auth login --server {key}`"
+            ),
+        });
+    }
     let form = TokenForm {
         grant_type: "refresh_token",
         client_id: &settings.provider_client_id,
@@ -635,27 +633,21 @@ mod tests {
     }
 
     #[gtest]
-    fn an_endpoint_on_a_host_not_recorded_is_refused() -> googletest::Result<()> {
+    fn a_host_is_known_when_it_is_the_issuers_or_recorded() -> googletest::Result<()> {
         let issuer = Url::parse("https://sso.example.test/realm")?;
         let recorded = ["oauth.example.test".to_owned()];
-        let known = endpoints(
-            "https://sso.example.test/auth",
-            "https://oauth.example.test/token",
-            None,
-        )?;
-        let moved = endpoints(
-            "https://sso.example.test/auth",
-            "https://oauth.example.test/token",
-            Some("https://evil.example.test/revoke"),
-        )?;
 
-        verify_that!(known.check_hosts(&issuer, &recorded), ok(anything()))?;
         verify_that!(
-            moved.check_hosts(&issuer, &recorded),
-            err(matches_pattern!(AuthError::ProviderEndpoint {
-                url: eq("https://evil.example.test/revoke"),
-                reason: anything(),
-            }))
+            known_host(&Url::parse("https://sso.example.test:8443/t")?, &issuer, &recorded),
+            eq(true)
+        )?;
+        verify_that!(
+            known_host(&Url::parse("https://oauth.example.test/t")?, &issuer, &recorded),
+            eq(true)
+        )?;
+        verify_that!(
+            known_host(&Url::parse("https://evil.example.test/t")?, &issuer, &recorded),
+            eq(false)
         )
     }
 }

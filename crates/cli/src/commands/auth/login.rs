@@ -310,8 +310,8 @@ async fn provider_login(
 ) -> Result<(), CliError> {
     if args.issuer.is_none() && !app.config.servers.contains_key(key) {
         out.note(&format!(
-            "{key} sends you to sign in at the identity provider {}, as client {}. Go on only if that is where you \
-             expect to sign in.",
+            "{key} sends you to sign in at the identity provider {}, as client {}. If that isn't where you \
+             expect to sign in, stop with Ctrl-C and don't use this server.",
             settings.provider_issuer, settings.provider_client_id
         ))?;
         out.note("")?;

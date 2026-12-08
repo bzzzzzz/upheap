@@ -99,12 +99,17 @@ async fn provider_logout(
             Err(AuthError::Client(err)) => return Err(AuthError::Revoke(err).into()),
             other => other?,
         };
-        endpoints.check_hosts(client.server(), &settings.provider_hosts)?;
-        if let Some(url) = endpoints.revocation {
-            provider::revoke(&client, url, settings, refresh_token)
-                .await
-                .map_err(AuthError::Revoke)?;
-            revoked = true;
+        match endpoints.revocation {
+            Some(url) if provider::known_host(&url, client.server(), &settings.provider_hosts) => {
+                provider::revoke(&client, url, settings, refresh_token)
+                    .await
+                    .map_err(AuthError::Revoke)?;
+                revoked = true;
+            }
+            Some(url) => {
+                tracing::warn!(%url, "the revocation endpoint is on a host the provider didn't use at sign-in; not calling it");
+            }
+            None => {}
         }
     }
     auth::delete_tokens(&app.tokens, key).await?;

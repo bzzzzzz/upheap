@@ -588,3 +588,76 @@ async fn login_falls_back_to_the_server_when_only_the_settings_are_redirected() 
     expect_that!(heaps.stdout, eq("ada/personal\n"));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_token_endpoint_on_another_host_is_recorded_at_sign_in_and_refreshed_at() -> Result<()> {
+    // Arrange
+    let (provider, _server, _switches, cli) = machine().await?;
+    provider.endpoints_on_localhost();
+
+    // Act
+    let login = cli.run(&["auth", "login"]).await;
+    let_two_hours_pass(&cli);
+    let heaps = cli.run(&["heap", "list", "--quiet"]).await;
+
+    // Assert
+    expect_that!(login.exited(0), eq(true));
+    expect_that!(
+        cli.config_text(),
+        contains_substring("provider_hosts = [\"localhost\"]")
+    );
+    expect_that!(heaps.stdout, eq("sam/personal\n"));
+    expect_that!(heaps.exited(0), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_refresh_at_a_token_endpoint_that_moved_to_another_host_is_refused_and_keeps_the_sign_in() -> Result<()> {
+    // Arrange: nothing but the issuer's host was recorded, then the provider moves its token endpoint.
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    let signed_in = cli.stored_provider(&server)?.context("signed in")?;
+    provider.endpoints_on_localhost();
+    let_two_hours_pass(&cli);
+
+    // Act
+    let heaps = cli.run(&["heap", "list"]).await;
+
+    // Assert
+    expect_that!(heaps.exited(3), eq(true));
+    expect_that!(
+        heaps.stderr,
+        contains_substring(format!(
+            "{}token",
+            provider.issuer.replacen("127.0.0.1", "localhost", 1)
+        ))
+    );
+    expect_that!(
+        cli.stored_provider(&server)?.map(|tokens| tokens.refresh_token),
+        some(eq(&signed_in.refresh_token))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_logout_does_not_call_a_revocation_endpoint_that_moved_to_another_host() -> Result<()> {
+    // Arrange
+    let (provider, server, _switches, cli) = machine().await?;
+    cli.run(&["auth", "login"]).await;
+    provider.endpoints_on_localhost();
+
+    // Act
+    let logout = cli.run(&["auth", "logout"]).await;
+
+    // Assert
+    expect_that!(logout.exited(0), eq(true));
+    expect_that!(logout.stdout, eq(&format!("Signed out of {}.\n", server.url)));
+    expect_that!(logout.stderr, contains_substring("forgotten here only"));
+    expect_that!(provider.revoked(), is_empty());
+    expect_that!(cli.stored_provider(&server)?, none());
+    expect_that!(cli.config_text(), not(contains_substring("servers")));
+    Ok(())
+}

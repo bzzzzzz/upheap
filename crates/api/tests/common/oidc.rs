@@ -170,6 +170,8 @@ struct Shared {
     revoked: Mutex<Vec<String>>,
     /// Whether discovery leaves out the device authorization endpoint.
     no_device_flow: AtomicBool,
+    /// Whether discovery names the token and revocation endpoints on `localhost`, not `127.0.0.1`.
+    endpoints_on_localhost: AtomicBool,
     /// The device codes handed out, with the client that asked and whether it has been polled yet.
     devices: Mutex<HashMap<String, (String, bool)>>,
     /// What the device codes are approved as, if they are.
@@ -225,6 +227,7 @@ impl FakeProvider {
             refresh_keeps_token: AtomicBool::new(false),
             revoked: Mutex::new(Vec::new()),
             no_device_flow: AtomicBool::new(false),
+            endpoints_on_localhost: AtomicBool::new(false),
             devices: Mutex::new(HashMap::new()),
             approved_devices: Mutex::new(None),
         });
@@ -349,6 +352,12 @@ impl FakeProvider {
         self.shared.no_device_flow.store(true, Ordering::SeqCst);
     }
 
+    /// Makes discovery name the token and revocation endpoints on `localhost`, a host other than the issuer's, on the
+    /// same port.
+    pub fn endpoints_on_localhost(&self) {
+        self.shared.endpoints_on_localhost.store(true, Ordering::SeqCst);
+    }
+
     /// Approves every device code, as `claims`: the token endpoint answers `authorization_pending` to the first poll
     /// of each, then issues tokens. Until then it only answers `authorization_pending`.
     pub fn approve_devices(&self, claims: Claims) {
@@ -425,11 +434,16 @@ async fn discovery(State(shared): State<Arc<Shared>>) -> axum::response::Respons
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let issuer = &shared.issuer;
+    let other = if shared.endpoints_on_localhost.load(Ordering::SeqCst) {
+        issuer.replacen("127.0.0.1", "localhost", 1)
+    } else {
+        issuer.clone()
+    };
     let mut document = json!({
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}authorize"),
-        "token_endpoint": format!("{issuer}token"),
-        "revocation_endpoint": format!("{issuer}revoke"),
+        "token_endpoint": format!("{other}token"),
+        "revocation_endpoint": format!("{other}revoke"),
         "jwks_uri": format!("{issuer}keys"),
         "response_types_supported": ["code"],
         "subject_types_supported": ["public"],
