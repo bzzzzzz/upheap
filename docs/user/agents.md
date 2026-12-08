@@ -17,8 +17,9 @@ Read this before you start a loop. A run is an agent working on your machine, as
    point to. Anyone who can write in a heap your agent takes work from can try to steer it with that text. The brief
    tells the agent to take only your own comments and your line as instructions and everything else as material, but
    that is a request to a model, not a lock. While your agent holds an item, teammates can't change the item itself
-   ([Items a teammate sent](#items-a-teammate-sent)). The hold doesn't cover the heap's context, the heaps above, other
-   items, or the repositories and pages the agent reads: teammates can change those while it works.
+   ([Items a teammate sent](#items-a-teammate-sent)). The hold doesn't cover the heap's links, other items, or the
+   repositories and pages the agent reads: teammates can change those while it works. Nor does it cover the heaps'
+   contexts, which the agent reads as instructions, but only the team's admins can change those.
 3. **Whoever controls the server controls the agent.** The brief's fixed instructions ship with your `upheap`, and
    your `--instructions` files are yours; everything else in it comes from the server: the goal, the contexts, the
    item, and which text is marked as yours. A server you don't trust, or one someone else has taken over, can tell your agent
@@ -46,7 +47,7 @@ What to do about it:
 2. Sign in to your server: `upheap auth login --server https://<your server>`.
 3. Make or pick a heap: `upheap heap add "Website"`, then `upheap heap use website`.
 4. Write its context: where the repository is, and how work is done and reviewed there. `upheap heap edit
-   --context-file context.md`. An agent also reads the contexts of the heaps above it, so what holds for all of
+   --context-file context.md`. Only the team's admins can change a heap's context. An agent also reads the contexts of the heaps above it, so what holds for all of
    them can be written once, in the heap at the top; where they disagree, the nearer heap wins. Name the places
    agents should know, such as the repository or the docs, as links:
    `upheap heap edit --link "Repo=https://github.com/you/website"`. Agents get them with the context.
@@ -171,10 +172,12 @@ item is refused with "Ben Kowalski's agent has this item.", and the item then sh
 The items split from a note your teammate's agent has are held with it, while the note's turn is open. When that
 note was sent all the way, its turn goes on to the tasks they made from it, but not to one your own agent had at any
 time while the note was out: that task stays unsent. Such an item shows a banner that names the note and who has
-it, with a link to the note, which is where Take back is.
+it, with a link to the note, which is where Take back is. In the CLI, `item show` has an `Agent` row such as
+`Held with its note by Ben's agent, since 14:02`, and `item list` says `with Ben's agent` beside the state; take it
+back on the note.
 
 Taking it back, placing it by hand, marking another item as blocked by it, renaming its tags and changing the heap's
-context stay open to you, and everything stays readable.
+links stay open to you, and everything stays readable. A team admin can also change the heap's context.
 
 ## What goes back and forth
 

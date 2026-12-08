@@ -1,13 +1,18 @@
-//! What a watched pull request got since its watch began: reads what `gh pr view --json
-//! state,mergeable,comments,reviews,statusCheckRollup` printed and says what came, one markdown line each.
+//! What a watched pull request got since its watch began: reads the pull request's JSON, in the shape `gh pr view
+//! --json state,mergeable,comments,reviews,statusCheckRollup` prints with each author's `__typename` added, and says
+//! what came, one markdown line each.
 //!
-//! Only text from the repository's own people counts: a public pull request takes comments from anyone, and what a
-//! watch fires is saved as the person's own comment, so an outsider's text must not wake the agent or read as the
-//! person's word. A comment or review counts when `gh` reports its author's association as `OWNER`, `MEMBER` or
-//! `COLLABORATOR`; a comment also counts when the person wrote it. Everything else is dropped without a trace, not
-//! even counted, since a count would invite the run to go read it.
+//! Only text from the repository's own people and bots counts: a public pull request takes comments from anyone, and
+//! what a watch fires is saved as the person's own comment, so an outsider's text must not wake the agent or read as
+//! the person's word. A comment or review counts when GitHub reports its author's association as `OWNER`, `MEMBER` or
+//! `COLLABORATOR`, or its author is a `Bot`; a comment also counts when the person wrote it. A bot is a GitHub App,
+//! which can write only to a repository whose owner installed it, so its text is the repository's own; GitHub gives
+//! it `CONTRIBUTOR` or `NONE`, which is why its type is asked. Its line says it is a bot, since a workflow can repeat
+//! an outsider's words. Everything else is dropped without a trace, not even counted, since a count would invite the
+//! run to go read it.
 //!
-//! Pure: no `gh`, no clock. The loop (`run.rs`) runs `gh` and sends what this says to the server.
+//! Pure: no `gh`, no clock. The loop (`run.rs`) runs `gh` (`SystemPullRequests`) and sends what this says to the
+//! server.
 
 use serde::Deserialize;
 
@@ -24,8 +29,8 @@ pub(super) enum ReadError {
     },
 }
 
-/// The fields of `gh pr view --json state,mergeable,comments,reviews,statusCheckRollup` the loop uses. `gh` leaves
-/// out or nulls what a pull request hasn't got, so every field is optional.
+/// The fields of the pull request the loop uses. GitHub leaves out or nulls what a pull request hasn't got, so every
+/// field is optional.
 #[derive(Debug, Default, Deserialize)]
 struct PullRequest {
     state: Option<String>,
@@ -42,6 +47,15 @@ struct PullRequest {
 #[derive(Debug, Deserialize)]
 struct Author {
     login: Option<String>,
+    /// `User`, `Bot`, `Organization`, `Mannequin` or `EnterpriseUserAccount`, as GitHub's GraphQL API says.
+    #[serde(rename = "__typename")]
+    kind: Option<String>,
+}
+
+impl Author {
+    fn is_bot(&self) -> bool {
+        self.kind.as_deref() == Some("Bot")
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,20 +128,28 @@ fn is_insider(association: Option<&str>) -> bool {
     matches!(association, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
 }
 
+fn is_bot(author: Option<&Author>) -> bool {
+    author.is_some_and(Author::is_bot)
+}
+
 fn login(author: Option<&Author>) -> &str {
     author.and_then(|author| author.login.as_deref()).unwrap_or("ghost")
 }
 
-/// The association as a line says it: lowercase, `unknown` when `gh` printed none.
-fn association(association: Option<&str>) -> String {
+/// Who the author is, as a line says it: `bot` for a bot, else its association, lowercase, or `unknown` when GitHub
+/// gave none.
+fn who(author: Option<&Author>, association: Option<&str>) -> String {
+    if is_bot(author) {
+        return "bot".to_owned();
+    }
     association.map_or_else(|| "unknown".to_owned(), str::to_ascii_lowercase)
 }
 
 /// What came to the pull request that `json` describes since `since` (UTC milliseconds), as markdown lines in this
 /// order: merged or closed, or a merge conflict on an open one, then new comments, new reviews and failed checks.
 /// Merged, closed and a conflict are states, not events: they count whenever `since` is. Comments and reviews count
-/// only from the repository's owner, members and collaborators, and the person's own comments; each line says it is on the pull request and
-/// names the author and their association. `None` when nothing came.
+/// only from the repository's owner, members, collaborators and bots, and the person's own comments; each line says it
+/// is on the pull request and names the author and their association, or that it is a bot. `None` when nothing came.
 /// When the lines would pass `limit` characters, the lines that fit, then `- And <n> more.`
 pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<String>, ReadError> {
     let pull: PullRequest = serde_json::from_str(json)?;
@@ -142,13 +164,14 @@ pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<S
         _ => {}
     }
     for comment in &pull.comments {
-        if (comment.by_viewer || is_insider(comment.association.as_deref()))
+        let author = comment.author.as_ref();
+        if (comment.by_viewer || is_insider(comment.association.as_deref()) || is_bot(author))
             && after(comment.created_at.as_deref(), since)?
         {
             lines.push(format!(
                 "- A comment on the pull request by @{} ({}): {}",
-                login(comment.author.as_ref()),
-                association(comment.association.as_deref()),
+                login(author),
+                who(author, comment.association.as_deref()),
                 comment.url.as_deref().unwrap_or_default()
             ));
         }
@@ -161,12 +184,15 @@ pub(super) fn what_came(json: &str, since: i64, limit: usize) -> Result<Option<S
             Some("DISMISSED") => "dismissed",
             _ => continue,
         };
-        if is_insider(review.association.as_deref()) && after(review.submitted_at.as_deref(), since)? {
-            // `gh` gives a review no address: the pull request's own is the pointer.
+        let author = review.author.as_ref();
+        if (is_insider(review.association.as_deref()) || is_bot(author))
+            && after(review.submitted_at.as_deref(), since)?
+        {
+            // A review comes with no address: the pull request's own is the pointer.
             lines.push(format!(
                 "- A review on the pull request by @{} ({}, {how})",
-                login(review.author.as_ref()),
-                association(review.association.as_deref()),
+                login(author),
+                who(author, review.association.as_deref()),
             ));
         }
     }
@@ -396,6 +422,45 @@ mod tests {
             came(&from("MEMBER")),
             some(eq("- A review on the pull request by @x (member, approved)"))
         );
+    }
+
+    #[gtest]
+    fn a_bot_comment_counts_whatever_its_association_and_says_bot() {
+        let from = |kind: &str| {
+            format!(
+                r#"{{"state":"OPEN","comments":[{{"author":{{"__typename":"{kind}","login":"github-actions"}},"authorAssociation":"NONE","createdAt":"2026-01-10T10:00:01Z","url":"https://x/c"}}]}}"#
+            )
+        };
+        expect_that!(
+            came(&from("Bot")),
+            some(eq(
+                "- A comment on the pull request by @github-actions (bot): https://x/c"
+            ))
+        );
+        expect_that!(came(&from("User")), none());
+    }
+
+    #[gtest]
+    fn a_bot_review_counts_whatever_its_association_and_says_bot() {
+        let from = |kind: &str| {
+            format!(
+                r#"{{"state":"OPEN","reviews":[{{"author":{{"__typename":"{kind}","login":"copilot-pull-request-reviewer"}},"authorAssociation":"CONTRIBUTOR","submittedAt":"2026-01-10T11:00:00Z","state":"COMMENTED"}}]}}"#
+            )
+        };
+        expect_that!(
+            came(&from("Bot")),
+            some(eq(
+                "- A review on the pull request by @copilot-pull-request-reviewer (bot, commented)"
+            ))
+        );
+        expect_that!(came(&from("User")), none());
+    }
+
+    #[gtest]
+    fn an_old_bot_comment_does_not_count() {
+        let json = r#"{"state":"OPEN","comments":[
+            {"author":{"__typename":"Bot","login":"ci"},"authorAssociation":"NONE","createdAt":"2026-01-10T09:59:59Z","url":"https://x/c"}]}"#;
+        expect_that!(came(json), none());
     }
 
     #[gtest]

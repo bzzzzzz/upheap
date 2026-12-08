@@ -236,8 +236,9 @@ The tables and columns are in the migrations. These are the conventions they fol
   the address on it, out of the queue but not waiting for the person. The server never reaches GitHub: the loop that
   runs the agents reads each watched pull request with the person's own `gh`, and fires the watch when something
   came, which adds a comment and puts the item back in the queue. A comment or review counts only from the repository's
-  owner, members and collaborators (or a comment by the person), since anyone can comment on a public pull request
-  and the fired comment is the person's own; a merge, a close, a conflict or a failed check always counts.
+  owner, members, collaborators and bots (or a comment by the person), since anyone can comment on a public pull
+  request and the fired comment is the person's own. A bot is a GitHub App, which can write only where the
+  repository's owner installed it. A merge, a close, a conflict or a failed check always counts.
 - **State and `closed_at`:** in the database, `closed_at` and `closed_by` are set exactly when the state is closed
   (done, won't do or became). In `domain`, the state is an enum where only the closed variants carry them, so an
   open item with a close time can't be built. The store converts between the two and rejects rows that break the
@@ -706,7 +707,9 @@ and not on what a teammate added while it worked.
    own checks, so a run whose item someone else sent again hears `run_over`.
 3. **Taking back stays open** to every member who may edit items, holder or not, so an item never stays held by
    someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
-   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context and links.
+   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's links. The heap's context stays open only to admins: every
+   run in the heap reads it as its instructions, so a member who could write it could steer a teammate's agent on
+   work that teammate sent.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
    knowing the rule. An item held with its note (point 7) gives a teammate no actions at all, as taking it back is
