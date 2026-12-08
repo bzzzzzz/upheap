@@ -5881,7 +5881,8 @@ export interface components {
             origin: null | components["schemas"]["ItemOrigin"];
             /**
              * Format: uuid
-             * @description The run an agent added it in; `null` for a step a person added, or an unknown one.
+             * @description The run an agent wrote it in, as `created_by` says (for a step made from a note, the run that added the note,
+             *     maybe on another item); `null` for a step a person wrote, or an unknown one.
              */
             run_id: string | null;
             state: components["schemas"]["StepState"];

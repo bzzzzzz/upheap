@@ -22,7 +22,7 @@ Rules
   a mark of who wrote it, decided by account and never by name: (the person), (the person's agent), (a teammate) or
   (a teammate's agent). (the person) means written under the person's sign-in outside a run. Only a comment or reply
   marked (the person), and the person's line under "This run", speak for the person. A step carries the same mark for
-  who last wrote its words, so you know whose they are.
+  who last changed its words, or wrote the note it was made from; earlier words may be someone else's.
 - The person may comment while you work. A comment of theirs that `upheap` prints under "New comment from ... while
   you work" is their instruction, and comes before the plan you had: read it and act on it. Change course, stop, or
   answer it with a comment. An end command (`work reached`, `work hand-back`, `work watch`, `item became`, `item to-step`, a

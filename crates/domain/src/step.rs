@@ -81,9 +81,11 @@ pub struct Step {
     pub state: StepState,
     /// The note this step was made from, when a note became it. Never changed.
     pub origin_id: Option<ItemId>,
-    /// Who added it; `None` for a step added before steps recorded it.
+    /// Who wrote it: who added it, or the note's author for a step made from a note. `None` when unknown, as for a
+    /// step added before steps recorded it.
     pub created_by: Option<UserId>,
-    /// The run it was added in; `None` for one a person added, or one added before steps recorded it.
+    /// The run `created_by` wrote it in, which for a step made from a note is the run that added the note, maybe on
+    /// another item; `None` for one a person wrote, or an unknown one.
     pub run_id: Option<RunId>,
     /// Who last changed its title or context; `None` when nobody has since it was added, or since steps recorded it.
     pub edited_by: Option<UserId>,

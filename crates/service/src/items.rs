@@ -115,8 +115,8 @@ pub struct ItemView {
     /// The note each of the steps was made from, by step number, for the steps whose note the caller may see. Empty
     /// where `steps` is `None`.
     pub step_origins: HashMap<StepNumber, ItemOrigin>,
-    /// Who added each of the steps, by step number, for the steps whose author is known. Empty where `steps` is
-    /// `None`.
+    /// Who wrote each of the steps (`Step::created_by`), by step number, for the steps whose author is known. Empty
+    /// where `steps` is `None`.
     pub step_creators: HashMap<StepNumber, User>,
     /// Who last changed the title or context of each of the steps, by step number, for the steps edited since they
     /// were added whose editor is known. Empty where `steps` is `None`.
@@ -1636,25 +1636,25 @@ pub(crate) async fn build_item_view(
         }
         step_origins.insert(step.number, ItemOrigin { item: note, heap, team });
     }
-    let creator_ids: Vec<UserId> = steps
+    let author_ids: Vec<UserId> = steps
         .iter()
         .flat_map(|step| [step.created_by, step.edited_by])
         .flatten()
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let creators: HashMap<UserId, User> = store::users::list_users(db, &creator_ids)
+    let authors: HashMap<UserId, User> = store::users::list_users(db, &author_ids)
         .await?
         .into_iter()
         .map(|user| (user.id, user))
         .collect();
     let step_creators = steps
         .iter()
-        .filter_map(|step| Some((step.number, pick_user(&creators, step.created_by)?)))
+        .filter_map(|step| Some((step.number, pick_user(&authors, step.created_by)?)))
         .collect();
     let step_editors = steps
         .iter()
-        .filter_map(|step| Some((step.number, pick_user(&creators, step.edited_by)?)))
+        .filter_map(|step| Some((step.number, pick_user(&authors, step.edited_by)?)))
         .collect();
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();

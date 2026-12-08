@@ -452,11 +452,13 @@ pub struct StepDto {
     #[serde(default)]
     #[schema(required = true)]
     pub origin: Option<ItemOriginDto>,
-    /// Who added it. `null` when unknown, as for a step added before steps recorded it.
+    /// Who wrote it: who added it, or the note's author for a step made from a note. `null` when unknown, as for a
+    /// step added before steps recorded it.
     #[serde(default)]
     #[schema(required = true)]
     pub created_by: Option<UserRefDto>,
-    /// The run an agent added it in; `null` for a step a person added, or an unknown one.
+    /// The run an agent wrote it in, as `created_by` says (for a step made from a note, the run that added the note,
+    /// maybe on another item); `null` for a step a person wrote, or an unknown one.
     #[serde(default)]
     #[schema(required = true)]
     pub run_id: Option<Uuid>,
@@ -475,7 +477,7 @@ pub struct StepDto {
 
 impl StepDto {
     /// `step` with the `actions` the caller may take on it, the note it was made from when the caller may see it, and
-    /// the users who added it and last changed its words, when known.
+    /// the users who wrote it and last changed its words, when known.
     pub fn new(
         step: &Step,
         actions: &[StepAction],
