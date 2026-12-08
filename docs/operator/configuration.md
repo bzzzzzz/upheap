@@ -15,6 +15,7 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | `TLS_CERT_FILE` | none | The PEM certificate chain file. With `TLS_KEY_FILE` the server serves HTTPS on `BIND_ADDR`. Set both or neither. See [Serving HTTPS](#serving-https) |
 | `TLS_KEY_FILE` | none | The PEM private key file, unencrypted |
 | `UPHEAP_MAX_CONNECTIONS` | `512` | The most connections served at once, counted from accept, before any TLS handshake. One past it is closed at once. Keep it under the process's open-file limit (`ulimit -n`) with room for the database connections |
+| `UPHEAP_IDLE_TIMEOUT_SECS` | `620` | How long a connection may go without a request before it is closed; for HTTP/1 also how long a request's headers may take. Keep it above the idle timeout of any proxy in front; without a proxy, set it short, such as `10` |
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to close sign-ups; a team admin's invite link still lets a new person create an account |
 | `UPHEAP_PASSWORD_SIGN_IN` | `true` | Set to `false` to make the provider, or the sign-on proxy, the only way to sign in. Needs the `UPHEAP_OIDC_*` provider or the `UPHEAP_PROXY_AUTH_*` proxy, or the server stops. Must be `false` with the proxy. See [Provider only](sign-in.md#provider-only) |
 | `SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |

@@ -128,6 +128,7 @@ mod tests {
             crate::serve::Limits {
                 first_request: Duration::from_secs(10),
                 idle: Duration::from_secs(10),
+                drain: Duration::from_secs(10),
                 max_connections: 512,
             },
         ));
