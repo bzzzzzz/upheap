@@ -396,6 +396,13 @@ impl CliError {
         if self.problem().is_some_and(|problem| problem.code == "html_too_large") {
             return Some("split it into smaller html blocks, or make its data: images smaller".to_owned());
         }
+        if self.problem().is_some_and(|problem| problem.code == "missing_image") {
+            return Some(
+                "where the source names the image by its address, put the image's file path back in its place, so \
+                 upheap uploads it; then publish again"
+                    .to_owned(),
+            );
+        }
         if let Some(problem) = self.problem()
             && !in_run
             && problem.code == "item_held"
@@ -739,6 +746,19 @@ mod tests {
             error.to_message().last(),
             some(eq(
                 "hint: split it into smaller html blocks, or make its data: images smaller"
+            ))
+        );
+    }
+
+    #[gtest]
+    fn a_missing_image_says_to_put_the_file_path_back() {
+        let error = refused(422, "missing_image");
+
+        expect_that!(
+            error.to_message().last(),
+            some(eq(
+                "hint: where the source names the image by its address, put the image's file path back in its place, \
+                 so upheap uploads it; then publish again"
             ))
         );
     }

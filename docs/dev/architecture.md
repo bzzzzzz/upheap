@@ -134,7 +134,9 @@ The tables and columns are in the migrations. These are the conventions they fol
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55); one no version names stays until the operator's command removes it. The CLI
   uploads them before it publishes, and the source names them `image:<sha256>`, so an unchanged image keeps its
-  block's key and a source read back publishes again. The type is
+  block's key and a source read back publishes again. A publish naming an `image:` the item doesn't have is refused,
+  checked under the heap's lock the remover takes too, so a version published since never names an image
+  that is gone. The type is
   found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
   served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
   immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
@@ -701,7 +703,8 @@ and not on what a teammate added while it worked.
    order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context and links.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
-   knowing the rule.
+   knowing the rule. An item held with its note (point 7) gives a teammate no actions at all, as taking it back is
+   done on the note, and `held_with_note` names the holder.
 5. **A send and a redo may carry `changed_at`,** the time of the newest history entry of the item the client read. The
    hold starts only when the turn is written, so what a teammate added between the read and the send is not yet held
    back: under the heap lock, a later entry by someone else (read with a locking read, for the reason in point 2)
@@ -712,15 +715,15 @@ and not on what a teammate added while it worked.
    comments or steps, so the check would protect nothing the sender read.
 6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
    agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
-   hold, and what nobody holds.
-6. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
+   hold, and what nobody holds, so both leave out an item held with its note too.
+7. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
    of its own: `ensure_not_held` then reads the origin's open turn the same way. The holder's agent acts on what the
    holder sent, and its `became` may pass the turn on to the items made from the note, so a teammate can't rewrite
    one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
    item added without a split isn't held through its origin, and the items are open to everyone again once the
    note's turn ends. The origin may be in another heap, whose lock isn't taken, so a note sent in the same instant
    may be missed.
-7. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
+8. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
    tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
    someone else holds is left as it is: its stage and its turn. A made task that had a turn of someone else's open
    at any time since the send began gets no turn either: that person sent it before the note, so it wasn't held with

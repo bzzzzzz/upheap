@@ -104,8 +104,9 @@ with an in-memory database:
 ```
 
 The invite-link golden path needs a server with registration closed, so its worker starts a second copy of the same
-binary on its own port and a temporary SQLite file: it registers two accounts while registration is open, then
-restarts the server with registration closed (`web/e2e/closedServer.ts`).
+binary on its own port and a temporary SQLite file: it registers its accounts while registration is open, then
+restarts the server with registration closed (`web/e2e/closedServer.ts`). Such a server counts as up once its own
+process logs that it listens, not when something on its port answers (`web/e2e/serverProcess.ts`).
 
 The tests use in-memory SQLite. To run the store and API suites on MySQL or Postgres as CI does, point
 `TEST_DATABASE_URL` at a server (no database name; each test creates its own):

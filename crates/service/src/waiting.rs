@@ -1,6 +1,6 @@
 //! Waiting for me: every open question on an open item, every item whose agent turn is stuck, and every blocked item
 //! whose blocker is gone, across the caller's heaps, most important first. An item whose open turn is held by someone
-//! else waits for them, so it is left out.
+//! else, or that is held with the note it was split from, waits for them, so it is left out.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -13,6 +13,7 @@ use domain::turn::{Goal, Turn, with_agent};
 use domain::user::User;
 use domain::{HeapId, ItemId, Timestamp, TurnId, UserId};
 
+use crate::access::list_held_elsewhere;
 use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
 use crate::{Principal, ServiceError, Services};
@@ -159,8 +160,9 @@ impl Services {
     /// ranks by right now. A reminder to come has no score: its rows come after the ranked ones, by the reminder's
     /// date, soonest first.
     ///
-    /// An item whose open turn is held by someone other than the caller has no rows, whatever it waits for; an item
-    /// with no open turn, or one whose holder can't be traced, waits for every member.
+    /// An item whose open turn is held by someone other than the caller, or that is held with the note it was split
+    /// from, has no rows, whatever it waits for; an item with no open turn, or one whose holder can't be traced, waits
+    /// for every member.
     ///
     /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked, and at most
     /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest
@@ -195,11 +197,8 @@ impl Services {
             .collect();
         let open_turns: Vec<(HeapId, Turn)> =
             store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false).await?;
-        let held_elsewhere: HashSet<ItemId> = open_turns
-            .iter()
-            .filter(|(_, turn)| turn.is_held_by_another(principal.user_id))
-            .map(|(_, turn)| turn.item_id)
-            .collect();
+        let held_elsewhere =
+            list_held_elsewhere(&self.db, open_turns.iter().map(|(_, turn)| turn), principal.user_id).await?;
         waiting.retain(|(_, question)| !held_elsewhere.contains(&question.item_id));
         let mut stuck: Vec<(HeapId, Turn)> = open_turns
             .into_iter()

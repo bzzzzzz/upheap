@@ -1100,6 +1100,12 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub added_in_run: bool,
+    /// The note this item was split from holds it for the caller: its open turn is someone else's and the item has
+    /// none of its own, so only that person may change it, and taking it back is done on the note (`origin`). `null`
+    /// otherwise, and for the holder. `allowed_actions` already say what the caller may do.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub held_with_note: Option<HeldWithNoteDto>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_sent: Option<NotSentDto>,
@@ -1116,6 +1122,16 @@ pub struct ItemDto {
     pub version: u32,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<ItemActionDto>,
+}
+
+/// The open turn of the note an item was split from, which holds the item for the caller.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = HeldWithNote)]
+pub struct HeldWithNoteDto {
+    /// The person whose agent has the note.
+    pub holder: UserRefDto,
+    /// How long ago the turn opened, as `turn.opened_label` says it.
+    pub opened_label: String,
 }
 
 /// Which way a placed item sits against where its fields would put it.

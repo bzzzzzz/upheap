@@ -451,6 +451,10 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     Ben Kowalski's agent, queued, going to done" in every agent state, in place of the words above. On a phone the mark
     shows in every agent state, with their initials where the goal would be. The row has no state button, no Done and
     no swipe.
+    An item split from a note someone else's agent has, with no turn of its own, has the same mark with their
+    initials and no dot or eye, and the tooltip "Held with its note by Ben Kowalski's agent"; on a phone it is the
+    robot and their initials. A screen reader hears ", held with its note by Ben Kowalski's agent" after the title.
+    The row has no state button, no Done and no swipe either.
 15. Moving an item an agent has to a state that takes it back, from the list, asks first, naming the item and saying
     that the change takes it back from the agent. The state button, Done, a swipe and the keys go through the one ask,
     a dialog on a wide screen and a sheet on a phone. Cancel puts a swiped row back and gives focus to the row.
@@ -705,6 +709,11 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
     the chip's popover keeps its own Take back. Once a run has the item the banner goes and the chip says it.
     A change or a send refused because someone else's agent took the item after the page loaded says "Ben Kowalski's
     agent has this item." where the item's other refusals show, and the item reloads as held.
+    An item split from a note someone else's agent has, with no turn of its own, has no chip but the banner too: "Held
+    with its note, “Certs are a mess”, which Ben Kowalski's agent has since 14:02. Only Ben Kowalski can change it until
+    that turn ends." The note's title links to the note, and the banner has no Take back: that is on the note. Where
+    the viewer can't see the note's heap, the first sentence reads "Held with the note it was split from, which Ben
+    Kowalski's agent has since 14:02."
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
     when the server allows it: not on a reminder, a closed item or in an archived heap. A blocked item can be
     sent: the agent holds it and takes it once it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable

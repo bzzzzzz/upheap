@@ -5,17 +5,15 @@
 // the server's own command, and the sixth is the account the Accounts spec turns off and on (ux.md,
 // Accounts). The suite's main server (playwright.config.ts) has
 // registration open, and a golden path that must prove an invite link is the only way in needs one that doesn't.
-import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, test as base } from "./csp";
 import { PASSWORD, uniqueUser } from "./fixtures";
+import { BINARY, startServer, stopServer, type Server } from "./serverProcess";
 
 /** The contact line the closed server's operator set, which the pages that say to ask whoever runs the server show. */
 export const OPERATOR_CONTACT = "Ask Sam in #it, or write to it@example.com";
@@ -52,23 +50,6 @@ export type ClosedServer = {
 /** What comes before the token in a link the server mails. */
 export type MailedLinkPath = "reset" | "change-email" | "confirm";
 
-/** The server binary `npm run e2e`'s web server has built by the time a worker starts (cargo's target directory). */
-const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const BINARY = resolve(REPOSITORY_ROOT, process.env.CARGO_TARGET_DIR ?? "target", "debug", "upheap-server");
-
-/** A port nothing listens on, asked of the OS, so a server left over from an earlier run is never mistaken for ours. */
-function findFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
 function serverEnv(baseURL: string, databaseUrl: string, allowRegistration: boolean, mailDirectory?: string) {
   const url = new URL(baseURL);
   return {
@@ -77,18 +58,9 @@ function serverEnv(baseURL: string, databaseUrl: string, allowRegistration: bool
     DATABASE_URL: databaseUrl,
     BIND_ADDR: `${url.hostname}:${url.port}`,
     BASE_URL: baseURL,
-    LOG_FORMAT: "pretty",
     UPHEAP_OPERATOR_CONTACT: OPERATOR_CONTACT,
-    RUST_LOG: "warn",
     ...(mailDirectory && { MAIL_URL: `file://${mailDirectory}`, MAIL_FROM: "Upheap <upheap@example.com>" }),
   };
-}
-
-function start(baseURL: string, databaseUrl: string, allowRegistration: boolean, mailDirectory?: string): ChildProcess {
-  return spawn(BINARY, [], {
-    stdio: ["ignore", "ignore", "inherit"],
-    env: serverEnv(baseURL, databaseUrl, allowRegistration, mailDirectory),
-  });
 }
 
 /** The operator's command: the link is all it prints on stdout, and a non-zero exit rejects. */
@@ -126,31 +98,6 @@ async function findMailedLink(
   return newest?.text.match(new RegExp(`https?://\\S+/${path}/[A-Za-z0-9_-]+`))?.[0];
 }
 
-async function waitUntilReady(baseURL: string, server: ChildProcess) {
-  const exited = new Promise<never>((_, reject) =>
-    server.once("exit", (code) => reject(new Error(`the server exited with ${code} before it was ready`))),
-  );
-  const ready = (async () => {
-    for (let attempt = 0; attempt < 300; attempt++) {
-      try {
-        if ((await fetch(`${baseURL}/readyz`)).ok) return;
-      } catch {
-        // Not listening yet.
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    throw new Error(`the server at ${baseURL} wasn't ready after 30 s`);
-  })();
-  await Promise.race([ready, exited]);
-}
-
-async function stop(server: ChildProcess) {
-  if (server.exitCode !== null || server.signalCode !== null) return;
-  const exited = new Promise((resolve) => server.once("exit", resolve));
-  server.kill("SIGTERM");
-  await exited;
-}
-
 async function register(baseURL: string, display_name: string): Promise<SeededUser> {
   const user = { ...uniqueUser(), display_name };
   const response = await fetch(`${baseURL}/api/v1/auth/register`, {
@@ -165,8 +112,10 @@ async function register(baseURL: string, display_name: string): Promise<SeededUs
 /**
  * `closedServer`, one per worker, started the first time a test asks for it: the real binary on a free port the
  * OS picked and a SQLite file and a mail directory in the OS temp directory, deleted at the end. It starts with
- * registration open, registers Ana Ruiz, Sam Ortiz, Mia Chen, Eli Park, Ivy Stone and Ola Berg, stops, makes Ivy an operator, and starts again on the same file with
- * registration closed and its mail written to files, as a production server got there, with mail.
+ * registration open, registers Ana Ruiz, Sam Ortiz, Mia Chen, Eli Park, Ivy Stone and Ola Berg, stops, makes Ivy an
+ * operator, and starts again on the same file with registration closed and its mail written to files, as a production
+ * server got there, with mail. The second start picks a port of its own: the first one was free for a moment between
+ * the two, and another worker's server may have taken it.
  *
  * The binary is the one the suite's web server built (`npm run e2e` builds the web app and embeds it, then builds the
  * server, before any worker starts); without it the fixture fails and says so. Tests on it go to absolute URLs, with a
@@ -177,31 +126,27 @@ export const test = base.extend<object, { closedServer: ClosedServer }>({
     // Playwright reads a fixture's needs from its destructured first argument, and this one needs none.
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
-      if (!existsSync(BINARY)) {
-        throw new Error(`${BINARY} is missing. The suite's web server builds it: run the tests with \`npm run e2e\`.`);
-      }
-      const baseURL = `http://127.0.0.1:${await findFreePort()}`;
       const directory = await mkdtemp(join(tmpdir(), "upheap-e2e-"));
       // Mail goes to files here, and is removed with the database.
       const mailDirectory = join(directory, "mail");
       await mkdir(mailDirectory);
       const databaseUrl = `sqlite://${join(directory, "heap.db")}?mode=rwc`;
-      let server: ChildProcess | undefined;
+      let server: Server | undefined;
       try {
-        server = start(baseURL, databaseUrl, true);
-        await waitUntilReady(baseURL, server);
-        const admin = await register(baseURL, "Ana Ruiz");
-        const member = await register(baseURL, "Sam Ortiz");
-        const forgetful = await register(baseURL, "Mia Chen");
-        const mover = await register(baseURL, "Eli Park");
-        const operator = await register(baseURL, "Ivy Stone");
+        server = await startServer((baseURL) => serverEnv(baseURL, databaseUrl, true));
+        const open = server.baseURL;
+        const admin = await register(open, "Ana Ruiz");
+        const member = await register(open, "Sam Ortiz");
+        const forgetful = await register(open, "Mia Chen");
+        const mover = await register(open, "Eli Park");
+        const operator = await register(open, "Ivy Stone");
         // Ola Berg, whom the Accounts spec turns off and on, and puts back on when it is done.
-        await register(baseURL, "Ola Berg");
-        await stop(server);
-        await makeOperator(baseURL, databaseUrl, operator.username);
+        await register(open, "Ola Berg");
+        await stopServer(server);
+        await makeOperator(open, databaseUrl, operator.username);
 
-        server = start(baseURL, databaseUrl, false, mailDirectory);
-        await waitUntilReady(baseURL, server);
+        server = await startServer((baseURL) => serverEnv(baseURL, databaseUrl, false, mailDirectory));
+        const { baseURL } = server;
         await use({
           baseURL,
           admin,
@@ -216,7 +161,7 @@ export const test = base.extend<object, { closedServer: ClosedServer }>({
           },
         });
       } finally {
-        if (server) await stop(server);
+        if (server) await stopServer(server);
         await rm(directory, { recursive: true, force: true });
       }
     },

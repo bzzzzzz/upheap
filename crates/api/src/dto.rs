@@ -6,8 +6,8 @@
 use crate::documents::to_document_dto;
 use api_types::comments::CommentDto;
 use api_types::common::{
-    BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, ItemActionDto, ItemDto, ItemOptionDto,
-    ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto,
+    BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, HeldWithNoteDto, ItemActionDto, ItemDto,
+    ItemOptionDto, ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto,
     QuestionDocumentDto, QuestionDto, QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto,
     StepProgressDto, UserRefDto,
 };
@@ -58,6 +58,10 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         .as_ref()
         .and_then(|turn| turn.opened_by.as_ref())
         .map(UserRefDto::from);
+    let held_with_note = view.held_with_note.as_ref().map(|held| HeldWithNoteDto {
+        holder: UserRefDto::from(&held.holder),
+        opened_label: describe_since(held.opened_at, as_of, tz),
+    });
     ItemDto {
         id: *item.id.as_uuid(),
         key: item.key.to_string(),
@@ -161,6 +165,7 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         with_agent: view.with_agent,
         agent_state: view.agent_state.into(),
         origin: view.origin.map(to_item_origin_dto),
+        held_with_note,
         added_in_run: item.created_run_id.is_some(),
         not_sent: view.not_sent.map(|not_sent| match not_sent {
             NotSent::HeapNotAgents => NotSentDto::HeapNotAgents,

@@ -170,7 +170,8 @@ item is refused with "Ben Kowalski's agent has this item.", and the item then sh
 
 The items split from a note your teammate's agent has are held with it, while the note's turn is open. When that
 note was sent all the way, its turn goes on to the tasks they made from it, but not to one your own agent had at any
-time while the note was out: that task stays unsent.
+time while the note was out: that task stays unsent. Such an item shows a banner that names the note and who has
+it, with a link to the note, which is where Take back is.
 
 Taking it back, placing it by hand, marking another item as blocked by it, renaming its tags and changing the heap's
 context stay open to you, and everything stays readable.

@@ -33,7 +33,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 pub use store::items::ClosedCursor;
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_origin_turn};
 use crate::agent_heaps::takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
@@ -126,6 +126,16 @@ pub struct ItemView {
     /// The time of the newest entry of the item's history, as a response for one item reads it. `None` in lists, and on
     /// an item with no history.
     pub changed_at: Option<Timestamp>,
+    /// The open turn of the note the item was split from, when it holds the item for the caller: the item has no turn
+    /// of its own and someone else holds the note's. `None` otherwise, and for the holder.
+    pub held_with_note: Option<HeldWithNote>,
+}
+
+/// The open turn of the note an item was split from, which holds the item for the reader: someone else holds it.
+#[derive(Clone, Debug)]
+pub struct HeldWithNote {
+    pub holder: User,
+    pub opened_at: Timestamp,
 }
 
 /// Why an item added to a heap that prepares was not sent to an agent.
@@ -482,14 +492,50 @@ impl Services {
 
         // The agent filters need every item's open turn and questions, listed or not. Nothing waits, and no agent has
         // anything, in an archived heap, so its items need no read.
-        let (open_questions, mut open_turns) = if heap.is_archived() {
-            (HashMap::new(), HashMap::new())
+        let (open_questions, mut open_turns, mut held_with_note) = if heap.is_archived() {
+            (HashMap::new(), HashMap::new(), HashMap::new())
         } else {
             let ids: Vec<ItemId> = items.iter().chain(&to_come).map(|item| item.id).collect();
             let turns = store::turns::list_open_turns(&self.db, &ids).await?;
+            // An item made in a split with no turn of its own is held by its note's open turn, if there is one.
+            let origins: HashMap<ItemId, ItemId> = items
+                .iter()
+                .chain(&to_come)
+                .filter(|item| item.made_in_split && !turns.contains_key(&item.id))
+                .filter_map(|item| Some((item.id, item.origin_id?)))
+                .collect();
+            let origin_ids: Vec<ItemId> = origins.values().copied().collect::<BTreeSet<_>>().into_iter().collect();
+            let origin_turns = store::turns::list_open_turns(&self.db, &origin_ids).await?;
+            let holder_ids: Vec<UserId> = origin_turns
+                .values()
+                .filter(|turn| turn.is_held_by_another(caller))
+                .filter_map(|turn| turn.opened_by)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let holders: HashMap<UserId, User> = store::users::list_users(&self.db, &holder_ids)
+                .await?
+                .into_iter()
+                .map(|user| (user.id, user))
+                .collect();
+            let held_with_note: HashMap<ItemId, HeldWithNote> = origins
+                .into_iter()
+                .filter_map(|(id, origin)| {
+                    let turn = origin_turns.get(&origin)?;
+                    let holder = pick_user(&holders, turn.opened_by.filter(|_| turn.is_held_by_another(caller)))?;
+                    Some((
+                        id,
+                        HeldWithNote {
+                            holder,
+                            opened_at: turn.opened_at,
+                        },
+                    ))
+                })
+                .collect();
             (
                 store::questions::count_open_questions(&self.db, &ids).await?,
                 turn_views(&self.db, turns.into_values(), now, false).await?,
+                held_with_note,
             )
         };
         let agent_facts = |item: &Item| -> (AgentState, Option<Goal>) {
@@ -573,6 +619,7 @@ impl Services {
                 step_editors: HashMap::new(),
                 not_sent: None,
                 changed_at: None,
+                held_with_note: None,
             }
         };
 
@@ -650,6 +697,13 @@ impl Services {
             });
             view.allowance = item_allowance(&view.item, &heap, role, open_turn, None, now);
             view.turn = turn;
+            // The note's turn holds the item, and taking it back is done on the note, so the caller may do nothing
+            // here (architecture.md, Held items).
+            if let Some(held) = held_with_note.remove(&id) {
+                view.waits_for_you = false;
+                view.allowance = ItemAllowance::default();
+                view.held_with_note = Some(held);
+            }
         }
 
         tracing::debug!(%heap_id, items = item_count, as_of = as_of.as_millis(), "ranked heap");
@@ -850,6 +904,7 @@ impl Services {
                     step_editors: HashMap::new(),
                     not_sent: None,
                     changed_at: None,
+                    held_with_note: None,
                 }
             })
             .collect();
@@ -1078,6 +1133,7 @@ impl Services {
             .collect();
         // New items have no closer and nothing made from them, and their blocker is not gone.
         Ok(ItemView {
+            held_with_note: None,
             became: Some(Vec::new()),
             became_steps: Some(Vec::new()),
             became_heaps: Some(Vec::new()),
@@ -1540,6 +1596,25 @@ pub(crate) async fn find_viewable_item(
     }))
 }
 
+/// `turn`, the open turn of a note, as holding an item for `reader`: `Some` when someone else holds it, with the
+/// holder loaded.
+async fn held_with_note_of(
+    db: &impl ConnectionTrait,
+    turn: &Turn,
+    reader: UserId,
+) -> Result<Option<HeldWithNote>, ServiceError> {
+    let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(reader)) else {
+        return Ok(None);
+    };
+    let holder = store::users::find_user(db, holder)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    Ok(Some(HeldWithNote {
+        holder,
+        opened_at: turn.opened_at,
+    }))
+}
+
 /// The view of `item`, with its steps, questions and comments, as `role` sees it in `heap` at `now`. It reads the heap's tags
 /// and parameters, the blocker and the users, so it can run inside the transaction that wrote the item.
 pub(crate) async fn build_item_view(
@@ -1572,11 +1647,25 @@ pub(crate) async fn build_item_view(
     } else {
         None
     };
-    let held_by_another = turn
-        .as_ref()
-        .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
-    let open_turn = turn.as_ref().map(|_| OpenTurn { stuck, held_by_another });
-    let allowance = item_allowance(&item, heap, role, open_turn, latest.as_ref(), now);
+    let held_with_note = match &turn {
+        None => match find_origin_turn(db, &item, locking).await? {
+            Some(origin_turn) => held_with_note_of(db, &origin_turn, membership.user_id).await?,
+            None => None,
+        },
+        Some(_) => None,
+    };
+    // The note's turn holds the item, and taking it back is done on the note, so the reader may do nothing here
+    // (architecture.md, Held items).
+    let held_by_another = held_with_note.is_some()
+        || turn
+            .as_ref()
+            .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
+    let allowance = if held_with_note.is_some() {
+        ItemAllowance::default()
+    } else {
+        let open_turn = turn.as_ref().map(|_| OpenTurn { stuck, held_by_another });
+        item_allowance(&item, heap, role, open_turn, latest.as_ref(), now)
+    };
     let tags = load_heap_tags(db, item.heap_id, &item.tags).await?;
     let parameters = store::parameters::list_parameters(db, item.heap_id).await?;
     let blocker = find_blocker(db, &item).await?;
@@ -1658,10 +1747,7 @@ pub(crate) async fn build_item_view(
         .collect();
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();
-    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some())
-        && !turn
-            .as_ref()
-            .is_some_and(|turn| turn.turn.is_held_by_another(membership.user_id));
+    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some()) && !held_by_another;
     let blocked = item.state.kind() == StateKind::Blocked;
     let with_agent = with_agent(
         &item,
@@ -1699,6 +1785,7 @@ pub(crate) async fn build_item_view(
         step_editors,
         not_sent: None,
         changed_at,
+        held_with_note,
         created_by,
         closed_by,
         allowance,

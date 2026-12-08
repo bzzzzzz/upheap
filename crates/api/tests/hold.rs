@@ -647,6 +647,54 @@ async fn a_task_split_from_a_held_note_is_held_with_it_until_the_note_s_turn_end
 
 #[gtest]
 #[tokio::test]
+async fn a_teammate_sees_a_task_split_from_a_held_note_as_held_with_it_until_the_note_s_turn_ends() -> Result<()> {
+    // Arrange: Ben splits a task from Ada's note, Ada asks a question on it, then sends the note.
+    let w = world().await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let task = w.split_task(&w.ben, &note, "Rotate the certs").await?;
+    let asked = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/questions", w.item_path(&task).await?),
+            Some(&w.ada),
+            Some(json!({ "kind": "question", "text": "Which CA?" })),
+        )
+        .await?;
+    anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+    let sent = w.send(&w.ada, &note, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let by_ben = w.get(&w.ben, &task).await?;
+    let listed_for_ben = w.listed(&w.ben, &task).await?;
+    let by_ada = w.get(&w.ada, &task).await?;
+    let listed_for_ada = w.listed(&w.ada, &task).await?;
+    let taken_back = w.take_back(&w.ben, &note).await?;
+    let after = w.get(&w.ben, &task).await?;
+
+    // Assert
+    for read in [&by_ben, &listed_for_ben] {
+        expect_that!(actions(read), is_empty());
+        expect_that!(read["stage_choices"], eq(&json!([])));
+        expect_that!(read["held_with_note"]["holder"]["id"], eq(&json!(w.ada_id)));
+        expect_that!(read["waits_for_you"], eq(&json!(false)));
+        expect_that!(read["holder"], eq(&Value::Null));
+    }
+    expect_that!(by_ben["steps"][0]["allowed_actions"], eq(&json!([])));
+    expect_that!(by_ben["questions"][0]["allowed_actions"], eq(&json!([])));
+    for read in [&by_ada, &listed_for_ada] {
+        expect_that!(read["held_with_note"], eq(&Value::Null));
+        expect_that!(actions(read), contains(eq(&"edit")));
+    }
+    expect_that!(taken_back.status, eq(StatusCode::OK), "{}", taken_back.body);
+    expect_that!(after["held_with_note"], eq(&Value::Null));
+    expect_that!(actions(&after), contains(eq(&"edit")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn became_passes_a_sent_all_the_way_note_s_turn_only_to_tasks_the_holder_made() -> Result<()> {
     // Arrange: Ben splits a task from Ada's note before she sends it all the way. Her run splits another.
     let w = world().await?;
