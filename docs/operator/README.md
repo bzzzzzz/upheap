@@ -82,13 +82,14 @@ first heap.
    MySQL you can run several servers against one database: servers starting together take turns applying the
    migrations. Run one server on SQLite.
 3. **A proxy in front.** The server protects itself from slow clients: it closes a connection that hasn't sent its
-   first request within 10 s, or hasn't finished a TLS handshake in 10 s. An idle HTTP/1 connection is closed 620 s
-   after its last request, longer than the 600 s Google's load balancers keep an idle connection, so a client that has
-   sent one request can hold its connection that long. HTTP/2 clients (TLS mode only) are pinged and closed when they
-   stop answering, so one that answers can hold its connection for as long as it likes. It serves at most
-   `UPHEAP_MAX_CONNECTIONS` connections at once ([configuration.md](configuration.md)), closing any past that. Per-IP
-   connection and request limits, and buffering slow uploads, are the proxy's job. Without one, a flood of connections
-   from a single address can fill the cap and lock everyone else out.
+   first request within 10 s, or hasn't finished a TLS handshake in 10 s. An idle connection, HTTP/1 or HTTP/2, is
+   closed `UPHEAP_IDLE_TIMEOUT_SECS` after its last request. That is 620 s by default, longer than the 600 s Google's
+   load balancers keep an idle connection, so the server never closes one a proxy is about to reuse. HTTP/2 clients
+   (TLS mode only) are also pinged and closed when they stop answering. Without a proxy, set
+   `UPHEAP_IDLE_TIMEOUT_SECS=10`, so a client that has sent one request can't hold its connection for long. It serves
+   at most `UPHEAP_MAX_CONNECTIONS` connections at once ([configuration.md](configuration.md)), closing any past
+   that. Per-IP connection and request limits, and buffering slow uploads, are the proxy's job. Without one, a flood
+   of connections from a single address can fill the cap and lock everyone else out.
 4. **Sign-ups.** Registration is open by default. Set `ALLOW_REGISTRATION=false` once your people are in; a team
    admin's invite link still lets a new person create an account.
 

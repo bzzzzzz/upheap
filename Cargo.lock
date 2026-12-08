@@ -4416,6 +4416,7 @@ dependencies = [
  "base64 0.22.1",
  "domain",
  "googletest",
+ "h2",
  "jiff",
  "mail",
  "mimalloc",
