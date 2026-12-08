@@ -1084,3 +1084,27 @@ pub fn username_for(email: &str) -> String {
         })
         .collect()
 }
+
+pub const ROUNDS: u32 = 50;
+
+/// Runs `sign_in` and `deactivate` at once, one of them started a little later. Over the rounds the delay moves from
+/// the sign-in to the deactivation, so the deactivation lands at each point of the sign-in's work rather than always
+/// at the same one.
+pub async fn race<A: Future, B: Future>(round: u32, sign_in: A, deactivate: B) -> (A::Output, B::Output) {
+    let step = std::time::Duration::from_micros(400);
+    let (sign_in_waits, deactivation_waits) = if round < ROUNDS / 2 {
+        (step * (ROUNDS / 2 - round), std::time::Duration::ZERO)
+    } else {
+        (std::time::Duration::ZERO, step * (round - ROUNDS / 2))
+    };
+    tokio::join!(
+        async {
+            tokio::time::sleep(sign_in_waits).await;
+            sign_in.await
+        },
+        async {
+            tokio::time::sleep(deactivation_waits).await;
+            deactivate.await
+        }
+    )
+}

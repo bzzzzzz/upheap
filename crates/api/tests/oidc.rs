@@ -679,6 +679,46 @@ async fn a_person_from_the_provider_has_no_password_to_sign_in_with() -> Result<
     Ok(())
 }
 
+async fn password_sign_in(app: &TestApp, password: &str) -> Result<TestResponse> {
+    app.send(
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "login": "sam", "password": password })),
+    )
+    .await
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_provider_account_that_kept_a_password_cant_sign_in_with_it() -> Result<()> {
+    // Arrange: an account with a password, tied to the issuer, as one that got a password through a reset before
+    // resets refused provider accounts.
+    const ISSUER: &str = "https://issuer.example";
+    let plain = TestApp::start().await?;
+    let (session, _) = plain.register(EMAIL).await?;
+    let me = plain.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let id = me.body["user"]["id"].as_str().context("no id")?;
+    plain.link_identity(id, ISSUER, "subject-1").await?;
+    let with_issuer = plain.with_oidc(oidc::settings_for(ISSUER)?);
+    let with_other_issuer = plain.with_oidc(oidc::settings_for("https://other.example")?);
+
+    // Act
+    let right = password_sign_in(&with_issuer, "a long test password").await?;
+    let wrong = password_sign_in(&with_issuer, "not the password").await?;
+    let other_issuer = password_sign_in(&with_other_issuer, "a long test password").await?;
+    let no_provider = password_sign_in(&plain, "a long test password").await?;
+
+    // Assert
+    expect_that!(right.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(right.body, eq(&wrong.body));
+    expect_that!(right.body["code"], eq(&json!("invalid_credentials")));
+    expect_that!(right.session_cookie, none());
+    expect_that!(other_issuer.status, eq(StatusCode::OK));
+    expect_that!(no_provider.status, eq(StatusCode::OK));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_provider_that_cant_be_reached_sends_the_person_back_to_sign_in() -> Result<()> {

@@ -302,8 +302,7 @@ impl Services {
             self.mail_new_confirmation_link(mail, &user).await?;
             return Err(ServiceError::EmailNotConfirmed);
         }
-        // The personal team's lock puts the session in turn with a provider deactivating the person, as for a
-        // provider sign-in.
+        // The personal team's lock puts the session in turn with an operator turning the account off.
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         store::teams::lock_team(&txn, personal_team).await?;
@@ -322,9 +321,10 @@ impl Services {
     /// for a sign-in or a call that takes the same credentials. Returns the account and the key it was counted under.
     ///
     /// Unknown logins and wrong passwords fail the same way, with [`ServiceError::InvalidCredentials`], after the
-    /// same amount of work, and the attempt stays counted. One past the limit fails with
-    /// [`ServiceError::TooManySignInAttempts`] before the password is checked. A login that can't name an account
-    /// fails at once, without the work. If the server is too busy to check the password it fails with
+    /// same amount of work, and the attempt stays counted. So does the right password of a provider account
+    /// ([`Services::is_provider_account`]), which has no password in Upheap but may still have one stored. One past
+    /// the limit fails with [`ServiceError::TooManySignInAttempts`] before the password is checked. A login that can't
+    /// name an account fails at once, without the work. If the server is too busy to check the password it fails with
     /// [`ServiceError::Busy`], and the attempt stays counted.
     pub(crate) async fn verify_login(&self, login: &str, password: &str) -> Result<(User, String), ServiceError> {
         let (user, attempts_key) = self.find_sign_in_user(login).await?;
@@ -349,7 +349,14 @@ impl Services {
             })
             .await?;
 
-        match user.filter(|_| known && verified) {
+        // A provider account may still have a password stored: from before resets refused provider accounts, or from
+        // a time another issuer was configured. Checked after the hash, so a wrong password takes the same path
+        // either way, and the answer is a wrong password's.
+        let user = match user.filter(|_| known && verified) {
+            Some(user) if self.is_provider_account(user.id).await? => None,
+            user => user,
+        };
+        match user {
             Some(user) => Ok((user, attempts_key)),
             None => {
                 tracing::info!("sign-in rejected");
