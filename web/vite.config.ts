@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type ProxyOptions } from "vite";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 
 // In development the API server runs separately; the dev server forwards API calls to it. `API_PROXY_TARGET` may name
 // a deployed server (`https://…`), to try local web changes against its data.
@@ -21,8 +21,43 @@ const api: ProxyOptions = {
   },
 };
 
+const frameScript = '<script type="module" src="/src/mermaidFrame.ts"></script>';
+
+// The page Mermaid draws in is a sandboxed frame with an opaque origin, so it loads its scripts with CORS and
+// `Origin: null`, which the dev server refuses. Allowing `null` outright would let a sandboxed frame on any site read
+// the dev server while it runs, so this allows it only when the `Referer` is the dev server itself, a header no other
+// site can set. Chromium sends no `Referer` for a frame page's `<script src>`, but does for a module it imports, so in
+// development the page imports its script from an inline module. Vite's client goes from it too: it would be refused
+// the same way, and the frame has nothing to reload. A built app serves the page as it is.
+function mermaidFrameInDev(): Plugin {
+  return {
+    name: "mermaid-frame-in-dev",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const { origin, referer, host } = request.headers;
+        if (origin === "null" && referer !== undefined && URL.parse(referer)?.host === host) {
+          response.setHeader("Access-Control-Allow-Origin", "null");
+        }
+        next();
+      });
+    },
+    transformIndexHtml: {
+      // After Vite has added its client to the page.
+      order: "post",
+      handler(html, { path }) {
+        if (path !== "/mermaid-frame.html") return html;
+        if (!html.includes(frameScript)) throw new Error("mermaid-frame.html no longer loads its script as expected");
+        return html
+          .replace(frameScript, '<script type="module">import "/src/mermaidFrame.ts";</script>')
+          .replace('<script type="module" src="/@vite/client"></script>', "");
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), mermaidFrameInDev()],
   build: {
     // The page Mermaid draws in is an entry of its own, so its code stays out of the app's.
     rollupOptions: {
@@ -39,8 +74,6 @@ export default defineConfig({
       },
     },
   },
-  // In development the frame's module script is refused: the sandboxed frame loads it with CORS from an opaque origin
-  // (`Origin: null`), which the dev server doesn't allow, so diagrams show as code. A built app serves it.
   server: {
     proxy: { "/api": api, "/healthz": api, "/readyz": api },
   },
