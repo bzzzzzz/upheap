@@ -133,8 +133,8 @@ upheap-server document remove-unused-images --apply    # deletes them
 An image counts as unused when `image:<sha256>` is in the source of no version of any document of its item. Every
 version counts, old ones too, and a version of another item doesn't. The match is plain text, so an image named only
 in a code block stays. An image uploaded less than 24 hours ago is never removed, since an upload comes before the
-version that names it; no flag changes that. It runs beside a server of the same version, runs no migrations and
-starts no server. It takes each heap's lock while it reads an item, as uploads and publishes do, so a version
+version that names it; uploading an image the item already has counts as uploading it then, so the 24 hours start
+again. No flag changes that. It runs beside a server of the same version, runs no migrations and starts no server. It takes each heap's lock while it reads an item, as uploads and publishes do, so a version
 published meanwhile is seen.
 
 It prints a line for each image, `<team slug>/<heap slug>/<item key> <sha256> <bytes>`, then a summary: `Would remove 3
@@ -146,11 +146,9 @@ can't be reached.
 
 Someone who uploads an image and publishes a version naming it more than 24 hours later may find the command ran in
 between and removed it. The publish is then refused (`missing_image`, naming the address) and nothing is written;
-uploading the same bytes again gives the same address, and the publish goes through. Uploading an image the item
-already has doesn't make it new, so a publish retried long after its upload can meet the same refusal even though its
-images were just uploaded; running the same command again uploads them, since the item no longer has them. A
-version published before publishing checked its images may still name one that is gone and show it broken; uploading
-the same bytes again fixes every version that names it.
+uploading the same bytes again gives the same address, and the publish goes through. A version published before
+publishing checked its images may still name one that is gone and show it broken; uploading the same bytes again
+fixes every version that names it.
 
 ## Request logs hold sign-in links
 

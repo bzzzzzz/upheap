@@ -10,7 +10,7 @@ use domain::document::{
 use domain::document_image::{ImageAddress, ImageType};
 use domain::item::Title;
 use domain::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, JoinType,
     QueryFilter, QueryOrder, QuerySelect,
@@ -430,9 +430,10 @@ fn to_document_comment(row: document_comments::Model) -> Result<DocumentComment,
     })
 }
 
-/// Stores an image of an item under its address, unless the item has it already: the same bytes are the same address,
-/// so the row that is there stays and nothing is written. Needs no lock, so concurrent uploads of the same bytes are
-/// both fine.
+/// Stores an image of an item under its address. When the item has it already (the same bytes are the same address),
+/// the row that is there keeps its id, type and bytes, and only its `created_at` moves to this upload's: an image just
+/// uploaded again is new to the unused-image remover, whose grace starts over, so the publish that follows doesn't
+/// find it removed. Needs no lock, so concurrent uploads of the same bytes are both fine.
 pub async fn insert_image(
     db: &impl ConnectionTrait,
     id: uuid::Uuid,
@@ -450,7 +451,11 @@ pub async fn insert_image(
         bytes: Set(bytes),
         created_at: Set(created_at.as_millis()),
     })
-    .on_conflict_do_nothing_on([document_images::Column::ItemId, document_images::Column::Sha256])
+    .on_conflict(
+        OnConflict::columns([document_images::Column::ItemId, document_images::Column::Sha256])
+            .update_column(document_images::Column::CreatedAt)
+            .to_owned(),
+    )
     .exec_without_returning(db)
     .await?;
     Ok(())
