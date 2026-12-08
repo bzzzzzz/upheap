@@ -89,6 +89,8 @@ pub enum ScimError {
     InvalidSyntax(&'static str),
     #[error("{0}")]
     NoTarget(&'static str),
+    #[error("{0}")]
+    InvalidPath(&'static str),
     #[error(transparent)]
     Service(#[from] ServiceError),
 }
@@ -112,6 +114,9 @@ impl From<patch::PatchError> for ScimError {
             patch::PatchError::Value(detail) => Self::InvalidValue(detail),
             patch::PatchError::Filter => Self::InvalidFilter,
             patch::PatchError::NoTarget => Self::NoTarget("remove needs a path"),
+            patch::PatchError::Path => {
+                Self::InvalidPath("active is understood only as active, or with the core schema in front")
+            }
         }
     }
 }
@@ -195,6 +200,9 @@ fn parse_user(body: &Value) -> Result<UserInput, ScimError> {
     let active = match map.get("active") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(active)) => *active,
+        // Microsoft Entra sends "True" and "False" unless its tenant URL opts in to booleans.
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("true") => true,
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("false") => false,
         Some(_) => return Err(ScimError::InvalidValue("active must be true or false")),
     };
     Ok(UserInput {
