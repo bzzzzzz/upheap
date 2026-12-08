@@ -29,7 +29,9 @@ use domain::validation::Field;
 use domain::{AgentId, HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in};
+use crate::access::{
+    authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in, list_held_elsewhere,
+};
 use crate::agent_heaps::{holder_takes_work_from, with_made_heaps, working_set};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
 use crate::items::{CommentView, OpenRanking, build_comment_views, rank_open_items};
@@ -1216,11 +1218,7 @@ impl Services {
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
             .collect();
         // An item held by someone else waits for them: it is not counted as waiting for `holder`.
-        let held_elsewhere: HashSet<ItemId> = turns
-            .iter()
-            .filter(|(_, turn)| turn.is_held_by_another(holder))
-            .map(|(_, turn)| turn.item_id)
-            .collect();
+        let held_elsewhere = list_held_elsewhere(db, turns.iter().map(|(_, turn)| turn), holder).await?;
         let questions = store::questions::list_open_questions_on_open_items(db, &heap_ids).await?;
         let with_question: HashSet<ItemId> = questions.iter().map(|(_, question)| question.item_id).collect();
         let gone = list_gone_blockers(db, &heap_ids).await?;

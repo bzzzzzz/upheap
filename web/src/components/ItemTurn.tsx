@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Bot } from "lucide-react";
 import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { Button, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
@@ -12,6 +13,7 @@ import { InlineConfirm } from "./InlineConfirm";
 import { itemProblem } from "./itemProblems";
 import { GOAL_LABELS, STAGE_LABELS } from "./labels";
 import { PHONE, useMedia } from "./media";
+import { useOverListLink } from "./overList";
 import { PopoverSheet } from "./PopoverSheet";
 import { Saving } from "./Saving";
 import { Sheet } from "./Sheet";
@@ -192,12 +194,15 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
   );
 }
 
+const heldBannerClass = "flex flex-col gap-2.5 rounded-lg border border-agent/30 bg-agent-soft/50 px-3 py-2.5";
+
 /**
  * Says who holds the item (ux.md, The item §15), with Take back for whoever may: always when it is someone else's
  * agent, who and since when; and when it is the viewer's own agent but no run has taken it yet, that it is queued and
  * since when, so an item waiting for a loop that isn't running doesn't look like work in progress. Take back asks
- * first, inline, at every width. `onTakenBack` runs once the turn is taken back, which removes the banner, so the
- * caller that stays moves focus on.
+ * first, inline, at every width. An item split from a note someone else's agent has, with no turn of its own, is
+ * held with the note: the banner names the note, linked, and has no Take back, which is done on the note.
+ * `onTakenBack` runs once the turn is taken back, which removes the banner, so the caller that stays moves focus on.
  */
 export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; item: Item; onTakenBack: () => void }) {
   const takeBack = useTakeBack(heapRef);
@@ -205,17 +210,14 @@ export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; i
   const { data: me } = useMe();
   const heldBy = useHeldBy(item);
   const turn = item.turn;
-  if (!turn) return null;
+  if (!turn) return item.held_with_note ? <HeldWithNoteBanner item={item} held={item.held_with_note} /> : null;
   const noRunYet = item.agent_state === "queued" && turn.runs === 0;
   const mine = !heldBy && noRunYet && item.holder != null && item.holder.id === me?.user.id;
   if (!heldBy && !mine) return null;
   const name = heldBy?.display_name;
   const canTakeBack = item.allowed_actions.includes("take_back");
   return (
-    <section
-      aria-label="Who holds it"
-      className="flex flex-col gap-2.5 rounded-lg border border-agent/30 bg-agent-soft/50 px-3 py-2.5"
-    >
+    <section aria-label="Who holds it" className={heldBannerClass}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 basis-60 items-start gap-2">
           <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-agent" />
@@ -741,5 +743,41 @@ function ChangesAskedForm({
         </>
       )}
     </form>
+  );
+}
+
+/** The banner of an item held with the note it was split from: who holds the note and since when, and a link to it. */
+function HeldWithNoteBanner({ item, held }: { item: Item; held: NonNullable<Item["held_with_note"]> }) {
+  const overList = useOverListLink();
+  const { origin } = item;
+  const name = held.holder.display_name;
+  return (
+    <section aria-label="Who holds it" className={heldBannerClass}>
+      <div className="flex min-w-0 items-start gap-2">
+        <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-agent" />
+        <p className="text-sm break-words">
+          <b className="font-semibold">
+            {origin ? (
+              <>
+                Held with its note,{" "}
+                <Link
+                  to="/teams/$team/heaps/$heap/items/$item"
+                  params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
+                  {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
+                  className="text-accent-ink underline"
+                >
+                  “{origin.title}”
+                </Link>
+                ,
+              </>
+            ) : (
+              "Held with the note it was split from,"
+            )}{" "}
+            which {name}'s agent has since {held.opened_label}.
+          </b>{" "}
+          Only {name} can change it until that turn ends.
+        </p>
+      </div>
+    </section>
   );
 }

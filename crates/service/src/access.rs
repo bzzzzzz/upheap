@@ -1,10 +1,13 @@
 //! Resource scoping and permission checks shared by the use cases.
 
+use std::collections::HashSet;
+
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::team::Membership;
-use domain::{HeapId, ItemId, TeamId, Version};
+use domain::turn::Turn;
+use domain::{HeapId, ItemId, TeamId, UserId, Version};
 use store::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, StoreError, TransactionTrait};
 
 use crate::{Principal, ServiceError};
@@ -224,6 +227,54 @@ pub(crate) async fn authorize_heap_write_under_team(
     })
 }
 
+/// The open turn of the note `item` was split from, when the item was made in a split. It holds the item while the
+/// item has none of its own (architecture.md, Held items). `None` for an item added without a split, and when the
+/// note has no open turn. `lock` reads it with a locking read (see [`store::turns::find_open_turn_locking`]).
+pub(crate) async fn find_origin_turn(
+    db: &impl ConnectionTrait,
+    item: &Item,
+    lock: bool,
+) -> Result<Option<Turn>, StoreError> {
+    let Some(origin) = item.origin_id.filter(|_| item.made_in_split) else {
+        return Ok(None);
+    };
+    if lock {
+        store::turns::find_open_turn_locking(db, origin).await
+    } else {
+        store::turns::find_open_turn(db, origin).await
+    }
+}
+
+/// The items held by someone other than `user`, given every open turn of the heaps looked at: the items of the turns
+/// someone else opened, and the items split from those notes that have no open turn of their own, which are held with
+/// the note (architecture.md, Held items). Waiting for me and the agents' queue leave them out: they wait for the
+/// holder. A made item in a heap whose turns weren't given is counted as having none of its own.
+pub(crate) async fn list_held_elsewhere<'a>(
+    db: &impl ConnectionTrait,
+    turns: impl IntoIterator<Item = &'a Turn>,
+    user: UserId,
+) -> Result<HashSet<ItemId>, StoreError> {
+    let mut with_turn = HashSet::new();
+    let mut held = HashSet::new();
+    for turn in turns {
+        with_turn.insert(turn.item_id);
+        if turn.is_held_by_another(user) {
+            held.insert(turn.item_id);
+        }
+    }
+    if held.is_empty() {
+        return Ok(held);
+    }
+    let notes: Vec<ItemId> = held.iter().copied().collect();
+    let made = store::items::list_items_made_from(db, &notes, false).await?;
+    held.extend(
+        made.into_iter()
+            .map(|item| item.id)
+            .filter(|id| !with_turn.contains(id)),
+    );
+    Ok(held)
+}
+
 /// Refuses a write to `item` when another person's agent has it: its open turn was opened by someone other than the
 /// caller ([`ServiceError::ItemHeld`], naming them).
 ///
@@ -243,11 +294,8 @@ pub(crate) async fn ensure_not_held(
     item: &Item,
 ) -> Result<(), ServiceError> {
     let mut turn = store::turns::find_open_turn_locking(db, item.id).await?;
-    if turn.is_none()
-        && item.made_in_split
-        && let Some(origin) = item.origin_id
-    {
-        turn = store::turns::find_open_turn_locking(db, origin).await?;
+    if turn.is_none() {
+        turn = find_origin_turn(db, item, true).await?;
     }
     let Some(turn) = turn else {
         return Ok(());

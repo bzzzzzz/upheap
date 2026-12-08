@@ -488,6 +488,67 @@ async fn a_question_on_a_reminder_to_come_waits_after_the_ranked_ones_soonest_da
 
 #[gtest]
 #[tokio::test]
+async fn a_question_on_a_task_split_from_a_held_note_waits_only_for_the_note_s_holder() -> Result<()> {
+    // Arrange: Ben's task is split from Ada's note and has a question; then Ada sends the note.
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (ben, _) = app.register_as("ben@example.test", "Ben").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let ben_id = app.send(Method::GET, "/api/v1/me", Some(&ben), None).await?.body["user"]["id"]
+        .as_str()
+        .context("no user id")?
+        .to_owned();
+    app.add_member(&team, &ben_id, Role::Admin).await?;
+    for session in [&ada, &ben] {
+        let accepted = app.accept_heap(session, &heap).await?;
+        anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+    }
+    let note = app
+        .new_item(
+            &ada,
+            &heap,
+            json!({ "title": "Certs are a mess", "description": "Why" }),
+        )
+        .await?;
+    let made = app
+        .send(
+            Method::POST,
+            &format!("{}/items", app.heap_url(&heap).await?),
+            Some(&ben),
+            Some(json!({
+                "title": "Rotate the certs", "need": "expected", "kind": "task",
+                "origin": { "item_id": note["id"], "age": "keep" },
+            })),
+        )
+        .await?;
+    anyhow::ensure!(made.status == StatusCode::CREATED, "split failed: {}", made.body);
+    let task = made.body["key"].as_str().context("no key")?.to_owned();
+    ask_text(&app, &ben, &heap, &task, "Which CA?").await?;
+    let sent = app
+        .send(
+            Method::POST,
+            &format!(
+                "{}/turn",
+                item_path(&app, &heap, note["key"].as_str().context("no key")?).await?
+            ),
+            Some(&ada),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+
+    // Act
+    let for_ada = waiting(&app, &ada).await?;
+    let for_ben = waiting(&app, &ben).await?;
+
+    // Assert
+    expect_that!(rows(&for_ada), elements_are![eq(&("Rotate the certs".to_owned(), 1))]);
+    expect_that!(rows(&for_ben), is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_heaps_priority_multiplies_its_scores_among_the_waiting_rows() -> Result<()> {
     // Arrange: heap A's question is on a higher scored item than heap B's.
     let app = TestApp::start().await?;
