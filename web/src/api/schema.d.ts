@@ -6037,7 +6037,7 @@ export interface components {
              * @description True until the member has acted in the team: made it, joined it through an invite link or their groups, or
              *     changed something in it since they were added. Their `email` is `""` then, except in your own entry.
              */
-            added?: boolean;
+            added: boolean;
             allowed_actions: components["schemas"]["MemberAction"][];
             display_name: string;
             /** @description `""` while the member is `added`, except in your own entry. */

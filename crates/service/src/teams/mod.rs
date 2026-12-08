@@ -219,8 +219,10 @@ pub(super) async fn load_team_detail(
     let users = store::users::list_users(db, &user_ids).await?;
     // A member has acted when the team's log has an entry of theirs from their join on. Every join by choice writes one
     // (`team_created`, `member_joined`, `group_member_added`), but a direct add writes `member_added` with the admin as
-    // actor, so it doesn't count: the added member's email stays hidden until they do something in the team.
-    let latest = store::audit::latest_entry_times_by_actor(db, team.id, &user_ids).await?;
+    // actor, so it doesn't count: the added member's email stays hidden until they do something in the team. Entries
+    // that only carry the member as actor (a rename recorded in every team, an operator's promotion) don't count
+    // either; the store says which.
+    let latest = store::audit::find_latest_entry_times_by_actor(db, team.id, &user_ids).await?;
     let members = memberships
         .iter()
         .map(|membership| {

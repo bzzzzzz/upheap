@@ -343,10 +343,21 @@ pub async fn count_joins_by_invite_link(
         .collect()
 }
 
-/// The time of each of `actors`' newest entry in the team's audit log, to tell whether a member has acted in the team
-/// since they joined. An actor with no entry in the team is absent from the map. One grouped query per
-/// [`IN_LIST_CHUNK`] actors, served by the `(team_id, actor_user_id, created_at)` index.
-pub async fn latest_entry_times_by_actor(
+/// Actions that name a member as the actor without being their own act in the team, so they don't show that the
+/// member acted there.
+const NOT_OWN_ACT_IN_TEAM: &[AuditAction] = &[
+    // A display-name change is written into every team the user belongs to, so it says nothing about this one.
+    AuditAction::UserUpdated,
+    // A role change is an admin's act, and the operator's promotion of a member is recorded with the member as the
+    // actor, since an entry needs an account and the operator has none.
+    AuditAction::MemberRoleChanged,
+];
+
+/// The time of each of `actors`' newest entry in the team's audit log that is their own act in the team (not one of
+/// [`NOT_OWN_ACT_IN_TEAM`]), to tell whether a member has acted in the team since they joined. An actor with no such
+/// entry is absent from the map. One grouped query per [`IN_LIST_CHUNK`] actors, served by the
+/// `(team_id, actor_user_id, created_at)` index.
+pub async fn find_latest_entry_times_by_actor(
     db: &impl ConnectionTrait,
     team_id: TeamId,
     actors: &[UserId],
@@ -359,6 +370,7 @@ pub async fn latest_entry_times_by_actor(
             .column_as(Expr::col(audit_log::Column::CreatedAt).max(), "latest")
             .filter(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
             .filter(audit_log::Column::ActorUserId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(audit_log::Column::Action.is_not_in(NOT_OWN_ACT_IN_TEAM.iter().map(|action| action.code())))
             .group_by(audit_log::Column::ActorUserId)
             .into_tuple()
             .all(db)

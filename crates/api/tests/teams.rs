@@ -215,6 +215,33 @@ async fn an_added_member_shows_their_email_only_once_they_act_in_the_team() -> R
 
 #[gtest]
 #[tokio::test]
+async fn an_added_member_who_changes_their_display_name_stays_added() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, _) = app.shared_heap(&ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    add_member(&app, &ada, &team, &grace_id).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let me = app.send(Method::GET, "/api/v1/me", Some(&grace), None).await?;
+    let version = me.body["user"]["version"].clone();
+
+    // Act
+    let renamed = app
+        .patch(&grace, "/api/v1/me", &version, json!({ "display_name": "Countess" }))
+        .await?;
+    let as_ada = get_team(&app, &ada, &team).await?;
+
+    // Assert
+    expect_that!(renamed.status, eq(StatusCode::OK), "{}", renamed.body);
+    expect_that!(member(&as_ada.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(member(&as_ada.body, &grace_id)["email"], eq(&json!("")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_member_removed_and_added_again_is_added_until_they_act_again() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;

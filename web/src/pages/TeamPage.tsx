@@ -747,7 +747,7 @@ function RoleBadge({ role }: { role: TeamMember["role"] }) {
 function AddedBadge() {
   return (
     <span
-      title="Added by an admin. Their email shows once they act in the team."
+      title="Added by an admin. Hasn't acted in the team yet."
       className="shrink-0 rounded-md border border-dashed border-line bg-surface px-2 py-0.5 text-xs text-ink-soft"
     >
       Added
