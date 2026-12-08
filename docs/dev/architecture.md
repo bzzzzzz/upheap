@@ -582,7 +582,9 @@ registration and on every request.
    client can't make itself a personal token or approve more access.
    - Each request's token is checked by the `openidconnect` crate against the issuer's keys, fetched through
      discovery and fetched again for an unknown key at most once a minute. Verified claims are kept by the token's
-     hash until it expires, so the person's groups sync once per new token.
+     hash until it expires, so the person's groups sync once per new token. A token issued before the newest one
+     synced for the identity (its `iat`, kept on the identity) leaves the groups as they are, so a token held back
+     can't undo a newer one.
    - There is no web session, and a session cookie is never read. The account and the deactivation check run on
      every request.
    - The CSRF rule still applies: a browser's proxy adds the header to forged requests too.
