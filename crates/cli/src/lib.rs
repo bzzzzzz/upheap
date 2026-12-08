@@ -36,6 +36,7 @@ pub use crate::client::HttpClients;
 use crate::client::{ApiClient, ClientError, ClientIdentity, Credential};
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::{ConfigError, ConfigFile, ServerSettings, SettingError};
+pub use crate::config::{create_private_dir, open_private_log};
 pub use crate::error::CliError;
 use crate::output::{Mode, Output};
 
