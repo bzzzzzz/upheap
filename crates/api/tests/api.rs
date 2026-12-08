@@ -28,6 +28,44 @@ async fn health_probes_answer_without_a_session() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_request_id_is_kept_only_when_well_formed() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let longest = "a".repeat(64);
+    let too_long = "a".repeat(65);
+    let huge = "a".repeat(10_000);
+
+    for id in ["abc-123_x.y", longest.as_str()] {
+        // Act
+        let kept = app
+            .send_with(Method::GET, "/healthz", None, None, &[("x-request-id", id)])
+            .await?;
+
+        // Assert
+        expect_that!(
+            kept.headers.get("x-request-id").map(|v| v.as_bytes()),
+            some(eq(id.as_bytes()))
+        );
+    }
+    for id in [too_long.as_str(), huge.as_str(), "has space", "a<b", ""] {
+        // Act
+        let replaced = app
+            .send_with(Method::GET, "/healthz", None, None, &[("x-request-id", id)])
+            .await?;
+
+        // Assert
+        let fresh = replaced.headers.get("x-request-id").and_then(|v| v.to_str().ok());
+        expect_that!(
+            fresh.map(|id| uuid::Uuid::parse_str(id).is_ok()),
+            some(eq(true)),
+            "{id:?}"
+        );
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn api_responses_are_not_cached_or_sniffed() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;

@@ -2,7 +2,7 @@
 
 use crate::handle::Handle;
 use crate::ids::coded_enum;
-use crate::text::parse_required;
+use crate::text::{parse_name, parse_required};
 use crate::validation::{Field, ValidationError};
 use crate::{Timestamp, UserId, Version};
 
@@ -22,7 +22,7 @@ impl Email {
         let well_formed = !local.is_empty()
             && !domain.is_empty()
             && !domain.contains('@')
-            && !normalised.chars().any(char::is_whitespace)
+            && !normalised.chars().any(|c| c.is_whitespace() || c.is_control())
             && normalised.chars().count() <= Self::MAX_CHARS;
         if !well_formed {
             return Err(ValidationError::EmailInvalid);
@@ -43,7 +43,7 @@ impl DisplayName {
     pub const MAX_CHARS: usize = 100;
 
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::DisplayName, Self::MAX_CHARS).map(Self)
+        parse_name(raw, Field::DisplayName, Self::MAX_CHARS).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
@@ -162,6 +162,19 @@ mod tests {
         expect_that!(Email::parse("ada.example.com"), err(eq(&ValidationError::EmailInvalid)));
         expect_that!(Email::parse("a@b@c"), err(eq(&ValidationError::EmailInvalid)));
         expect_that!(Email::parse("@b"), err(eq(&ValidationError::EmailInvalid)));
+    }
+
+    #[gtest]
+    fn email_with_a_control_character_is_rejected() {
+        for raw in [
+            "a\u{1b}b@x.io",
+            "a\0b@x.io",
+            "a\u{7}b@x.io",
+            "ab@x.io\u{7f}",
+            "a\u{85}b@x.io",
+        ] {
+            expect_that!(Email::parse(raw), err(eq(&ValidationError::EmailInvalid)), "{raw:?}");
+        }
     }
 
     #[gtest]

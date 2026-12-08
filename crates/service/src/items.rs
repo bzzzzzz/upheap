@@ -2126,28 +2126,27 @@ fn to_position(position: usize) -> u32 {
 /// The caller must hold the heap lock ([`store::heaps::lock_heap`]), so two writes that would close a cycle between
 /// them can't both pass the check.
 async fn check_blocker(db: &impl ConnectionTrait, item: &Item, blocker: ItemId) -> Result<(), ServiceError> {
-    let mut link = store::items::find_item_summary_locking(db, item.heap_id, blocker)
+    let link = store::items::find_item_summary_locking(db, item.heap_id, blocker)
         .await?
         .ok_or(ServiceError::BlockerNotInHeap { item_id: blocker })?;
     if link.state.kind().is_closed() {
         return Err(ServiceError::BlockerClosed { item_id: blocker });
     }
+    let edges = store::items::list_blocking_edges_locking(db, item.heap_id).await?;
     let mut seen = HashSet::new();
+    let mut at = link.id;
     loop {
-        if link.id == item.id {
+        if at == item.id {
             return Err(ServiceError::BlockingCycle { item_id: blocker });
         }
         // A cycle already in stored data that doesn't pass through `item` isn't this write's doing.
-        if !seen.insert(link.id) {
+        if !seen.insert(at) {
             return Ok(());
         }
-        let Some(next) = link.state.blocked_by() else {
+        let Some(next) = edges.get(&at) else {
             return Ok(());
         };
-        match store::items::find_item_summary_locking(db, item.heap_id, next).await? {
-            Some(found) => link = found,
-            None => return Ok(()),
-        }
+        at = *next;
     }
 }
 

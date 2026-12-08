@@ -313,14 +313,14 @@ fn write_confirmed(stdout: &mut impl Write, outcome: &OperatorConfirmed) -> std:
                 stdout,
                 "Confirmed @{}'s address, {}.",
                 user.username,
-                user.email.as_str()
+                for_terminal(user.email.as_str())
             )
         }
         OperatorConfirmed::AlreadyConfirmed(user) => writeln!(
             stdout,
             "@{}'s address, {}, is already confirmed.",
             user.username,
-            user.email.as_str()
+            for_terminal(user.email.as_str())
         ),
     }
 }

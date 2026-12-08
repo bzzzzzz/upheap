@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::ids::coded_enum;
-use crate::text::{parse_optional, parse_required};
+use crate::text::{parse_name, parse_optional};
 use crate::validation::{Field, ValidationError};
 use crate::{HeapId, TagId, TeamId, Timestamp, Version};
 
@@ -20,7 +20,7 @@ impl TagName {
     pub const MAX_CHARS: usize = 50;
 
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::Name, Self::MAX_CHARS).map(Self)
+        parse_name(raw, Field::Name, Self::MAX_CHARS).map(Self)
     }
 
     pub fn as_str(&self) -> &str {

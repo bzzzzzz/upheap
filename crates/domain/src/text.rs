@@ -11,7 +11,7 @@ pub(crate) fn parse_positive(raw: &str) -> Option<u32> {
     raw.parse().ok()
 }
 
-/// Trims `raw` and checks it is non-empty and at most `max` characters long.
+/// Trims `raw` and checks it is non-empty, at most `max` characters long and free of NUL, which Postgres can't store.
 pub(crate) fn parse_required(raw: &str, field: Field, max: usize) -> Result<String, ValidationError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -20,7 +20,20 @@ pub(crate) fn parse_required(raw: &str, field: Field, max: usize) -> Result<Stri
     if trimmed.chars().count() > max {
         return Err(ValidationError::TooLong { field, max });
     }
+    if trimmed.contains('\0') {
+        return Err(ValidationError::FieldInvalid { field });
+    }
     Ok(trimmed.to_owned())
+}
+
+/// [`parse_required`] for a one-line label: no control character at all, so a name can't carry an escape sequence or
+/// a line break into a terminal or a log.
+pub(crate) fn parse_name(raw: &str, field: Field, max: usize) -> Result<String, ValidationError> {
+    let name = parse_required(raw, field, max)?;
+    if name.chars().any(char::is_control) {
+        return Err(ValidationError::FieldInvalid { field });
+    }
+    Ok(name)
 }
 
 /// Trims `raw` for a long text that may be left out: blank gives `None`, and more than `max` characters is too long.
@@ -40,7 +53,7 @@ impl Name {
     pub const MAX_CHARS: usize = 100;
 
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::Name, Self::MAX_CHARS).map(Self)
+        parse_name(raw, Field::Name, Self::MAX_CHARS).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
@@ -90,5 +103,34 @@ mod tests {
                 max: 20_000
             }))
         );
+    }
+
+    #[gtest]
+    fn nul_is_refused_in_every_text_but_tabs_and_newlines_stay() {
+        expect_that!(
+            parse_required("a\0b", Field::Title, 10),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Title }))
+        );
+        expect_that!(
+            Context::parse("a\0b"),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Context }))
+        );
+        expect_that!(
+            Context::parse("a\tb\nc").map(|context| context.map(|context| context.as_str().to_owned())),
+            ok(some(eq("a\tb\nc")))
+        );
+    }
+
+    #[gtest]
+    fn a_name_refuses_every_control_character() {
+        expect_that!(
+            Name::parse("a\u{1b}b"),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Name }))
+        );
+        expect_that!(
+            Name::parse("a\nb"),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Name }))
+        );
+        expect_that!(Name::parse(" Platform team "), ok(anything()));
     }
 }
