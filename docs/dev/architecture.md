@@ -23,10 +23,10 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
    commit in one transaction. A never-confirmed account with nothing in it is not domain data: nobody proved the
    address or signed in, so a person made nothing in it. It is a sign-up in flight, like an identity-provider sign-in
-   in flight, and keeping it would let anyone fill the database and hold an address or username they don't own. A
-   document image no version of its item names isn't domain data either: nothing shows it and nobody reaches it from
-   the product, so the operator may delete it, never one younger than a day, since an upload comes before the version
-   that names it.
+   waiting for a username, and keeping it would let anyone fill the database and hold an address or username they
+   don't own. A document image no version of its item names isn't domain data either: nothing shows it and nobody
+   reaches it from the product, so the operator may delete it, never one younger than a day, since an upload comes
+   before the version that names it.
 5. **Single binary.** One executable serves the API and the embedded web app.
 
 ## Stack

@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::oidc::{self, APP_URL, AuthorizationRequest, Claims, FakeProvider, LABEL, TokenFault};
 use common::{CSRF, TestApp, TestResponse};
 use domain::Duration;
@@ -302,6 +304,40 @@ async fn a_known_person_is_signed_in_and_their_details_are_left_as_they_are() ->
     expect_that!(me.body["user"]["display_name"], eq(&json!("Sam Doe")));
     expect_that!(h.app.count_rows("users").await?, eq(users));
     expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
+    Ok(())
+}
+
+/// The cookie of `started` with its `redirect` set to `redirect`, as a browser could edit it.
+fn with_redirect(started: &Started, redirect: &str) -> Result<String> {
+    let mut cookie: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(&started.cookie)?)?;
+    cookie["redirect"] = json!(redirect);
+    Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cookie)?))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_return_path_edited_in_the_cookie_to_another_site_is_dropped() -> Result<()> {
+    let h = harness().await?;
+    sign_up(&h, None, "sam").await?;
+
+    for edited in ["//evil.example", "@evil.example"] {
+        let started = begin(&h.app, Some("/invite/abc")).await?;
+        let cookie = with_redirect(&started, edited)?;
+        let state = &started.request.state;
+        let code = h.provider.code_for(&started.request, sam());
+        let signed_in = callback(&h.app, Some(&cookie), &format!("code={code}&state={state}")).await?;
+        expect_that!(location(&signed_in)?, eq(&format!("{APP_URL}/")), "{edited}");
+
+        let started = begin(&h.app, Some("/invite/abc")).await?;
+        let cookie = with_redirect(&started, edited)?;
+        let state = &started.request.state;
+        let refused = callback(&h.app, Some(&cookie), &format!("error=access_denied&state={state}")).await?;
+        expect_that!(
+            location(&refused)?,
+            eq(&refusal_location("provider_refused")),
+            "{edited}"
+        );
+    }
     Ok(())
 }
 

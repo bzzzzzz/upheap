@@ -682,13 +682,10 @@ impl SignInCookie {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).unwrap_or_default())
     }
 
-    /// `None` when `value` isn't a cookie this server made: bad base64, bad JSON, a missing field or an end out of
-    /// range.
+    /// `None` when `value` isn't a cookie this server made: bad base64, bad JSON or a missing field.
     fn decode(value: &str) -> Option<Self> {
         let bytes = URL_SAFE_NO_PAD.decode(value).ok()?;
-        let cookie: Self = serde_json::from_slice(&bytes).ok()?;
-        Timestamp::from_millis(cookie.ends_at)?;
-        Some(cookie)
+        serde_json::from_slice(&bytes).ok()
     }
 }
 

@@ -40,10 +40,8 @@ pub struct VerifiedIdentity {
     pub id_token: Option<String>,
 }
 
-/// A sign-in waiting for a username. The nonce and the PKCE verifier are secrets: never log them.
+/// A sign-in waiting for a username.
 pub struct OidcSignIn {
-    pub nonce: String,
-    pub pkce_verifier: String,
     pub redirect: Option<String>,
     /// `None` until the callback has verified the person with the provider.
     pub verified: Option<VerifiedIdentity>,
@@ -102,8 +100,6 @@ pub async fn find_oidc_sign_in(db: &impl ConnectionTrait, state_hash: &str) -> R
         _ => return Err(read.corrupt("verified identity is partly set".to_owned())),
     };
     Ok(Some(OidcSignIn {
-        nonce: row.nonce,
-        pkce_verifier: row.pkce_verifier,
         redirect: row.redirect,
         verified,
         expires_at: read.timestamp(row.expires_at)?,
