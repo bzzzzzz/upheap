@@ -18,9 +18,10 @@ authorization code flow:
 The provider must send a verified `email` claim (`email_verified: true`) in the ID token; a person without one is
 refused. A first sign-in asks for a username and makes the account, also when `ALLOW_REGISTRATION` is `false`. A
 person whose email already belongs to a local account is refused, not linked. People who sign in through the provider
-have no password in Upheap: one an account got before resets refused provider accounts stays in the database, but
-password sign-in refuses it as a wrong password. The server doesn't contact the provider at startup, so a provider that is down never
-stops the server or local sign-in. Start with one setting missing and the server stops, naming it.
+have no password in Upheap: one such an account still has stored, from before resets refused provider accounts or
+from another issuer, is refused as a wrong password. The server doesn't contact the provider at startup, so a
+provider that is down never stops the server or local sign-in. Start with one setting missing and the server stops,
+naming it.
 
 With `UPHEAP_OIDC_PROVIDER_LOGOUT=true`, every sign-out in the web app (Account, and "Not you?" on the invite and
 consent pages) also ends the person's session at the provider (OpenID Connect RP-Initiated Logout), so the next person
@@ -54,9 +55,10 @@ wait for it.
 An account is the provider's when it has an identity at the issuer configured now (`UPHEAP_OIDC_ISSUER`, or
 `UPHEAP_PROXY_AUTH_ISSUER`). Move to a provider with another issuer, or to none, and the accounts of the old one are
 local again: they can sign in with a password if they have one, ask for a password reset, which is how one without a
-password gets back in, and you can [deactivate](accounts.md) them. A person who signs in through the new provider
-with the same email is refused, not linked, as any local account is. Moving back to the old issuer makes them the
-provider's again.
+password gets back in, and you can [deactivate](accounts.md) them. [Provider only](#provider-only) is the exception:
+there an identity at any issuer keeps an account from counting as local, so startup doesn't end their sign-ins. A
+person who signs in through the new provider with the same email is refused, not linked, as any local account is.
+Moving back to the old issuer makes them the provider's again.
 
 ## Behind a sign-on proxy
 

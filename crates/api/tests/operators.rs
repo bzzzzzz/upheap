@@ -220,6 +220,40 @@ async fn turning_an_account_off_ends_every_sign_in_and_blocks_the_next_one() -> 
 
 #[gtest]
 #[tokio::test]
+async fn a_password_sign_in_while_the_account_is_turned_off_is_refused_or_ended() -> Result<()> {
+    // Arrange: one account per round, since a turned-off account can't race again.
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    app.services.grant_operator("ada").await?;
+    for round in 0..common::ROUNDS {
+        let email = format!("person{round}@example.test");
+        let (session, _) = app.register(&email).await?;
+        let id = user_id(&app, &session).await?;
+        let off = format!("/operator/accounts/{id}/deactivate");
+
+        // Act
+        let (signed_in, turned_off) = common::race(round, login(&app, &email), post(&app, &admin, &off)).await;
+        let (signed_in, turned_off) = (signed_in?, turned_off?);
+        let left_signed_in = match &signed_in.session_cookie {
+            Some(session) => get(&app, session, "/me").await?.status == StatusCode::OK,
+            None => false,
+        };
+
+        // Assert
+        expect_that!(turned_off.status, eq(StatusCode::OK), "{}", turned_off.body);
+        expect_that!(
+            signed_in.status,
+            any![eq(StatusCode::OK), eq(StatusCode::FORBIDDEN)],
+            "{}",
+            signed_in.body
+        );
+        expect_that!(left_signed_in, eq(false), "round {round}");
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn turning_an_account_back_on_lets_the_password_in_and_repeating_records_nothing() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
