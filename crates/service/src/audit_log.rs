@@ -1101,8 +1101,8 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Groups | AuditField::By => Reading::Unshown,
         // The agent an own-heap entry or a removal is about; `describe_phrase` names it.
         AuditField::Agent => Reading::Unshown,
-        // A heap priority change, the only entry about a user with a name, records the heap's for account history;
-        // its `heap_id` already names the heap here.
+        // A heap priority or default heap change, the only entries about a user with a name, records the heap's for
+        // account history; its `heap_id` already names the heap here.
         AuditField::Name if entity_type == EntityType::User => Reading::Unshown,
         // The name the log of the team an item left keeps for it; the phrase and the heap say the rest.
         AuditField::ItemTitle => Reading::Unshown,

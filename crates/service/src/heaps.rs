@@ -643,7 +643,7 @@ impl Services {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         // The personal team first, for the lock order and so each entry's "before" is the value it replaced.
         store::teams::lock_team(&txn, personal_team).await?;
-        authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
+        let access = authorize_heap(&txn, principal, heap_id, Permission::ViewHeap).await?;
         let before = store::users::find_default_heap(&txn, principal.user_id).await?;
         let after = if set {
             Some(heap_id)
@@ -656,6 +656,20 @@ impl Services {
             return Ok(());
         }
         store::users::set_default_heap(&txn, principal.user_id, after).await?;
+        // The names, for account history. The replaced default may be a heap of a team the caller has left: its name
+        // now isn't theirs to see, so it is left unnamed.
+        let name_of = async |id: Option<HeapId>| -> Result<Option<String>, ServiceError> {
+            let Some(id) = id else { return Ok(None) };
+            if id == heap_id {
+                return Ok(Some(access.heap.name.as_str().to_owned()));
+            }
+            match authorize_heap(&txn, principal, id, Permission::ViewHeap).await {
+                Ok(other) => Ok(Some(other.heap.name.as_str().to_owned())),
+                Err(ServiceError::NotFound) => Ok(None),
+                Err(error) => Err(error),
+            }
+        };
+        let names = (name_of(before).await?, name_of(after).await?);
         let entry = self.team_audit_entry(
             principal,
             personal_team,
@@ -667,6 +681,7 @@ impl Services {
                     "before": before.map(|id| id.to_string()),
                     "after": after.map(|id| id.to_string()),
                 },
+                AuditField::Name.code(): { "before": names.0, "after": names.1 },
             }),
             self.now(),
         );
