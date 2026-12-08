@@ -10,9 +10,14 @@
 //!
 //! The rest of the policy lets the app load only from its own origin. What isn't `'self'` is the hash of the inline
 //! theme script in `index.html` (computed from the embedded file, so it always matches), inline styles (the `<style>`
-//! elements Mermaid and CodeMirror inject, and the `style` attributes Mermaid and d3 set with `setAttribute` while
-//! drawing; styles React sets through the CSSOM need no allowance) and `data:` images (Mermaid diagrams are shown as
-//! `data:image/svg+xml` images).
+//! elements CodeMirror injects; styles React sets through the CSSOM need no allowance) and `data:` images (Mermaid
+//! diagrams are shown as `data:image/svg+xml` images).
+//!
+//! Mermaid draws in a frame of its own, `/mermaid-frame.html`, which the app shows hidden and sandboxed. That page has
+//! its own policy: an opaque origin, no network but its own scripts, inline styles (what Mermaid sets while drawing)
+//! and `data:` images, and only the app may frame it. Its module scripts are fetched with CORS from that opaque
+//! origin, so everything under `/assets/` is sent with `Access-Control-Allow-Origin: *`. Those files are public build
+//! output, and a request for them from the frame carries no credentials.
 
 use std::sync::LazyLock;
 
@@ -66,15 +71,33 @@ pub fn app(api: Router, https: bool) -> Router {
     }
 }
 
+/// The policy of the page Mermaid draws in. `sandbox` gives it an opaque origin, and `frame-ancestors` lets only the app
+/// frame it.
+const MERMAID_FRAME_PAGE: &str = "/mermaid-frame.html";
+const MERMAID_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'self'; \
+                                 style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
+
 async fn serve(uri: Uri) -> Response {
-    (
+    let path = uri.path();
+    let (frame_options, policy) = if path == MERMAID_FRAME_PAGE {
+        ("SAMEORIGIN", MERMAID_FRAME_CSP)
+    } else {
+        ("DENY", CONTENT_SECURITY_POLICY.as_str())
+    };
+    let mut response = (
         [
-            (header::X_FRAME_OPTIONS, "DENY"),
-            (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY.as_str()),
+            (header::X_FRAME_OPTIONS, frame_options),
+            (header::CONTENT_SECURITY_POLICY, policy),
         ],
-        serve_file(uri.path()),
+        serve_file(path),
     )
-        .into_response()
+        .into_response();
+    if path.starts_with("/assets/") {
+        response
+            .headers_mut()
+            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    }
+    response
 }
 
 fn serve_file(path: &str) -> Response {
@@ -141,6 +164,41 @@ mod tests {
             expect_that!(
                 headers.get(header::CONTENT_SECURITY_POLICY).map(|v| v.as_bytes()),
                 some(eq(expected.as_bytes())),
+                "{path}"
+            );
+        }
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn the_mermaid_frame_page_has_its_own_policy() -> googletest::Result<()> {
+        let response = serve("/mermaid-frame.html".parse().or_fail()?).await;
+
+        let headers = response.headers();
+        expect_that!(
+            headers.get(header::X_FRAME_OPTIONS).map(|v| v.as_bytes()),
+            some(eq(b"SAMEORIGIN"))
+        );
+        expect_that!(
+            headers.get(header::CONTENT_SECURITY_POLICY).map(|v| v.as_bytes()),
+            some(eq(MERMAID_FRAME_CSP.as_bytes()))
+        );
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn only_assets_may_be_read_from_another_origin() -> googletest::Result<()> {
+        for (path, expected) in [("/assets/x.js", Some(&b"*"[..])), ("/", None)] {
+            let response = serve(path.parse().or_fail()?).await;
+
+            expect_that!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .map(|v| v.as_bytes()),
+                eq(expected),
                 "{path}"
             );
         }

@@ -240,6 +240,9 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
       (window as unknown as { __pwned: number }).__pwned = 1;
     };
   });
+  // Mermaid is the frame's: the app's own page never asks for it, and the frame page is fetched once.
+  const requests: { url: string; fromApp: boolean }[] = [];
+  page.on("request", (request) => requests.push({ url: request.url(), fromApp: request.frame() === page.mainFrame() }));
   await page.goto(`${heapPath}/items/${key}/d1`);
   const diagrams = page.getByRole("img", { name: "Diagram" });
   await expect(diagrams.first()).toBeVisible();
@@ -254,6 +257,8 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
   ).toBeVisible();
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  expect(requests.filter(({ fromApp, url }) => fromApp && /mermaid/i.test(url))).toEqual([]);
+  expect(requests.filter(({ url }) => url.endsWith("/mermaid-frame.html"))).toHaveLength(1);
 });
 
 test("a Mermaid diagram can't make its readers fetch an outside address", async ({
