@@ -1,4 +1,5 @@
-//! Sign-ins in flight through an OpenID Connect provider, keyed by the SHA-256 of their `state`.
+//! Sign-ins through an OpenID Connect provider that wait for a username, keyed by the SHA-256 of their `state`. A row
+//! exists only for a new identity the provider has verified.
 //!
 //! These rows are authentication plumbing, not domain data, so a sign-in's end deletes its row, and rows past their
 //! end are deleted a few at a time.
@@ -15,13 +16,14 @@ const TABLE: &str = "oidc_sign_ins";
 /// Errors name no row: the key is derived from a secret.
 const ROW: &str = "(oidc sign-in)";
 
-/// A sign-in as it starts. The nonce and the PKCE verifier are secrets: never log them.
+/// A verified sign-in to keep. The nonce and the PKCE verifier are secrets: never log them.
 pub struct NewOidcSignIn<'a> {
     pub state_hash: &'a str,
     pub nonce: &'a str,
     pub pkce_verifier: &'a str,
     /// The app path to return to afterwards.
     pub redirect: Option<&'a str>,
+    pub identity: &'a VerifiedIdentity,
     pub now: Timestamp,
     pub expires_at: Timestamp,
 }
@@ -38,7 +40,7 @@ pub struct VerifiedIdentity {
     pub id_token: Option<String>,
 }
 
-/// A sign-in in flight. The nonce and the PKCE verifier are secrets: never log them.
+/// A sign-in waiting for a username. The nonce and the PKCE verifier are secrets: never log them.
 pub struct OidcSignIn {
     pub nonce: String,
     pub pkce_verifier: String,
@@ -48,18 +50,25 @@ pub struct OidcSignIn {
     pub expires_at: Timestamp,
 }
 
-/// Stores a new sign-in. Fails with [`StoreError::Duplicate`] on a state collision, which 256 random bits make a bug.
+/// Stores a verified sign-in. Fails with [`StoreError::Duplicate`] on a state collision, which 256 random bits make a bug.
 pub async fn insert_oidc_sign_in(db: &impl ConnectionTrait, sign_in: &NewOidcSignIn<'_>) -> Result<(), StoreError> {
+    let identity = sign_in.identity;
+    let groups = identity
+        .groups
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| StoreError::corrupt(TABLE, sign_in.state_hash, format!("groups can't be written: {e}")))?;
     let row = oidc_sign_ins::ActiveModel {
         state_hash: Set(sign_in.state_hash.to_owned()),
         nonce: Set(sign_in.nonce.to_owned()),
         pkce_verifier: Set(sign_in.pkce_verifier.to_owned()),
         redirect: Set(sign_in.redirect.map(str::to_owned)),
-        subject: Set(None),
-        email: Set(None),
-        display_name: Set(None),
-        groups: Set(None),
-        id_token: Set(None),
+        subject: Set(Some(identity.subject.clone())),
+        email: Set(Some(identity.email.as_str().to_owned())),
+        display_name: Set(Some(identity.display_name.as_str().to_owned())),
+        groups: Set(groups),
+        id_token: Set(identity.id_token.clone()),
         created_at: Set(sign_in.now.as_millis()),
         expires_at: Set(sign_in.expires_at.as_millis()),
     };
@@ -98,33 +107,6 @@ pub async fn find_oidc_sign_in(db: &impl ConnectionTrait, state_hash: &str) -> R
         verified,
         expires_at: read.timestamp(row.expires_at)?,
     }))
-}
-
-/// Records what the provider vouched for and sets the end of the username step. Returns whether the sign-in still
-/// existed.
-pub async fn set_oidc_sign_in_verified(
-    db: &impl ConnectionTrait,
-    state_hash: &str,
-    identity: &VerifiedIdentity,
-    expires_at: Timestamp,
-) -> Result<bool, StoreError> {
-    let groups = identity
-        .groups
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|e| StoreError::corrupt(TABLE, state_hash, format!("groups can't be written: {e}")))?;
-    let result = oidc_sign_ins::Entity::update_many()
-        .col_expr(Column::Subject, identity.subject.as_str().into())
-        .col_expr(Column::Email, identity.email.as_str().into())
-        .col_expr(Column::DisplayName, identity.display_name.as_str().into())
-        .col_expr(Column::Groups, groups.into())
-        .col_expr(Column::IdToken, identity.id_token.clone().into())
-        .col_expr(Column::ExpiresAt, expires_at.as_millis().into())
-        .filter(Column::StateHash.eq(state_hash))
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected == 1)
 }
 
 /// Deletes the sign-in. Deleting one that is gone succeeds.

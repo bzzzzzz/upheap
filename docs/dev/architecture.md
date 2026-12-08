@@ -513,7 +513,7 @@ a fixed time.
 
 Every secret the server hands out (a session, an OAuth code or token, a personal token, a reset, email change or
 confirmation link) is a random 256-bit value of which the database stores only the SHA-256, so a leaked database
-can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, sign-ins in flight) are
+can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, provider sign-ins waiting for a username) are
 authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration and reset opens its
 session in one place, which is where a turned-off account is refused; behind the sign-on proxy, it is refused at
 registration and on every request.
@@ -541,9 +541,13 @@ registration and on every request.
      request carries one `Authorization` header. Such a proxy has to let `/api` through.
 3. **External identity provider:** one generic OpenID Connect provider per server. Discovery, PKCE, the nonce and
    the ID token's checks are security code, so the `openidconnect` crate does them.
-   - **Start and callback.** The start keeps the nonce and verifier on a row keyed by the hash of a random `state`,
-     and puts the `state` in a cookie, so the callback accepts an answer only from the browser that started, and only
-     for a few minutes.
+   - **Start and callback.** The start keeps the state, nonce, verifier and return path in the browser's `HttpOnly`
+     cookie and stores nothing, so anonymous starts can't grow a table. The callback accepts the provider's answer
+     only when its `state` matches the cookie's and the cookie hasn't ended: only the browser that started, for a few
+     minutes. The cookie isn't signed: it goes back only to the browser that started, and editing it only breaks that
+     browser's sign-in, since the provider checks the verifier, the ID token carries the nonce, and the return path
+     is checked again. A verified new identity is kept on a row, keyed by the hash of the state, until the username
+     is picked.
    - **Discovery is kept for a few minutes,** behind one lock, so starts that arrive together cause one fetch and
      anonymous starts can't make the server flood the provider. A failed fetch is tried again after a minute, not at
      the rate of the requests, and keys rotate, so a token signed by a key we don't have fetches it again, at most

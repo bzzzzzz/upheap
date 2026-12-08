@@ -92,6 +92,8 @@ fn expect_logout_query(h: &Harness, query: &HashMap<String, String>) -> Result<(
 struct Started {
     request: AuthorizationRequest,
     response: TestResponse,
+    /// The value of the cookie the start set.
+    cookie: String,
 }
 
 fn location(response: &TestResponse) -> Result<String> {
@@ -131,11 +133,16 @@ async fn begin(app: &TestApp, redirect: Option<&str>) -> Result<Started> {
     let response = start(app, redirect).await?;
     assert_eq!(response.status, StatusCode::SEE_OTHER, "{}", response.body);
     let request = oidc::parse_authorization(&location(&response)?)?;
-    Ok(Started { request, response })
+    let cookie = oidc::oidc_cookie(&response.headers).context("no sign-in cookie")?;
+    Ok(Started {
+        request,
+        response,
+        cookie,
+    })
 }
 
-async fn callback(app: &TestApp, cookie_state: Option<&str>, query: &str) -> Result<TestResponse> {
-    let cookie = cookie_state.map(|state| format!("upheap_oidc={state}"));
+async fn callback(app: &TestApp, cookie: Option<&str>, query: &str) -> Result<TestResponse> {
+    let cookie = cookie.map(|value| format!("upheap_oidc={value}"));
     let headers: Vec<(&str, &str)> = cookie.iter().map(|cookie| ("cookie", cookie.as_str())).collect();
     app.send_with(
         Method::GET,
@@ -151,27 +158,27 @@ async fn callback(app: &TestApp, cookie_state: Option<&str>, query: &str) -> Res
 async fn finish(h: &Harness, started: &Started, claims: Claims) -> Result<TestResponse> {
     let state = &started.request.state;
     let code = h.provider.code_for(&started.request, claims);
-    callback(&h.app, Some(state), &format!("code={code}&state={state}")).await
+    callback(&h.app, Some(&started.cookie), &format!("code={code}&state={state}")).await
 }
 
-async fn pending(app: &TestApp, state: &str) -> Result<TestResponse> {
+async fn pending(app: &TestApp, cookie: &str) -> Result<TestResponse> {
     app.send_with(
         Method::GET,
         "/api/v1/auth/oidc/pending",
         None,
         None,
-        &[("cookie", &format!("upheap_oidc={state}"))],
+        &[("cookie", &format!("upheap_oidc={cookie}"))],
     )
     .await
 }
 
-async fn register(app: &TestApp, state: &str, username: &str) -> Result<TestResponse> {
+async fn register(app: &TestApp, cookie: &str, username: &str) -> Result<TestResponse> {
     app.send_with(
         Method::POST,
         "/api/v1/auth/oidc/register",
         None,
         Some(json!({ "username": username })),
-        &[CSRF, ("cookie", &format!("upheap_oidc={state}"))],
+        &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
     )
     .await
 }
@@ -185,7 +192,7 @@ async fn sign_up(h: &Harness, redirect: Option<&str>, username: &str) -> Result<
     let started = begin(&h.app, redirect).await?;
     let callback = finish(h, &started, sam()).await?;
     assert_eq!(location(&callback)?, format!("{APP_URL}/login/provider"));
-    let registered = register(&h.app, &started.request.state, username).await?;
+    let registered = register(&h.app, &started.cookie, username).await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
     Ok(registered)
 }
@@ -231,12 +238,13 @@ async fn a_new_person_picks_a_username_even_when_registration_is_closed() -> Res
     );
 
     let started = begin(&h.app, None).await?;
+    expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
     let cookies = set_cookies(&started.response, "upheap_oidc");
     expect_that!(
         cookies,
         elements_are![eq(&format!(
             "upheap_oidc={}; Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=900; Secure",
-            started.request.state
+            started.cookie
         ))]
     );
     expect_that!(
@@ -250,11 +258,13 @@ async fn a_new_person_picks_a_username_even_when_registration_is_closed() -> Res
     expect_that!(set_cookies(&answered, "upheap_oidc"), is_empty());
     expect_that!(answered.session_cookie, none());
 
-    let shown = pending(&h.app, &started.request.state).await?;
+    expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(1));
+    let shown = pending(&h.app, &started.cookie).await?;
     expect_that!(shown.body, eq(&json!({ "display_name": "Sam Doe", "email": EMAIL })));
 
-    let registered = register(&h.app, &started.request.state, "sam").await?;
+    let registered = register(&h.app, &started.cookie, "sam").await?;
     expect_that!(registered.status, eq(StatusCode::CREATED));
+    expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
     expect_that!(registered.body["redirect"], eq(&Value::Null));
     expect_that!(registered.body["user"]["email"], eq(&json!(EMAIL)));
     expect_that!(
@@ -402,7 +412,7 @@ async fn with_another_subject_claim_a_person_is_known_by_it_and_not_by_their_sub
     let started = begin(&h.app, None).await?;
     let first = finish(&h, &started, sam().with_claim("oid", json!("oid-sam"))).await?;
     expect_that!(location(&first)?, eq(&format!("{APP_URL}/login/provider")));
-    let registered = register(&h.app, &started.request.state, "sam").await?;
+    let registered = register(&h.app, &started.cookie, "sam").await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
     let first_session = registered.session_cookie.context("no session cookie")?;
 
@@ -463,11 +473,17 @@ async fn a_sign_in_the_provider_refused_or_that_took_too_long_is_refused() -> Re
 
     let started = begin(&h.app, None).await?;
     let state = &started.request.state;
-    let denied = callback(&h.app, Some(state), &format!("error=access_denied&state={state}")).await?;
+    let denied = callback(
+        &h.app,
+        Some(&started.cookie),
+        &format!("error=access_denied&state={state}"),
+    )
+    .await?;
     expect_that!(location(&denied)?, eq(&refusal_location("provider_refused")));
     expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
 
     let started = begin(&h.app, None).await?;
+    let other = begin(&h.app, None).await?;
     let code = h.provider.code_for(&started.request, sam());
     let answered = callback(
         &h.app,
@@ -476,6 +492,13 @@ async fn a_sign_in_the_provider_refused_or_that_took_too_long_is_refused() -> Re
     )
     .await?;
     expect_that!(location(&answered)?, eq(&refusal_location("sign_in_expired")));
+    let another_start = callback(
+        &h.app,
+        Some(&other.cookie),
+        &format!("code={code}&state={}", started.request.state),
+    )
+    .await?;
+    expect_that!(location(&another_start)?, eq(&refusal_location("sign_in_expired")));
     let no_cookie = callback(&h.app, None, &format!("code={code}&state={}", started.request.state)).await?;
     expect_that!(location(&no_cookie)?, eq(&refusal_location("sign_in_expired")));
 
@@ -556,7 +579,7 @@ async fn the_username_step_ends_sixteen_minutes_after_the_callback() -> Result<(
     let h = harness().await?;
     let started = begin(&h.app, None).await?;
     finish(&h, &started, sam()).await?;
-    let state = &started.request.state;
+    let state = &started.cookie;
     expect_that!(pending(&h.app, state).await?.status, eq(StatusCode::OK));
 
     h.app.clock.advance(Duration::from_minutes(16));
@@ -568,10 +591,38 @@ async fn the_username_step_ends_sixteen_minutes_after_the_callback() -> Result<(
 
 #[gtest]
 #[tokio::test]
+async fn starts_write_no_row() -> Result<()> {
+    let h = harness().await?;
+    for _ in 0..3 {
+        begin(&h.app, Some("/invite/abc")).await?;
+    }
+    expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn ended_rows_are_deleted_at_the_next_new_identitys_callback() -> Result<()> {
+    let h = harness().await?;
+    let first = begin(&h.app, None).await?;
+    finish(&h, &first, sam()).await?;
+    expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(1));
+
+    h.app.clock.advance(Duration::from_minutes(16));
+    let second = begin(&h.app, None).await?;
+    let other = Claims::verified("subject-lee", "lee@example.test", "Lee Doe");
+    let answered = finish(&h, &second, other).await?;
+    expect_that!(location(&answered)?, eq(&format!("{APP_URL}/login/provider")));
+    expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_sign_in_that_wasnt_verified_has_no_username_step() -> Result<()> {
     let h = harness().await?;
     let started = begin(&h.app, None).await?;
-    let state = &started.request.state;
+    let state = &started.cookie;
     expect_that!(pending(&h.app, state).await?.status, eq(StatusCode::NOT_FOUND));
     expect_that!(register(&h.app, state, "sam").await?.status, eq(StatusCode::NOT_FOUND));
     let no_cookie = h.app.send(Method::GET, "/api/v1/auth/oidc/pending", None, None).await?;
@@ -611,7 +662,7 @@ async fn a_bad_username_is_refused_and_the_sign_in_waits_for_another() -> Result
 
     let started = begin(&h.app, None).await?;
     finish(&h, &started, sam()).await?;
-    let state = &started.request.state;
+    let state = &started.cookie;
 
     let empty = register(&h.app, state, "").await?;
     expect_that!(
@@ -651,7 +702,7 @@ async fn register_needs_the_csrf_header() -> Result<()> {
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[("cookie", &format!("upheap_oidc={}", started.request.state))],
+            &[("cookie", &format!("upheap_oidc={}", started.cookie))],
         )
         .await?;
     expect_that!(response.status, eq(StatusCode::FORBIDDEN));
@@ -895,7 +946,7 @@ async fn with_provider_logout_off_signing_out_stays_with_upheap() -> Result<()> 
     finish(&h, &started, sam()).await?;
     expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(1));
     expect_that!(h.app.count_id_tokens("oidc_sign_ins").await?, eq(0));
-    let registered = register(&h.app, &started.request.state, "sam").await?;
+    let registered = register(&h.app, &started.cookie, "sam").await?;
     let session = registered.session_cookie.context("no session cookie")?;
     expect_that!(h.app.count_rows("sessions").await?, ge(1));
     expect_that!(h.app.count_id_tokens("sessions").await?, eq(0));
@@ -959,10 +1010,10 @@ async fn a_field_the_username_step_does_not_have_is_refused_and_the_step_can_be_
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam", "display_name": "Sam" })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={}", started.request.state))],
+            &[CSRF, ("cookie", &format!("upheap_oidc={}", started.cookie))],
         )
         .await?;
-    let registered = register(&h.app, &started.request.state, "sam").await?;
+    let registered = register(&h.app, &started.cookie, "sam").await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::BAD_REQUEST));

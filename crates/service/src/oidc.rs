@@ -1,9 +1,10 @@
 //! Signing in through one OpenID Connect provider (architecture.md, Authentication and authorization).
 //!
-//! A sign-in starts with a row in `oidc_sign_ins` holding the nonce and PKCE verifier, keyed by the hash of the
-//! `state` the browser carries in a cookie and to the provider. The callback finds the row by it, has openidconnect
-//! exchange the code and check the ID token, and then either opens a session for a known identity or keeps the
-//! verified name and email on the row for the username step.
+//! A sign-in starts with a cookie, and nothing stored: the `state`, nonce, PKCE verifier, return path and end time go
+//! in the browser's `HttpOnly` cookie, and the `state` to the provider. The callback accepts the provider's answer
+//! only when its `state` matches the cookie's and the cookie hasn't ended, has openidconnect exchange the code and
+//! check the ID token, and then either opens a session for a known identity or keeps the verified name and email on
+//! a row of `oidc_sign_ins`, keyed by the hash of the `state`, for the username step.
 //!
 //! The provider's discovery document and keys are fetched on the first start or callback that needs them, never at
 //! startup, and kept for [`DISCOVERY_LIFETIME`], so anonymous starts can't make the server hit the provider at their
@@ -25,6 +26,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::handle::Handle;
 use domain::oidc::{choose_display_name, is_app_path, pending_sign_in_ends_at};
 use domain::text::Name;
@@ -38,6 +41,7 @@ use openidconnect::{
     PkceCodeVerifier, PostLogoutRedirectUrl, ProviderMetadataWithLogout, RedirectUrl, Scope,
     SignatureVerificationError, TokenResponse,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use store::oidc_sign_ins::{NewOidcSignIn, OidcSignIn, VerifiedIdentity};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
@@ -61,7 +65,7 @@ const RETRY_AFTER: Duration = Duration::from_minutes(1);
 /// The provider's answers are awaited this long.
 const HTTP_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 
-/// Sign-ins in flight that ended are deleted this many at a time, by each start.
+/// Sign-ins waiting for a username that ended are deleted this many at a time, by each new identity's callback.
 const HOUSEKEEPING_BATCH: u64 = 10;
 
 /// The claim the provider's groups are read from when the operator names none.
@@ -277,10 +281,10 @@ pub struct OidcRefused {
 /// How a sign-in starts.
 #[derive(Debug)]
 pub enum OidcStart {
-    /// Send the browser to the provider, and set the state cookie.
+    /// Send the browser to the provider, and set the sign-in cookie to `cookie`.
     Authorize {
         authorize_url: String,
-        state: String,
+        cookie: String,
     },
     Refused(OidcRefused),
 }
@@ -293,7 +297,7 @@ pub struct OidcCallbackQuery {
     pub error: Option<String>,
 }
 
-/// How a sign-in ends at the callback. In each case the state cookie ends.
+/// How a sign-in ends at the callback. In each case but [`OidcCallback::NeedsUsername`] the sign-in cookie ends.
 #[derive(Debug)]
 pub enum OidcCallback {
     /// A known identity: a session, and the page to go to.
@@ -301,7 +305,7 @@ pub enum OidcCallback {
         grant: SessionGrant,
         redirect: Option<String>,
     },
-    /// A new person: the username step. The state cookie is kept for it.
+    /// A new person: the username step. The sign-in cookie is kept for it.
     NeedsUsername,
     Refused(OidcRefused),
 }
@@ -339,15 +343,12 @@ impl Services {
         self.settings.oidc.as_ref().ok_or(ServiceError::NotFound)
     }
 
-    /// Starts a sign-in: stores it and says where to send the browser. `redirect` is kept only if it is an app path
+    /// Starts a sign-in: stores nothing, and says where to send the browser and what the cookie holds. `redirect` is kept only if it is an app path
     /// ([`is_app_path`]). A provider that can't be reached refuses the sign-in.
     pub async fn start_oidc_sign_in(&self, redirect: Option<&str>) -> Result<OidcStart, ServiceError> {
         let oidc = self.oidc()?;
         let redirect = redirect.filter(|path| is_app_path(path));
         let now = self.now();
-        if let Err(error) = store::oidc_sign_ins::delete_ended_oidc_sign_ins(&self.db, now, HOUSEKEEPING_BATCH).await {
-            tracing::warn!(?error, "can't delete ended provider sign-ins");
-        }
         let client = match discover(oidc, now, false).await {
             Ok(client) => client,
             Err(error) => {
@@ -366,20 +367,15 @@ impl Services {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let ends_at =
             pending_sign_in_ends_at(now).ok_or(ServiceError::Invalid(domain::ValidationError::TimestampOutOfRange))?;
-        store::oidc_sign_ins::insert_oidc_sign_in(
-            &self.db,
-            &NewOidcSignIn {
-                state_hash: &sha256_hex(&state),
-                nonce: &nonce,
-                pkce_verifier: verifier.secret(),
-                redirect,
-                now,
-                expires_at: ends_at,
-            },
-        )
-        .await?;
+        let cookie = SignInCookie {
+            state: state.clone(),
+            nonce: nonce.clone(),
+            verifier: verifier.secret().clone(),
+            redirect: redirect.map(str::to_owned),
+            ends_at: ends_at.as_millis(),
+        };
 
-        let (csrf, nonce_value) = (CsrfToken::new(state.clone()), Nonce::new(nonce));
+        let (csrf, nonce_value) = (CsrfToken::new(state), Nonce::new(nonce));
         let (authorize_url, _, _) = client
             .authorize_url(
                 AuthenticationFlow::<CoreResponseType>::AuthorizationCode,
@@ -392,33 +388,31 @@ impl Services {
         tracing::info!("provider sign-in started");
         Ok(OidcStart::Authorize {
             authorize_url: authorize_url.to_string(),
-            state,
+            cookie: cookie.encode(),
         })
     }
 
-    /// Ends a sign-in at the callback. `cookie_state` is the state cookie of the browser, which must be the `state`
-    /// the provider sent back.
+    /// Ends a sign-in at the callback. `cookie` is the sign-in cookie of the browser, whose `state` must be the one
+    /// the provider sent back, and which must not have ended.
     ///
-    /// Every refusal deletes the sign-in, makes nothing and is logged with its reason. A known identity gets a
-    /// session, as after a password, and its name and email aren't refreshed from the provider; a new one is kept on
-    /// the sign-in for [`Services::register_oidc_user`], and only if its email is verified and no account has it.
+    /// Every refusal makes nothing and is logged with its reason. A known identity gets a session, as after a
+    /// password, and its name and email aren't refreshed from the provider; a new one is kept on a row for
+    /// [`Services::register_oidc_user`], and only if its email is verified and no account has it.
     pub async fn finish_oidc_sign_in(
         &self,
-        cookie_state: Option<&str>,
+        cookie: Option<&str>,
         query: OidcCallbackQuery,
     ) -> Result<OidcCallback, ServiceError> {
         let oidc = self.oidc()?;
         let now = self.now();
-        let state_hash = query.state.as_deref().map(sha256_hex);
-        let found = match &state_hash {
-            Some(hash) => store::oidc_sign_ins::find_oidc_sign_in(&self.db, hash).await?,
-            None => None,
-        };
-        let redirect = found.as_ref().and_then(|row| row.redirect.clone());
-        let refuse = async |reason: OidcRefusal, log: &str, login: Option<String>| {
-            if let Some(hash) = &state_hash {
-                store::oidc_sign_ins::delete_oidc_sign_in(&self.db, hash).await?;
-            }
+        let decoded = cookie.and_then(SignInCookie::decode);
+        // The cookie is the browser's to edit, so the path is checked again.
+        let redirect = decoded
+            .as_ref()
+            .and_then(|cookie| cookie.redirect.as_deref())
+            .filter(|path| is_app_path(path))
+            .map(str::to_owned);
+        let refuse = |reason: OidcRefusal, log: &str, login: Option<String>| {
             tracing::info!(reason = reason.code(), "provider sign-in refused: {log}");
             Ok::<_, ServiceError>(OidcCallback::Refused(OidcRefused {
                 reason,
@@ -427,26 +421,23 @@ impl Services {
             }))
         };
 
-        let (current, state_hash) = match (&found, cookie_state, query.state.as_deref(), &state_hash) {
-            (Some(row), Some(cookie), Some(state), Some(hash)) if cookie == state && row.expires_at > now => {
-                (row, hash)
-            }
-            _ => return refuse(OidcRefusal::SignInExpired, "no live sign-in for this browser", None).await,
+        let current = match (&decoded, query.state.as_deref()) {
+            (Some(cookie), Some(state)) if cookie.state == state && cookie.ends_at > now.as_millis() => cookie,
+            _ => return refuse(OidcRefusal::SignInExpired, "no live sign-in for this browser", None),
         };
         let Some(code) = query.code.filter(|_| query.error.is_none()) else {
             return refuse(
                 OidcRefusal::ProviderRefused,
                 "the provider sent an error or no code",
                 None,
-            )
-            .await;
+            );
         };
 
         // Groups matter only when a team is mapped to them.
         let groups_claim = (!self.settings.group_teams.is_empty()).then_some(oidc.groups_claim());
         let claims = match verify_code(oidc, groups_claim, code, current, now).await {
             Ok(claims) => claims,
-            Err(failure) => return refuse(failure.reason(), failure.log(), None).await,
+            Err(failure) => return refuse(failure.reason(), failure.log(), None),
         };
         // Kept only when signing out reaches the provider.
         let id_token_to_keep = oidc.provider_logout.then(|| claims.id_token.clone());
@@ -496,7 +487,6 @@ impl Services {
                         // person's sessions and tokens valid. What a push does to a linked inactive person is done
                         // here; their teams were already synced from the pushed state above.
                         self.apply_scim_state_to_moved(&txn, &claims.subject, now).await?;
-                        store::oidc_sign_ins::delete_oidc_sign_in(&txn, state_hash).await?;
                         txn.commit().await.map_err(StoreError::from)?;
                     } else {
                         // Nothing of this sign-in is kept, not even the groups it brought.
@@ -506,28 +496,41 @@ impl Services {
                         OidcRefusal::AccountDeactivated,
                         "the provider deactivated the account",
                         None,
-                    )
-                    .await;
+                    );
                 }
                 opened => opened?,
             };
-            store::oidc_sign_ins::delete_oidc_sign_in(&txn, state_hash).await?;
             txn.commit().await.map_err(StoreError::from)?;
             tracing::info!(user_id = %grant.user.id, "user signed in through the provider");
-            return Ok(OidcCallback::SignedIn {
-                grant,
-                redirect: current.redirect.clone(),
-            });
+            return Ok(OidcCallback::SignedIn { grant, redirect });
         }
 
         let identity = match self.new_identity(claims, id_token_to_keep).await? {
             NewIdentity::Verified(identity) => identity,
-            NewIdentity::Refused(IdentityRefusal { reason, log, login }) => return refuse(reason, log, login).await,
+            NewIdentity::Refused(IdentityRefusal { reason, log, login }) => return refuse(reason, log, login),
         };
         let ends_at =
             pending_sign_in_ends_at(now).ok_or(ServiceError::Invalid(domain::ValidationError::TimestampOutOfRange))?;
-        if !store::oidc_sign_ins::set_oidc_sign_in_verified(&self.db, state_hash, &identity, ends_at).await? {
-            return refuse(OidcRefusal::SignInExpired, "the sign-in ended meanwhile", None).await;
+        let state_hash = sha256_hex(&current.state);
+        // A second code for the same state, from the person going back, replaces the row.
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        store::oidc_sign_ins::delete_oidc_sign_in(&txn, &state_hash).await?;
+        store::oidc_sign_ins::insert_oidc_sign_in(
+            &txn,
+            &NewOidcSignIn {
+                state_hash: &state_hash,
+                nonce: &current.nonce,
+                pkce_verifier: &current.verifier,
+                redirect: redirect.as_deref(),
+                identity: &identity,
+                now,
+                expires_at: ends_at,
+            },
+        )
+        .await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        if let Err(error) = store::oidc_sign_ins::delete_ended_oidc_sign_ins(&self.db, now, HOUSEKEEPING_BATCH).await {
+            tracing::warn!(?error, "can't delete ended provider sign-ins");
         }
         tracing::info!("provider sign-in verified, waiting for a username");
         Ok(OidcCallback::NeedsUsername)
@@ -568,8 +571,9 @@ impl Services {
 
     /// The name and email the username step shows. [`ServiceError::NotFound`] when there is no provider, no such
     /// sign-in, it isn't verified yet, or it ended.
-    pub async fn load_oidc_pending(&self, state: &str) -> Result<OidcPending, ServiceError> {
-        let (_, verified) = self.find_verified_oidc_sign_in(state).await?;
+    pub async fn load_oidc_pending(&self, cookie: &str) -> Result<OidcPending, ServiceError> {
+        let cookie = SignInCookie::decode(cookie).ok_or(ServiceError::NotFound)?;
+        let (_, verified) = self.find_verified_oidc_sign_in(&cookie).await?;
         Ok(OidcPending {
             display_name: verified.display_name,
             email: verified.email,
@@ -580,9 +584,10 @@ impl Services {
     /// heap, the identity and a session, in one transaction, and ends the sign-in. Registration being closed doesn't
     /// matter. Fails like registering when the username or the email is taken, and leaves the sign-in for another
     /// try; [`ServiceError::NotFound`] when there is none to finish, so a second call after success finds nothing.
-    pub async fn register_oidc_user(&self, state: &str, username: &str) -> Result<OidcRegistered, ServiceError> {
+    pub async fn register_oidc_user(&self, cookie: &str, username: &str) -> Result<OidcRegistered, ServiceError> {
         let oidc = self.oidc()?;
-        let (row, verified) = self.find_verified_oidc_sign_in(state).await?;
+        let cookie = SignInCookie::decode(cookie).ok_or(ServiceError::NotFound)?;
+        let (row, verified) = self.find_verified_oidc_sign_in(&cookie).await?;
         let username = Handle::parse(username, Field::Username)?;
         let team_name = Name::parse(verified.display_name.as_str())?;
 
@@ -594,7 +599,7 @@ impl Services {
         let grant = self
             .open_session(&txn, made.user, now, verified.id_token.as_deref())
             .await?;
-        store::oidc_sign_ins::delete_oidc_sign_in(&txn, &sha256_hex(state)).await?;
+        store::oidc_sign_ins::delete_oidc_sign_in(&txn, &sha256_hex(&cookie.state)).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(user_id = %grant.user.id, team_id = %made.team.id, heap_id = %made.heap.id, "user registered through the provider");
@@ -644,15 +649,46 @@ impl Services {
         Ok(made)
     }
 
-    /// The sign-in `state` names, when the provider has verified the person and it hasn't ended.
-    async fn find_verified_oidc_sign_in(&self, state: &str) -> Result<(OidcSignIn, VerifiedIdentity), ServiceError> {
+    /// The sign-in the cookie's `state` names, when the provider has verified the person and it hasn't ended.
+    async fn find_verified_oidc_sign_in(
+        &self,
+        cookie: &SignInCookie,
+    ) -> Result<(OidcSignIn, VerifiedIdentity), ServiceError> {
         self.oidc()?;
-        let row = store::oidc_sign_ins::find_oidc_sign_in(&self.db, &sha256_hex(state))
+        let row = store::oidc_sign_ins::find_oidc_sign_in(&self.db, &sha256_hex(&cookie.state))
             .await?
             .filter(|row| row.expires_at > self.now())
             .ok_or(ServiceError::NotFound)?;
         let verified = row.verified.clone().ok_or(ServiceError::NotFound)?;
         Ok((row, verified))
+    }
+}
+
+/// What the `upheap_oidc` cookie holds from the start to the username step. It isn't signed: it goes back only to the
+/// browser that started, and editing it only breaks that browser's sign-in.
+#[derive(Serialize, Deserialize)]
+struct SignInCookie {
+    state: String,
+    nonce: String,
+    verifier: String,
+    redirect: Option<String>,
+    /// When the sign-in ends, in Unix milliseconds.
+    ends_at: i64,
+}
+
+impl SignInCookie {
+    fn encode(&self) -> String {
+        // A struct of strings and a number always serializes.
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).unwrap_or_default())
+    }
+
+    /// `None` when `value` isn't a cookie this server made: bad base64, bad JSON, a missing field or an end out of
+    /// range.
+    fn decode(value: &str) -> Option<Self> {
+        let bytes = URL_SAFE_NO_PAD.decode(value).ok()?;
+        let cookie: Self = serde_json::from_slice(&bytes).ok()?;
+        Timestamp::from_millis(cookie.ends_at)?;
+        Some(cookie)
     }
 }
 
@@ -846,14 +882,14 @@ async fn verify_code(
     oidc: &OidcSettings,
     groups_claim: Option<&str>,
     code: String,
-    sign_in: &OidcSignIn,
+    sign_in: &SignInCookie,
     now: Timestamp,
 ) -> Result<IdentityClaims, VerifyFailure> {
     let client = verify_discover(oidc, now, false).await?;
     let request = client
         .exchange_code(AuthorizationCode::new(code))
         .map_err(|_| VerifyFailure::Refused("no token endpoint"))?
-        .set_pkce_verifier(PkceCodeVerifier::new(sign_in.pkce_verifier.clone()));
+        .set_pkce_verifier(PkceCodeVerifier::new(sign_in.verifier.clone()));
     let response = request.request_async(&oidc.http).await.map_err(|error| match error {
         openidconnect::RequestTokenError::Request(_) => VerifyFailure::Unreachable("token request failed"),
         openidconnect::RequestTokenError::ServerResponse(_) => VerifyFailure::Refused("token request refused"),

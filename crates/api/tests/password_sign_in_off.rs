@@ -243,15 +243,15 @@ async fn provider_sign_in(app: &TestApp, provider: &FakeProvider, redirect: &str
     let location = started.headers.get(header::LOCATION).context("no Location")?.to_str()?;
     let request = oidc::parse_authorization(location)?;
     let state = request.state.clone();
+    let cookie = oidc::oidc_cookie(&started.headers).context("no sign-in cookie")?;
     let code = provider.code_for(&request, Claims::verified("subject-sam", "sam@example.test", "Sam Doe"));
-    let cookie = format!("upheap_oidc={state}");
     let callback = app
         .send_with(
             Method::GET,
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &cookie)],
+            &[("cookie", &format!("upheap_oidc={cookie}"))],
         )
         .await?;
     let next = callback
@@ -266,7 +266,7 @@ async fn provider_sign_in(app: &TestApp, provider: &FakeProvider, redirect: &str
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[CSRF, ("cookie", &cookie)],
+            &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
         )
         .await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
