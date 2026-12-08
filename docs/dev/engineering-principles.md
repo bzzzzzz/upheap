@@ -481,7 +481,8 @@ and use cases. **Operations** are functions that do one job and return a result.
 1. **Human output by default:** aligned columns, colour when stdout is a terminal and `NO_COLOR` isn't set.
 2. **Every control character in text from the server is shown as U+FFFD** before it reaches a terminal, stdout or
    stderr. Names and titles come from other people, and an escape sequence would run in the reader's terminal or a
-   newline forge a row. `--json` prints bytes unchanged when piped; on a terminal it escapes the controls JSON
+   newline forge a row. So are the bidi embeddings, overrides and isolates, which reorder how a row reads, and the
+   zero-width space, word joiner and BOM, which hide a difference between names. `--json` prints bytes unchanged when piped; on a terminal it escapes the controls JSON
    doesn't (`\u007f` to `\u009f`), the same value with nothing to interpret.
 3. **Results go to stdout; warnings and errors go to stderr.** A reader that stops early (`| head -1`) isn't an
    error: exit 0, no message.

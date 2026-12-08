@@ -41,12 +41,12 @@ fn set_up_directory(dir: &Path, instructions_file: &str) -> std::io::Result<()> 
     // `create_dir_all` succeeds on a directory that is there, which is the point: it is an item's, kept between runs.
     // It fails on a file in the way, which is a `NoDirectory` error to the caller.
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(instructions_file);
-    // A link an agent left there would send the write to its target.
-    if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink()) {
-        std::fs::remove_file(&path)?;
-    }
-    std::fs::write(path, WORKSPACE_INSTRUCTIONS)
+    // Written beside it and renamed over it, which replaces the name: a symlink or a hard link an agent left there
+    // would send a write in place to the file it links to.
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut file, WORKSPACE_INSTRUCTIONS.as_bytes())?;
+    file.persist(dir.join(instructions_file)).map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// How long a tool that was told to stop has to end before it is killed.
@@ -542,6 +542,25 @@ mod tests {
             std::fs::symlink_metadata(dir.path().join("CLAUDE.md"))?.is_file(),
             eq(true)
         )?;
+        verify_that!(
+            std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
+            eq(WORKSPACE_INSTRUCTIONS)
+        )
+    }
+
+    #[gtest]
+    fn an_instructions_file_that_is_a_hard_link_is_replaced_and_the_other_name_left_alone() -> googletest::Result<()> {
+        // Arrange: the instructions file is another name for a file elsewhere.
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("target.md");
+        std::fs::write(&target, "mine")?;
+        std::fs::hard_link(&target, dir.path().join("CLAUDE.md"))?;
+
+        // Act
+        set_up_directory(dir.path(), "CLAUDE.md")?;
+
+        // Assert
+        verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
         verify_that!(
             std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
             eq(WORKSPACE_INSTRUCTIONS)

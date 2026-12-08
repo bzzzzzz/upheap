@@ -113,7 +113,34 @@ fn lock_marker(root: &Path, dir: &Path) -> std::io::Result<Option<File>> {
     let path = dir.join(MARKER);
     let marker = File::options().create(true).truncate(false).write(true).open(&path)?;
     marker.lock_shared()?;
-    Ok(is_same_file(&marker, &path)?.then_some(marker))
+    if !is_same_file(&marker, &path)? {
+        return Ok(None);
+    }
+    // The marker is emptied and written next: a hard link an agent left there would have that done to the file it
+    // links to.
+    if has_other_names(&marker)? {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "{} has other names (a hard link): remove it and run again",
+                path.display()
+            ),
+        ));
+    }
+    Ok(Some(marker))
+}
+
+/// Whether the file `file` has open has names other than the one it was opened by.
+#[cfg(unix)]
+fn has_other_names(file: &File) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink() > 1)
+}
+
+/// Without link counts, never.
+#[cfg(not(unix))]
+fn has_other_names(_file: &File) -> std::io::Result<bool> {
+    Ok(false)
 }
 
 /// Whether `path` still names the file `file` has open.
@@ -779,6 +806,26 @@ mod tests {
         // Assert
         verify_that!(prepared, err(anything()))?;
         verify_that!(std::fs::read_dir(elsewhere.path())?.count(), eq(0))
+    }
+
+    #[cfg(unix)]
+    #[gtest]
+    fn a_marker_that_is_a_hard_link_is_refused_and_the_other_name_left_alone() -> googletest::Result<()> {
+        // Arrange: a run's marker is another name for a file outside the directory.
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("ada/work/k3x9a");
+        drop(prepare(root.path(), &dir, "run-1", "t", "s")?);
+        let other = root.path().join("other.txt");
+        std::fs::write(&other, "mine")?;
+        std::fs::remove_file(dir.join(MARKER))?;
+        std::fs::hard_link(&other, dir.join(MARKER))?;
+
+        // Act
+        let prepared = prepare(root.path(), &dir, "run-2", "t", "s");
+
+        // Assert
+        verify_that!(prepared, err(anything()))?;
+        verify_that!(std::fs::read_to_string(&other)?, eq("mine"))
     }
 
     #[cfg(unix)]

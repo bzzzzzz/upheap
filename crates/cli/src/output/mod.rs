@@ -233,9 +233,11 @@ fn json_for(body: &str, terminal: bool) -> std::borrow::Cow<'_, str> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct TableLine(String);
 
-/// `text` with every control character (C0, DEL and C1: escape sequences, newlines, carriage returns) and every bidi
-/// control and zero-width character shown as U+FFFD. The last two can reorder or hide what a row reads as. The
-/// zero-width joiner and non-joiner stay: Persian, Indic scripts and emoji sequences need them, and they hide nothing.
+/// `text` with every control character (C0, DEL and C1: escape sequences, newlines, carriage returns), the bidi
+/// embeddings, overrides and isolates, and the zero-width space, word joiner and BOM shown as U+FFFD. The bidi ones can
+/// reorder how a row reads, and the zero-width ones hide a difference between two names that look the same. The bidi
+/// marks (LRM, RLM, ALM) and the zero-width joiner and non-joiner stay: Hebrew, Arabic, Persian, Indic scripts and emoji
+/// sequences need them, and they can't reorder or hide text.
 ///
 /// Titles, names and labels come from other people through the server, which doesn't strip them. Printed raw, an
 /// escape sequence would run in the reader's terminal (clear the screen, write the clipboard) and a newline could
@@ -253,12 +255,9 @@ fn defuse(text: &str) -> String {
         .collect()
 }
 
-/// Whether `c` is a bidi control or a zero-width character other than the joiners.
+/// Whether `c` is one of the bidi or zero-width characters [`defuse`] replaces.
 fn is_invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}'
-    )
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}')
 }
 
 /// What `render` prints in human mode, without colour, as text.

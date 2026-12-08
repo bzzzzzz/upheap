@@ -1198,9 +1198,12 @@ impl Shared<'_> {
             let away = away.clone();
             // What still works in the directory is ended first, or it keeps writing into it and the delete fails with
             // "Directory not empty". Done after the rename, which is what the lock covers.
+            // What was renamed is looked at again, not followed: the directory may have been swapped for a link since
+            // the sweep listed it.
             tokio::task::spawn_blocking(move || {
-                leftovers::end_inside(&away);
-                kept::delete(&away)
+                kept::clear_leftover(&away, |dir| {
+                    leftovers::end_inside(dir);
+                })
             })
             .await
         };
