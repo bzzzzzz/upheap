@@ -49,7 +49,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
             if item.value.comments.as_deref().is_none_or(<[_]>::is_empty) {
                 out.line(&format!("No comments on {item_key}."))?;
             }
-            for line in comment_lines(&item.value, AuthorMarks::Off) {
+            for line in comment_lines(&item.value, AuthorMarks::for_run(app, item.value.holder.as_ref())) {
                 out.line(&line)?;
             }
         }

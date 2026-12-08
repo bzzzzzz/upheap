@@ -53,6 +53,9 @@ pub async fn run(args: CommentsArgs, app: &App, out: &mut Output) -> Result<(), 
     let list = api
         .get_document_comments(&at.key, name.number, args.since_version)
         .await?;
+    let marks = api
+        .run_marks(app, &name.item_typed, &at.key, out.mode() == Mode::Human)
+        .await?;
     let threads = threads(&list.value);
     let document = format!("{}.d{}", at.key, name.number);
     match out.mode() {
@@ -73,7 +76,7 @@ pub async fn run(args: CommentsArgs, app: &App, out: &mut Output) -> Result<(), 
                 if index > 0 {
                     out.line("")?;
                 }
-                for line in thread_lines(thread) {
+                for line in thread_lines(thread, marks) {
                     out.line(&line)?;
                 }
             }
@@ -98,8 +101,9 @@ fn threads(list: &DocumentCommentListDto) -> Vec<Thread<'_>> {
         .collect()
 }
 
-/// A thread as lines: its head, the quote of its block, the root and the replies indented two spaces more.
-fn thread_lines(thread: &Thread<'_>) -> Vec<String> {
+/// A thread as lines: its head, the quote of its block, the root and the replies indented two spaces more, their
+/// authors marked as `marks` says.
+fn thread_lines(thread: &Thread<'_>, marks: AuthorMarks) -> Vec<String> {
     let root = thread.root;
     let place = match &root.block {
         Some(key) => format!("[{key}]"),
@@ -116,7 +120,7 @@ fn thread_lines(thread: &Thread<'_>) -> Vec<String> {
             comment.run_id,
             &comment.created_label,
             &comment.body,
-            AuthorMarks::Off,
+            marks,
         ) {
             lines.push(if line.is_empty() {
                 line

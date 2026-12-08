@@ -867,8 +867,10 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
      made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
      after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
-     Comments and replies in the brief are marked relative to the turn's holder by user ID, mark first, since anyone
-     can set their display name to anything.
+     Comments, replies and document authors in the brief are marked relative to the turn's holder by user ID, mark
+     first, since anyone can set their display name to anything. The commands an agent reads the item back with
+     inside a run (`UPHEAP_RUN` set: `item show`, `comment list`, `doc list`, `doc show`, `doc comments`) mark them
+     the same way in human output, relative to the item's holder; outside a run, and in JSON, nothing is marked.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is

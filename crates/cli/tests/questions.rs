@@ -1152,7 +1152,11 @@ async fn a_document_review_is_asked_commented_on_and_answered_with_changes_reque
         contains_substring(format!("document {name} · v1, round 1"))
     );
     expect_that!(item.stdout, contains_substring("changes asked"));
-    expect_that!(item.stdout, contains_substring("→ Request changes \"Say which fence\""));
+    // The CLI is in a run, so the reply is marked as the person's.
+    expect_that!(
+        item.stdout,
+        contains_substring("→ (the person) Request changes \"Say which fence\"")
+    );
     expect_that!(read.stdout, contains_substring("Which fence?"));
     expect_that!(pointing.exited(0), eq(true));
     expect_that!(other.exited(2), eq(true));

@@ -65,7 +65,8 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
             history.body.trim()
         ))?,
         (Mode::Human, history) => {
-            render_item(&item.value, app.env.now, AuthorMarks::Off, out)?;
+            let marks = AuthorMarks::for_run(app, item.value.holder.as_ref());
+            render_item(&item.value, app.env.now, marks, out)?;
             if let Some(history) = history {
                 render_history(&history.value, out)?;
             }
@@ -75,7 +76,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
 }
 
 /// What `item show` prints for `item` in human mode, without colour: the text an agent's brief carries. With marks,
-/// its comments and replies say who wrote them.
+/// its comments, replies and document rows say who wrote them.
 pub(crate) fn item_text(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks) -> String {
     human_text(|out| render_item(item, now, marks, out))
 }
@@ -127,7 +128,7 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks, out: &m
             out.line(&line)?;
         }
     }
-    render_documents(item, out)?;
+    render_documents(item, marks, out)?;
     render_comments(item, marks, out)?;
     render_steps(item, out)?;
     render_questions(item, marks, out)?;
@@ -302,14 +303,14 @@ fn made_step_text(step: &MadeStepDto) -> String {
 }
 
 /// The item's documents, when it has any: a heading and a row for each, as `doc list` prints them.
-fn render_documents(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+fn render_documents(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     let documents = item.documents.as_deref().unwrap_or_default();
     if documents.is_empty() {
         return Ok(());
     }
     out.line("")?;
     out.line_toned("Documents", Tone::Strong)?;
-    for line in out.render_table(&document_rows(&item.key, documents)) {
+    for line in out.render_table(&document_rows(&item.key, documents, marks)) {
         out.table_line("  ", &line)?;
     }
     Ok(())
