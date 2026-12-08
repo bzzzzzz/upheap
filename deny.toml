@@ -15,10 +15,6 @@ ignore = [
     # chrono is unmaintained, with no fixed version. oauth2, openidconnect and sea-orm need it, and Upheap uses it where
     # their types do.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, no replacement for the crates that need it" },
-    # The SQLite that libsqlite3-sys 0.37 bundles can return stale memory for a database and -wal file pair a less
-    # trusted party crafted; the server opens only its own database. Fixed in 0.39, which needs a newer sqlx and
-    # sea-orm. Remove this once the lockfile has it.
-    { id = "RUSTSEC-2026-0459", reason = "until the sqlx and sea-orm upgrade that brings libsqlite3-sys 0.39" },
 ]
 
 [sources]
