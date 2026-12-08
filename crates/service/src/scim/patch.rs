@@ -2,8 +2,10 @@
 //!
 //! Understood: `active`, `userName` and `externalId` of a user, `displayName`, `externalId` and `members` of a group,
 //! and `members[value eq "<id>"]`. A `replace` or `add` with no path and an object value applies each key as a path.
-//! A path or key besides those changes nothing, and so does removing a required attribute. The resource's `members`
-//! are `[{"value": <id>}]`.
+//! A path may carry its core schema as a prefix (`urn:ietf:params:scim:schemas:core:2.0:User:active`). A path or key
+//! besides those changes nothing, and so does removing a required attribute, except one that ends in `active`: that
+//! is refused, so a deactivation the server can't read is never answered as done. The resource's `members` are
+//! `[{"value": <id>}]`.
 
 use serde_json::{Map, Value, json};
 
@@ -23,6 +25,7 @@ pub(crate) enum PatchError {
     Value(&'static str),
     Filter,
     NoTarget,
+    Path(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +77,14 @@ fn apply_path(
     path: &str,
     value: Option<&Value>,
 ) -> Result<(), PatchError> {
+    let schema = match kind {
+        Resource::User => "urn:ietf:params:scim:schemas:core:2.0:User:",
+        Resource::Group => "urn:ietf:params:scim:schemas:core:2.0:Group:",
+    };
+    let path = match path.get(..schema.len()) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(schema) => &path[schema.len()..],
+        _ => path,
+    };
     if let Some((name, filtered)) = path.split_once('[') {
         // Only a filter on the members of a group is understood, and only to remove one.
         if kind == Resource::Group && name.eq_ignore_ascii_case("members") && op == Op::Remove {
@@ -92,6 +103,13 @@ fn apply_path(
         Resource::Group => &["displayName", "externalId", "members"],
     };
     let Some(attribute) = attributes.iter().copied().find(|name| name.eq_ignore_ascii_case(path)) else {
+        // Ignoring an unknown path would answer a deactivation the server didn't apply as done.
+        let last = path.rsplit([':', '.']).next().unwrap_or(path);
+        if last.eq_ignore_ascii_case("active") {
+            return Err(PatchError::Path(
+                "active is understood only as active, or with the core schema in front",
+            ));
+        }
         return Ok(());
     };
     match (op, attribute) {
@@ -284,6 +302,48 @@ mod tests {
         );
 
         expect_that!(result, ok(eq(&Value::Object(user()))));
+    }
+
+    #[gtest]
+    fn reads_a_path_or_key_with_the_core_schema_in_front() {
+        let user = patched(
+            user(),
+            Resource::User,
+            json!([
+                { "op": "Replace", "path": "urn:ietf:params:scim:schemas:core:2.0:User:active", "value": false },
+                { "op": "replace", "value": { "URN:IETF:PARAMS:SCIM:SCHEMAS:CORE:2.0:USER:externalId": "sub-2" } },
+            ]),
+        );
+        let group = patched(
+            group(),
+            Resource::Group,
+            json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:core:2.0:Group:displayName", "value": "ops" }]),
+        );
+
+        expect_that!(
+            user,
+            ok(eq(
+                &json!({ "userName": "ana@example.test", "externalId": "sub-2", "active": false, "title": "Dev" })
+            ))
+        );
+        expect_that!(group.map(|g| g["displayName"].clone()), ok(eq(&json!("ops"))));
+    }
+
+    #[gtest]
+    fn refuses_an_unknown_path_or_key_that_ends_in_active() {
+        let refused = PatchError::Path("active is understood only as active, or with the core schema in front");
+        let cases = [
+            json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:active", "value": false }]),
+            json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:core:2.0:Group:active", "value": false }]),
+            json!([{ "op": "replace", "value": { "account.Active": false } }]),
+        ];
+        for operations in cases {
+            expect_that!(
+                patched(user(), Resource::User, operations.clone()),
+                err(eq(&refused)),
+                "{operations}"
+            );
+        }
     }
 
     #[gtest]

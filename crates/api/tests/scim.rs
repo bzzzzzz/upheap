@@ -804,6 +804,62 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
 
 #[gtest]
 #[tokio::test]
+async fn a_deactivation_sent_as_a_string_or_with_the_schema_in_its_path_ends_the_sign_ins() -> Result<()> {
+    // Microsoft Entra sends "False", a string, unless its tenant URL opts in to booleans.
+    let deactivations = [
+        json!([{ "op": "Replace", "path": "active", "value": "False" }]),
+        json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:core:2.0:User:active", "value": false }]),
+    ];
+    for operations in deactivations {
+        // Arrange
+        let h = harness().await?;
+        let session = first_sign_in(&h, sam()).await?;
+        let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+
+        // Act
+        let deactivated = patch(&h, &format!("/scim/v2/Users/{scim_sam}"), operations.clone()).await?;
+
+        // Assert
+        expect_that!(deactivated.status, eq(StatusCode::OK), "{operations}");
+        expect_that!(deactivated.body["active"], eq(&json!(false)), "{operations}");
+        expect_that!(
+            me(&h.app, &session).await?.status,
+            eq(StatusCode::UNAUTHORIZED),
+            "{operations}"
+        );
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_deactivation_on_a_path_the_server_doesnt_know_is_refused_and_changes_nothing() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let session = first_sign_in(&h, sam()).await?;
+    let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+
+    // Act
+    let refused = patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{
+            "op": "replace",
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:active",
+            "value": false,
+        }]),
+    )
+    .await?;
+
+    // Assert: the provider is told, rather than answered as if it were done.
+    expect_that!(refused.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(refused.body["scimType"], eq(&json!("invalidPath")));
+    expect_that!(me(&h.app, &session).await?.status, eq(StatusCode::OK));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn deleting_a_linked_person_takes_them_out_of_their_teams_and_ends_their_sign_ins() -> Result<()> {
     // Arrange
     let h = harness().await?;

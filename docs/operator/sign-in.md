@@ -193,8 +193,10 @@ The provider's pushes are stored, so a group mapped later already has its member
    `https://login.microsoftonline.com/<tenant-id>/v2.0`. Entra's `sub` is different for each app and SCIM can't carry
    it, but `oid`, the person's object ID, can be pushed. Until a person has signed in once through the provider after
    the switch, SCIM pushes don't reach their account, so ask everyone to sign in once.
-2. In the Enterprise application, go to Provisioning, set the mode to Automatic, Tenant URL to `{BASE_URL}/scim/v2`
-   and Secret Token to the token.
+2. In the Enterprise application, go to Provisioning, set the mode to Automatic, Tenant URL to
+   `{BASE_URL}/scim/v2?aadOptscim062020` and Secret Token to the token. The `aadOptscim062020` flag makes Entra follow
+   the SCIM standard more closely, sending `active` as `true` or `false`. Without it Entra sends the strings `"True"`
+   and `"False"`, which Upheap reads too, so an app set up before the flag keeps working.
 3. In the attribute mappings for users, map `externalId` to `objectId`: Entra's default maps it to `mailNickname`.
    Keep `userName` as it is, and keep the group mapping on. The groups claim must carry the IDs or names that
    `UPHEAP_OIDC_GROUP_TEAMS` lists.

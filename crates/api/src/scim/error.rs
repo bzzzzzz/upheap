@@ -24,6 +24,7 @@ impl IntoResponse for ScimFailure {
             ScimError::InvalidValue(_) => (StatusCode::BAD_REQUEST, Some("invalidValue"), self.0.to_string()),
             ScimError::InvalidSyntax(_) => (StatusCode::BAD_REQUEST, Some("invalidSyntax"), self.0.to_string()),
             ScimError::NoTarget(_) => (StatusCode::BAD_REQUEST, Some("noTarget"), self.0.to_string()),
+            ScimError::InvalidPath(_) => (StatusCode::BAD_REQUEST, Some("invalidPath"), self.0.to_string()),
             ScimError::Service(error) => {
                 tracing::error!(?error, "SCIM request failed unexpectedly");
                 (
