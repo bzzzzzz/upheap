@@ -136,12 +136,13 @@ The tables and columns are in the migrations. These are the conventions they fol
   immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
   wrong address is a broken image, never another item's. A `chart` fence is JSON, checked at publish in the domain and
   drawn by the web app with recharts from the data alone: no code or colours in it. A version published before the check
-  keeps its block as code. Mermaid runs only in one hidden, sandboxed frame per app page, served
-  from the app with a policy of its own (an opaque origin, no network but its own scripts, `data:` images, framed only by
-  the app). The app sends it the diagram's text and takes back only the SVG string, which it shows in an `<img>`, where
+  keeps its block as code. Mermaid runs only in a hidden frame,
+  sandboxed like an `html` block's page and served by the app with a policy of its own: no network but its own
+  scripts. The app sends it a diagram's text and takes back only the SVG string, which it shows in an `<img>`, where
   nothing in it can run or load. Mermaid is strict, with no HTML labels, and a diagram's `%%{init}%%` and front matter
-  can't turn that back on. A bug in Mermaid or its sanitizer can reach only that frame: not the reader's session, the
-  API or the app. At worst it returns a wrong SVG, which can't run in the `<img>`. An
+  can't turn that back on. A bug in Mermaid or its sanitizer can't reach the reader's session, the API or the app; it
+  can read the diagrams sent to the frame and send them out over WebRTC, so one frame serves the diagrams shown at
+  once and goes with them. An
   `html` fence is stored as a block of kind `frame` (`html` is already the kind of raw HTML, which stays text) and is
   refused over 256 KB. It is served as a page of its own (decisions.md, 57), per version and block key, with
   `Content-Security-Policy: sandbox allow-scripts`, loading only

@@ -319,7 +319,7 @@ test("a Mermaid diagram can't make its readers fetch an outside address", async 
     if (request.failure()?.errorText === "csp") outside.delete(request.url());
   });
   await page.goto(`${heapPath}/items/${key}/d1`);
-  // Only the image shape tries, and the app's policy stops it: the settings that let the others try are ignored.
+  // Only the image shape tries, and the policy of the frame Mermaid draws in stops it: the settings that let the others try are ignored.
   // Blocked, its image may fail the drawing, and then the block stays as its code.
   await expect.poll(() => cspViolations.length).toBeGreaterThan(0);
   await expect(page.getByRole("img", { name: "Diagram" }).nth(2)).toBeVisible();
