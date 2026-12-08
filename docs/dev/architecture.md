@@ -712,7 +712,9 @@ and not on what a teammate added while it worked.
    may be missed.
 7. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
    tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
-   someone else holds is left as it is: its stage and its turn.
+   someone else holds is left as it is: its stage and its turn. A made task that had a turn of someone else's open
+   at any time since the send began gets no turn either: that person sent it before the note, so it wasn't held with
+   the note, and may have rewritten it; the holder's agent mustn't take their text over.
 
 ### Non-web client tokens
 

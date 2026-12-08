@@ -757,3 +757,58 @@ async fn a_closed_task_split_from_a_held_note_cant_be_reopened_and_rewritten_by_
     expect_that!(code(&reopened), some(eq("item_held")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn became_passes_no_turn_to_a_made_task_a_teammate_had_a_turn_on_while_the_note_was_sent() -> Result<()> {
+    // Arrange: Ada splits two tasks from her note. Ben sends one to his agent and takes it back before she sends the
+    // note all the way, and sends the other just before. Ben rewrites it under his turn, and his turn ends.
+    let w = world().await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let before = w.split_task(&w.ada, &note, "Rotate the keys").await?;
+    let during = w.split_task(&w.ada, &note, "Rotate the certs").await?;
+    let bens_before = w.send(&w.ben, &before, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(
+        bens_before.status == StatusCode::CREATED,
+        "send failed: {}",
+        bens_before.body
+    );
+    let ended_before = w.take_back(&w.ben, &before).await?;
+    anyhow::ensure!(
+        ended_before.status == StatusCode::OK,
+        "take back failed: {}",
+        ended_before.body
+    );
+    w.app.clock.advance(domain::Duration::from_minutes(1));
+    let bens_during = w.send(&w.ben, &during, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(
+        bens_during.status == StatusCode::CREATED,
+        "send failed: {}",
+        bens_during.body
+    );
+    let sent = w.send(&w.ada, &note, json!({ "reach": "all_the_way" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let run = w.claim_for_ada().await?;
+    let rewritten = w
+        .edit(&w.ben, &during, json!({ "title": "Rotate all the certs" }))
+        .await?;
+    anyhow::ensure!(rewritten.status == StatusCode::OK, "edit failed: {}", rewritten.body);
+    let ended_during = w.take_back(&w.ben, &during).await?;
+    anyhow::ensure!(
+        ended_during.status == StatusCode::OK,
+        "take back failed: {}",
+        ended_during.body
+    );
+
+    // Act
+    let became = w.ada_became_in_run(&run, &note).await?;
+
+    // Assert: the task Ben had a turn on while the note was sent stays unsent; the other gets Ada's turn.
+    expect_that!(became.status, eq(StatusCode::OK), "{}", became.body);
+    expect_that!(w.get(&w.ada, &during).await?["turn"], eq(&Value::Null));
+    expect_that!(
+        w.get(&w.ada, &before).await?["turn"]["reach"],
+        eq(&json!("all_the_way"))
+    );
+    Ok(())
+}

@@ -306,6 +306,13 @@ impl Turn {
         self.is_open() && self.opened_by.is_some_and(|holder| holder != user)
     }
 
+    /// Whether someone other than `holder` had the turn at any time since `since`: it was open then or opened later,
+    /// and `holder` didn't open it. Unlike [`Self::is_held_by_another`], a turn whose opener can't be traced counts as
+    /// someone else's, so a check that keeps `holder` off another person's work errs on the safe side.
+    pub fn was_held_by_another_since(&self, holder: Option<UserId>, since: Timestamp) -> bool {
+        self.opened_by != holder && self.ended.is_none_or(|ended| ended.at >= since)
+    }
+
     /// Where the turn ends, as a list filter reads it: its goal, except that a turn sent all the way goes to done.
     pub const fn going_to(&self) -> Goal {
         match self.reach {
@@ -1210,6 +1217,25 @@ mod run_tests {
             open_turn().take_back(ada, Timestamp::EPOCH).is_held_by_another(ben),
             eq(false)
         );
+    }
+
+    #[gtest]
+    fn a_turn_was_held_by_another_since_a_time_if_someone_else_had_it_open_then_or_after() {
+        let ada = UserId::from_uuid(Uuid::from_u128(10));
+        let ben = UserId::from_uuid(Uuid::from_u128(11));
+        let start = Timestamp::EPOCH;
+        let later = start.checked_add(crate::Duration::from_minutes(1)).expect("in range");
+
+        expect_that!(open_turn().was_held_by_another_since(Some(ben), later), eq(true));
+        expect_that!(open_turn().was_held_by_another_since(Some(ada), start), eq(false));
+        let ended = open_turn().take_back(ada, later);
+        expect_that!(ended.was_held_by_another_since(Some(ben), later), eq(true));
+        expect_that!(ended.was_held_by_another_since(Some(ben), start), eq(true));
+        let ended_before = open_turn().take_back(ada, start);
+        expect_that!(ended_before.was_held_by_another_since(Some(ben), later), eq(false));
+        let mut untraced = open_turn();
+        untraced.opened_by = None;
+        expect_that!(untraced.was_held_by_another_since(Some(ben), start), eq(true));
     }
 
     #[gtest]
