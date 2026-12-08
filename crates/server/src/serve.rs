@@ -32,22 +32,19 @@ use tower::Service;
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// How long a ping may go unanswered before the connection is closed.
 const PING_ANSWER_WITHIN: Duration = Duration::from_secs(10);
-/// How long a shutdown waits for open connections before closing them. As long as the request timeout, so a request
-/// in flight finishes, while a connection that is only idle, or trickling a next request, can't hold the shutdown for
-/// the whole idle limit.
-const DRAIN_WITHIN: Duration = Duration::from_secs(30);
-
 /// The limits on a client: how long it may be slow, and how many may be connected.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// How long a new connection has to send its first request's headers, which includes the protocol detection that
     /// comes before them. A TLS handshake has the same limit, counted before the first request's.
     pub first_request: Duration,
-    /// How long a connection, HTTP/1 or HTTP/2, may go without a request before it is closed; for HTTP/1 also
-    /// how long a request's headers may take to arrive. Longer than any proxy keeps an idle upstream connection, or
-    /// the proxy would race the close. So after its first request a slow client can hold a connection this long; the
-    /// cap and a proxy bound that.
+    /// How long a connection, HTTP/1 or HTTP/2, may go without a request starting or ending before it is closed
+    /// gracefully; for HTTP/1 also how long a request's headers may take to arrive.
     pub idle: Duration,
+    /// How long a graceful close, of the server or of an idle connection, waits for the responses in flight before it
+    /// closes the connection anyway. Without it a client that stops reading a response, or gives an HTTP/2 stream no
+    /// flow-control window, would hold its connection forever.
+    pub drain: Duration,
     /// The most connections served at once, counted from accept; one past it is closed at once.
     pub max_connections: usize,
 }
@@ -69,7 +66,7 @@ pub async fn serve(
     let signalled = handle.clone();
     tokio::spawn(async move {
         shutdown.await;
-        signalled.graceful_shutdown(Some(DRAIN_WITHIN));
+        signalled.graceful_shutdown(Some(limits.drain));
     });
     let permits = Arc::new(Semaphore::new(limits.max_connections));
     match tls {
@@ -80,7 +77,7 @@ pub async fn serve(
                 .map(|acceptor| Capped {
                     inner: acceptor.handshake_timeout(limits.first_request),
                     permits,
-                    idle: limits.idle,
+                    limits,
                 })
                 .serve(app.into_make_service())
                 .await
@@ -92,7 +89,7 @@ pub async fn serve(
                 .map(|acceptor| Capped {
                     inner: acceptor,
                     permits,
-                    idle: limits.idle,
+                    limits,
                 })
                 .serve(app.into_make_service())
                 .await
@@ -114,12 +111,12 @@ fn limit_slow_clients<A: Address, Acc>(mut server: Server<A, Acc>, limits: Limit
 }
 
 /// An acceptor that refuses a connection when `permits` has none left, and otherwise ties a permit to the
-/// connection's stream and an idle limit to its service.
+/// connection's stream and the idle limit to its service.
 #[derive(Clone)]
 struct Capped<A> {
     inner: A,
     permits: Arc<Semaphore>,
-    idle: Duration,
+    limits: Limits,
 }
 
 impl<A, I, S> Accept<I, S> for Capped<A>
@@ -138,7 +135,7 @@ where
     fn accept(&self, stream: I, service: S) -> Self::Future {
         let permit = Arc::clone(&self.permits).try_acquire_owned();
         let accepted = permit.is_ok().then(|| self.inner.accept(stream, service));
-        let idle = self.idle;
+        let Limits { idle, drain, .. } = self.limits;
         Box::pin(async move {
             let (Ok(permit), Some(accepted)) = (permit, accepted) else {
                 tracing::debug!("refused a connection: the connection limit is reached");
@@ -150,14 +147,15 @@ where
                     inner: stream,
                     _permit: permit,
                 },
-                IdleLimited::new(service, idle),
+                IdleLimited::new(service, idle, drain),
             ))
         })
     }
 }
 
 /// A connection's service, which closes the connection gracefully once the idle limit has passed since a request last
-/// started or ended on it. Graceful, so a request still in flight finishes first. The clones hyper makes of it per request share one [`ConnectionIdle`].
+/// started or ended on it, and for good once the drain time has passed after that. The clones hyper makes of it per
+/// request share one [`ConnectionIdle`].
 #[derive(Clone)]
 struct IdleLimited<S> {
     inner: S,
@@ -165,10 +163,10 @@ struct IdleLimited<S> {
 }
 
 impl<S> IdleLimited<S> {
-    fn new(inner: S, limit: Duration) -> Self {
+    fn new(inner: S, limit: Duration, drain: Duration) -> Self {
         Self {
             inner,
-            idle: Arc::new(ConnectionIdle::new(limit)),
+            idle: Arc::new(ConnectionIdle::new(limit, drain)),
         }
     }
 }
@@ -205,6 +203,7 @@ where
 /// watchdog.
 struct ConnectionIdle {
     limit: Duration,
+    drain: Duration,
     /// When a request last started or ended.
     last_activity: Mutex<Instant>,
     /// The watchdog's end signal, until the first request takes it to start the watchdog.
@@ -214,10 +213,11 @@ struct ConnectionIdle {
 }
 
 impl ConnectionIdle {
-    fn new(limit: Duration) -> Self {
+    fn new(limit: Duration, drain: Duration) -> Self {
         let (ended, unstarted) = oneshot::channel();
         Self {
             limit,
+            drain,
             last_activity: Mutex::new(Instant::now()),
             unstarted: Mutex::new(Some(unstarted)),
             _ended: ended,
@@ -238,15 +238,22 @@ impl ConnectionIdle {
         let Some(ended) = self.unstarted.lock().unwrap_or_else(PoisonError::into_inner).take() else {
             return;
         };
-        tokio::spawn(close_when_idle(Arc::downgrade(self), self.limit, ended, shutdown));
+        tokio::spawn(close_when_idle(
+            Arc::downgrade(self),
+            self.limit,
+            self.drain,
+            ended,
+            shutdown,
+        ));
     }
 }
 
-/// Closes the connection gracefully once the idle `limit` has passed since its last activity, or returns when the
-/// connection ends first: `ended` resolves when the state is dropped.
+/// Closes the connection gracefully once the idle `limit` has passed since its last activity, and for good if it is
+/// still open `drain` later; returns as soon as the connection ends: `ended` resolves when the state is dropped.
 async fn close_when_idle(
     state: Weak<ConnectionIdle>,
     limit: Duration,
+    drain: Duration,
     mut ended: oneshot::Receiver<()>,
     shutdown: ConnectionShutdown,
 ) {
@@ -261,7 +268,12 @@ async fn close_when_idle(
         }
         let Some(idle) = state.upgrade() else { return };
         if idle.last_activity().elapsed() >= limit {
+            drop(idle);
             shutdown.graceful_shutdown();
+            tokio::select! {
+                _ = &mut ended => {}
+                () = tokio::time::sleep(drain) => shutdown.shutdown(),
+            }
             return;
         }
     }
@@ -342,6 +354,7 @@ mod tests {
         Limits {
             first_request,
             idle,
+            drain: LONG,
             max_connections: 512,
         }
     }
@@ -576,6 +589,35 @@ mod tests {
 
         // Assert
         assert_that!((status, body.as_str()), eq((axum::http::StatusCode::OK, "ok")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn http2_closes_a_stalled_stream_after_the_idle_limit_and_the_drain() -> anyhow::Result<()> {
+        // Arrange
+        let ((addr, _stop, _task), cert) = start_tls(Limits {
+            drain: Duration::from_millis(200),
+            ..limits(LONG, Duration::from_millis(200))
+        })
+        .await?;
+        let tls = tls_client(addr, &cert, &[b"h2"]).await?;
+        // A window of 0, never raised, so the response's body can't be sent and its stream never ends.
+        let (send, connection) = h2::client::Builder::new()
+            .initial_window_size(0)
+            .handshake::<_, axum::body::Bytes>(tls)
+            .await?;
+        let connection = tokio::spawn(connection);
+        let request = axum::http::Request::get("https://localhost/healthz").body(())?;
+        let (response, _) = send.clone().ready().await?.send_request(request, true)?;
+        let response = tokio::time::timeout(BOUND, response).await??;
+
+        // Act
+        let closed = tokio::time::timeout(BOUND, connection).await;
+
+        // Assert
+        assert_that!(response.status(), eq(axum::http::StatusCode::OK));
+        assert_that!(closed, ok(anything()));
+        drop(send);
         Ok(())
     }
 

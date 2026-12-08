@@ -36,6 +36,10 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// How long a new connection has to send its first request, or finish a TLS handshake, before it is closed.
 const FIRST_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+/// How long a graceful close, of the server or of an idle connection, waits for open requests before closing the
+/// connection anyway. As long as the request timeout, so a request in flight finishes, while a connection that is only
+/// idle, or trickling a next request, can't hold the shutdown for the whole idle limit.
+const DRAIN_WITHIN: StdDuration = StdDuration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -155,6 +159,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
         serve::Limits {
             first_request: FIRST_REQUEST_TIMEOUT,
             idle: config.idle_timeout,
+            drain: DRAIN_WITHIN,
             max_connections: config.max_connections,
         },
     )
