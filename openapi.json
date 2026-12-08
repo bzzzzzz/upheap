@@ -21274,6 +21274,10 @@
           "allowed_actions"
         ],
         "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "True until the member has acted in the team: made it, joined it through an invite link or their groups, or\nchanged something in it since they were added. Their `email` is `\"\"` then, except in your own entry."
+          },
           "allowed_actions": {
             "type": "array",
             "items": {
@@ -21284,7 +21288,8 @@
             "type": "string"
           },
           "email": {
-            "type": "string"
+            "type": "string",
+            "description": "`\"\"` while the member is `added`, except in your own entry."
           },
           "joined_at": {
             "type": "integer",

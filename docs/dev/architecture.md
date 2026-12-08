@@ -665,7 +665,9 @@ it is refused at registration and on every request.
 4. Finding users to add is for admins of a shared team and is built so it can't list addresses: a name matches by
    word prefix, an email only when typed in full, and a match shows the email only when the email matched. An
    account whose address isn't confirmed is never found, and adding one is refused: whoever registered it may still
-   move it to another address, so the admin wouldn't be adding the address's owner.
+   move it to another address, so the admin wouldn't be adding the address's owner. A team shows a member's email to
+   teammates only once the member has acted in the team (made it, joined by link or groups, or changed something in
+   it since being added), read from the audit log, so adding someone doesn't reveal their address.
 5. An invite link is the one thing opened by holding its token, signed in or not. That shows the team's name and the
    maker's name and nothing else of the team. Joining checks the link under the team lock, so a revocation that
    commits while a join waits for the lock wins.

@@ -343,6 +343,37 @@ pub async fn count_joins_by_invite_link(
         .collect()
 }
 
+/// The time of each of `actors`' newest entry in the team's audit log, to tell whether a member has acted in the team
+/// since they joined. An actor with no entry in the team is absent from the map. One grouped query per
+/// [`IN_LIST_CHUNK`] actors, served by the `(team_id, actor_user_id, created_at)` index.
+pub async fn latest_entry_times_by_actor(
+    db: &impl ConnectionTrait,
+    team_id: TeamId,
+    actors: &[UserId],
+) -> Result<HashMap<UserId, Timestamp>, StoreError> {
+    let mut latest = HashMap::new();
+    for chunk in actors.chunks(IN_LIST_CHUNK) {
+        let rows: Vec<(String, i64)> = audit_log::Entity::find()
+            .select_only()
+            .column(audit_log::Column::ActorUserId)
+            .column_as(Expr::col(audit_log::Column::CreatedAt).max(), "latest")
+            .filter(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+            .filter(audit_log::Column::ActorUserId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .group_by(audit_log::Column::ActorUserId)
+            .into_tuple()
+            .all(db)
+            .await?;
+        for (actor, created_at) in rows {
+            let read = RowReader {
+                table: TABLE,
+                id: &actor,
+            };
+            latest.insert(UserId::from_uuid(read.uuid(&actor)?), read.timestamp(created_at)?);
+        }
+    }
+    Ok(latest)
+}
+
 fn to_entry(row: audit_log::Model) -> Result<AuditEntry, StoreError> {
     let read = RowReader {
         table: TABLE,

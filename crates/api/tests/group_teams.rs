@@ -192,6 +192,27 @@ async fn a_member_whose_groups_are_gone_is_removed_even_as_the_last_admin() -> R
 
 #[gtest]
 #[tokio::test]
+async fn a_member_who_joined_through_the_groups_is_not_added_and_their_email_shows() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let session = first_sign_in(&h, json!(["sre"])).await?;
+    let sam_id = user_id_of(&me(&h.app, &session).await?)?;
+
+    // Act
+    let team = h.app.send(Method::GET, &h.team_url, Some(&h.ana), None).await?;
+
+    // Assert
+    let sam_entry = team.body["members"]
+        .as_array()
+        .and_then(|members| members.iter().find(|m| m["user_id"] == sam_id.as_str()))
+        .context("Sam is not in the team")?;
+    expect_that!(sam_entry["added"], eq(&json!(false)));
+    expect_that!(sam_entry["email"], not(eq(&json!(""))));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_empty_list_removes_and_a_missing_claim_keeps() -> Result<()> {
     // Arrange
     let h = harness().await?;
