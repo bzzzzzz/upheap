@@ -137,8 +137,8 @@ The usual order of work
    Nothing loads from the network, images go in only as `data:` URLs, and a block
    holds at most 256 KB. The frame grows to the height of the content. Only the body may fill the window
    (`min-height: 100vh`): anything else sized to it (`100vh` on another element, `height: 100%`, a `flex: 1` child of
-   a full-height body) grows the frame to its cap. To show HTML as code, use another info string, such as `text`. For
-   example:
+   a full-height body) grows the frame to its cap. `<plaintext>` isn't supported: the frame doesn't grow to
+   fit it. To show HTML as code, use another info string, such as `text`. For example:
 
    ```html
    <style>b{color:#d97706}</style><b>Hello</b>

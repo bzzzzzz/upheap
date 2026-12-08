@@ -4,6 +4,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use domain::document::{BlockKind, fence_content};
+use domain::html_tail::close_left_open;
 use service::ServiceError;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -23,7 +24,7 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 ///
 /// The hash is `base64(sha256(...))` of the text between `<script>` and `</script>` in `HEIGHT_SCRIPT`, and it must
 /// change with that text.
-const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-6RDeRqN/HKjf4mCxTe60IskZUrevhNOSSDY8fL6R2u4='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
+const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
 
 /// Appended after the block's HTML, so a `<!doctype html>` page stays in standards mode: tells the page showing the
 /// frame how tall the content is. `"*"` because the frame's origin is opaque and it doesn't know the app's; the
@@ -38,10 +39,13 @@ const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src '
 /// down, and a box that clips its overflow counts with its own bottom only. Every box, shown or hidden, is watched for
 /// resizes, so a menu that CSS shows (`:hover`, `:checked`) is measured, and the body for changes, since a body that
 /// fills the window doesn't resize when its content does. A change in the body is reported only if the height moved.
-const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const d=document.documentElement,b=document.body,px=(s,p)=>parseFloat(s[p])||0;let last;
+///
+/// The root and the body come from `Document`'s own getters, and the range from its constructor: the block's elements
+/// with a `name` (`<img name="body">`) shadow `document`'s properties of that name.
+const HEIGHT_SCRIPT: &str = r#"<script>(()=>{const g=p=>Object.getOwnPropertyDescriptor(Document.prototype,p).get.call(document),d=g("documentElement"),b=g("body"),px=(s,p)=>parseFloat(s[p])||0;let last;
 const height=()=>{if(!b)return d.scrollHeight;const bs=getComputedStyle(b),lead=(px(bs,"lineHeight")||1.2*px(bs,"fontSize"))/2;let end=0;
 const walk=p=>{for(const n of p.childNodes){
-if(n.nodeType===3){if(p===b&&n.textContent.trim()){const r=document.createRange();r.selectNode(n);end=Math.max(end,r.getBoundingClientRect().bottom+lead);}continue;}
+if(n.nodeType===3){if(p===b&&n.textContent.trim()){const r=new Range();r.selectNode(n);end=Math.max(end,r.getBoundingClientRect().bottom+lead);}continue;}
 if(n.nodeType!==1)continue;const s=getComputedStyle(n);if(s.position==="fixed")continue;o.observe(n);if(s.display==="none")continue;
 end=Math.max(end,n.getBoundingClientRect().bottom+px(s,"marginBottom")+(p===b&&s.display.startsWith("inline")?lead:0));if(s.overflowY==="visible")walk(n);}};
 walk(b);const ds=getComputedStyle(d);
@@ -50,8 +54,9 @@ const post=always=>{const h=height();if(always||h!==last)parent.postMessage({uph
 const o=new ResizeObserver(()=>post(true));o.observe(d);
 if(b)new MutationObserver(()=>post(false)).observe(b,{childList:true,subtree:true,attributes:true,characterData:true});})();</script>"#;
 
-/// An `html` block of a version of a document, as a page: the content of its fence, then a script that reports the
-/// page's height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
+/// An `html` block of a version of a document, as a page: the content of its fence, then what closes a comment, a tag or
+/// a `<textarea>` it leaves open, so the script after it isn't read as text, then a script that reports the page's
+/// height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
 /// nothing in it acts as the reader. `{document}` and `{version}` are numbers, `{key}` is the block's key in that
 /// version. Only a block of kind `frame` is served: no other kind is ever sent as HTML.
 ///
@@ -93,5 +98,7 @@ async fn read_block(
         (header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache")),
         (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
     ];
-    Ok((headers, fence_content(&block.text) + HEIGHT_SCRIPT).into_response())
+    let html = fence_content(&block.text);
+    let closer = close_left_open(&html);
+    Ok((headers, html + &closer + HEIGHT_SCRIPT).into_response())
 }

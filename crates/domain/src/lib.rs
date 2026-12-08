@@ -15,6 +15,7 @@ pub mod due;
 pub mod email_change;
 pub mod handle;
 pub mod heap;
+pub mod html_tail;
 pub mod ids;
 pub mod invite_link;
 pub mod item;

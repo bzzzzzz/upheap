@@ -1077,7 +1077,7 @@ async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Re
     expect_that!(
         header("content-security-policy"),
         some(eq(
-            "sandbox allow-scripts; default-src 'none'; script-src 'sha256-6RDeRqN/HKjf4mCxTe60IskZUrevhNOSSDY8fL6R2u4='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+            "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
         ))
     );
     expect_that!(header("cache-control"), some(eq("private, no-cache")));
@@ -1092,6 +1092,34 @@ async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Re
     expect_that!(code.status, eq(StatusCode::NOT_FOUND));
     expect_that!(unknown_key.status, eq(StatusCode::NOT_FOUND));
     expect_that!(unknown_version.status, eq(StatusCode::NOT_FOUND));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_html_block_left_open_at_its_end_is_closed_before_the_height_script() -> Result<()> {
+    // Arrange
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    let source = "```html\n<p>Notes</p><textarea>draft\n```\n";
+    let published = publish(&app, &session, &path, "Mockup", source).await?;
+    let frame_key = published.body["blocks"][0]["key"].as_str().context("frame key")?;
+
+    // Act
+    let served = app
+        .send_with(
+            Method::GET,
+            &format!("{path}/1/versions/1/blocks/{frame_key}"),
+            Some(&session),
+            None,
+            &[("sec-fetch-dest", "iframe")],
+        )
+        .await?;
+
+    // Assert
+    expect_that!(served.status, eq(StatusCode::OK));
+    let body = String::from_utf8(served.raw)?;
+    expect_that!(body, starts_with("<p>Notes</p><textarea>draft\n</textarea><script>"));
     Ok(())
 }
 
