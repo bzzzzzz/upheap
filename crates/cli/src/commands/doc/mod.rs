@@ -268,6 +268,31 @@ pub(crate) enum AuthorMarks {
     RelativeTo(Option<Uuid>),
 }
 
+impl AuthorMarks {
+    /// The marks a command prints authors with in human output: inside a run (`UPHEAP_RUN` set), relative to
+    /// `holder`, the item's [`holder`](api_types::common::ItemDto::holder), so a teammate who took the person's name
+    /// still reads as a teammate; outside a run, none, and nothing changes. The run's brief marks the same way.
+    pub(crate) fn for_run(app: &App, holder: Option<&UserRefDto>) -> Self {
+        if app.env.run.is_some() {
+            Self::RelativeTo(holder.map(|user| user.id))
+        } else {
+            Self::Off
+        }
+    }
+}
+
+impl HeapApi<'_> {
+    /// [`AuthorMarks::for_run`] for a command whose response doesn't carry the item's holder: inside a run, with
+    /// human output, it reads the item with `key` (typed as `typed`) for it; otherwise it reads nothing.
+    pub async fn run_marks(&self, app: &App, typed: &str, key: &str, human: bool) -> Result<AuthorMarks, CliError> {
+        if app.env.run.is_none() || !human {
+            return Ok(AuthorMarks::Off);
+        }
+        let item = self.get_item(typed, key).await?;
+        Ok(AuthorMarks::for_run(app, item.value.holder.as_ref()))
+    }
+}
+
 /// Who published a version: the person, or `Ada's agent` for a run, as the web app names them. With marks, the mark
 /// comes first, before a name anyone could write a mark into: `(the person) Ada`, `(a teammate's agent) Bo's agent`.
 pub(crate) fn publisher(created_by: Option<&UserRefDto>, run_id: Option<Uuid>, marks: AuthorMarks) -> String {
@@ -311,8 +336,8 @@ pub(super) fn parse_comment_number(raw: &str) -> Result<u32, String> {
 
 /// A row for each document of the item `key`: its name, its latest title, its latest version and who published that,
 /// with when, and how many comments it has, as `3 comments, 1 new` (new since its latest version was published), or
-/// nothing when it has none. `doc list` and `item show` print these.
-pub(crate) fn document_rows(key: &str, documents: &[DocumentDto]) -> Vec<Vec<Cell>> {
+/// nothing when it has none, the publisher marked as `marks` says. `doc list` and `item show` print these.
+pub(crate) fn document_rows(key: &str, documents: &[DocumentDto], marks: AuthorMarks) -> Vec<Vec<Cell>> {
     documents
         .iter()
         .filter_map(|document| {
@@ -323,7 +348,7 @@ pub(crate) fn document_rows(key: &str, documents: &[DocumentDto]) -> Vec<Vec<Cel
                 Cell::new(format!("v{}", latest.number)),
                 Cell::new(format!(
                     "{}, {}",
-                    publisher(latest.created_by.as_ref(), latest.run_id, AuthorMarks::Off),
+                    publisher(latest.created_by.as_ref(), latest.run_id, marks),
                     latest.created_label
                 )),
                 Cell::new(comment_count(document)),

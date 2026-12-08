@@ -497,6 +497,56 @@ async fn a_token_the_username_step_saw_first_is_still_synced() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn an_older_token_never_synced_doesnt_put_the_person_back() -> Result<()> {
+    // Arrange: Sam joined Ops through the group, holds back token A that names it, and token B, issued after A, took
+    // them out of the group.
+    let h = harness().await?;
+    let app = ops_managed_by_sre(&h).await?;
+    let first = token(&h, issued_before(sam(), 20))?;
+    register(&app, &first).await?;
+    let joined = get(&app, "/api/v1/me", Some(&first)).await?;
+    let older = token(&h, issued_before(sam(), 10))?;
+    let newer = token(&h, sam().with_claim("groups", json!([])))?;
+    let left = get(&app, "/api/v1/me", Some(&newer)).await?;
+
+    // Act
+    let held_back = get(&app, "/api/v1/me", Some(&older)).await?;
+
+    // Assert: A still signs Sam in, but its groups don't apply.
+    expect_that!(in_ops(&joined), eq(true));
+    expect_that!(in_ops(&left), eq(false));
+    expect_that!(held_back.status, eq(StatusCode::OK));
+    expect_that!(in_ops(&held_back), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_older_token_doesnt_undo_the_groups_of_the_registration() -> Result<()> {
+    // Arrange: Sam left the group before registering, and holds back a token from before that names it.
+    let h = harness().await?;
+    let app = ops_managed_by_sre(&h).await?;
+    let older = token(&h, issued_before(sam(), 10))?;
+    let newer = token(&h, sam().with_claim("groups", json!([])))?;
+    register(&app, &newer).await?;
+
+    // Act
+    let held_back = get(&app, "/api/v1/me", Some(&older)).await?;
+
+    // Assert
+    expect_that!(held_back.status, eq(StatusCode::OK));
+    expect_that!(in_ops(&held_back), eq(false));
+    Ok(())
+}
+
+/// `claims` in a token issued `minutes` before now.
+fn issued_before(mut claims: Claims, minutes: i64) -> Claims {
+    claims.fault.issued_before = Some(ChronoDuration::minutes(minutes));
+    claims
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_sync_that_failed_is_tried_again_on_the_next_request() -> Result<()> {
     // Arrange: Sam is not in Ops, and a token that names `sre` comes while the account is turned off.
     let h = harness().await?;

@@ -93,7 +93,8 @@ accounts. People have no password in Upheap.
 
 Groups and teams work as in [Teams from groups](#teams-from-groups), from the groups claim of the ID token
 (`UPHEAP_OIDC_GROUPS_CLAIM`): they sync once for each new token, and a proxy mints one at each sign-in or refresh, not
-on every request. [SCIM](#provisioning-over-scim) works as it does with the provider.
+on every request. A token issued before one already synced leaves the teams as they are, so an older token someone
+kept can't put them back in a team. [SCIM](#provisioning-over-scim) works as it does with the provider.
 
 The CLI has two ways in, and you pick one.
 

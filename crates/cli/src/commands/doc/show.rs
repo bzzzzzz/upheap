@@ -5,7 +5,7 @@
 use api_types::documents::{DocumentBlockKindDto, DocumentVersionDto};
 use clap::Args;
 
-use super::{AuthorMarks, document_link, publisher};
+use super::{document_link, publisher};
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs};
@@ -46,6 +46,9 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
     let read = api
         .get_documents::<DocumentVersionDto>(&name.item_typed, &at.key, Some((name.number, args.version)))
         .await?;
+    let marks = api
+        .run_marks(app, &name.item_typed, &at.key, out.mode() == Mode::Human)
+        .await?;
     let version = &read.value;
     match out.mode() {
         Mode::Json => out.json(&read.body)?,
@@ -56,7 +59,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
                 "v{} of {} · {}, {}",
                 version.number,
                 version.document.versions.len(),
-                publisher(version.created_by.as_ref(), version.run_id, AuthorMarks::Off),
+                publisher(version.created_by.as_ref(), version.run_id, marks),
                 version.created_label
             ))?;
             out.line(&document_link(&server, &heap, &at.key, name.number))?;

@@ -100,16 +100,29 @@ pub async fn cli_in_a_run(
     item: &str,
     working_dir: &std::path::Path,
 ) -> Result<TestCli> {
+    cli_in_a_run_in(server, user, HEAP, item, working_dir).await
+}
+
+/// A CLI in a run claimed on `item` in `heap` (`team/slug`), with `working_dir` as its working directory.
+pub async fn cli_in_a_run_in(
+    server: &TestServer,
+    user: &TestUser,
+    heap: &str,
+    item: &str,
+    working_dir: &std::path::Path,
+) -> Result<TestCli> {
+    let (team, slug) = heap.split_once('/').context("a heap is team/slug")?;
     server
         .send(
             user,
             "POST",
-            &format!("/teams/ada/heaps/personal/items/{item}/turn"),
+            &format!("/teams/{team}/heaps/{slug}/items/{item}/turn"),
             Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
-    let mut cli = cli_in_heap(server, user).await?;
-    cli.run(&["work", "accept", HEAP]).await;
+    let mut cli = TestCli::signed_in(server, user).await?;
+    cli.env.heap = Some(heap.to_owned());
+    cli.run(&["work", "accept", heap]).await;
     let claimed = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claimed.stdout.trim().to_owned());
     cli.env.working_dir = Some(working_dir.to_path_buf());

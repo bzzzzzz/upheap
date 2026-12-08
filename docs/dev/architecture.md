@@ -379,9 +379,9 @@ is checked against the view as usual; each child is ranked with the parent's vie
 parent's own tags or parameters matches nothing there, and a child that can't hold a filtered option is left out.
 Then the view's sort applies to the merged groups, with the parent's parameters.
 
-The closed items and the history across the same heaps are not merges of per-heap reads. The history is one query
-over all the heaps; the closed items are one query per chunk of heap IDs, with the pages merged. Both are paged by the
-cursor a single heap's read uses, and each row is then built as its own heap builds it. The history reads each team's heaps with the actions the caller's role in that team may see.
+The closed items and the history across the same heaps are not merges of per-heap reads. Each is one query per chunk
+of heap IDs, with the pages merged, and both are paged by the cursor a single heap's read uses. Each row is then built
+as its own heap builds it. The history reads each team's heaps with the actions the caller's role in that team may see.
 
 ### Session-stable order
 
@@ -582,7 +582,9 @@ registration and on every request.
    client can't make itself a personal token or approve more access.
    - Each request's token is checked by the `openidconnect` crate against the issuer's keys, fetched through
      discovery and fetched again for an unknown key at most once a minute. Verified claims are kept by the token's
-     hash until it expires, so the person's groups sync once per new token.
+     hash until it expires, so the person's groups sync once per new token. A token issued before the newest one
+     synced for the identity (its `iat`, kept on the identity) leaves the groups as they are, so a token held back
+     can't undo a newer one.
    - There is no web session, and a session cookie is never read. The account and the deactivation check run on
      every request.
    - The CSRF rule still applies: a browser's proxy adds the header to forged requests too.
@@ -867,8 +869,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
      made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
      after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
-     Steps, comments and replies in the brief are marked relative to the turn's holder by user ID, mark first, since
-     anyone can set their display name to anything.
+     Steps, comments, replies and document authors in the brief are marked relative to the turn's holder by user
+     ID, mark first, since anyone can set their display name to anything. A step is marked by who added it. The
+     commands an agent reads the item back with inside a run (`UPHEAP_RUN` set: `item show`, `comment list`,
+     `doc list`, `doc show`, `doc comments`) mark them the same way in human output, relative to the item's holder;
+     outside a run, and in JSON, nothing is marked.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is
