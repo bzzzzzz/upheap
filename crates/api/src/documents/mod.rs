@@ -47,7 +47,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "`heap_archived`, `too_many_documents` (the item has 50), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
-        (status = 422, description = "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)", body = Problem),
+        (status = 422, description = "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)", body = Problem),
     ))]
 async fn publish_document(
     State(state): State<AppState>,
@@ -74,7 +74,7 @@ async fn publish_document(
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item or document", body = Problem),
         (status = 409, description = "`heap_archived`, `too_many_versions` (the document has 500), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
-        (status = 422, description = "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)", body = Problem),
+        (status = 422, description = "A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`)", body = Problem),
     ))]
 async fn publish_document_version(
     State(state): State<AppState>,
