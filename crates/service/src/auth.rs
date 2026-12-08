@@ -645,7 +645,8 @@ impl Services {
     /// Housekeeping after a sign-in: deletes a few sessions that have expired, and with them the ID tokens they kept.
     /// A few per sign-in keep up with the sessions sign-ins open. A failure is logged and never fails the sign-in.
     pub(crate) async fn delete_expired_sessions(&self) {
-        if let Err(error) = store::sessions::delete_expired_sessions(&self.db, self.now(), 10).await {
+        const BATCH: u64 = 10;
+        if let Err(error) = store::sessions::delete_expired_sessions(&self.db, self.now(), BATCH).await {
             tracing::warn!(?error, "can't delete expired sessions");
         }
     }

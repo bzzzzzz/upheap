@@ -106,7 +106,9 @@ pub async fn delete_session(db: &impl ConnectionTrait, token_hash: &str) -> Resu
 
 /// Deletes up to `batch` sessions that expired by `now`, with the ID tokens they kept, and returns how many.
 ///
-/// The keys are read first and then deleted, as for provider sign-ins, so the delete locks rows by key.
+/// The keys are read first and then deleted, as for provider sign-ins, so the delete locks rows by key. With no index
+/// on `sessions.expires_at` the read scans the table while fewer than `batch` rows have expired; there is about a row
+/// per sign-in in a session's lifetime, so that stays small.
 pub async fn delete_expired_sessions(db: &impl ConnectionTrait, now: Timestamp, batch: u64) -> Result<u64, StoreError> {
     let expired = sessions::Column::ExpiresAt.lte(now.as_millis());
     let keys: Vec<String> = sessions::Entity::find()

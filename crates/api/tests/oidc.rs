@@ -668,6 +668,33 @@ async fn a_sign_in_that_wasnt_verified_has_no_username_step() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_secure_server_reads_only_the_prefixed_sign_in_cookie() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let started = begin(&h.app, None).await?;
+    finish(&h, &started, sam()).await?;
+
+    // Act
+    let unprefixed = h
+        .app
+        .send_with(
+            Method::GET,
+            "/api/v1/auth/oidc/pending",
+            None,
+            None,
+            &[("cookie", &format!("upheap_oidc={}", started.cookie))],
+        )
+        .await?;
+    let prefixed = pending(&h.app, &started.cookie).await?;
+
+    // Assert
+    expect_that!(unprefixed.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(prefixed.status, eq(StatusCode::OK));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_cli_authorization_request_is_the_page_to_return_to() -> Result<()> {
     let h = harness().await?;
     let path = format!(
