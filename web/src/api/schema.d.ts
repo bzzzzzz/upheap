@@ -357,7 +357,9 @@ export interface paths {
          *     `invite_link_ended` or `invite_link_revoked` when the link isn't working at this moment, even if the username is
          *     also taken. Sets the session cookie, replacing any the caller had. The link keeps working for others.
          * @description On a server with mail set up nobody is signed in: the account is made and joined, a confirmation link is mailed
-         *     to its address, and the answer is `202` with no cookie.
+         *     to its address, and the answer is `202` with no cookie. An address that already has an account gets the same
+         *     `202`: nothing is made, nobody joins, and its owner is mailed a notice, so the link can't be used to test
+         *     addresses.
          */
         post: operations["register_by_invite"];
         delete?: never;
@@ -7456,7 +7458,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`), or `handle_taken` (`field` `username`) */
+            /** @description `invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`) */
             409: {
                 headers: {
                     [name: string]: unknown;
