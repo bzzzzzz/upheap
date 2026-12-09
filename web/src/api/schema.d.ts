@@ -174,7 +174,7 @@ export interface paths {
         };
         /**
          * Starts a sign-in: sends the browser to the provider.
-         * @description A link to follow, not a request to make. Sets the `upheap_oidc` cookie that the callback and the username step
+         * @description A link to follow, not a request to make. Sets the sign-in cookie that the callback and the username step
          *     read. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to
          *     `provider_unreachable`.
          */
@@ -1174,8 +1174,8 @@ export interface paths {
         head?: never;
         /**
          * Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under
-         *     another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
-         *     need an admin, the context and links any member. A body that sets a field the caller may not change is refused whole
+         *     another heap of the team; send the heap's `version` in `If-Match`. The name, slug, context, links, `agents_prepare`
+         *     and `parent_id` need an admin. A body that sets a field the caller may not change is refused whole
          *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
          *     parent) follows the team's name and slug, so a new name or slug on it is refused.
          */
@@ -3921,7 +3921,7 @@ export interface components {
          * @description An action the caller can take on a heap.
          * @enum {string}
          */
-        HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
+        HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_links" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
         /** @description A named place that may be useful for the heap's work: a repository, docs, a dashboard. */
         HeapLink: {
             /** @description 1 to 200 characters, one line. Unique within the heap. */
@@ -3947,14 +3947,11 @@ export interface components {
         HeapPatchRequest: {
             /** @description Whether agents prepare new notes. Needs an admin. */
             agents_prepare?: boolean | null;
-            /**
-             * @description At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug
-             *     need an admin.
-             */
+            /** @description At most 20,000 characters, trimmed; blank or `null` clears it. Needs an admin. */
             context?: string | null;
             /**
-             * @description The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Any member may
-             *     change it. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
+             * @description The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Needs an
+             *     admin. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
              *     `http` or `https` one of up to 2,000 characters.
              */
             links?: components["schemas"]["HeapLink"][] | null;

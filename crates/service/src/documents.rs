@@ -602,7 +602,7 @@ fn summaries(versions: Vec<DocumentVersion>, users: &HashMap<UserId, User>) -> V
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use domain::document::BlockKind;
     use domain::document_diff::BlockChange;
@@ -610,7 +610,7 @@ mod tests {
 
     use super::*;
     use crate::diff_budget::READ_DIFF_BUDGET;
-    use crate::diff_budget::costly::{random_words, reordered_pair};
+    use crate::diff_budget::costly::{SLACK, random_words, reordered_pair};
 
     fn paragraph(key: String, text: String) -> BlockSide {
         BlockSide {
@@ -632,8 +632,8 @@ mod tests {
 
         let blocks = diff_within_budget(&old, &new);
 
-        // The budget, and time to diff the keys and copy the blocks around it.
-        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
+        // The budget, and time to diff the keys and copy the blocks around it (see SLACK).
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + SLACK));
         expect_that!(
             blocks,
             each(all!(
@@ -657,7 +657,7 @@ mod tests {
 
         let blocks = diff_within_budget(&old, &new);
 
-        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + SLACK));
         expect_that!(blocks.len(), eq(40_000));
         expect_that!(blocks, each(field!(DiffBlock.change, eq(&BlockChange::Changed))));
     }

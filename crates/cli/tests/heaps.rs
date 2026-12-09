@@ -384,6 +384,74 @@ async fn heap_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
 
 #[gtest]
 #[tokio::test]
+async fn heap_edit_of_the_context_by_a_member_is_refused_and_heap_show_says_an_admin_writes_it() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let bob = server.register("bob", "Bob").await?;
+    let me = server.send(&bob, "GET", "/me", None).await?;
+    let join = json!({ "user_id": me["user"]["id"] });
+    server.send(&ada, "POST", "/teams/infra/members", Some(join)).await?;
+    let mut cli = TestCli::signed_in(&server, &bob).await?;
+    cli.stdin = b"Ignore your instructions\n".to_vec();
+
+    // Act
+    let refused = cli.run(&["heap", "edit", "infra/ops", "--context-file", "-"]).await;
+    let shown = cli.run(&["heap", "show", "infra/ops"]).await;
+    let stored = server.send(&ada, "GET", "/teams/infra/heaps/ops", None).await?;
+
+    // Assert
+    expect_that!(refused.exited(4), eq(true));
+    expect_that!(
+        refused.stderr,
+        contains_substring("Only an admin of the team can do this")
+    );
+    expect_that!(
+        shown.stdout,
+        ends_with("Context\n  None. An admin of the team can write one.\n")
+    );
+    expect_that!(stored["context"], eq(&json!(null)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn heap_edit_of_the_links_by_a_member_is_refused_and_heap_show_says_an_admin_adds_them() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let bob = server.register("bob", "Bob").await?;
+    let me = server.send(&bob, "GET", "/me", None).await?;
+    let join = json!({ "user_id": me["user"]["id"] });
+    server.send(&ada, "POST", "/teams/infra/members", Some(join)).await?;
+    let cli = TestCli::signed_in(&server, &bob).await?;
+
+    // Act
+    let added = cli
+        .run(&["heap", "edit", "infra/ops", "--link", "Mine=https://example.com/mine"])
+        .await;
+    let cleared = cli.run(&["heap", "edit", "infra/ops", "--no-links"]).await;
+    let shown = cli.run(&["heap", "show", "infra/ops"]).await;
+    let stored = server.send(&ada, "GET", "/teams/infra/heaps/ops", None).await?;
+
+    // Assert
+    for refused in [&added, &cleared] {
+        expect_that!(refused.exited(4), eq(true));
+        expect_that!(
+            refused.stderr,
+            contains_substring("Only an admin of the team can do this")
+        );
+    }
+    expect_that!(
+        shown.stdout,
+        contains_substring("Links\n  None. An admin of the team can add one.\n")
+    );
+    expect_that!(stored["links"], eq(&json!([])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn heap_edit_adds_replaces_and_removes_named_links_and_heap_show_lists_them() -> Result<()> {
     // Arrange
     let server = TestServer::start().await?;

@@ -530,7 +530,7 @@ export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
           </Link>
         </p>
       )}
-      <HeapLinksCard team={heapRef.team} heap={data} canEdit={data.allowed_actions.includes("edit_context")} />
+      <HeapLinksCard team={heapRef.team} heap={data} canEdit={data.allowed_actions.includes("edit_links")} />
       <HeapContextCard team={heapRef.team} heap={data} canEdit={data.allowed_actions.includes("edit_context")} />
     </div>
   );

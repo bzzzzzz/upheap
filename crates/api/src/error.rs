@@ -23,7 +23,7 @@ use domain::question::QuestionError;
 use domain::ranking::PlaceError;
 use domain::run::{RunError, RunForbidden};
 use domain::step::StepError;
-use domain::team::TeamError;
+use domain::team::{Role, TeamError};
 use domain::turn::TurnError;
 use domain::validation::Field;
 use service::ServiceError;
@@ -199,6 +199,11 @@ fn classify_service(err: &ServiceError) -> Classified {
     match err {
         ServiceError::Invalid(invalid) => classify_validation(invalid),
         ServiceError::NotFound => simple(StatusCode::NOT_FOUND, "not_found", Category::Permission),
+        // Every member holds the other permissions, so a refusal is for one only an admin holds: say so.
+        ServiceError::Forbidden(permission) if !permission.is_granted_to(Role::Member) => Classified {
+            title: "Only an admin of the team can do this".to_owned(),
+            ..simple(StatusCode::FORBIDDEN, "forbidden", Category::Permission)
+        },
         ServiceError::Forbidden(_) => simple(StatusCode::FORBIDDEN, "forbidden", Category::Permission),
         ServiceError::Unauthenticated => simple(StatusCode::UNAUTHORIZED, "unauthenticated", Category::Permission),
         ServiceError::TokenRevoked { reason } => Classified {

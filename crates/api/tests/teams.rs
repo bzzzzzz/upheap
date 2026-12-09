@@ -97,6 +97,7 @@ async fn a_new_team_has_its_creator_as_admin_and_a_root_heap() -> Result<()> {
     expect_that!(
         team["heaps"][0]["allowed_actions"],
         eq(&json!([
+            "edit_links",
             "edit_context",
             "edit_weights",
             "set_agents_prepare",

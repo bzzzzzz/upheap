@@ -1,7 +1,7 @@
 //! `upheap heap show [<heap>]`: a heap's name, where it sits in its team's tree, your priority for it, its ranking
 //! weights, its links and its context.
 
-use api_types::heaps::{HeapDto, HeapWeightsDto};
+use api_types::heaps::{HeapActionDto, HeapDto, HeapWeightsDto};
 use api_types::me::MeDto;
 use api_types::parameters::{ParameterDto, ParameterListDto};
 use api_types::tags::TagListDto;
@@ -136,10 +136,14 @@ fn render(
     out.line("")?;
     out.line_toned("Links", Tone::Strong)?;
     if heap.links.is_empty() {
-        out.line_toned(
-            &format!("  None. Add one with: upheap heap edit {handle} --link \"<name>=<url>\""),
-            Tone::Dim,
-        )?;
+        let hint = if heap.allowed_actions.contains(&HeapActionDto::EditLinks) {
+            format!("  None. Add one with: upheap heap edit {handle} --link \"<name>=<url>\"")
+        } else if heap.archived_at.is_none() {
+            "  None. An admin of the team can add one.".to_owned()
+        } else {
+            "  None.".to_owned()
+        };
+        out.line_toned(&hint, Tone::Dim)?;
     } else {
         let rows: Vec<Vec<Cell>> = heap
             .links
@@ -158,10 +162,15 @@ fn render(
                 out.line(&line)?;
             }
         }
-        None => out.line_toned(
+        None if heap.allowed_actions.contains(&HeapActionDto::EditContext) => out.line_toned(
             &format!("  None. Write one with: upheap heap edit {handle} --context-file <file>"),
             Tone::Dim,
         )?,
+        // On an active heap only an admin is offered the context; on an archived one nobody writes it.
+        None if heap.archived_at.is_none() => {
+            out.line_toned("  None. An admin of the team can write one.", Tone::Dim)?;
+        }
+        None => out.line_toned("  None.", Tone::Dim)?,
     }
     Ok(())
 }

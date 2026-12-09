@@ -24,7 +24,11 @@ use utoipa::IntoParams;
 use crate::CookieSettings;
 use crate::{ApiError, AppState};
 
+/// The session cookie's name over plain HTTP, and the one a secure server read before the prefix, for one release.
 pub(crate) const SESSION_COOKIE: &str = "heap_session";
+/// The session cookie's name when cookies are `Secure`. A browser takes a `__Host-` cookie only from this host, with
+/// `Path=/` and no `Domain`, so a sibling subdomain can't plant one that signs the person in to another account.
+const SECURE_SESSION_COOKIE: &str = "__Host-heap_session";
 pub(crate) const CSRF_HEADER: &str = "x-csrf-protection";
 pub(crate) const TIME_ZONE_HEADER: &str = "time-zone";
 /// The run an agent writes in, set by the CLI when `UPHEAP_RUN` is.
@@ -198,7 +202,10 @@ impl FromRequestParts<AppState> for SessionUser {
                 let token = proxy.own_token(&parts.headers).ok_or(ApiError::ProxyAuthMissing)?;
                 (state.services.authenticate_proxy(token, Audience::Proxy).await?, None)
             }
-            None => (session_principal(parts, state).await?, session_token(&parts.headers)),
+            None => (
+                session_principal(parts, state).await?,
+                session_token(&parts.headers, &state.cookies),
+            ),
         };
         tracing::Span::current().record("user_id", tracing::field::display(principal.user_id));
         Ok(Self(principal, session))
@@ -236,7 +243,7 @@ impl FromRequestParts<AppState> for MaybeUser {
 }
 
 async fn session_principal(parts: &Parts, state: &AppState) -> Result<Principal, ApiError> {
-    let token = session_token(&parts.headers).ok_or(ServiceError::Unauthenticated)?;
+    let token = session_token(&parts.headers, &state.cookies).ok_or(ServiceError::Unauthenticated)?;
     Ok(state.services.authenticate_session(&token).await?)
 }
 
@@ -275,9 +282,16 @@ fn bearer_token(headers: &HeaderMap) -> Option<OAuthSecret> {
     valid.then(|| OAuthSecret::from_client(token.to_owned()))
 }
 
-/// The session token from the `Cookie` header, if there is one.
-pub(crate) fn session_token(headers: &HeaderMap) -> Option<SessionToken> {
-    cookie_value(headers, SESSION_COOKIE).map(SessionToken::from_client)
+/// The session token from the `Cookie` header, if there is one. When cookies are `Secure`, the `__Host-` cookie wins
+/// over an unprefixed one, which is read only when there is none: sessions opened before the prefix stay signed in
+/// for one release.
+pub(crate) fn session_token(headers: &HeaderMap, settings: &CookieSettings) -> Option<SessionToken> {
+    let value = if settings.secure {
+        cookie_value(headers, SECURE_SESSION_COOKIE).or_else(|| cookie_value(headers, SESSION_COOKIE))
+    } else {
+        cookie_value(headers, SESSION_COOKIE)
+    };
+    value.map(SessionToken::from_client)
 }
 
 /// The value of the cookie called `name` in the `Cookie` headers, if there is one.
@@ -292,24 +306,39 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
-/// A `Set-Cookie` value that stores `token` as the session cookie.
-pub(crate) fn session_cookie(token: &SessionToken, settings: &CookieSettings) -> Option<HeaderValue> {
+/// The name a cookie goes by under `settings`: with the `__Host-` prefix when it is `Secure`.
+fn cookie_name(settings: &CookieSettings, plain: &'static str, secure: &'static str) -> &'static str {
+    if settings.secure { secure } else { plain }
+}
+
+/// A `Set-Cookie` value for the cookie `name`, at `Path=/` as the `__Host-` prefix needs.
+fn set_cookie(name: &str, value: &str, max_age: u64, settings: &CookieSettings) -> Option<HeaderValue> {
     let secure = if settings.secure { "; Secure" } else { "" };
-    let max_age = settings.max_age.as_secs();
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}",
-        token.expose()
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
     .ok()
 }
 
-/// A `Set-Cookie` value that removes the session cookie.
-pub(crate) fn clear_session_cookie(settings: &CookieSettings) -> HeaderValue {
-    let secure = if settings.secure { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
-    ))
-    .unwrap_or_else(|_| HeaderValue::from_static("heap_session=; Path=/; Max-Age=0"))
+/// A `Set-Cookie` value that stores `token` as the session cookie.
+pub(crate) fn session_cookie(token: &SessionToken, settings: &CookieSettings) -> Option<HeaderValue> {
+    let name = cookie_name(settings, SESSION_COOKIE, SECURE_SESSION_COOKIE);
+    set_cookie(name, token.expose(), settings.max_age.as_secs(), settings)
+}
+
+/// The `Set-Cookie` values that remove the session cookie: when cookies are `Secure`, the unprefixed one from before
+/// the prefix too, so signing out doesn't leave an older session behind it.
+pub(crate) fn clear_session_cookies(settings: &CookieSettings) -> Vec<HeaderValue> {
+    if settings.secure {
+        vec![
+            HeaderValue::from_static("__Host-heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"),
+            HeaderValue::from_static("heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"),
+        ]
+    } else {
+        vec![HeaderValue::from_static(
+            "heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+        )]
+    }
 }
 
 /// The `Time-Zone` request header, documented once.
@@ -385,31 +414,31 @@ pub(crate) async fn require_csrf_header(request: Request, next: Next) -> Respons
     next.run(request).await
 }
 
-pub(crate) const OIDC_COOKIE: &str = "upheap_oidc";
-/// The cookie of a sign-in through the provider reaches only the endpoints that read it.
-const OIDC_COOKIE_PATH: &str = "/api/v1/auth/oidc";
+/// The provider sign-in's cookie over plain HTTP.
+const OIDC_COOKIE: &str = "upheap_oidc";
+/// The provider sign-in's cookie when cookies are `Secure`, prefixed as the session cookie is so a sibling subdomain
+/// can't plant its own sign-in in this browser.
+const SECURE_OIDC_COOKIE: &str = "__Host-upheap_oidc";
 
-/// The sign-in cookie of the provider sign-in this browser started, from the `Cookie` header, if there is one.
-pub(crate) fn oidc_state(headers: &HeaderMap) -> Option<String> {
-    cookie_value(headers, OIDC_COOKIE)
+/// The sign-in cookie of the provider sign-in this browser started, from the `Cookie` header, if there is one. When
+/// cookies are `Secure`, only the `__Host-` one counts.
+pub(crate) fn oidc_state(headers: &HeaderMap, settings: &CookieSettings) -> Option<String> {
+    cookie_value(headers, cookie_name(settings, OIDC_COOKIE, SECURE_OIDC_COOKIE))
 }
 
 /// A `Set-Cookie` value that keeps the sign-in `value` for the 15 minutes a sign-in through the provider lasts.
 /// `Secure` when the session cookie is.
 pub(crate) fn oidc_cookie(value: &str, settings: &CookieSettings) -> Option<HeaderValue> {
-    let secure = if settings.secure { "; Secure" } else { "" };
+    let name = cookie_name(settings, OIDC_COOKIE, SECURE_OIDC_COOKIE);
     let max_age = domain::oidc::PENDING_SIGN_IN_LIFETIME.as_seconds_ceil();
-    HeaderValue::from_str(&format!(
-        "{OIDC_COOKIE}={value}; Path={OIDC_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
-    ))
-    .ok()
+    set_cookie(name, value, max_age.unsigned_abs(), settings)
 }
 
 /// A `Set-Cookie` value that removes the sign-in cookie.
 pub(crate) fn clear_oidc_cookie(settings: &CookieSettings) -> HeaderValue {
-    let secure = if settings.secure { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!(
-        "{OIDC_COOKIE}=; Path={OIDC_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
-    ))
-    .unwrap_or_else(|_| HeaderValue::from_static("upheap_oidc=; Path=/api/v1/auth/oidc; Max-Age=0"))
+    if settings.secure {
+        HeaderValue::from_static("__Host-upheap_oidc=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure")
+    } else {
+        HeaderValue::from_static("upheap_oidc=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+    }
 }

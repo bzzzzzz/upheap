@@ -447,7 +447,7 @@
           "auth"
         ],
         "summary": "Starts a sign-in: sends the browser to the provider.",
-        "description": "A link to follow, not a request to make. Sets the `upheap_oidc` cookie that the callback and the username step\nread. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to\n`provider_unreachable`.",
+        "description": "A link to follow, not a request to make. Sets the sign-in cookie that the callback and the username step\nread. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to\n`provider_unreachable`.",
         "operationId": "start",
         "parameters": [
           {
@@ -4077,7 +4077,7 @@
         "tags": [
           "heaps"
         ],
-        "summary": "Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`\nneed an admin, the context and links any member. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no\nparent) follows the team's name and slug, so a new name or slug on it is refused.",
+        "summary": "Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under\nanother heap of the team; send the heap's `version` in `If-Match`. The name, slug, context, links, `agents_prepare`\nand `parent_id` need an admin. A body that sets a field the caller may not change is refused whole\nwith 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no\nparent) follows the team's name and slug, so a new name or slug on it is refused.",
         "operationId": "update_heap",
         "parameters": [
           {
@@ -16234,6 +16234,7 @@
           "archive",
           "unarchive",
           "edit_context",
+          "edit_links",
           "edit_weights",
           "set_agents_prepare",
           "set_priority",
@@ -16305,7 +16306,7 @@
               "string",
               "null"
             ],
-            "description": "At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug\nneed an admin."
+            "description": "At most 20,000 characters, trimmed; blank or `null` clears it. Needs an admin."
           },
           "links": {
             "type": [
@@ -16315,7 +16316,7 @@
             "items": {
               "$ref": "#/components/schemas/HeapLink"
             },
-            "description": "The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Any member may\nchange it. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute\n`http` or `https` one of up to 2,000 characters."
+            "description": "The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Needs an\nadmin. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute\n`http` or `https` one of up to 2,000 characters."
           },
           "name": {
             "type": [
@@ -22446,7 +22447,8 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "heap_session"
+        "name": "heap_session",
+        "description": "Named `__Host-heap_session` when the server is reached over HTTPS."
       }
     }
   },

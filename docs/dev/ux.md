@@ -204,8 +204,8 @@ The **Context** tab holds the Links card and, under it, the Context card. A heap
 that note above them.
 
 The Links card lists the heap's named links, each name a link that opens its address in a new tab, in the order saved.
-With none, everyone sees a muted line saying what links are for. A member who may edit the context sees Edit (not on
-an archived heap), which turns the card into a form: one row per link with a name field, an address field, buttons
+With none, everyone sees a muted line saying what links are for. An admin sees Edit (not on an archived heap); a
+member sees the links read-only. Edit turns the card into a form: one row per link with a name field, an address field, buttons
 to move it up or down and a button to remove it, an "Add a link" button that adds an empty row and focuses its name
 field, Save and Cancel. On a phone each field takes the full width of its row and the buttons sit on their own line.
 Edit on a heap with no links opens with no rows and focus on "Add a link"; Remove moves focus to the next row's name
@@ -217,8 +217,8 @@ their links with yours." Nothing shows what someone else saved meanwhile. Escape
 without asking, and Save and Cancel give focus back to Edit.
 
 The Context card shows the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds
-when there is none. Anyone who can open Settings sees the tab. A member who may edit the context sees Edit (not on an archived heap),
-which turns the card into a form: an editor that grows with its text, Save and Cancel. A failed save keeps the form
+when there is none. Anyone who can open Settings sees the tab. An admin sees Edit (not on an archived heap), which turns
+the card into a form: an editor that grows with its text, Save and Cancel; a member sees the context read-only. A failed save keeps the form
 and the draft open and says why; Escape does nothing, so a long draft is never lost to a stray key. When someone else
 saved a different context meanwhile, it shows rendered above the kept draft, and Save again replaces it; when only
 the heap's other settings changed, the message says so and Save again saves the draft. Cancel drops the draft without
@@ -1209,8 +1209,10 @@ Activity, Data) under a ⋯, then:
   heap's, with the team tags that suggest it (picked from the team's tags alone, or made there and linked), and which
   heaps use it. Archiving an option there names the heaps whose open items switch.
 - **Members**, with a search whose results are a listbox under it (arrows move, Enter adds), member rows with an
-  avatar, role, Make admin or Make member and Remove (and an "Added" badge, "· added" on a phone, with a tooltip,
-  for a member an admin added who hasn't acted in the team yet), and Leave team, or why the only admin can't leave. Removing a
+  avatar, role, Make admin or Make member and Remove (and an "Added" badge, "· added" on a phone,
+  for a member an admin added who hasn't acted in the team yet; why is plain text, not a tooltip, so touch, keyboard
+  and screen readers get it: after the @username on a wide row, describing the badge, and under the header of the
+  member's sheet on a phone, describing the sheet), and Leave team, or why the only admin can't leave. Removing a
   member says which heaps they lose, that their items stay, and that the team's invite links stop working. It's confirmed inline on a wide screen and in the
   member's actions sheet on a phone, where heap rows open the heap.
 

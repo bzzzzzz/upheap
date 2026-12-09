@@ -613,8 +613,14 @@ pub enum HeapAction {
     Archive,
     /// Make an archived heap writable again.
     Unarchive,
-    /// Write the heap's context. Offered to every member while the heap is active.
+    /// Write the heap's context, which every agent run in the heap reads as its instructions. Offered to admins while
+    /// the heap is active, like the heap's other settings: a member could otherwise steer the agent of a teammate on
+    /// work that teammate already sent.
     EditContext,
+    /// Change the heap's links, which every agent run in the heap gets with the context. Offered to admins while the
+    /// heap is active, like the context: a member could otherwise point a teammate's agent at a page they wrote, on
+    /// work that teammate already sent.
+    EditLinks,
     /// Change the heap's ranking weights, and its parameters' weights, together. Not offered while it is archived.
     EditWeights,
     /// Set whether agents prepare the items added to the heap. Not offered while it is archived.
@@ -628,16 +634,10 @@ pub enum HeapAction {
 }
 
 /// What `role` can do with `heap`. An archived heap allows only unarchiving and reading its history, and a member
-/// may only write its context. The team's root heap can't be renamed or archived.
+/// may only set their own priority for it. The team's root heap can't be renamed or archived.
 pub fn allowed_heap_actions(heap: &Heap, role: Role) -> Vec<HeapAction> {
-    let can_edit_context = !heap.is_archived() && Permission::EditItems.is_granted_to(role);
     if !Permission::ManageHeaps.is_granted_to(role) {
-        let mut actions = Vec::new();
-        if can_edit_context {
-            actions.push(HeapAction::EditContext);
-        }
-        actions.push(HeapAction::SetPriority);
-        return actions;
+        return vec![HeapAction::SetPriority];
     }
     if heap.is_archived() {
         return vec![HeapAction::Unarchive, HeapAction::SetPriority, HeapAction::ViewHistory];
@@ -648,10 +648,9 @@ pub fn allowed_heap_actions(heap: &Heap, role: Role) -> Vec<HeapAction> {
     } else {
         vec![HeapAction::Rename, HeapAction::Archive]
     };
-    if can_edit_context {
-        actions.push(HeapAction::EditContext);
-    }
     if can_configure(heap, role) {
+        actions.push(HeapAction::EditLinks);
+        actions.push(HeapAction::EditContext);
         actions.push(HeapAction::EditWeights);
         actions.push(HeapAction::SetAgentsPrepare);
     }
@@ -868,12 +867,13 @@ mod tests {
     }
 
     #[gtest]
-    fn admins_edit_weights_on_an_active_heap_only() {
+    fn admins_edit_weights_the_context_and_links_on_an_active_heap_only() {
         expect_that!(
             allowed_heap_actions(&heap(false), Role::Admin),
             elements_are![
                 eq(&HeapAction::Rename),
                 eq(&HeapAction::Archive),
+                eq(&HeapAction::EditLinks),
                 eq(&HeapAction::EditContext),
                 eq(&HeapAction::EditWeights),
                 eq(&HeapAction::SetAgentsPrepare),
@@ -883,7 +883,7 @@ mod tests {
         );
         expect_that!(
             allowed_heap_actions(&heap(false), Role::Member),
-            elements_are![eq(&HeapAction::EditContext), eq(&HeapAction::SetPriority)]
+            elements_are![eq(&HeapAction::SetPriority)]
         );
         expect_that!(
             allowed_heap_actions(&heap(true), Role::Member),
@@ -904,6 +904,7 @@ mod tests {
         expect_that!(
             allowed_heap_actions(&root_heap(), Role::Admin),
             elements_are![
+                eq(&HeapAction::EditLinks),
                 eq(&HeapAction::EditContext),
                 eq(&HeapAction::EditWeights),
                 eq(&HeapAction::SetAgentsPrepare),
