@@ -195,10 +195,7 @@ function Accounts({ me }: { me: Me }) {
 }
 
 /** What opens under a row, or in its sheet on a phone. */
-type Panel =
-  | { kind: "link"; url: string }
-  | { kind: "history" }
-  | ConfirmPanel;
+type Panel = { kind: "link"; url: string } | { kind: "history" } | ConfirmPanel;
 
 /** The actions that ask first: turning off and ending sign-ins carry the counts of what they end. */
 type ConfirmPanel =
