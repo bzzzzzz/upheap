@@ -8,6 +8,7 @@ pub mod guide;
 pub mod heap;
 pub(crate) mod heap_api;
 pub mod item;
+pub mod notification;
 pub mod parameter;
 pub mod question;
 pub mod step;
