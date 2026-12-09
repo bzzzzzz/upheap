@@ -3505,7 +3505,8 @@ fn limited_agent(resets_in: StdDuration) -> StandIn {
 #[tokio::test]
 async fn a_run_at_the_limit_is_limited_and_the_loop_holds_then_claims_the_same_item_again() -> Result<()> {
     // Arrange: a limit that resets in a minute, so the hold lasts two.
-    let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let (server, ada, cli, note) = with_prepared_note().await?;
+    let started = jiff::Timestamp::now();
     let tool = limited_agent(StdDuration::from_secs(60));
     let (interrupt, interrupts) = unbounded_channel();
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
@@ -3550,6 +3551,14 @@ async fn a_run_at_the_limit_is_limited_and_the_loop_holds_then_claims_the_same_i
         eq(true)
     );
     expect_that!(item_key_of(&tool.starts()[1]), eq(&note));
+    // The limit reached the server, as the stand-in reported it: a minute after it was first started.
+    let agents = server.send(&ada, "GET", "/me/agents", None).await?;
+    let limit = &agents["agents"][0]["last_limit"];
+    let resets_at = limit["resets_at"].as_i64().context("no reset time")?;
+    expect_that!(resets_at, ge(started.as_millisecond() + 60_000));
+    expect_that!(resets_at, le(jiff::Timestamp::now().as_millisecond() + 60_000));
+    expect_that!(limit["window"], eq(&json!("five_hour")));
+    expect_that!(limit["item"]["key"], eq(&json!(note)));
     Ok(())
 }
 

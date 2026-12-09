@@ -2740,6 +2740,8 @@ export interface paths {
          *     its end, and only the cost is recorded. The cost is set once: sending it for a run that has one is `run_cost_recorded`.
          *     The tool's start and exit times are each set once too, but sending them again changes nothing and is no error.
          *     The tool and the model, each trimmed and cut to 100 characters, replace what was recorded and are never refused.
+         *     `limit_resets_at` and `limit_window` are kept only for a run this request ends as `limited`, and ignored otherwise;
+         *     the window is trimmed and cut like the tool.
          */
         post: operations["finish_run"];
         delete?: never;
@@ -3125,6 +3127,7 @@ export interface components {
              *     `null` if none has.
              */
             last_claim_label?: string | null;
+            last_limit?: null | components["schemas"]["AgentLimit"];
             /** @description The host name the loop sends when it claims. */
             name: string;
         };
@@ -3161,6 +3164,22 @@ export interface components {
         AgentHeaps: {
             /** @description Heaps of the teams the person is in now, archived ones included, by team slug then heap slug. */
             heaps: components["schemas"]["AgentHeap"][];
+        };
+        /** @description A run of an agent that ended at the agent tool's usage limit. */
+        AgentLimit: {
+            /**
+             * Format: int64
+             * @description When the run ended, in UTC milliseconds.
+             */
+            at: number;
+            item?: null | components["schemas"]["ItemRef"];
+            /**
+             * Format: int64
+             * @description When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept.
+             */
+            resets_at?: number | null;
+            /** @description Which window the limit is, such as `five_hour`; `null` if the tool didn't say. */
+            window?: string | null;
         };
         /**
          * @description Where an item stands with the agents, for the list's `agent` filter.
@@ -3911,6 +3930,17 @@ export interface components {
              *     characters. Ignored for a run that ended another way.
              */
             failure?: string | null;
+            /**
+             * Format: int64
+             * @description When the usage limit the run stopped at resets, in UTC milliseconds. Kept only for a run this request ends as
+             *     `limited`, and ignored otherwise.
+             */
+            limit_resets_at?: number | null;
+            /**
+             * @description Which window that limit is, such as `five_hour`. Trimmed and cut to 100 characters; blank is the same as left
+             *     out. Kept only for a run this request ends as `limited`, and ignored otherwise.
+             */
+            limit_window?: string | null;
             /**
              * @description Whether the run stopped because the agent tool hit the account's usage limit. A run that hasn't ended then
              *     ends as `limited`, not failed, unless it lapsed or asked. Left out, false.
@@ -6698,6 +6728,7 @@ export type Agent = components['schemas']['Agent'];
 export type AgentHeap = components['schemas']['AgentHeap'];
 export type AgentHeapChange = components['schemas']['AgentHeapChange'];
 export type AgentHeaps = components['schemas']['AgentHeaps'];
+export type AgentLimit = components['schemas']['AgentLimit'];
 export type AgentState = components['schemas']['AgentState'];
 export type Agents = components['schemas']['Agents'];
 export type ArchiveOptionRequest = components['schemas']['ArchiveOptionRequest'];

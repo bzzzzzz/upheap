@@ -147,6 +147,8 @@ pub async fn end_run(db: &impl ConnectionTrait, run: &Run) -> Result<bool, Store
             links: Set(links),
             reached: Set(ended.reached.map(|reached| reached.code().to_owned())),
             failure: Set(ended.failure.clone()),
+            limit_resets_at: Set(ended.limit_resets_at.map(Timestamp::as_millis)),
+            limit_window: Set(ended.limit_window.clone()),
             ..Default::default()
         })
         .filter(item_runs::Column::Id.eq(id_to_db(run.id.as_uuid())))
@@ -508,6 +510,33 @@ pub async fn turns_last_limited(db: &impl ConnectionTrait, turn_ids: &[TurnId]) 
     Ok(limited)
 }
 
+/// The run of each of `agent_ids` that ended as limited last (by `ended_at`, ties by larger id). Agents with none are
+/// left out. One query for all: a person has at most [`domain::agent::MAX_AGENTS`] agents, so the list needs no
+/// chunking. It reads every limited run of those agents and keeps the last of each in memory: limited runs are rare (one
+/// each time an account hits its limit), so that stays small; if it grows, move the choice into the query.
+pub async fn last_limited_runs(
+    db: &impl ConnectionTrait,
+    agent_ids: &[AgentId],
+) -> Result<HashMap<AgentId, Run>, StoreError> {
+    let ids: Vec<String> = agent_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let rows = item_runs::Entity::find()
+        .filter(item_runs::Column::AgentId.is_in(ids.iter().map(String::as_str)))
+        .filter(item_runs::Column::EndKind.eq(RunEnd::Limited.code()))
+        .order_by_asc(item_runs::Column::EndedAt)
+        .order_by_asc(item_runs::Column::Id)
+        .all(db)
+        .await?;
+    // Ascending, so the last run of an agent wins.
+    let mut last = HashMap::new();
+    for row in rows {
+        let run = to_run(row)?;
+        if let Some(agent) = run.agent_id {
+            last.insert(agent, run);
+        }
+    }
+    Ok(last)
+}
+
 fn links_to_db(links: &[RunLink]) -> String {
     let links: Vec<&str> = links.iter().map(RunLink::as_str).collect();
     serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_owned())
@@ -529,6 +558,13 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
         links: Set(ended.and_then(|ended| (!ended.links.is_empty()).then(|| links_to_db(&ended.links)))),
         reached: Set(ended.and_then(|ended| ended.reached.map(|reached| reached.code().to_owned()))),
         failure: Set(ended.and_then(|ended| ended.failure.clone())),
+        // Left out of the insert when there is none, so a run still goes into a database from before the limits.
+        limit_resets_at: ended
+            .and_then(|ended| ended.limit_resets_at)
+            .map_or(NotSet, |at| Set(Some(at.as_millis()))),
+        limit_window: ended
+            .and_then(|ended| ended.limit_window.clone())
+            .map_or(NotSet, |window| Set(Some(window))),
         cost_micro_usd: Set(run.cost_micro_usd),
         tool_started_at: Set(run.tool_started_at.map(Timestamp::as_millis)),
         tool_ended_at: Set(run.tool_ended_at.map(Timestamp::as_millis)),
@@ -585,6 +621,8 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
                 result,
                 links,
                 failure: row.failure.clone(),
+                limit_resets_at: row.limit_resets_at.map(|at| read.timestamp(at)).transpose()?,
+                limit_window: row.limit_window.clone(),
             })
         }
         _ => return Err(read.corrupt("ended_at and end_kind disagree".to_owned())),

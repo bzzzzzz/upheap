@@ -22,7 +22,7 @@ use api_types::waiting::{
     WaitingBlockerDto, WaitingDto, WaitingItemDto, WaitingLeftTeamDto, WaitingRowDto, WaitingRowKindDto,
     WaitingStuckDto,
 };
-use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapsDto, AgentsDto};
+use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapsDto, AgentLimitDto, AgentsDto};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -262,13 +262,19 @@ async fn get_agents(
     Ok(Json(AgentsDto {
         agents: agents
             .iter()
-            .map(|(agent, heaps)| AgentDto {
-                id: *agent.id.as_uuid(),
-                name: agent.name.as_str().to_owned(),
-                created_at: agent.created_at.as_millis(),
-                last_claim_at: agent.last_claim_at.map(|at| at.as_millis()),
-                last_claim_label: agent.last_claim_at.map(|at| describe_ago(at, as_of, &tz)),
-                heaps: to_agent_heap_dtos(heaps),
+            .map(|view| AgentDto {
+                id: *view.agent.id.as_uuid(),
+                name: view.agent.name.as_str().to_owned(),
+                created_at: view.agent.created_at.as_millis(),
+                last_claim_at: view.agent.last_claim_at.map(|at| at.as_millis()),
+                last_claim_label: view.agent.last_claim_at.map(|at| describe_ago(at, as_of, &tz)),
+                heaps: to_agent_heap_dtos(&view.heaps),
+                last_limit: view.last_limit.as_ref().map(|limit| AgentLimitDto {
+                    at: limit.at.as_millis(),
+                    resets_at: limit.resets_at.map(|at| at.as_millis()),
+                    window: limit.window.clone(),
+                    item: limit.item.clone().map(Into::into),
+                }),
             })
             .collect(),
     }))

@@ -732,7 +732,8 @@ impl Services {
     /// - A run that hasn't ended ends as asked when questions were asked in it, then as limited when `limited` says
     ///   the agent tool hit the account's usage limit (the turn's failed runs are left as they are, and no failure
     ///   text is kept), otherwise as failed, with `failure` (already cut by [`cut_failure`]) or the default text. A
-    ///   lapsed run ends as failed with the lapse text, whatever was sent.
+    ///   lapsed run ends as failed with the lapse text, whatever was sent. `limit_resets_at` and `limit_window` (already
+    ///   cut by [`domain::run::cut_tool_text`]) are kept only for a run that ends as limited here.
     /// - A run that has ended keeps its end; only the cost is recorded.
     ///
     /// The cost, in millionths of a US dollar, is set once: a second one fails with [`RunError::CostRecorded`]. The
@@ -751,6 +752,8 @@ impl Services {
         model: Option<String>,
         failure: Option<String>,
         limited: bool,
+        limit_resets_at: Option<Timestamp>,
+        limit_window: Option<String>,
     ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (mut run, heap) = self.lock_run(&txn, principal, run_id).await?;
@@ -773,7 +776,14 @@ impl Services {
                     store::turns::set_failed_runs(&txn, turn.id, 0).await?;
                     run.ended_as(RunEnd::Asked, now, None, Vec::new(), None)
                 }
-                Some(_) if limited => run.ended_as(RunEnd::Limited, now, None, Vec::new(), None),
+                Some(_) if limited => {
+                    let mut limited = run.ended_as(RunEnd::Limited, now, None, Vec::new(), None);
+                    if let Some(ended) = &mut limited.ended {
+                        ended.limit_resets_at = limit_resets_at;
+                        ended.limit_window = limit_window;
+                    }
+                    limited
+                }
                 Some(turn) => {
                     self.record_failed_run(&txn, &turn).await?;
                     let failure = failure.unwrap_or_else(|| default_failure(turn.goal));

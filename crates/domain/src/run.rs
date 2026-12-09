@@ -233,6 +233,11 @@ pub struct RunEnded {
     pub reached: Option<RunReached>,
     /// Why it failed. Set exactly when it ended as [`RunEnd::Failed`].
     pub failure: Option<String>,
+    /// When the usage limit the run stopped at resets, as the loop reported. Set only for a run that ended as
+    /// [`RunEnd::Limited`]; `None` when not said, and for runs before it was kept.
+    pub limit_resets_at: Option<Timestamp>,
+    /// Which window that limit is (such as `five_hour`), as the loop reported. Same cases as `limit_resets_at`.
+    pub limit_window: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -315,6 +320,8 @@ impl Run {
                 links,
                 reached: None,
                 failure,
+                limit_resets_at: None,
+                limit_window: None,
             }),
             ..self.clone()
         }
