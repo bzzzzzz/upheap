@@ -172,12 +172,6 @@ sessions last until they expire, a command-line sign-in renews itself while it i
 personal token lasts until its expiry, which for a provider account is a year at most. Behind a sign-on proxy that
 lets bearer tokens through, those tokens pass the proxy too.
 
-A provider account's command-line sign-in ends 90 days after it started, however often it is used: then the person
-runs `upheap auth login` again. That goes through the browser, but a web session still open there approves it without
-asking the provider. So with nothing done in Upheap, a removed person's command-line access ends at the latest 90 days
-after their web sessions do, which last `SESSION_TTL_DAYS` ([configuration](configuration.md)). A local
-account's sign-in has no such limit.
-
 A provider account's command-line sign-in ends 90 days after the person last signed in through the provider in the
 browser, however often it is used: then the person runs `upheap auth login` again. A web session still open can approve
 a new command-line sign-in without asking the provider, but that sign-in still ends 90 days after the browser sign-in
