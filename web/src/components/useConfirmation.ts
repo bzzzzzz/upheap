@@ -27,8 +27,8 @@ export function useReturnFocus<T extends HTMLElement>(away: boolean) {
  * A two-step action: the button asks, then Confirm or Cancel replace it. Cancel puts focus back on the button, which
  * the confirmation had replaced, so keyboard users don't land at the top of the page.
  */
-export function useConfirmation() {
-  const [confirming, setConfirming] = useState(false);
+export function useConfirmation(initiallyConfirming = false) {
+  const [confirming, setConfirming] = useState(initiallyConfirming);
   const { ref: buttonRef, returnFocus } = useReturnFocus<HTMLButtonElement>(confirming);
   return {
     confirming,

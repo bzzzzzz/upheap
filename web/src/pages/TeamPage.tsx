@@ -57,7 +57,7 @@ const nameFormClasses: NameFormClasses = {
  * A team's heaps, tags and members, by its slug `team` (S-team: WideTeam, PhoneTeam). What each person can change comes from
  * `allowed_actions`, so a personal team shows no member controls, no link name and no Rename.
  */
-export function TeamPage({ team: slug }: { team: string }) {
+export function TeamPage({ team: slug, leaveOpen = false }: { team: string; leaveOpen?: boolean }) {
   const team = useTeam(slug);
   const phone = useMedia(PHONE);
 
@@ -84,7 +84,7 @@ export function TeamPage({ team: slug }: { team: string }) {
       <TagsSection team={data} />
       <ParametersSection team={data} />
       <MembersSection team={data} phone={phone} />
-      <LeaveTeam team={data} />
+      <LeaveTeam team={data} open={leaveOpen} />
     </main>
   );
 }
@@ -1163,9 +1163,10 @@ function AddMember({ team, phone }: { team: Team; phone: boolean }) {
   );
 }
 
-function LeaveTeam({ team }: { team: Team }) {
+/** With `open`, the confirm is there from the start: a link opens it (ux.md, Notifications). */
+function LeaveTeam({ team, open }: { team: Team; open: boolean }) {
   const leave = useLeaveTeam(team);
-  const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation();
+  const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation(open);
   const [blockAdds, setBlockAdds] = useState(false);
   const blockAddsHintId = useId();
 

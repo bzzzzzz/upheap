@@ -8,8 +8,8 @@ import {
 } from "@tanstack/react-query";
 import { useRef } from "react";
 import { api, ensureOk, unwrap, type AcrossHeapsQuery } from "../client";
-import type { ItemOpening, Me, User } from "../schema";
-import { apiKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
+import type { ItemOpening, Me, Notifications, User } from "../schema";
+import { apiKey, notificationsKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
 
 export const meQuery = queryOptions({
   queryKey: meKey,
@@ -57,6 +57,43 @@ export function useWaiting() {
     queryFn: async () => unwrap(await api.GET("/api/v1/me/waiting")),
     staleTime: POLL_INTERVAL,
     refetchInterval: POLL_INTERVAL,
+  });
+}
+
+/**
+ * The person's notifications (ux.md, Notifications): the bell's dot is in the navigation, so it's fetched for every
+ * page, once signed in. Fetched again every 30 s like Waiting for me, and on window focus. Writes of the person's own
+ * never make one for them, so none invalidates it; the acknowledging mutations write its cache from their responses.
+ */
+export function useNotifications() {
+  return useQuery({
+    queryKey: notificationsKey,
+    queryFn: async () => unwrap(await api.GET("/api/v1/me/notifications")),
+    staleTime: POLL_INTERVAL,
+    refetchInterval: POLL_INTERVAL,
+  });
+}
+
+/** Marks one notification seen; the response is the whole list. */
+export function useAcknowledgeNotification() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) =>
+      unwrap(
+        await api.POST("/api/v1/me/notifications/{notification}/acknowledge", {
+          params: { path: { notification: id } },
+        }),
+      ),
+    onSuccess: (list) => queryClient.setQueryData<Notifications>(notificationsKey, list),
+  });
+}
+
+/** Marks every notification seen; the response is the whole list. */
+export function useAcknowledgeAllNotifications() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => unwrap(await api.POST("/api/v1/me/notifications/acknowledge")),
+    onSuccess: (list) => queryClient.setQueryData<Notifications>(notificationsKey, list),
   });
 }
 

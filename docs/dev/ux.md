@@ -109,6 +109,11 @@ Breakpoints are Tailwind's `sm` and `lg`, and `xl` for the document page's comme
 | Tablet | A rail: Waiting, the heap button, then the views as icons with labels, and Agents, the heap's team, Teams and Account at the bottom                                                       | Beside the rail, with the wide screen's toolbar and rows | Panel over the right of the list, the list still live |
 | Wide   | Sidebar: Waiting for me with its count, a heap button that opens the heap switcher, then the heap's views with Open's count, and Agents, the heap's team, Teams and Account at the bottom | Middle column                                            | Pane beside the list while an item is selected        |
 
+**The bell** (Notifications) is the first thing in the navigation: at the right end of the sidebar's header row, with
+the Upheap name, on a wide screen; the first button of the rail, above Find and Waiting, with the short label "Alerts",
+on a tablet; and first in the phone's top bar's right-hand group, before Find. A page without the phone's top bar, such
+as the item full screen, has no bell.
+
 **More** on a phone holds Closed, Settings, Activity, Data, Team, Teams and Account, as a card above the tabs.
 Account is the last entry there and in the sidebar, and Sign out is on the Account page, under its cards (behind a sign-on proxy it links to the proxy's sign-out, and is absent when the operator set none). The **+**
 in the middle of the tabs opens the Add dialog from any of the heap's pages, under the thumb, so the Add button
@@ -1214,7 +1219,8 @@ Activity, Data) under a ⋯, then:
   and screen readers get it: after the @username on a wide row, describing the badge, and under the header of the
   member's sheet on a phone, describing the sheet), and Leave team, or why the only admin can't leave. Leave team's
   confirm has a "Don't let this team add me again" checkbox, off by default and absent on a group-managed team, where
-  the server ignores blocks; it sits on its own line under the question and the buttons. Removing a
+  the server ignores blocks; it sits on its own line under the question and the buttons. A link can open the confirm
+  (`?leave=1`, from a notification). Removing a
   member says which heaps they lose, that their items stay, and that the team's invite links stop working. It's confirmed inline on a wide screen and in the
   member's actions sheet on a phone, where heap rows open the heap.
 
@@ -1226,6 +1232,24 @@ link has a **History** (made, revoked, each person who joined through it). Links
 collapsed **Past links**, each saying who made it, when it ended or who revoked it and when, and how many joined. The
 team's Activity, shown to admins like other membership lines, says who made or revoked a link and who joined through
 whose link, and marks an agent's change like the heap's Activity does.
+
+## Notifications
+
+The bell shows a dot, not a count, while any notification is unacknowledged. A screen reader hears "Notifications, N
+new", or "Notifications" with none. Only one bell is in the accessibility tree at a time. It opens the list as a popover
+beside or under the bell on a tablet or wide screen and a bottom sheet on a phone, titled Notifications. Opening it, or
+following Open team or Leave team…, acknowledges nothing. The first kind is an admin adding the person to a team.
+
+The list shows the latest 50: unseen ones first, then seen ones, newest first in each group. An unseen row has an amber
+dot, the adder's initials, "{adder} added you to {team}", when, and Open team, Leave team… and **Seen**. A seen row is
+greyed with no buttons. A row for a team the person is no longer in says "· You left this team" or "· You were removed"
+after the time, and has no links. **Mark all seen** is in the header while any is unseen. Seen and Mark all seen act at
+once with no confirm, since nothing is lost: the row just greys. After Seen, focus goes to the next unseen row's first
+action, or to the list when none is left. Under the list, "Seen ones stay here, greyed." shows when there are seen rows.
+With none at all, one line says "Nothing here yet. When someone adds you to a team, it shows here."
+
+Leave team… opens the Team page with Leave team's confirm already open (`?leave=1`); the person still has to press
+Leave. The list is fetched again every 30 s with Waiting for me, and on window focus; nothing is pushed.
 
 ## Accounts
 

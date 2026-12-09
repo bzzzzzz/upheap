@@ -85,12 +85,14 @@ that went with it. The web app asks first before archiving a heap that has heaps
 Only a team's admins can do either. Archiving takes back any turn an agent has in those heaps,
 and unarchiving doesn't hand it back.
 
-A team's admin can add you to the team directly, and your email shows to its members only once you act in it. To leave,
+A team's admin can add you to the team directly, and your email shows to its members only once you act in it. The web
+app tells you under the bell, at the top of the navigation, with links to the team and to Leave team…; press Seen when
+you've read it. To leave,
 use Leave team on the team's page; tick "Don't let this team add me again" to stop its admins adding you back. You can
 lift that under Account, Teams you blocked, or by joining through one of the team's invite links.
 
 In the CLI, `upheap team leave infra` leaves the team, and with `--block` also blocks it. `upheap team blocks` lists the
-teams you blocked, and `upheap team unblock infra` lifts a block.
+teams you blocked, and `upheap team unblock infra` lifts a block. The CLI doesn't show notifications yet.
 
 ## 4. Put everything in
 

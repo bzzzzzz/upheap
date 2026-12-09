@@ -78,6 +78,7 @@ export const teamParametersKey = (team: string) => apiKey("/api/v1/teams/{team}/
 export const inviteLinksKey = (team: string) => apiKey("/api/v1/teams/{team}/invite-links", { path: { team } });
 export const heapKey = (heap: HeapRef) => apiKey("/api/v1/teams/{team}/heaps/{heap}", { path: heapPath(heap) });
 export const waitingKey = apiKey("/api/v1/me/waiting");
+export const notificationsKey = apiKey("/api/v1/me/notifications");
 /** Every view of the list across heaps, by prefix. */
 export const acrossHeapsKey = apiKey("/api/v1/me/items");
 /** The closed items across heaps, of every team and of each one, by prefix. */
