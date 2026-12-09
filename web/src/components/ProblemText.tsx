@@ -11,7 +11,7 @@ export const NETWORK_EDIT_MESSAGES: Record<string, string> = {
 export const ACCOUNT_DEACTIVATED =
   "Your organisation has turned off your access to Upheap. Ask your administrator to turn it back on.";
 
-/** What a person whose account whoever runs the server turned off is told, signing in with a password. */
+/** What a person whose account whoever runs the server turned off is told, signing in any way. */
 export const ACCOUNT_TURNED_OFF = "Whoever runs this server has turned off your account.";
 
 /**

@@ -7,8 +7,9 @@
 //! rules, and prints what it did.
 //!
 //! `upheap-server user list` lists every account, one tab-separated line each. `user deactivate` and `user
-//! reactivate` turn a local account off and on, `user end-sign-ins` ends any account's sign-ins, and `user make-operator` and `user remove-operator` give and take
-//! the operator role, which nothing else can (architecture.md, Authentication and authorization). Each prints what it
+//! reactivate` turn an account off and on (`deactivate` refuses a provider account while SCIM is set up), `user
+//! end-sign-ins` ends any account's sign-ins, and `user make-operator` and `user remove-operator` give and take the
+//! operator role, which nothing else can (architecture.md, Authentication and authorization). Each prints what it
 //! did, and nothing when the account was so already but a line saying so.
 
 use std::io::Write;
@@ -123,7 +124,7 @@ async fn list(services: &service::Services) -> ExitCode {
     }
 }
 
-/// Turns the local account `login` names off, and prints what happened.
+/// Turns the account `login` names off, and prints what happened.
 async fn deactivate(services: &service::Services, login: &str) -> ExitCode {
     let login = login.trim();
     let done = async {
@@ -137,7 +138,7 @@ async fn deactivate(services: &service::Services, login: &str) -> ExitCode {
     }
 }
 
-/// Turns the local account `login` names back on, and prints what happened.
+/// Turns the account `login` names back on, and prints what happened.
 async fn reactivate(services: &service::Services, login: &str) -> ExitCode {
     let login = login.trim();
     let done = async {

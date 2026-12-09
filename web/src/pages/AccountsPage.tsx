@@ -254,8 +254,9 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
         onSuccess: () =>
           toast({
             message: `${account.display_name}'s account is back on.`,
-            // Nothing to confirm: the account has no sign-ins left to end.
-            undo: () => deactivate.mutate(account),
+            // Nothing to confirm: the account has no sign-ins left to end. Not for a provider account, which the
+            // server may refuse to turn off again (with SCIM set up, the provider owns that).
+            undo: account.kind === "local" ? () => deactivate.mutate(account) : undefined,
           }),
       });
     } else {

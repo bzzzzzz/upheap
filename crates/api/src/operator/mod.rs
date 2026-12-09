@@ -123,7 +123,7 @@ async fn count_sign_ins(
     }))
 }
 
-/// Turns a local account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
+/// Turns an account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
 /// personal tokens). Its items, teams and memberships stay. An account that is off already answers with
 /// `ended_sign_ins` 0 and records nothing. For operators only.
 #[utoipa::path(post, path = "/operator/accounts/{user_id}/deactivate", tag = "operator", security(("session" = [])),
@@ -132,7 +132,7 @@ async fn count_sign_ins(
         (status = 200, body = AccountDeactivatedDto),
         (status = 401, description = "`unauthenticated`", body = Problem),
         (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
-        (status = 409, description = "`account_provider_managed`: the sign-in provider owns the account's state; `own_account`: the caller's own account", body = Problem),
+        (status = 409, description = "`account_provider_managed`: the account signs in through the provider and SCIM is set up; `own_account`: the caller's own account", body = Problem),
     ))]
 async fn deactivate_account(
     State(state): State<AppState>,
@@ -173,15 +173,14 @@ async fn end_account_sign_ins(
     Ok(Json(AccountSignInsEndedDto { ended_sign_ins }))
 }
 
-/// Turns a local account back on. The sign-ins that ended stay ended. An account that isn't off answers `204` and
-/// records nothing. For operators only.
+/// Turns an account back on, a provider account too. The sign-ins that ended stay ended. An account that isn't off
+/// answers `204` and records nothing. For operators only.
 #[utoipa::path(post, path = "/operator/accounts/{user_id}/reactivate", tag = "operator", security(("session" = [])),
     params(AccountParams),
     responses(
         (status = 204, description = "Turned back on, or wasn't off"),
         (status = 401, description = "`unauthenticated`", body = Problem),
         (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
-        (status = 409, description = "`account_provider_managed`: the sign-in provider owns the account's state", body = Problem),
     ))]
 async fn reactivate_account(
     State(state): State<AppState>,

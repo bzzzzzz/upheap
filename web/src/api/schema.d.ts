@@ -113,7 +113,8 @@ export interface paths {
          * @description Always answers `303`. A known person is signed in and sent to the page the sign-in started from, or `/`. A new
          *     one is sent to `/login/provider` to pick a username. A refusal is sent to `/login?sign_in_error=<code>`, with
          *     `redirect` when the sign-in started from a page, and `login` for `email_taken`. The codes are `email_taken`,
-         *     `email_unverified`, `provider_refused`, `sign_in_expired`, `provider_unreachable` and `account_deactivated`.
+         *     `email_unverified`, `provider_refused`, `sign_in_expired`, `provider_unreachable`, `account_deactivated` and
+         *     `account_turned_off`.
          */
         get: operations["callback"];
         put?: never;
@@ -910,7 +911,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Turns a local account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
+         * Turns an account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
          *     personal tokens). Its items, teams and memberships stay. An account that is off already answers with
          *     `ended_sign_ins` 0 and records nothing. For operators only.
          */
@@ -971,8 +972,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Turns a local account back on. The sign-ins that ended stay ended. An account that isn't off answers `204` and
-         *     records nothing. For operators only.
+         * Turns an account back on, a provider account too. The sign-ins that ended stay ended. An account that isn't off
+         *     answers `204` and records nothing. For operators only.
          */
         post: operations["reactivate_account"];
         delete?: never;
@@ -4968,7 +4969,7 @@ export interface components {
             allowed_actions: components["schemas"]["OperatorAccountAction"][];
             /** @description Whether the address is confirmed. */
             confirmed: boolean;
-            /** @description Whether an operator turned a local account off, or the provider turned a provider account off. */
+            /** @description Whether an operator turned the account off, or the provider turned a provider account off over SCIM. */
             deactivated: boolean;
             display_name: string;
             email: string;
@@ -8860,7 +8861,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_provider_managed`: the sign-in provider owns the account's state; `own_account`: the caller's own account */
+            /** @description `account_provider_managed`: the account signs in through the provider and SCIM is set up; `own_account`: the caller's own account */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9007,15 +9008,6 @@ export interface operations {
             };
             /** @description The caller isn't an operator, or there is no such account */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `account_provider_managed`: the sign-in provider owns the account's state */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

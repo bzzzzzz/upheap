@@ -47,7 +47,7 @@ pub enum ServiceError {
     /// The identity provider turned the person's access off over SCIM, so no sign-in opens a session for them.
     #[error("the account is deactivated")]
     AccountDeactivated,
-    /// An operator turned the local account off, so no sign-in opens a session for the person. A code of its own beside
+    /// An operator turned the account off, so no sign-in opens a session for the person. A code of its own beside
     /// [`ServiceError::AccountDeactivated`], so the web app can say who turned it off.
     #[error("the account is turned off")]
     AccountTurnedOff,

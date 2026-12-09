@@ -9,7 +9,7 @@ import { BASE } from "../basePath";
 import { Field } from "../components/Field";
 import { Logo } from "../components/Logo";
 import { OperatorContact } from "../components/OperatorContact";
-import { ACCOUNT_DEACTIVATED, problemMessage } from "../components/ProblemText";
+import { ACCOUNT_DEACTIVATED, ACCOUNT_TURNED_OFF, problemMessage } from "../components/ProblemText";
 import { RequestId } from "../components/RequestId";
 import { CheckMail, type CheckMailCause } from "./CheckMail";
 import { Saving } from "../components/Saving";
@@ -62,6 +62,8 @@ function refusalLine(
       return `${label} can't be reached right now. Try again in a minute.`;
     case "account_deactivated":
       return ACCOUNT_DEACTIVATED;
+    case "account_turned_off":
+      return ACCOUNT_TURNED_OFF;
     default:
       return undefined;
   }
@@ -244,9 +246,10 @@ export function AuthPage({
           {refusalText}
         </p>
       )}
-      {refusalText && refusal === "email_taken" && !provider?.password_sign_in && (
-        <OperatorContact className="text-sm text-ink-soft" />
-      )}
+      {refusalText &&
+        ((refusal === "email_taken" && !provider?.password_sign_in) || refusal === "account_turned_off") && (
+          <OperatorContact className="text-sm text-ink-soft" />
+        )}
     </>
   );
   // Until the server says how it signs in and whether it takes registrations, neither the forms nor the button: a
