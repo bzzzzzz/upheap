@@ -22,9 +22,10 @@ pub enum AccountKindDto {
 pub enum OperatorAccountActionDto {
     /// `POST .../reset-link`: a local, active account, on a server with password sign-in.
     MakeResetLink,
-    /// `POST .../deactivate`: a local, active account that isn't the caller's own.
+    /// `POST .../deactivate`: an active account that isn't the caller's own: a local one, or a provider one while SCIM
+    /// isn't set up.
     Deactivate,
-    /// `POST .../reactivate`: a local account an operator turned off, not the caller's own.
+    /// `POST .../reactivate`: an account an operator turned off, not the caller's own.
     Reactivate,
     /// `POST .../end-sign-ins`: every account but the caller's own.
     EndSignIns,
@@ -43,7 +44,7 @@ pub struct OperatorAccountDto {
     pub kind: AccountKindDto,
     /// Whether the address is confirmed.
     pub confirmed: bool,
-    /// Whether an operator turned a local account off, or the provider turned a provider account off.
+    /// Whether an operator turned the account off, or the provider turned a provider account off over SCIM.
     pub deactivated: bool,
     /// Whether the account is an operator.
     pub operator: bool,

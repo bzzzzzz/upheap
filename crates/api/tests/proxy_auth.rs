@@ -791,8 +791,7 @@ async fn an_account_turned_off_is_refused_on_the_next_request_with_the_same_toke
     let before = get(&h.app, "/api/v1/me", Some(&token)).await?;
     let user_id = registered.body["user"]["id"].as_str().context("no user id")?;
 
-    // On the server without the proxy, which doesn't own the account's state.
-    h.base
+    h.app
         .services
         .deactivate_account(Operator::Server, domain::UserId::from_uuid(user_id.parse()?))
         .await?;

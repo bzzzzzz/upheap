@@ -635,8 +635,9 @@ it is refused at registration and on every request.
      user reads theirs, and an operator reads any account's; team admins never do.
    - **The operator role** is set only from the server's shell, and read on every request, so taking it away takes
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
-     exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
-     of its accounts. Turning an account off keeps everything it owns, and ends its sign-ins and cancels its email
+     exist. An operator makes reset links for local accounts only, and turns provider accounts off only while SCIM
+     isn't set up: with SCIM the provider owns that state (an operator can still turn back on an account they turned
+     off). Turning an account off keeps everything it owns, and ends its sign-ins and cancels its email
      change and confirmation links in one transaction, so none works once it is back on. The operator's writes (turning
      an account off or on, ending an account's sign-ins, making a reset link) take the browser session only, never a
      bearer token or the command-line client's ID token: a reset link is a credential for someone else's account, so a

@@ -894,11 +894,72 @@ async fn an_operator_ends_a_provider_accounts_sign_ins_and_the_provider_signs_it
         .context("no row for sam")?;
     expect_that!(sam_row["kind"], eq(&json!("provider")));
     expect_that!(sam_row["deactivated"], eq(&json!(false)));
-    expect_that!(sam_row["allowed_actions"], eq(&json!(["end_sign_ins", "history"])));
+    expect_that!(
+        sam_row["allowed_actions"],
+        eq(&json!(["deactivate", "end_sign_ins", "history"]))
+    );
     expect_that!(
         history.body["entries"][0]["description"],
         eq(&json!("Sign-ins ended by Ada Lee. 4 sign-ins ended."))
     );
+    expect_that!(signed_in_again.session_cookie, some(anything()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_operator_turns_a_provider_account_off_and_the_provider_cant_sign_it_in_until_it_is_back_on() -> Result<()> {
+    // Arrange: Sam signed in through the provider, with a CLI sign-in and a personal token, and an operator.
+    let h = harness().await?;
+    let (admin, _) = h.plain.register_as("ada@example.test", "Ada Lee").await?;
+    h.plain.services.grant_operator("ada").await?;
+    let session = sign_in_as_sam(&h).await?;
+    let (access, refresh) = h.app.sign_in_cli(&session).await?;
+    let made = h.app.make_personal_token(&session, "ci", None).await?;
+    let personal = made.body["secret"].as_str().context("no secret")?.to_owned();
+    let sam_id = me(&h.app, &session).await?.body["user"]["id"]
+        .as_str()
+        .context("no id")?
+        .to_owned();
+    let path = format!("/api/v1/operator/accounts/{sam_id}");
+
+    // Act
+    let off = h
+        .app
+        .send(Method::POST, &format!("{path}/deactivate"), Some(&admin), None)
+        .await?;
+    let access_after = h.app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
+    let personal_after = h.app.send_bearer(Method::GET, "/api/v1/me", &personal, None).await?;
+    let refreshed = h
+        .app
+        .post_form(
+            "/api/v1/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &refresh),
+                ("client_id", common::CLI_CLIENT),
+            ],
+        )
+        .await?;
+    let started = begin(&h.app, None).await?;
+    let refused = finish(&h, &started, sam()).await?;
+    let on = h
+        .app
+        .send(Method::POST, &format!("{path}/reactivate"), Some(&admin), None)
+        .await?;
+    let started = begin(&h.app, None).await?;
+    let signed_in_again = finish(&h, &started, sam()).await?;
+
+    // Assert
+    expect_that!(off.status, eq(StatusCode::OK), "{}", off.body);
+    expect_that!(off.body, eq(&json!({ "ended_sign_ins": 4 })));
+    expect_that!(access_after.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(personal_after.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(refreshed.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(refused.status, eq(StatusCode::SEE_OTHER));
+    expect_that!(location(&refused)?, eq(&refusal_location("account_turned_off")));
+    expect_that!(refused.session_cookie, none());
+    expect_that!(on.status, eq(StatusCode::NO_CONTENT));
     expect_that!(signed_in_again.session_cookie, some(anything()));
     Ok(())
 }

@@ -145,6 +145,20 @@ The server stops at startup, naming the setting or the slug, when the map is set
 object of non-empty lists of strings, names a slug no team has, or names a personal team. If a sync takes a team's last
 admin out, the team shows that it has no admin; see [Making a team admin](accounts.md#making-a-team-admin).
 
+## When someone is removed at the provider
+
+The provider is asked only at a browser sign-in, so removing someone there ends nothing in Upheap by itself: their web
+sessions last until they expire, a command-line sign-in renews itself while it is used at least every 30 days, and a
+personal token lasts until its expiry. Behind a sign-on proxy that lets bearer tokens through, those tokens pass the
+proxy too.
+
+With [SCIM](#provisioning-over-scim), the provider's deactivation ends all of them at once. Without it, an operator does
+it on the Accounts page or in the shell (see [Operators and accounts](accounts.md#operators-and-accounts)):
+
+- End sign-ins ends every web session, command-line sign-in and personal token. The person can sign in again through
+  the provider.
+- Deactivate ends them and refuses every later sign-in, the provider's included, until Reactivate.
+
 ## Provisioning over SCIM
 
 Groups arrive at sign-in, so a person taken out of a group, or out of the organisation, keeps their teams until they

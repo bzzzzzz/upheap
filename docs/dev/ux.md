@@ -1249,18 +1249,18 @@ in the list.
 - **Make reset link**, for a local, active account other than your own, and only while password sign-in is on. The link
   opens under the row (in the sheet on a phone) with Copy, as an invite link's does, and a copy the browser refuses
   leaves it in the field. The link is shown once and kept nowhere.
-- **Deactivate…**, for a local, active account other than your own, asks first, inline under the row (in the sheet on a
-  phone), saying how many sign-ins and tokens end and that their items and teams stay. The counts are read when the
-  entry is chosen.
-- **Reactivate**, for a deactivated local account, acts at once and offers Undo, which turns it off again with no
-  question, since nothing is left to end.
+- **Deactivate…**, for an active account other than your own (a provider account only while SCIM isn't set up), asks
+  first, inline under the row (in the sheet on a phone), saying how many sign-ins and tokens end and that their items
+  and teams stay. The counts are read when the entry is chosen.
+- **Reactivate**, for an account an operator deactivated, acts at once and, for a local account, offers Undo, which
+  turns it off again with no question, since nothing is left to end.
 - **End sign-ins…**, for every account other than your own, asks first like Deactivate…, saying how many sign-ins and
   tokens end, that the account stays on, and that the open turns the person's agent holds are taken back while their
   agent heaps stay. Afterwards a toast says so, with no Undo, since nothing is left to restore.
 - **History**, for every account, opens the account's history under the row, the History card's list, worded for the
   operator.
 
-The ⋯ shows what the account's `allowed_actions` allow. A provider account has End sign-ins and History only, since
+The ⋯ shows what the account's `allowed_actions` allow. With SCIM set up a provider account has no Deactivate…, since
 the identity provider owns its state, and your own row has History only, since the server refuses turning yourself off
 or signing yourself out of the page. Focus goes back to the row's ⋯ when the reset link or the confirm closes.
 Errors show under the row.
