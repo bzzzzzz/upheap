@@ -80,7 +80,8 @@ mod m20270114_000074_step_editors;
 mod m20270115_000075_audit_log_actor_index;
 mod m20270116_000076_team_add_blocks;
 mod m20270117_000077_oauth_signed_in_at;
-mod m20270118_000078_notifications;
+mod m20270118_000078_revoke_links_older_than_removals;
+mod m20270119_000079_notifications;
 
 pub struct Migrator;
 
@@ -165,7 +166,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20270115_000075_audit_log_actor_index::Migration),
             Box::new(m20270116_000076_team_add_blocks::Migration),
             Box::new(m20270117_000077_oauth_signed_in_at::Migration),
-            Box::new(m20270118_000078_notifications::Migration),
+            Box::new(m20270118_000078_revoke_links_older_than_removals::Migration),
+            Box::new(m20270119_000079_notifications::Migration),
         ]
     }
 }

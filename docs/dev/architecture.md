@@ -93,8 +93,7 @@ The tables and columns are in the migrations. These are the conventions they fol
   keeps the history. A person's block on a team adding them again (`team_add_blocks`) goes with it: lifting the
   block, or joining through the team's invite link, deletes the row, and the log records the leave that made it and
   the lift or the join that ended it. (A never-confirmed account with nothing in it is deleted too, but it isn't domain data:
-  [Principles](#principles) §4.) The log is also where a removal is remembered: joining through an invite link reads
-  the person's last removal, so a link made before it doesn't let them back in.
+  [Principles](#principles) §4.)
 - **Optimistic concurrency:** every mutable row carries a `version`. Updates require the expected version and fail
   with `409` otherwise. A parameter is one aggregate: its options and tag links have no version of their own, and
   every change to them takes the parameter's version.
