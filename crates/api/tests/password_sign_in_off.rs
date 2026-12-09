@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use common::oidc::{self, APP_URL, Claims, FakeProvider, LABEL};
 use common::{CSRF, TestApp, TestResponse};
+use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::Settings;
@@ -250,6 +251,69 @@ async fn an_old_issuers_account_counts_as_local() -> Result<()> {
     expect_that!(h.off.services.end_local_sign_ins().await?, eq(3));
     expect_that!(me_status(&h.on, &old).await?, eq([StatusCode::UNAUTHORIZED; 3]));
     expect_that!(me_status(&h.off, &current).await?, eq([StatusCode::OK; 3]));
+    Ok(())
+}
+
+/// The account history entries startup wrote, read with `session`, newest first.
+async fn startup_entries(app: &TestApp, session: &str) -> Result<Vec<String>> {
+    let history = app.send(Method::GET, "/api/v1/me/history", Some(session), None).await?;
+    expect_that!(history.status, eq(StatusCode::OK), "{}", history.body);
+    Ok(history.body["entries"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|entry| entry["description"].as_str())
+        .filter(|description| description.contains("when the server started"))
+        .map(str::to_owned)
+        .collect())
+}
+
+#[gtest]
+#[tokio::test]
+async fn startup_records_ended_sign_ins_in_each_account_history_once() -> Result<()> {
+    let h = harness().await?;
+    // Pat's only session has expired by startup: nothing live ends, so Pat's history gets no entry.
+    h.on.register("pat@example.test").await?;
+    h.on.clock.advance(Duration::from_days(31));
+    let local = local_sign_ins(&h.on, "lee@example.test").await?;
+    let old = local_sign_ins(&h.on, "kim@example.test").await?;
+    let kim = user_id(&h.on, &old.session).await?;
+    h.on.link_identity(&kim, "https://old-issuer.example.test/", "subject-kim")
+        .await?;
+    let current = local_sign_ins(&h.on, "joe@example.test").await?;
+    let joe = user_id(&h.on, &current.session).await?;
+    h.on.link_identity(&joe, &h.provider.issuer, "subject-joe").await?;
+
+    expect_that!(h.off.services.end_local_sign_ins().await?, eq(6));
+    // A restart finds nothing left to end and records nothing.
+    expect_that!(h.off.services.end_local_sign_ins().await?, eq(0));
+
+    let expected = "Every sign-in ended when the server started: password sign-in was off, and this account didn't \
+                    sign in through the server's sign-in provider. 3 sign-ins ended.";
+    for (email, entries) in [
+        ("lee@example.test", 1),
+        ("kim@example.test", 1),
+        ("pat@example.test", 0),
+    ] {
+        let back =
+            h.on.send(
+                Method::POST,
+                "/api/v1/auth/login",
+                None,
+                Some(json!({ "login": email, "password": PASSWORD })),
+            )
+            .await?
+            .session_cookie
+            .context("no session cookie")?;
+        expect_that!(
+            startup_entries(&h.on, &back).await?,
+            eq(&vec![expected.to_owned(); entries]),
+            "{email}"
+        );
+    }
+    expect_that!(startup_entries(&h.off, &current.session).await?, is_empty());
+    expect_that!(me_status(&h.on, &local).await?, eq([StatusCode::UNAUTHORIZED; 3]));
     Ok(())
 }
 

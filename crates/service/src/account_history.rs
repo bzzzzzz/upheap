@@ -1,6 +1,7 @@
 //! A user's account history: the password changes, reset links and resets recorded about them, the address changes
 //! asked and made, the address confirmations, the sign-in provider's turn-offs and turn-ons, an operator's
-//! turn-offs, turn-ons and role changes, and their own settings: heap priorities, the default heap and how items open
+//! turn-offs, turn-ons, ended sign-ins and role changes, the sign-ins the server ended at startup while password
+//! sign-in was off, and their own settings: heap priorities, the default heap and how items open
 //! (architecture.md, Authentication and authorization).
 //!
 //! The entries are the audit log's, in the user's personal team where their account entries go. A heap priority or
@@ -129,7 +130,8 @@ enum Voice<'a> {
 
 impl Services {
     /// The caller's own password changes, reset links made for them, passwords set with one, address changes asked
-    /// and made, the sign-in provider's and an operator's turn-offs and turn-ons, and changes to their own settings,
+    /// and made, the sign-in provider's and an operator's turn-offs and turn-ons, ended sign-ins, and changes to their
+    /// own settings,
     /// newest first. `limit` is clamped to 1..=[`crate::audit_log::MAX_AUDIT_PAGE`].
     pub async fn list_account_history(
         &self,
@@ -357,6 +359,11 @@ fn describe_account_event(
             Voice::Own => "Turned back on by whoever runs the server.".to_owned(),
             Voice::Operator { .. } => format!("Reactivated {origin}."),
         },
+        (AccountEventKind::AccountSignInsEnded, _) if made_by == Some("startup") => format!(
+            "Every sign-in ended when the server started: password sign-in was off, and this account didn't sign in \
+             through the server's sign-in provider.{}",
+            ended_sign_ins(ended)
+        ),
         (AccountEventKind::AccountSignInsEnded, _) => {
             let who = match voice {
                 Voice::Own => "Every sign-in ended by whoever runs the server.".to_owned(),
@@ -764,6 +771,19 @@ mod tests {
         assert_eq!(
             describe_for_operator(kind, ended(2), None),
             "Sign-ins ended from the server. 2 sign-ins ended."
+        );
+    }
+
+    #[test]
+    fn the_servers_ending_of_sign_ins_at_startup_says_why_in_both_views() {
+        let kind = AccountEventKind::AccountSignInsEnded;
+        let ended = |n| json!({ "ended_sign_ins": n, "made_by": "startup" });
+        let sentence = "Every sign-in ended when the server started: password sign-in was off, and this account \
+                        didn't sign in through the server's sign-in provider.";
+        assert_eq!(describe(kind, ended(3)), format!("{sentence} 3 sign-ins ended."));
+        assert_eq!(
+            describe_for_operator(kind, ended(1), None),
+            format!("{sentence} 1 sign-in ended.")
         );
     }
 

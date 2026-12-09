@@ -42,8 +42,10 @@ reset-link`. Joining
 a team by invite link as a provider user keeps working.
 
 At every startup with the setting off, the server ends the sign-ins of every local account (one with no identity at
-the issuer configured now): its web sessions, OAuth sign-ins and personal tokens. A sign-in an older instance still
-running with passwords on makes later is refused on each request. Passwords stay in the database. A person who has a
+the issuer configured now): its web sessions, OAuth sign-ins and personal tokens. Each account that had a live one
+gets an entry in its account history saying how many ended and why; an account with nothing live gets none, so a
+restart adds nothing. A sign-in an older instance still running with passwords on makes later is refused on each
+request. Passwords stay in the database. A person who has a
 local account and signs in through the provider with its email is refused, not linked, and is told to ask whoever runs
 the server.
 
@@ -60,9 +62,9 @@ local again: they can sign in with a password if they have one, ask for a passwo
 password gets back in, and you can [deactivate](accounts.md) them. A person who signs in through the new provider with
 the same email is refused, not linked, as any local account is. Moving back to the old issuer makes them the
 provider's again. With [provider only](#provider-only) on, the next startup ends the old issuer's accounts' sign-ins,
-as it does for every local account, and their sessions and tokens stop working at once. They get back in only when
-you move back to the old issuer or, with an OpenID Connect provider, turn passwords on; behind a sign-on proxy, where
-passwords must stay off, only moving back works.
+as it does for every local account, and their sessions and tokens stop working at once; each account's history says
+so. They get back in only when you move back to the old issuer or, with an OpenID Connect provider, turn passwords
+on; behind a sign-on proxy, where passwords must stay off, only moving back works.
 
 ## Behind a sign-on proxy
 

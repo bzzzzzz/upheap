@@ -556,10 +556,11 @@ impl Services {
 
     /// While passwords are off, ends every sign-in of every local user (not a [provider
     /// account](Services::is_provider_account), so also one whose identity is at an issuer no longer configured) in
-    /// one transaction: their web sessions, OAuth token families and live personal tokens. Passwords stay, so turning
-    /// passwords back on lets them sign in again. Returns how many sessions, families and tokens ended, and 0 when
-    /// passwords are on. The server runs it at startup; a sign-in that slips in later (an older instance still
-    /// running) is refused by the auth check.
+    /// one transaction, as [`Services::end_sign_ins`] does. Passwords stay, so turning passwords back on lets them
+    /// sign in again. Each account that had a live sign-in gets an entry in its account history, made by `startup`;
+    /// one with nothing live gets none, so a restart records nothing new. Returns how many live sign-ins ended, and 0
+    /// when passwords are on. The server runs it at startup; a
+    /// sign-in that slips in later (an older instance still running) is refused by the auth check.
     pub async fn end_local_sign_ins(&self) -> Result<u64, ServiceError> {
         if self.settings.password_sign_in {
             return Ok(0);
@@ -568,9 +569,27 @@ impl Services {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let mut ended = 0;
         for user_id in store::identities::list_users_without_identity_at(&txn, self.identity_issuer()).await? {
-            ended += store::sessions::delete_user_sessions(&txn, user_id).await?;
-            ended += store::oauth::revoke_user_token_families(&txn, user_id, None, now).await?;
-            ended += store::personal_tokens::revoke_user_personal_tokens(&txn, user_id, None, now).await?;
+            let ended_sign_ins = self.end_sign_ins(&txn, user_id, None, None, now).await?;
+            if ended_sign_ins == 0 {
+                continue;
+            }
+            ended += u64::from(ended_sign_ins);
+            // The server has no account of its own, so the person is the actor, as for the server's shell.
+            let user = store::users::find_user(&txn, user_id)
+                .await?
+                .ok_or_else(|| StoreError::corrupt("users", &user_id.to_string(), "listed user is missing"))?;
+            let personal_team = self.load_personal_team(&txn, &user).await?;
+            let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "startup" });
+            self.record_account_change(
+                &txn,
+                Principal { user_id, run: None },
+                user_id,
+                personal_team,
+                AuditAction::AccountSignInsEnded,
+                diff,
+                now,
+            )
+            .await?;
         }
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(ended, "local sign-ins ended");
