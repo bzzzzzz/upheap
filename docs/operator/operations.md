@@ -205,24 +205,24 @@ links already mailed and pasted around, so Upheap doesn't do it yet.
 Checked 2026-12-08. Cloud Run writes every request, path and `Referer` included, to the log
 `run.googleapis.com/requests` in the project's `_Default` log bucket, kept 30 days and copied nowhere else (the
 project has only the `_Default` and `_Required` sinks). Cloud Run can't mask a field. Reading the log takes
-`logging.logEntries.list` on the project, and these have it:
-
-| Who | Through |
-| --- | --- |
-| The owner | `roles/owner` on the project, and organization admin above it |
-| The Cloud Build service account | `roles/cloudbuild.builds.builder` on the project |
+`logging.logEntries.list` on the project, and only the owner has it, through `roles/owner` on the project and
+organization admin above it. The project's other bindings are Google's service agents, which act only for their own
+service.
 
 Nobody else has a role on the project or the organization, and the log bucket's views have no grants of their own.
-The runtime identity, `upheap-run`, has no role on the project, so code running in the service can't read the log;
-the default compute account had `roles/cloudbuild.builds.builder` until 2026-12-08, and has no role now. To leave
-these requests out of the log altogether, exclude them from the `_Default` sink:
+The runtime identity, `upheap-run`, has no role on the project, so code running in the service can't read the log,
+and neither can a change merged to `main` that starts a revision as it. Until 2026-12-08 the default compute account
+and the Cloud Build service account both had `roles/cloudbuild.builds.builder`, which can read it. Nothing uses
+Cloud Build, so both roles were removed. A build would now need a service account given its own roles.
+
+To leave these requests out of the log altogether, exclude them from the `_Default` sink:
 
 ```sh
 gcloud logging sinks update _Default --add-exclusion=name=sign-in-links,filter='log_id("run.googleapis.com/requests") AND (httpRequest.requestUrl=~"/(reset|confirm|change-email|invite)/|/api/v1/(password-resets|email-confirmations|email-changes|invites)/" OR httpRequest.referer=~"/(reset|confirm|change-email|invite)/")'
 ```
 
-That isn't done today. Re-check the list after any change to the project's IAM:
-`gcloud projects get-iam-policy upheap` and `gcloud logging sinks list`.
+That isn't done: only the owner can read the log, and those requests help when a link doesn't work. Re-check the
+list after any change to the project's IAM: `gcloud projects get-iam-policy upheap` and `gcloud logging sinks list`.
 
 ## Rolling back
 
