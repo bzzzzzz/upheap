@@ -567,8 +567,20 @@ impl Services {
         }
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let issuer = self.identity_issuer();
+        // An issuer edited by mistake (a trailing slash, another realm path) makes every provider account another
+        // issuer's, and ends all their sign-ins. Say so, so the operator can spot it.
+        let other_issuer_accounts = store::identities::count_users_only_at_other_providers(&txn, issuer).await?;
+        if other_issuer_accounts > 0 {
+            tracing::warn!(
+                accounts = other_issuer_accounts,
+                issuer = issuer.unwrap_or("none"),
+                "ending the sign-ins of accounts whose identities are all at another issuer; if that's unintended, \
+                 check the configured issuer for a typo"
+            );
+        }
         let mut ended = 0;
-        for user_id in store::identities::list_users_without_identity_at(&txn, self.identity_issuer()).await? {
+        for user_id in store::identities::list_users_without_identity_at(&txn, issuer).await? {
             let ended_sign_ins = self.end_sign_ins(&txn, user_id, None, None, now).await?;
             if ended_sign_ins == 0 {
                 continue;

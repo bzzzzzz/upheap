@@ -77,6 +77,11 @@ as it does for every local account, and their sessions and tokens stop working a
 so. They get back in only when you move back to the old issuer or, with an OpenID Connect provider, turn passwords
 on; behind a sign-on proxy, where passwords must stay off, only moving back works.
 
+The issuer is compared byte for byte, so a small edit (a trailing slash, another realm path) is a move to another
+issuer too. When startup ends the sign-ins of accounts whose identities are all at another issuer, it logs a warning
+with how many there are and the issuer configured now. Seeing it after an edit you didn't mean as a move says the
+issuer value is wrong: put it back as it was. The sign-ins it ended stay ended.
+
 ## Behind a sign-on proxy
 
 If your organisation already puts a single sign-on proxy in front of its apps (oauth2-proxy, Pomerium, an ingress with
