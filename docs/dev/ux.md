@@ -1229,7 +1229,8 @@ whose link, and marks an agent's change like the heap's Activity does.
 
 Accounts is the page of an operator of the server, the person the server's command made one. It lists every account,
 so on a server without mail they can make a reset link for someone who forgot their password, and turn a local account
-off and on. Anyone else sees no entry and gets the not-found page, since the server answers `404` to everything on it.
+off and on, or end any account's sign-ins. Anyone else sees no entry and gets the not-found page, since the server
+answers `404` to everything on it.
 
 **Where it sits.** An entry shown only to an operator, above Teams and Account in the sidebar and the rail, and in More
 on a phone. Like Teams and Account, the page keeps the shell without a heap.
@@ -1251,12 +1252,16 @@ in the list.
   entry is chosen.
 - **Reactivate**, for a deactivated local account, acts at once and offers Undo, which turns it off again with no
   question, since nothing is left to end.
+- **End sign-ins…**, for every account other than your own, asks first like Deactivate…, saying how many sign-ins and
+  tokens end, that the account stays on, and that the open turns the person's agent holds are taken back while their
+  agent heaps stay. Afterwards a toast says so, with no Undo, since nothing is left to restore.
 - **History**, for every account, opens the account's history under the row, the History card's list, worded for the
   operator.
 
-The ⋯ shows what the account's `allowed_actions` allow. A provider account, and your own row, have History only: the
-identity provider owns a provider account's state, and the server refuses turning yourself off. Focus goes back to the
-row's ⋯ when the reset link or the confirm closes. Errors show under the row.
+The ⋯ shows what the account's `allowed_actions` allow. A provider account has End sign-ins and History only, since
+the identity provider owns its state, and your own row has History only, since the server refuses turning yourself off
+or signing yourself out of the page. Focus goes back to the row's ⋯ when the reset link or the confirm closes.
+Errors show under the row.
 
 **What the person sees.** Signing in to an account that was turned off says the server's operator turned it off, with
 the operator's contact line when one is set. Their other tabs fall to sign-in on the next request, since every session

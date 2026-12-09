@@ -3011,6 +3011,74 @@
         ]
       }
     },
+    "/api/v1/operator/accounts/{user_id}/end-sign-ins": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Ends every sign-in of any account, local or provider: web sessions, sign-ins of clients and personal tokens. The\naccount stays on and the person can sign in again. Records an entry even when none was open. For operators only.",
+        "operationId": "end_account_sign_ins",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The account's `id`, from the list.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSignInsEnded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller isn't an operator, or there is no such account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`own_account`: the caller's own account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/operator/accounts/{user_id}/history": {
       "get": {
         "tags": [
@@ -3258,7 +3326,7 @@
         "tags": [
           "operator"
         ],
-        "summary": "How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For\noperators only.",
+        "summary": "How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so\nbefore asking. For operators only.",
         "operationId": "count_sign_ins",
         "parameters": [
           {
@@ -13708,6 +13776,7 @@
           "password_reset",
           "account_deactivated",
           "account_reactivated",
+          "account_sign_ins_ended",
           "heap_priority_changed",
           "email_change_asked",
           "email_changed",
@@ -13747,6 +13816,21 @@
           "local",
           "provider"
         ]
+      },
+      "AccountSignInsEnded": {
+        "type": "object",
+        "description": "What ending an account's sign-ins did.",
+        "required": [
+          "ended_sign_ins"
+        ],
+        "properties": {
+          "ended_sign_ins": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 when none was open.",
+            "minimum": 0
+          }
+        }
       },
       "AcrossHeapsAudit": {
         "type": "object",
@@ -14400,6 +14484,7 @@
           "password_reset",
           "account_deactivated",
           "account_reactivated",
+          "account_sign_ins_ended",
           "email_change_asked",
           "email_changed",
           "email_confirmed",
@@ -18857,6 +18942,7 @@
           "make_reset_link",
           "deactivate",
           "reactivate",
+          "end_sign_ins",
           "history"
         ]
       },

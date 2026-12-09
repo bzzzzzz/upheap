@@ -835,14 +835,12 @@ impl Services {
     }
 
     /// Takes back the open turns `user_id` opened, in the heaps of `team` or in any heap with `None`, running or
-    /// not, with `access_lost`, and takes those heaps out of their set (every heap with `None`), each with an
-    /// `agent_heap_removed` entry in their personal team. `actor` is the principal recorded on the entries.
+    /// not, with `access_lost`. Their agent heaps stay. `actor` is the principal recorded on the entries.
     ///
     /// Each turn is taken back under its heap's lock, read again there: one that changed is skipped. The callers
     /// hold team or personal-team locks, and taking heap locks after them is accepted on these rare paths: a
-    /// deadlock aborts one transaction and leaves nothing half-done. It takes no personal-team lock, since the
-    /// update is idempotent.
-    pub(crate) async fn release_lost_access(
+    /// deadlock aborts one transaction and leaves nothing half-done.
+    pub(crate) async fn take_back_open_turns(
         &self,
         txn: &impl ConnectionTrait,
         user_id: UserId,
@@ -865,6 +863,24 @@ impl Services {
             self.take_back_turn(txn, &heap, actor, &turn, TakeBackWhy::AccessLost, now)
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Takes back the open turns `user_id` opened, in the heaps of `team` or in any heap with `None`, running or
+    /// not, with `access_lost`, and takes those heaps out of their set (every heap with `None`), each with an
+    /// `agent_heap_removed` entry in their personal team. `actor` is the principal recorded on the entries.
+    ///
+    /// The turns are taken back as [`Self::take_back_open_turns`] does. It takes no personal-team lock, since the
+    /// update is idempotent.
+    pub(crate) async fn release_lost_access(
+        &self,
+        txn: &impl ConnectionTrait,
+        user_id: UserId,
+        team: Option<TeamId>,
+        actor: Principal,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
+        self.take_back_open_turns(txn, user_id, team, actor, now).await?;
         let user = store::users::find_user(txn, user_id)
             .await?
             .ok_or(ServiceError::NotFound)?;

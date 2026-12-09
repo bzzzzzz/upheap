@@ -632,6 +632,7 @@ fn describe_phrase(
         let phrase = match action {
             AuditAction::AccountDeactivated => "was turned off by whoever runs the server",
             AuditAction::AccountReactivated => "was turned back on by whoever runs the server",
+            AuditAction::AccountSignInsEnded => "had every sign-in ended by whoever runs the server",
             _ => "had a reset link made by whoever runs the server",
         };
         return (Cow::Borrowed(phrase), false);
@@ -667,12 +668,15 @@ fn describe_phrase(
     (Cow::Owned(format!("{lead} the {noun} group")), names_entity)
 }
 
-/// Whether the entry is an operator turning an account off or on, or making it a reset link. Its actor is the
+/// Whether the entry is an operator turning an account off or on, ending its sign-ins, or making it a reset link. Its actor is the
 /// operator, or the person for the server's shell, and the entity is the account, which the line is about.
 fn is_operators_account_change(action: AuditAction, diff: &Value) -> bool {
     matches!(
         action,
-        AuditAction::AccountDeactivated | AuditAction::AccountReactivated | AuditAction::PasswordResetLinkMade
+        AuditAction::AccountDeactivated
+            | AuditAction::AccountReactivated
+            | AuditAction::AccountSignInsEnded
+            | AuditAction::PasswordResetLinkMade
     ) && diff.get(AuditField::MadeBy.code()).and_then(Value::as_str) == Some("operator")
 }
 
@@ -750,6 +754,7 @@ pub(crate) const fn describe_action(action: AuditAction, about_actor: bool) -> (
         (AuditAction::PasswordReset, _) => ("set a new password with a reset link", false),
         (AuditAction::AccountDeactivated, _) => ("was turned off by the sign-in provider", false),
         (AuditAction::AccountReactivated, _) => ("was turned back on by the sign-in provider", false),
+        (AuditAction::AccountSignInsEnded, _) => ("had every sign-in ended by whoever runs the server", false),
         (AuditAction::EmailChangeAsked, _) => ("asked to change their email address", false),
         (AuditAction::EmailChanged, _) => ("changed their email address", false),
         (AuditAction::EmailConfirmed, _) => ("confirmed their email address", false),
@@ -800,6 +805,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::PasswordReset
         | AuditAction::AccountDeactivated
         | AuditAction::AccountReactivated
+        | AuditAction::AccountSignInsEnded
         | AuditAction::EmailChangeAsked
         | AuditAction::EmailConfirmed
         | AuditAction::OperatorGranted
@@ -2119,6 +2125,13 @@ mod tests {
         expect_that!(
             phrase(AuditAction::AccountReactivated, &operator),
             eq(&(Cow::Borrowed("was turned back on by whoever runs the server"), false))
+        );
+        expect_that!(
+            phrase(AuditAction::AccountSignInsEnded, &operator),
+            eq(&(
+                Cow::Borrowed("had every sign-in ended by whoever runs the server"),
+                false
+            ))
         );
         expect_that!(
             phrase(AuditAction::PasswordResetLinkMade, &operator),

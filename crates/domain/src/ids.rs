@@ -189,6 +189,7 @@ mod tests {
                 "password_reset",
                 "account_deactivated",
                 "account_reactivated",
+                "account_sign_ins_ended",
                 "email_change_asked",
                 "email_changed",
                 "email_confirmed",

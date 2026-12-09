@@ -69,6 +69,7 @@ coded_enum! {
         PasswordReset = "password_reset",
         AccountDeactivated = "account_deactivated",
         AccountReactivated = "account_reactivated",
+        AccountSignInsEnded = "account_sign_ins_ended",
         EmailChangeAsked = "email_change_asked",
         EmailChanged = "email_changed",
         EmailConfirmed = "email_confirmed",
