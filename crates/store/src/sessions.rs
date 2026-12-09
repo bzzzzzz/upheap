@@ -32,12 +32,31 @@ pub async fn insert_session(
     Ok(())
 }
 
+/// A session that has not expired.
+#[derive(Debug)]
+pub struct LiveSession {
+    pub user_id: UserId,
+    /// When the session was opened: when the person last signed in, through the provider for a provider account.
+    pub created_at: Timestamp,
+}
+
 /// The user a session belongs to, or `None` if there is no such session or it expired before `now`.
 pub async fn find_session_user(
     db: &impl ConnectionTrait,
     token_hash: &str,
     now: Timestamp,
 ) -> Result<Option<UserId>, StoreError> {
+    Ok(find_live_session(db, token_hash, now)
+        .await?
+        .map(|session| session.user_id))
+}
+
+/// The session with this token hash, or `None` if there is no such session or it expired before `now`.
+pub async fn find_live_session(
+    db: &impl ConnectionTrait,
+    token_hash: &str,
+    now: Timestamp,
+) -> Result<Option<LiveSession>, StoreError> {
     let row = sessions::Entity::find_by_id(token_hash.to_owned())
         .filter(sessions::Column::ExpiresAt.gt(now.as_millis()))
         .one(db)
@@ -50,7 +69,10 @@ pub async fn find_session_user(
         table: "sessions",
         id: &row.user_id,
     };
-    Ok(Some(UserId::from_uuid(read.uuid(&row.user_id)?)))
+    Ok(Some(LiveSession {
+        user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
+        created_at: read.timestamp(row.created_at)?,
+    }))
 }
 
 /// How many of the user's sessions are still live at `now`.

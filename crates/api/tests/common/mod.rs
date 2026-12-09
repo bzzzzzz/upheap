@@ -211,6 +211,15 @@ impl TestApp {
         })
     }
 
+    /// [`TestApp::with_oidc`], with web sessions that last `session_ttl`.
+    pub fn with_oidc_and_session_ttl(&self, oidc: service::oidc::OidcSettings, session_ttl: Duration) -> TestApp {
+        self.with_settings(Settings {
+            oidc: Some(oidc),
+            session_ttl,
+            ..test_settings(false)
+        })
+    }
+
     /// The same server with registration closed, passwords off and `proxy` as the sign-on proxy: a second router over
     /// the same database and clock.
     pub fn with_proxy(&self, proxy: service::proxy_auth::ProxyAuth) -> TestApp {

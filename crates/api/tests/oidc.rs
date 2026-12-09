@@ -32,6 +32,14 @@ async fn harness() -> Result<Harness> {
     Ok(Harness { provider, app, plain })
 }
 
+/// A harness whose web sessions last `session_ttl`.
+async fn harness_with_session_ttl(session_ttl: Duration) -> Result<Harness> {
+    let provider = FakeProvider::start().await?;
+    let plain = TestApp::start().await?;
+    let app = plain.with_oidc_and_session_ttl(provider.settings()?, session_ttl);
+    Ok(Harness { provider, app, plain })
+}
+
 /// A harness whose server signs out at the provider too, and whose provider names an end session endpoint when
 /// `supported`.
 async fn logout_harness(supported: bool) -> Result<Harness> {
@@ -1013,11 +1021,76 @@ async fn a_provider_accounts_cli_sign_in_ends_90_days_after_it_started_however_o
 
 #[gtest]
 #[tokio::test]
+async fn a_provider_accounts_cli_sign_in_counts_its_90_days_from_the_browser_sign_in_that_made_the_session()
+-> Result<()> {
+    // Arrange: Sam signed in through the provider, and 20 days later approved the command line with that session.
+    let h = harness().await?;
+    let session = sign_in_as_sam(&h).await?;
+    h.app.clock.advance(Duration::from_days(20));
+    let (_, mut refresh_token) = h.app.sign_in_cli(&session).await?;
+
+    // Act: refreshed after 29 and 58 days, then a minute before 70 days after the exchange, then two minutes later.
+    let mut statuses = Vec::new();
+    for _ in 0..2 {
+        h.app.clock.advance(Duration::from_days(29));
+        let refreshed = h.app.refresh(&refresh_token).await?;
+        statuses.push(refreshed.status);
+        refresh_token = refreshed.body["refresh_token"].as_str().unwrap_or_default().to_owned();
+    }
+    h.app.clock.advance(Duration::from_minutes(12 * 24 * 60 - 1));
+    let last = h.app.refresh(&refresh_token).await?;
+    let last_refresh_token = last.body["refresh_token"].as_str().unwrap_or_default().to_owned();
+    h.app.clock.advance(Duration::from_minutes(2));
+    let late = h.app.refresh(&last_refresh_token).await?;
+
+    // Assert
+    expect_that!(statuses, each(eq(&StatusCode::OK)));
+    expect_that!(last.status, eq(StatusCode::OK), "{}", last.body);
+    expect_that!(late.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(late.body["error"], eq(&json!("invalid_grant")));
+    expect_that!(
+        late.body["error_description"].as_str().unwrap_or_default(),
+        contains_substring("expired")
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_provider_accounts_code_from_a_session_older_than_90_days_is_refused_at_the_exchange() -> Result<()> {
+    // Arrange: sessions last 120 days, and Sam signed in through the provider.
+    let h = harness_with_session_ttl(Duration::from_days(120)).await?;
+    let session = sign_in_as_sam(&h).await?;
+
+    // Act: approved with the session 5 minutes before it is 90 days old, and 6 minutes later.
+    h.app.clock.advance(Duration::from_minutes(90 * 24 * 60 - 5));
+    let code = h.app.approve_cli(&session).await?;
+    let in_time = h.app.exchange_code(&code).await?;
+    h.app.clock.advance(Duration::from_minutes(6));
+    let code = h.app.approve_cli(&session).await?;
+    let late = h.app.exchange_code(&code).await?;
+
+    // Assert
+    expect_that!(in_time.status, eq(StatusCode::OK), "{}", in_time.body);
+    // The first pair's access token lasts only until the sign-in ends.
+    expect_that!(in_time.body["expires_in"], eq(&json!(300)));
+    expect_that!(late.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(late.body["error"], eq(&json!("invalid_grant")));
+    expect_that!(
+        late.body["error_description"].as_str().unwrap_or_default(),
+        contains_substring("expired")
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_password_accounts_cli_sign_in_on_a_server_with_a_provider_lasts_while_it_is_refreshed_in_time() -> Result<()>
 {
     // Arrange: Ada has a password account on a server that also signs people in through a provider.
     let h = harness().await?;
     let (session, _) = h.plain.register_as("ada@example.test", "Ada Lee").await?;
+    h.app.clock.advance(Duration::from_days(20));
     let (_, mut refresh_token) = h.app.sign_in_cli(&session).await?;
 
     // Act: refreshed every 29 days, past the 90 days a provider account's sign-in lasts.

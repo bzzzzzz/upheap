@@ -79,6 +79,7 @@ mod m20270113_000073_step_authors;
 mod m20270114_000074_step_editors;
 mod m20270115_000075_audit_log_actor_index;
 mod m20270116_000076_team_add_blocks;
+mod m20270117_000077_oauth_signed_in_at;
 
 pub struct Migrator;
 
@@ -162,6 +163,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270114_000074_step_editors::Migration),
             Box::new(m20270115_000075_audit_log_actor_index::Migration),
             Box::new(m20270116_000076_team_add_blocks::Migration),
+            Box::new(m20270117_000077_oauth_signed_in_at::Migration),
         ]
     }
 }
