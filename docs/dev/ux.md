@@ -1362,7 +1362,6 @@ only shows it:
 - **Group-managed team:** the link no longer works because the team's members come from its groups, with no form,
   whatever the link's state: the server says so with `group_managed`, and the link works again if the team is unmapped.
 - **Ended or revoked:** says which, who the link was for and from, and to ask the team for a new one.
-- **Removed:** the link can't add them back; ask one of the team's admins.
 - **Signed in:** asks to join, who invited them, and who they're signed in as, with Join and a way to sign out, which
   reloads the same page signed out (behind a sign-on proxy it goes to the proxy's sign-out, and is absent when there is none).
 - **Signed out:** the team and who invited them, over the provider button (when the server has one; it returns to this

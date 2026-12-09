@@ -331,9 +331,8 @@ export interface paths {
         /**
          * Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's
          *     decision in their browser, not something a client holding a token can do for itself. The link must be working at
-         *     this moment. Answers `200` with the team
-         *     unchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps
-         *     working for others.
+         *     this moment. Answers `200` with the team unchanged when the caller is already in it, as member or admin, whatever
+         *     the link's state. The link keeps working for others.
          */
         post: operations["join_by_invite"];
         delete?: never;

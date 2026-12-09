@@ -341,8 +341,8 @@ async fn lock_link_team(
 
 impl Services {
     /// Revokes every link of the team that works at `now`, each with its own audit entry, when an admin removes a
-    /// member: whoever is removed may know any of them, and a link also makes accounts, so the per-person removal
-    /// check alone can't keep them out. The caller has locked the team. Returns how many it revoked.
+    /// member: whoever is removed may know any of them, and revoking them is what keeps the person out, under their
+    /// own account or a new one. The caller has locked the team. Returns how many it revoked.
     pub(super) async fn revoke_working_links(
         &self,
         txn: &impl ConnectionTrait,

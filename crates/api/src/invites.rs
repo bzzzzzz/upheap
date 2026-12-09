@@ -87,9 +87,8 @@ async fn open_invite(
 
 /// Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's
 /// decision in their browser, not something a client holding a token can do for itself. The link must be working at
-/// this moment. Answers `200` with the team
-/// unchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps
-/// working for others.
+/// this moment. Answers `200` with the team unchanged when the caller is already in it, as member or admin, whatever
+/// the link's state. The link keeps working for others.
 #[utoipa::path(post, path = "/invites/{token}/join", tag = "teams", security(("session" = [])),
     params(InviteTokenParams),
     responses(
