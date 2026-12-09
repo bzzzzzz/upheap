@@ -64,12 +64,14 @@ async fn list_personal_tokens(
     ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<PersonalTokenListDto>, ApiError> {
     let tokens = state.services.list_personal_tokens(principal).await?;
+    let expiries = state.services.offered_token_expiries(principal).await?;
     let as_of = state.services.now();
     Ok(Json(PersonalTokenListDto {
         tokens: tokens
             .into_iter()
             .map(|token| to_personal_token_dto(token, as_of, &tz))
             .collect(),
+        expiries: expiries.iter().copied().map(Into::into).collect(),
     }))
 }
 
@@ -83,7 +85,7 @@ async fn list_personal_tokens(
         (status = 401, description = "`unauthenticated`: no session cookie, or the request carried a bearer token", body = Problem),
         (status = 403, description = "`csrf_header_missing`", body = Problem),
         (status = 409, description = "`too_many_personal_tokens`: the user has 50 live tokens; revoke one first", body = Problem),
-        (status = 422, description = "`field_empty` or `invalid_fields` (`field` `name`)", body = Problem),
+        (status = 422, description = "`field_empty` or `invalid_fields` (`field` `name`), or `token_expiry_not_offered`: `never` for a provider account", body = Problem),
     ))]
 async fn make_personal_token(
     State(state): State<AppState>,

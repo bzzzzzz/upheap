@@ -775,7 +775,8 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
 1. The secret is made as session tokens are, and only its hash is stored. Its prefix tells it from an OAuth token,
    so the bearer check looks in one table, and lets secret scanners find a leaked one.
 2. It never rotates, which is the point: the copy on the machine stays good until it expires or is revoked. The
-   person picks the expiry, and "never" is allowed.
+   person picks the expiry, and "never" is allowed for a local account only: a provider account's token must
+   expire, so none outlives the person's removal at the provider, and the server start gives an older one a year.
 3. Revoked and expired tokens are kept, so a request that presents one can be told which it was.
 4. Tokens are made, listed and revoked with the session cookie (or the proxy's own header) only, so a token can't make
    another, and a copy that leaks can't be used to keep access after it is revoked.

@@ -595,6 +595,32 @@ async fn a_personal_token_is_made_with_the_header_and_then_works_without_it() ->
 
 #[gtest]
 #[tokio::test]
+async fn a_proxy_account_is_offered_no_never_expiring_personal_token() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let token = token(&h, sam())?;
+    register(&h.app, &token).await?;
+
+    // Act
+    let never = call(
+        &h.app,
+        Method::POST,
+        "/api/v1/me/personal-tokens",
+        Some(&token),
+        Some(json!({ "name": "ci", "expires_in": "never" })),
+    )
+    .await?;
+    let listed = call(&h.app, Method::GET, "/api/v1/me/personal-tokens", Some(&token), None).await?;
+
+    // Assert
+    expect_that!(never.status, eq(StatusCode::UNPROCESSABLE_ENTITY), "{}", never.body);
+    expect_that!(never.body["code"], eq(&json!("token_expiry_not_offered")));
+    expect_that!(listed.body["expiries"], eq(&json!(["30_days", "90_days", "1_year"])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_cli_header_alone_makes_no_personal_token() -> Result<()> {
     let h = harness().await?;
     let app = h.base.with_proxy(proxy_with_cli(&h.provider)?);

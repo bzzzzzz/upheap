@@ -34,6 +34,16 @@ impl TokenExpiry {
             Self::Never => None,
         }
     }
+
+    /// The expiries a person may pick, shortest first. A provider account's tokens must expire: "never" would keep
+    /// working after the provider removes the person.
+    pub const fn offered(provider_account: bool) -> &'static [TokenExpiry] {
+        if provider_account {
+            &[Self::Days30, Self::Days90, Self::Year1]
+        } else {
+            &[Self::Days30, Self::Days90, Self::Year1, Self::Never]
+        }
+    }
 }
 
 /// Whether a token can be used, and if not, why.
@@ -75,6 +85,27 @@ mod tests {
         expect_that!(TokenExpiry::Days90.duration(), some(eq(Duration::from_days(90))));
         expect_that!(TokenExpiry::Year1.duration(), some(eq(Duration::from_days(365))));
         expect_that!(TokenExpiry::Never.duration(), none());
+    }
+
+    #[gtest]
+    fn only_a_local_account_is_offered_never() {
+        expect_that!(
+            TokenExpiry::offered(true),
+            elements_are![
+                eq(&TokenExpiry::Days30),
+                eq(&TokenExpiry::Days90),
+                eq(&TokenExpiry::Year1)
+            ]
+        );
+        expect_that!(
+            TokenExpiry::offered(false),
+            elements_are![
+                eq(&TokenExpiry::Days30),
+                eq(&TokenExpiry::Days90),
+                eq(&TokenExpiry::Year1),
+                eq(&TokenExpiry::Never)
+            ]
+        );
     }
 
     #[gtest]

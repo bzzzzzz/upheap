@@ -220,6 +220,7 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::AccountProviderManaged => {
             simple(StatusCode::CONFLICT, "account_provider_managed", Category::Conflict)
         }
+        ServiceError::AddressConfirmed => simple(StatusCode::CONFLICT, "address_confirmed", Category::Conflict),
         ServiceError::OwnAccount => simple(StatusCode::CONFLICT, "own_account", Category::Conflict),
         ServiceError::ProxyAuthInvalid => simple(StatusCode::UNAUTHORIZED, "proxy_auth_invalid", Category::Permission),
         ServiceError::ProxyAccountNeeded => {
@@ -294,6 +295,11 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::CONFLICT, "too_many_personal_tokens", Category::Conflict)
         }
         ServiceError::TooManyAgents { .. } => simple(StatusCode::CONFLICT, "too_many_agents", Category::Conflict),
+        ServiceError::TokenExpiryNotOffered => simple(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "token_expiry_not_offered",
+            Category::Caller,
+        ),
         ServiceError::HeapFull => simple(StatusCode::CONFLICT, "heap_full", Category::Conflict),
         ServiceError::HeapParent(HeapParentError::Missing) => {
             simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)

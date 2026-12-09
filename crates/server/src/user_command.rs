@@ -6,6 +6,9 @@
 //! `upheap-server user confirm <username or email>` confirms an account's address by hand, with the same database
 //! rules, and prints what it did.
 //!
+//! `upheap-server user free-address <username or email>` takes the address off a local account whose address was
+//! never confirmed, so its owner can sign in with it at the provider.
+//!
 //! `upheap-server user list` lists every account, one tab-separated line each. `user deactivate` and `user
 //! reactivate` turn an account off and on (`deactivate` refuses a provider account while SCIM is set up), `user
 //! end-sign-ins` ends any account's sign-ins, and `user make-operator` and `user remove-operator` give and take the
@@ -19,14 +22,14 @@ use domain::Timestamp;
 use service::ServiceError;
 use service::email_confirmation::OperatorConfirmed;
 use service::group_teams::GroupTeams;
-use service::operators::{Account, AccountKind, Applied, Deactivation, Operator};
+use service::operators::{Account, AccountKind, AddressState, Applied, Deactivation, Operator};
 use service::password_reset::ResetLinkMade;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use crate::config::Config;
 use crate::terminal::for_terminal;
 
-const USAGE: &str = "usage: upheap-server user reset-link <username or email>\n       upheap-server user confirm <username or email>\n       upheap-server user list\n       upheap-server user deactivate <username or email>\n       upheap-server user reactivate <username or email>\n       upheap-server user end-sign-ins <username or email>\n       upheap-server user make-operator <username or email>\n       upheap-server user remove-operator <username or email>";
+const USAGE: &str = "usage: upheap-server user reset-link <username or email>\n       upheap-server user confirm <username or email>\n       upheap-server user list\n       upheap-server user free-address <username or email>\n       upheap-server user deactivate <username or email>\n       upheap-server user reactivate <username or email>\n       upheap-server user end-sign-ins <username or email>\n       upheap-server user make-operator <username or email>\n       upheap-server user remove-operator <username or email>";
 
 /// Exit codes, as documented in accounts.md (Resetting a password, Operators and accounts). `0` is a link made, an address
 /// confirmed or already confirmed, or an account change made or already so.
@@ -35,6 +38,7 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_NO_SUCH_USER: u8 = 3;
 const EXIT_PROVIDER_MANAGED: u8 = 4;
 const EXIT_DATABASE_UNREACHABLE: u8 = 5;
+const EXIT_ADDRESS_CONFIRMED: u8 = 6;
 
 /// What the arguments after `user` ask for.
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +46,7 @@ enum UserCommand {
     ResetLink { login: String },
     Confirm { login: String },
     List,
+    FreeAddress { login: String },
     Deactivate { login: String },
     Reactivate { login: String },
     EndSignIns { login: String },
@@ -55,6 +60,7 @@ fn parse_args(args: &[String]) -> Result<UserCommand, &'static str> {
         [verb, login] if verb == "reset-link" => Ok(UserCommand::ResetLink { login: login.clone() }),
         [verb, login] if verb == "confirm" => Ok(UserCommand::Confirm { login: login.clone() }),
         [verb] if verb == "list" => Ok(UserCommand::List),
+        [verb, login] if verb == "free-address" => Ok(UserCommand::FreeAddress { login: login.clone() }),
         [verb, login] if verb == "deactivate" => Ok(UserCommand::Deactivate { login: login.clone() }),
         [verb, login] if verb == "reactivate" => Ok(UserCommand::Reactivate { login: login.clone() }),
         [verb, login] if verb == "end-sign-ins" => Ok(UserCommand::EndSignIns { login: login.clone() }),
@@ -105,6 +111,7 @@ pub async fn run(args: &[String]) -> ExitCode {
         UserCommand::ResetLink { login } => reset_link(&services, &login, &config.base_url).await,
         UserCommand::Confirm { login } => confirm(&services, &login).await,
         UserCommand::List => list(&services).await,
+        UserCommand::FreeAddress { login } => free_address(&services, &login).await,
         UserCommand::Deactivate { login } => deactivate(&services, &login).await,
         UserCommand::Reactivate { login } => reactivate(&services, &login).await,
         UserCommand::EndSignIns { login } => end_sign_ins(&services, &login).await,
@@ -122,6 +129,27 @@ async fn list(services: &service::Services) -> ExitCode {
             ExitCode::from(EXIT_UNEXPECTED)
         }
     }
+}
+
+/// Takes the address off the account `login` names, and prints what happened.
+async fn free_address(services: &service::Services, login: &str) -> ExitCode {
+    let login = login.trim();
+    let user = match services.find_account_by_login(login).await {
+        Ok(user) => user,
+        Err(error) => return fail(&error, login, "free the address"),
+    };
+    match services.free_account_address(Operator::Server, user.id).await {
+        Ok(user) => finish(write_freed(&mut std::io::stdout(), &user)),
+        Err(ServiceError::AddressConfirmed) => {
+            eprintln!("{}", address_confirmed_line(&user.username));
+            ExitCode::from(EXIT_ADDRESS_CONFIRMED)
+        }
+        Err(error) => fail(&error, login, "free the address"),
+    }
+}
+
+fn address_confirmed_line(username: &impl std::fmt::Display) -> String {
+    format!("@{username}'s address is confirmed, so it can't be freed: whoever confirmed it owns it.")
 }
 
 /// Turns the account `login` names off, and prints what happened.
@@ -273,12 +301,25 @@ fn write_accounts(stdout: &mut impl Write, accounts: &[Account]) -> std::io::Res
                 AccountKind::Local => "local",
                 AccountKind::Provider => "provider",
             },
-            if account.confirmed { "confirmed" } else { "unconfirmed" },
+            match account.address {
+                AddressState::Confirmed => "confirmed",
+                AddressState::Unconfirmed => "unconfirmed",
+                AddressState::NotVerified => "not verified",
+            },
             if account.deactivated { "deactivated" } else { "active" },
             if account.operator { "operator" } else { "" },
         )?;
     }
     Ok(())
+}
+
+fn write_freed(stdout: &mut impl Write, user: &domain::user::User) -> std::io::Result<()> {
+    writeln!(
+        stdout,
+        "Freed {} from @{}. The account can't sign in until its owner gives a new address.",
+        for_terminal(user.email.as_str()),
+        user.username
+    )
 }
 
 fn write_deactivated(
@@ -764,6 +805,42 @@ mod tests {
 
     #[gtest]
     #[tokio::test]
+    async fn freeing_an_unconfirmed_address_says_so_and_a_confirmed_one_is_refused() -> anyhow::Result<()> {
+        // Arrange
+        let services = services_with_unconfirmed_sam().await?;
+        let sam = services.find_account_by_login("sam").await?;
+
+        // Act
+        let freed = services.free_account_address(Operator::Server, sam.id).await?;
+        services.confirm_email_by_operator("sam").await?;
+        let refused = services.free_account_address(Operator::Server, sam.id).await;
+
+        // Assert
+        expect_that!(
+            said(|out| write_freed(out, &freed))?,
+            eq("Freed sam@example.com from @sam. The account can't sign in until its owner gives a new address.\n")
+        );
+        expect_that!(refused, err(matches_pattern!(ServiceError::AddressConfirmed)));
+        expect_that!(
+            address_confirmed_line(&sam.username),
+            eq("@sam's address is confirmed, so it can't be freed: whoever confirmed it owns it.")
+        );
+        Ok(())
+    }
+
+    #[gtest]
+    fn free_address_takes_one_login() {
+        expect_that!(
+            parse_args(&["free-address".to_owned(), "sam".to_owned()]),
+            ok(eq(&UserCommand::FreeAddress {
+                login: "sam".to_owned()
+            }))
+        );
+        expect_that!(parse_args(&["free-address".to_owned()]), err(anything()));
+    }
+
+    #[gtest]
+    #[tokio::test]
     async fn the_list_has_a_header_and_a_line_for_each_account() -> anyhow::Result<()> {
         // Arrange
         let (services, start) = services_with_sam().await?;
@@ -779,7 +856,7 @@ mod tests {
         expect_that!(
             out,
             eq(&format!(
-                "username\tname\temail\tkind\tconfirmed\tstate\toperator\tlast sign-in\nsam\tSam Ortiz\tsam@example.com\tlocal\tconfirmed\tactive\toperator\t{signed_in}\n"
+                "username\tname\temail\tkind\tconfirmed\tstate\toperator\tlast sign-in\nsam\tSam Ortiz\tsam@example.com\tlocal\tnot verified\tactive\toperator\t{signed_in}\n"
             ))
         );
         Ok(())

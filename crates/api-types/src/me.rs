@@ -275,6 +275,17 @@ impl From<PersonalTokenExpiryDto> for TokenExpiry {
     }
 }
 
+impl From<TokenExpiry> for PersonalTokenExpiryDto {
+    fn from(expiry: TokenExpiry) -> Self {
+        match expiry {
+            TokenExpiry::Days30 => Self::Days30,
+            TokenExpiry::Days90 => Self::Days90,
+            TokenExpiry::Year1 => Self::Year1,
+            TokenExpiry::Never => Self::Never,
+        }
+    }
+}
+
 /// What the signed-in user gives to make a personal token.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = PersonalTokenMake)]
@@ -301,6 +312,9 @@ pub struct PersonalTokenMadeDto {
 #[schema(as = PersonalTokenList)]
 pub struct PersonalTokenListDto {
     pub tokens: Vec<PersonalTokenDto>,
+    /// The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that
+    /// signs in through the provider, whose tokens must expire.
+    pub expiries: Vec<PersonalTokenExpiryDto>,
 }
 
 /// A team the caller blocked from adding them.
