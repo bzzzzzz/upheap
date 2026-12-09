@@ -1779,47 +1779,6 @@ async fn a_limited_run_is_no_failure_and_leaves_the_failed_runs_as_they_are() ->
 
 #[gtest]
 #[tokio::test]
-async fn a_limited_finish_keeps_when_the_limit_resets_and_its_window_for_the_agent() -> Result<()> {
-    // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let claimed = w
-        .app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&w.session),
-            Some(json!({ "heaps": [w.heap_ref], "agent": "laptop" })),
-        )
-        .await?;
-    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
-    let ended_at = w.app.services.now().as_millis();
-
-    // Act
-    let finished = w
-        .finish(
-            &run,
-            json!({ "limited": true, "limit_resets_at": 1_800_000_000_000_i64, "limit_window": "five_hour" }),
-        )
-        .await?;
-    let agents = w
-        .app
-        .send(Method::GET, "/api/v1/me/agents", Some(&w.session), None)
-        .await?;
-
-    // Assert
-    expect_that!(finished.status, eq(StatusCode::OK));
-    let limit = &agents.body["agents"][0]["last_limit"];
-    expect_that!(limit["at"], eq(&json!(ended_at)));
-    expect_that!(limit["resets_at"], eq(&json!(1_800_000_000_000_i64)));
-    expect_that!(limit["window"], eq(&json!("five_hour")));
-    expect_that!(limit["item"]["key"], eq(&json!(key)));
-    expect_that!(limit["item"]["title"], eq(&json!("Rotate the certs")));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
 async fn an_item_whose_latest_run_was_limited_comes_first_until_a_later_run_ends_otherwise() -> Result<()> {
     // Arrange: a modest item has a run that hits the limit, then a better item is sent.
     let w = world().await?;

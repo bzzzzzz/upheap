@@ -399,6 +399,8 @@ pub struct AgentLimitDto {
     pub window: Option<String>,
     /// The item the run held; `null` when you are no longer a member of its heap's team.
     pub item: Option<ItemRefDto>,
+    /// The heap that item is in, archived or not; `null` exactly when `item` is.
+    pub heap: Option<ItemHeapDto>,
 }
 
 /// A person's agents.

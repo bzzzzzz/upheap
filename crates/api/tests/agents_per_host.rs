@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
 use domain::Duration;
+use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -822,5 +823,49 @@ async fn the_limit_fields_are_ignored_for_a_run_that_does_not_end_as_limited() -
 
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(w.agents().await?[0]["last_limit"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_limited_run_shows_its_item_with_its_heap_and_no_item_once_the_caller_left_the_team() -> Result<()> {
+    // Arrange: a member of another person's team whose agent hit the limit on an item there.
+    let w = world().await?;
+    let (grace, _) = w.app.register("grace@example.test").await?;
+    let (team, shared) = w.app.shared_heap(&grace).await?;
+    let me = w.app.send(Method::GET, "/api/v1/me", Some(&w.session), None).await?;
+    let ada_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    w.app.add_member(&team, &ada_id, Role::Member).await?;
+    w.app.accept_heap(&w.session, &shared).await?;
+    let key = w.send_in(&shared, "Shared work").await?;
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": 1_000, "limit_window": "five_hour" }),
+    )
+    .await?;
+    let before = w.agents().await?;
+
+    // Act
+    let left = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/leave", w.app.team_url(&team).await?),
+            Some(&w.session),
+            None,
+        )
+        .await?;
+    let after = w.agents().await?;
+
+    // Assert
+    expect_that!(before[0]["last_limit"]["item"]["key"], eq(&json!(key)));
+    expect_that!(before[0]["last_limit"]["heap"]["id"], eq(&json!(shared)));
+    expect_that!(left.status, eq(StatusCode::NO_CONTENT));
+    let limit = &after[0]["last_limit"];
+    expect_that!(limit["item"], eq(&Value::Null));
+    expect_that!(limit["heap"], eq(&Value::Null));
+    expect_that!(limit["at"], eq(&before[0]["last_limit"]["at"]));
+    expect_that!(limit["resets_at"], eq(&json!(1_000)));
+    expect_that!(limit["window"], eq(&json!("five_hour")));
     Ok(())
 }

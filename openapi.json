@@ -14528,6 +14528,17 @@
             "format": "int64",
             "description": "When the run ended, in UTC milliseconds."
           },
+          "heap": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ItemHeap",
+                "description": "The heap that item is in, archived or not; `null` exactly when `item` is."
+              }
+            ]
+          },
           "item": {
             "oneOf": [
               {

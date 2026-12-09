@@ -273,7 +273,8 @@ async fn get_agents(
                     at: limit.at.as_millis(),
                     resets_at: limit.resets_at.map(|at| at.as_millis()),
                     window: limit.window.clone(),
-                    item: limit.item.clone().map(Into::into),
+                    item: limit.item.as_ref().map(|(item, _, _)| item.clone().into()),
+                    heap: limit.item.as_ref().map(|(_, heap, team)| to_item_heap_dto(heap, team)),
                 }),
             })
             .collect(),

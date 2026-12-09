@@ -776,14 +776,7 @@ impl Services {
                     store::turns::set_failed_runs(&txn, turn.id, 0).await?;
                     run.ended_as(RunEnd::Asked, now, None, Vec::new(), None)
                 }
-                Some(_) if limited => {
-                    let mut limited = run.ended_as(RunEnd::Limited, now, None, Vec::new(), None);
-                    if let Some(ended) = &mut limited.ended {
-                        ended.limit_resets_at = limit_resets_at;
-                        ended.limit_window = limit_window;
-                    }
-                    limited
-                }
+                Some(_) if limited => run.ended_limited(now, limit_resets_at, limit_window),
                 Some(turn) => {
                     self.record_failed_run(&txn, &turn).await?;
                     let failure = failure.unwrap_or_else(|| default_failure(turn.goal));

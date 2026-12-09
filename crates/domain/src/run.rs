@@ -327,6 +327,23 @@ impl Run {
         }
     }
 
+    /// This run ended as [`RunEnd::Limited`] at `at`, with when the usage limit resets and which window it is, as the loop
+    /// reported. Only a limited run keeps them.
+    #[must_use]
+    pub fn ended_limited(
+        &self,
+        at: Timestamp,
+        limit_resets_at: Option<Timestamp>,
+        limit_window: Option<String>,
+    ) -> Self {
+        let mut limited = self.ended_as(RunEnd::Limited, at, None, Vec::new(), None);
+        if let Some(ended) = limited.ended.as_mut() {
+            ended.limit_resets_at = limit_resets_at;
+            ended.limit_window = limit_window;
+        }
+        limited
+    }
+
     /// This run, which has ended as reached, recording what it `reached`.
     #[must_use]
     pub fn reaching(self, reached: RunReached) -> Self {

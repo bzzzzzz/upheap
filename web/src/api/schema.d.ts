@@ -3172,6 +3172,7 @@ export interface components {
              * @description When the run ended, in UTC milliseconds.
              */
             at: number;
+            heap?: null | components["schemas"]["ItemHeap"];
             item?: null | components["schemas"]["ItemRef"];
             /**
              * Format: int64

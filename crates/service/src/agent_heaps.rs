@@ -40,8 +40,8 @@ pub struct AgentLimitView {
     pub at: Timestamp,
     pub resets_at: Option<Timestamp>,
     pub window: Option<String>,
-    /// The run's item, or `None` when the caller is no longer a member of its heap's team.
-    pub item: Option<ItemSummary>,
+    /// The run's item and the heap and team it is in, or `None` when the caller may no longer view that heap.
+    pub item: Option<(ItemSummary, Heap, Team)>,
 }
 
 /// The set after a write, and whether the write changed it.
@@ -276,43 +276,44 @@ impl Services {
 
     /// The caller's agents that are not removed, ordered by name then ID, each with its own heaps (see
     /// [`Services::list_agent_heaps`] for which and in what order), and the run of each that last ended as limited.
-    /// That run's item is left out when the caller is not a member of its heap's team now.
+    /// That run's item and heap are left out when the caller may not view the heap now.
     pub async fn list_agents(&self, principal: Principal) -> Result<Vec<AgentView>, ServiceError> {
         let list = store::agents::list_agents(&self.db, principal.user_id).await?;
         let ids: Vec<AgentId> = list.iter().map(|agent| agent.id).collect();
         let limited = store::runs::last_limited_runs(&self.db, &ids).await?;
-        let item_ids: Vec<ItemId> = limited.values().map(|run| run.item_id).collect();
+        let item_ids: Vec<ItemId> = limited.values().map(|(run, _)| run.item_id).collect();
         let items: HashMap<ItemId, Item> = store::items::list_items_by_ids(&self.db, &item_ids)
             .await?
             .into_iter()
             .map(|item| (item.id, item))
             .collect();
         let heap_ids: Vec<HeapId> = items.values().map(|item| item.heap_id).collect();
-        let heap_teams: HashMap<HeapId, TeamId> = store::heaps::find_heaps(&self.db, &heap_ids)
+        let item_heaps: HashMap<HeapId, Heap> = store::heaps::find_heaps(&self.db, &heap_ids)
             .await?
             .into_iter()
-            .map(|heap| (heap.id, heap.team_id))
+            .map(|heap| (heap.id, heap))
             .collect();
-        let teams: HashSet<TeamId> = store::teams::list_teams_for_user(&self.db, principal.user_id)
+        let teams: HashMap<TeamId, Team> = store::teams::list_teams_for_user(&self.db, principal.user_id)
             .await?
             .into_iter()
-            .map(|(team, _)| team.id)
+            .filter(|(_, role)| Permission::ViewHeap.is_granted_to(*role))
+            .map(|(team, _)| (team.id, team))
             .collect();
         let mut agents = Vec::new();
         for agent in list {
             let heaps = self.load_agent_heaps(&self.db, principal, Some(agent.id)).await?;
-            let last_limit = limited.get(&agent.id).and_then(|run| {
-                let ended = run.ended.as_ref()?;
-                let item = items
-                    .get(&run.item_id)
-                    .filter(|item| heap_teams.get(&item.heap_id).is_some_and(|team| teams.contains(team)))
-                    .map(ItemSummary::from);
-                Some(AgentLimitView {
+            let last_limit = limited.get(&agent.id).map(|(run, ended)| {
+                let item = items.get(&run.item_id).and_then(|item| {
+                    let heap = item_heaps.get(&item.heap_id)?;
+                    let team = teams.get(&heap.team_id)?;
+                    Some((ItemSummary::from(item), heap.clone(), team.clone()))
+                });
+                AgentLimitView {
                     at: ended.at,
                     resets_at: ended.limit_resets_at,
                     window: ended.limit_window.clone(),
                     item,
-                })
+                }
             });
             agents.push(AgentView {
                 agent,

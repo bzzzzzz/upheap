@@ -510,14 +510,14 @@ pub async fn turns_last_limited(db: &impl ConnectionTrait, turn_ids: &[TurnId]) 
     Ok(limited)
 }
 
-/// The run of each of `agent_ids` that ended as limited last (by `ended_at`, ties by larger id). Agents with none are
+/// The run of each of `agent_ids` that ended as limited last, with how it ended (by `ended_at`, ties by larger id). Agents with none are
 /// left out. One query for all: a person has at most [`domain::agent::MAX_AGENTS`] agents, so the list needs no
 /// chunking. It reads every limited run of those agents and keeps the last of each in memory: limited runs are rare (one
 /// each time an account hits its limit), so that stays small; if it grows, move the choice into the query.
 pub async fn last_limited_runs(
     db: &impl ConnectionTrait,
     agent_ids: &[AgentId],
-) -> Result<HashMap<AgentId, Run>, StoreError> {
+) -> Result<HashMap<AgentId, (Run, RunEnded)>, StoreError> {
     let ids: Vec<String> = agent_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let rows = item_runs::Entity::find()
         .filter(item_runs::Column::AgentId.is_in(ids.iter().map(String::as_str)))
@@ -530,8 +530,8 @@ pub async fn last_limited_runs(
     let mut last = HashMap::new();
     for row in rows {
         let run = to_run(row)?;
-        if let Some(agent) = run.agent_id {
-            last.insert(agent, run);
+        if let (Some(agent), Some(ended)) = (run.agent_id, run.ended.clone()) {
+            last.insert(agent, (run, ended));
         }
     }
     Ok(last)

@@ -1,5 +1,5 @@
 //! When the usage limit a run stopped at resets, and which window it is (`item_runs.limit_resets_at`, `limit_window`),
-//! and an index on `item_runs (agent_id, ended_at)` for reading an agent's last limited run.
+//! and an index on `item_runs (agent_id, end_kind, ended_at)` for reading an agent's last limited run.
 //!
 //! Both columns are `NULL` for every run stored before this migration, so no row needs a backfill. `item_runs.agent_id`
 //! has no index on SQLite and Postgres, so without this one each read of the agents would scan the whole runs table.
@@ -16,6 +16,7 @@ enum ItemRuns {
     LimitResetsAt,
     LimitWindow,
     AgentId,
+    EndKind,
     EndedAt,
 }
 
@@ -42,9 +43,10 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
-                    .name("ix_item_runs_agent_ended")
+                    .name("ix_item_runs_agent_end")
                     .table(ItemRuns::Table)
                     .col(ItemRuns::AgentId)
+                    .col(ItemRuns::EndKind)
                     .col(ItemRuns::EndedAt)
                     .to_owned(),
             )
