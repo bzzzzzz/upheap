@@ -147,8 +147,8 @@ fn view(row: Notification, subject: NotificationSubject) -> NotificationView {
     }
 }
 
-/// How `user_id` went from `team_id`, from the team's log: the newest of their leaving or removal. Without an
-/// entry, they left.
+/// How `user_id` went from `team_id`, from the team's log: the newest of their leaving or removal. Every
+/// membership deletion writes one in its transaction, so none is a corrupt store.
 async fn left_how(db: &impl ConnectionTrait, team_id: TeamId, user_id: UserId) -> Result<TeamMembership, ServiceError> {
     let newest = store::audit::list_audit_entries(
         db,
@@ -165,8 +165,14 @@ async fn left_how(db: &impl ConnectionTrait, team_id: TeamId, user_id: UserId) -
         },
     )
     .await?;
-    Ok(match newest.first().map(|entry| entry.action) {
-        Some(AuditAction::MemberRemoved | AuditAction::GroupMemberRemoved) => TeamMembership::Removed,
-        _ => TeamMembership::Left,
-    })
+    match newest.first().map(|entry| entry.action) {
+        Some(AuditAction::MemberRemoved | AuditAction::GroupMemberRemoved) => Ok(TeamMembership::Removed),
+        Some(_) => Ok(TeamMembership::Left),
+        None => Err(StoreError::corrupt(
+            "teams",
+            &team_id.to_string(),
+            "a former member has no leaving or removal entry",
+        )
+        .into()),
+    }
 }
