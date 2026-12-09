@@ -699,7 +699,9 @@ async fn freeing_an_unconfirmed_address_swaps_in_a_placeholder_and_cancels_the_c
     expect_that!(eve_in(&after)?["address"], eq(&json!("unconfirmed")));
     expect_that!(
         descriptions(&history),
-        elements_are![eq(&format!("Address changed from victim@corp.test to {placeholder}."))]
+        elements_are![eq(&format!(
+            "Address freed by Ada Lee: victim@corp.test became {placeholder}."
+        ))]
     );
     expect_that!(confirmed.status, eq(StatusCode::CONFLICT));
     expect_that!(confirmed.body["code"], eq(&json!("confirmation_link_cancelled")));

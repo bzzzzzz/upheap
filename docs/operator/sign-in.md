@@ -55,7 +55,8 @@ holding the address with `upheap-server user list`:
   mailed link. Free the address with `upheap-server user free-address <username>` or Free address on the Accounts page
   ([accounts.md](accounts.md#operators-and-accounts)); their next provider sign-in then works.
 - **It is confirmed.** It can't be freed: whoever opened the link mailed to that address owns it. Talk to that
-  account's owner. An account made while the server had no mail counts as confirmed too.
+  account's owner. An account made while the server had no mail counts as confirmed too, so on a server without mail
+  no account's address can be freed.
 
 If the provider is down nobody can sign in, and people already signed in through it stay signed in. To let local
 accounts in again, set the variable back to `true` (or unset it) and restart. They sign in with their passwords, and

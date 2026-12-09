@@ -363,6 +363,10 @@ impl Services {
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         store::teams::lock_team(&txn, personal_team).await?;
+        // Read again under the lock: the owner may have corrected the address on the Check your mail card since.
+        let user = store::users::find_user(&txn, user.id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
         if !store::users::set_unconfirmed_email(&txn, user.id, &freed).await? {
             return Err(ServiceError::AddressConfirmed);
         }

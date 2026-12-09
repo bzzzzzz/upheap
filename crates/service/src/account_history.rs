@@ -417,6 +417,18 @@ fn describe_account_event(
                 None => "Address change asked. A link was mailed to the new address.".to_owned(),
             }
         }
+        (AccountEventKind::EmailChanged, _) if by_operator => {
+            let email = diff.get(AuditField::Email.code());
+            let side = |side: &str| email.and_then(|email| email.get(side)).and_then(Value::as_str);
+            let who = match voice {
+                Voice::Own => "by whoever runs the server".to_owned(),
+                Voice::Operator { .. } => origin,
+            };
+            match (side("before"), side("after")) {
+                (Some(before), Some(after)) => format!("Address freed {who}: {before} became {after}."),
+                _ => format!("Address freed {who}."),
+            }
+        }
         (AccountEventKind::EmailChanged, _) => {
             let email = diff.get(AuditField::Email.code());
             let side = |side: &str| email.and_then(|email| email.get(side)).and_then(Value::as_str);
@@ -655,6 +667,28 @@ mod tests {
             "Address changed from old@example.com to new@example.com."
         );
         assert_eq!(describe(AccountEventKind::EmailChanged, json!({})), "Address changed.");
+    }
+
+    #[test]
+    fn an_operators_freeing_of_an_address_is_named_in_both_views() {
+        let diff = || {
+            json!({
+                "email": { "before": "sam@example.com", "after": "x@freed.invalid" },
+                "made_by": "operator",
+            })
+        };
+        assert_eq!(
+            describe(AccountEventKind::EmailChanged, diff()),
+            "Address freed by whoever runs the server: sam@example.com became x@freed.invalid."
+        );
+        assert_eq!(
+            describe_for_operator(AccountEventKind::EmailChanged, diff(), Some("Ada Lee")),
+            "Address freed by Ada Lee: sam@example.com became x@freed.invalid."
+        );
+        assert_eq!(
+            describe_for_operator(AccountEventKind::EmailChanged, diff(), None),
+            "Address freed from the server: sam@example.com became x@freed.invalid."
+        );
     }
 
     #[test]
