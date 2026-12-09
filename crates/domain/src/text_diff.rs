@@ -378,7 +378,9 @@ mod tests {
         let diff = diff_words(&before, &after, Some(started));
 
         expect_that!(diff, none());
-        // Uncapped, this pair takes about a second; capped, it is the cost of reading the texts.
+        // Capped, it is the cost of reading the texts: a few milliseconds, even in a debug build. Uncapped, this pair takes
+        // about a second in a release build and far longer in a debug one, so the limit can't go much higher, and a
+        // few milliseconds leave it wide room for a loaded runner.
         expect_that!(started.elapsed(), lt(Duration::from_millis(500)));
     }
 

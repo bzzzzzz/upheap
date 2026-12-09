@@ -377,7 +377,9 @@ mod tests {
         // No deadline: at the cap the diff is cheap on its own.
         let diff = diff_blocks(&distinct("o", 2_000), &distinct("n", 2_000));
 
-        expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
+        // It takes about a second in a debug build, and a few on a busy machine. What this guards against is a diff
+        // that takes minutes, so the limit leaves wide room for a slow or loaded runner and still tells the two apart.
+        expect_that!(started.elapsed(), lt(Duration::from_secs(30)));
         expect_that!(diff.len(), eq(2_000));
         expect_that!(diff.iter().all(|block| block.change == Changed), eq(true));
     }
@@ -393,7 +395,9 @@ mod tests {
             |_, _| None,
         );
 
-        expect_that!(started.elapsed(), lt(Duration::from_secs(5)));
+        // Well under a second in a debug build. Without its deadline this diff would take hours, so the limit only has
+        // to tell those apart, with room for a slow or loaded runner.
+        expect_that!(started.elapsed(), lt(Duration::from_secs(30)));
         expect_that!(diff.len(), eq(50_000));
     }
 }

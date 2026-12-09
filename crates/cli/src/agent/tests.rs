@@ -446,7 +446,9 @@ mod processes {
 
         // Assert: the thread was free at once, and both were killed after the grace.
         verify_that!(started.is_ok(), eq(true))?;
-        verify_that!(took, lt(process::STOP_GRACE / 3))?;
+        // Dropping takes microseconds; one that waited for the kill would take the whole grace. Two thirds of the grace
+        // tells those apart with room for a loaded runner.
+        verify_that!(took, lt(process::STOP_GRACE * 2 / 3))?;
         for dir in &dirs {
             let pid = std::fs::read_to_string(dir.path().join("pid"))?.trim().to_owned();
             let gone = tokio::time::timeout(Duration::from_secs(10), async {
@@ -584,7 +586,9 @@ mod processes {
         )?;
         verify_that!(report.cost_usd, none())?;
         verify_that!(report.last_message, none())?;
-        verify_that!(took, lt(Duration::from_secs(8)))?;
+        // About the 3 s silence limit. One that waited for the script's own command would take its 30 s, so the limit
+        // sits between them, with room for a loaded runner.
+        verify_that!(took, lt(Duration::from_secs(15)))?;
         for pid in std::fs::read_to_string(&pids)?.split_whitespace() {
             verify_that!(is_gone_soon(pid).await, eq(true))?;
         }
