@@ -4923,7 +4923,7 @@ export interface components {
             allowed_actions: components["schemas"]["OperatorAccountAction"][];
             /** @description Whether the address is confirmed. */
             confirmed: boolean;
-            /** @description Whether an operator turned a local account off, or the provider turned a provider account off. */
+            /** @description Whether an operator turned the account off, or the provider turned a provider account off over SCIM. */
             deactivated: boolean;
             display_name: string;
             email: string;

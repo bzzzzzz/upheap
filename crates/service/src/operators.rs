@@ -39,9 +39,10 @@ pub enum AccountKind {
 pub enum AccountAction {
     /// Make a reset link: a local, active account, on a server with password sign-in.
     MakeResetLink,
-    /// Turn it off: a local, active account that isn't the operator's own.
+    /// Turn it off: an active account that isn't the operator's own: a local one, or a provider one while SCIM
+    /// isn't set up.
     Deactivate,
-    /// Turn it back on: a local account an operator turned off, not the operator's own.
+    /// Turn it back on: an account an operator turned off, not the operator's own.
     Reactivate,
     /// End every sign-in it has: every account but the operator's own.
     EndSignIns,

@@ -18740,7 +18740,7 @@
           },
           "deactivated": {
             "type": "boolean",
-            "description": "Whether an operator turned a local account off, or the provider turned a provider account off."
+            "description": "Whether an operator turned the account off, or the provider turned a provider account off over SCIM."
           },
           "display_name": {
             "type": "string"

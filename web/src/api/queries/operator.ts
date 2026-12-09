@@ -44,7 +44,7 @@ export function useSignInsToEnd() {
   });
 }
 
-/** Turns a local account off. Repeating it is harmless: an account that is off answers 0 sign-ins ended. */
+/** Turns an account off. Repeating it is harmless: an account that is off answers 0 sign-ins ended. */
 export function useDeactivateAccount() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -70,7 +70,7 @@ export function useEndSignIns() {
   });
 }
 
-/** Turns a local account back on. Repeating it is harmless. */
+/** Turns an account back on. Repeating it is harmless. */
 export function useReactivateAccount() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -246,9 +246,10 @@ export function AuthPage({
           {refusalText}
         </p>
       )}
-      {refusalText && refusal === "email_taken" && !provider?.password_sign_in && (
-        <OperatorContact className="text-sm text-ink-soft" />
-      )}
+      {refusalText &&
+        ((refusal === "email_taken" && !provider?.password_sign_in) || refusal === "account_turned_off") && (
+          <OperatorContact className="text-sm text-ink-soft" />
+        )}
     </>
   );
   // Until the server says how it signs in and whether it takes registrations, neither the forms nor the button: a

@@ -502,12 +502,9 @@ impl Services {
                     );
                 }
                 Err(ServiceError::AccountTurnedOff) => {
-                    if moved_from.is_some() {
-                        // The move is kept, as above; SCIM's state for it isn't applied here.
-                        txn.commit().await.map_err(StoreError::from)?;
-                    } else {
-                        txn.rollback().await.map_err(StoreError::from)?;
-                    }
+                    // Nothing of this sign-in is kept, a moved identity and the groups included: the account has no
+                    // sign-ins left to reach, and the move happens at the first sign-in once it is back on.
+                    txn.rollback().await.map_err(StoreError::from)?;
                     return refuse(
                         OidcRefusal::AccountTurnedOff,
                         "an operator turned the account off",
