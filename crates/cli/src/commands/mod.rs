@@ -12,6 +12,7 @@ pub mod parameter;
 pub mod question;
 pub mod step;
 pub mod tag;
+pub mod team;
 pub mod work;
 
 use clap::Args;

@@ -191,6 +191,9 @@ enum Command {
     /// Your heaps, and the default one
     #[command(subcommand)]
     Heap(HeapCommand),
+    /// Teams you belong to: leaving one, and the teams you blocked from adding you
+    #[command(subcommand)]
+    Team(TeamCommand),
     /// Signing in and out
     #[command(subcommand)]
     Auth(AuthCommand),
@@ -377,6 +380,16 @@ enum WorkCommand {
 }
 
 #[derive(Subcommand)]
+enum TeamCommand {
+    /// Leave a team, and with --block stop it adding you again
+    Leave(commands::team::leave::LeaveArgs),
+    /// The teams you blocked from adding you
+    Blocks(commands::team::blocks::BlocksArgs),
+    /// Let a team you blocked add you again
+    Unblock(commands::team::unblock::UnblockArgs),
+}
+
+#[derive(Subcommand)]
 enum HeapCommand {
     /// Add a heap to a team
     Add(commands::heap::add::AddArgs),
@@ -517,6 +530,9 @@ impl Command {
             Self::Heap(HeapCommand::Priority(args)) => &args.shared,
             Self::Heap(HeapCommand::Archive(args)) => &args.shared,
             Self::Heap(HeapCommand::Unarchive(args)) => &args.shared,
+            Self::Team(TeamCommand::Leave(args)) => &args.shared,
+            Self::Team(TeamCommand::Blocks(args)) => &args.shared,
+            Self::Team(TeamCommand::Unblock(args)) => &args.shared,
             Self::Auth(AuthCommand::Login(args)) => &args.shared,
             Self::Auth(AuthCommand::Logout(args)) => &args.shared,
             Self::Guide(GuideCommand::Show(_)) => return None,
@@ -788,6 +804,9 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Heap(HeapCommand::Priority(args)) => commands::heap::priority::run(args, app, out).await,
         Command::Heap(HeapCommand::Archive(args)) => commands::heap::archive::run(args, app, out).await,
         Command::Heap(HeapCommand::Unarchive(args)) => commands::heap::archive::run_unarchive(args, app, out).await,
+        Command::Team(TeamCommand::Leave(args)) => commands::team::leave::run(args, app, out).await,
+        Command::Team(TeamCommand::Blocks(args)) => commands::team::blocks::run(args, app, out).await,
+        Command::Team(TeamCommand::Unblock(args)) => commands::team::unblock::run(args, app, out).await,
         Command::Auth(AuthCommand::Login(args)) => commands::auth::login::run(args, app, out).await,
         Command::Auth(AuthCommand::Logout(args)) => commands::auth::logout::run(args, app, out).await,
         Command::Guide(GuideCommand::Show(_)) => Ok(commands::guide::show::run(&Cli::command(), out)?),
