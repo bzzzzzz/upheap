@@ -7,14 +7,19 @@
 //! them, and another counts the rest, which the web app's Waiting for me page shows. The default heap
 //! is not applied: the point is the view across heaps. `--json` prints the server's body, so `--heap`, which filters
 //! it here, doesn't go with it.
+//!
+//! Human output ends with one more `GET /me/notifications`: a line with how many are new, if any. An older server
+//! without the route (`404`) gives no line.
 
 use api_types::common::{QuestionDto, QuestionKindDto};
 use api_types::me::MeDto;
+use api_types::notifications::NotificationsDto;
 use api_types::waiting::{ItemHeapDto, WaitingDto, WaitingRowDto, WaitingRowKindDto};
 use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
+use crate::commands::heap_api::is_not_found;
 use crate::commands::item::show::{document_line, question_kind_text};
 use crate::lookup::{HeapName, resolve_heap};
 use crate::output::{Mode, Output};
@@ -68,6 +73,15 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
         }
         return Ok(());
     }
+    // Fetched before anything is printed, so a failure doesn't follow a full list.
+    let notifications = match client
+        .get::<NotificationsDto>(&["me", "notifications"], NO_QUERY, &token)
+        .await
+    {
+        Ok(fetched) => fetched.value.unacknowledged,
+        Err(err) if is_not_found(&err) => 0,
+        Err(err) => return Err(err.into()),
+    };
     if rows.is_empty() {
         let what = if others == 0 {
             "Nothing waits"
@@ -135,6 +149,11 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
             "The server sent the first {returned} of {} things that wait; the web app's Waiting for me page has the rest.",
             waiting.value.count
         ))?;
+    }
+    match notifications {
+        0 => {}
+        1 => out.line("1 new notification: upheap notification list")?,
+        count => out.line(&format!("{count} new notifications: upheap notification list"))?,
     }
     Ok(())
 }

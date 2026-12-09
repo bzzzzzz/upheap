@@ -127,6 +127,9 @@ pub enum CliError {
     /// from another server), or the server lacks the `/work` routes.
     #[error("no run {run} on this server, or it doesn't run agents")]
     NoSuchRun { run: String },
+    /// The server doesn't have the notification a command named.
+    #[error("no notification {id} of yours")]
+    NoSuchNotification { id: String },
 }
 
 /// Why a question takes no reply.
@@ -167,6 +170,7 @@ impl CliError {
             | Self::NoAgents
             | Self::NoAgentHeaps
             | Self::NoSuchRun { .. }
+            | Self::NoSuchNotification { .. }
             | Self::SignInEnded { .. } => 4,
             Self::Lookup(
                 LookupError::MalformedHeap { .. }
@@ -487,6 +491,9 @@ impl CliError {
                 _,
             ) => Some(format!("add it with `{}`", tag_add_command(name, heap))),
             (Self::HeapNotAgents { hint, .. }, _) => Some(hint.clone()),
+            (Self::NoSuchNotification { .. }, _) => {
+                Some("`upheap notification list` lists your notifications".to_owned())
+            }
             (Self::NoSuchItem { .. }, _) => Some("`upheap item list` lists the heap's items".to_owned()),
             (Self::NoSuchStep { name, .. }, _) => Some(format!(
                 "`upheap item show {}` lists the item's steps",
