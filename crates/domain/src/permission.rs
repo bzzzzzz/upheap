@@ -72,6 +72,7 @@ pub const fn audit_permission(action: AuditAction) -> Permission {
         | AuditAction::PasswordReset
         | AuditAction::AccountDeactivated
         | AuditAction::AccountReactivated
+        | AuditAction::AccountSignInsEnded
         | AuditAction::EmailChangeAsked
         | AuditAction::EmailChanged
         | AuditAction::EmailConfirmed

@@ -887,6 +887,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/accounts/{user_id}/end-sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends every sign-in of any account, local or provider: web sessions, sign-ins of clients and personal tokens. The
+         *     account stays on and the person can sign in again. Records an entry even when none was open. For operators only.
+         */
+        post: operations["end_account_sign_ins"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/accounts/{user_id}/history": {
         parameters: {
             query?: never;
@@ -955,8 +975,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For
-         *     operators only.
+         * How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so
+         *     before asking. For operators only.
          */
         get: operations["count_sign_ins"];
         put?: never;
@@ -2804,7 +2824,7 @@ export interface components {
          * @description What happened to the account.
          * @enum {string}
          */
-        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "default_heap_changed" | "item_opening_changed";
+        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "default_heap_changed" | "item_opening_changed";
         /** @description A page of the caller's account history, newest first. */
         AccountHistory: {
             entries: components["schemas"]["AccountEvent"][];
@@ -2816,6 +2836,14 @@ export interface components {
          * @enum {string}
          */
         AccountKind: "local" | "provider";
+        /** @description What ending an account's sign-ins did. */
+        AccountSignInsEnded: {
+            /**
+             * Format: int32
+             * @description How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 when none was open.
+             */
+            ended_sign_ins: number;
+        };
         /** @description A page of what happened in all the caller's heaps. */
         AcrossHeapsAudit: {
             /** @description Newest first. */
@@ -3113,7 +3141,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -4916,7 +4944,7 @@ export interface components {
          * @description What the caller may do about an account in the list.
          * @enum {string}
          */
-        OperatorAccountAction: "make_reset_link" | "deactivate" | "reactivate" | "history";
+        OperatorAccountAction: "make_reset_link" | "deactivate" | "reactivate" | "end_sign_ins" | "history";
         /** @description Every account on the server, by display name ignoring case, then username. */
         OperatorAccountList: {
             accounts: components["schemas"]["OperatorAccount"][];
@@ -6452,6 +6480,7 @@ export type AccountEvent = components['schemas']['AccountEvent'];
 export type AccountEventKind = components['schemas']['AccountEventKind'];
 export type AccountHistory = components['schemas']['AccountHistory'];
 export type AccountKind = components['schemas']['AccountKind'];
+export type AccountSignInsEnded = components['schemas']['AccountSignInsEnded'];
 export type AcrossHeapsAudit = components['schemas']['AcrossHeapsAudit'];
 export type AcrossHeapsAuditEntry = components['schemas']['AcrossHeapsAuditEntry'];
 export type AcrossHeapsClosed = components['schemas']['AcrossHeapsClosed'];
@@ -8686,6 +8715,55 @@ export interface operations {
                 };
             };
             /** @description `account_provider_managed`: the sign-in provider owns the account's state; `own_account`: the caller's own account */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end_account_sign_ins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's `id`, from the list. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSignInsEnded"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't an operator, or there is no such account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `own_account`: the caller's own account */
             409: {
                 headers: {
                     [name: string]: unknown;

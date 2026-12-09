@@ -27,9 +27,10 @@ With `UPHEAP_OIDC_PROVIDER_LOGOUT=true`, every sign-out in the web app (Account,
 consent pages) also ends the person's session at the provider (OpenID Connect RP-Initiated Logout), so the next person
 on a shared machine can't sign in as them with one click. Register `{BASE_URL}/login` at the provider as a post-logout
 redirect URI, where it sends the person afterwards. With the setting on, the ID token of a provider sign-in is kept on
-the session row until the person signs out or their sessions are ended (a password change or reset). An expired
-session's row goes, with the token, a few at a time as people sign in. A provider without logout (Google, say) and a provider that is down just
-sign the person out of Upheap. The CLI's sign-out is unchanged.
+the session row until the person signs out or their sessions are ended (a password change or reset, or an operator
+ending their sign-ins or turning the account off). An expired session's row goes, with the token, a few at a time as
+people sign in. A provider without logout (Google, say) and a provider that is down just sign the person out of Upheap.
+The CLI's sign-out is unchanged.
 
 ## Provider only
 

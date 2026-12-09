@@ -1,13 +1,13 @@
-//! What an operator does about accounts: list them, turn a local one off and on, make a reset link and read an
-//! account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the pages don't
-//! show that operators exist (architecture.md, Authentication and authorization). The writes take the session alone,
-//! never a bearer token: a reset link is a credential for someone else's account, so a token left in CI or held by
-//! an agent can't make one.
+//! What an operator does about accounts: list them, turn a local one off and on, end any one's sign-ins, make a reset
+//! link and read an account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the
+//! pages don't show that operators exist (architecture.md, Authentication and authorization). The writes take the
+//! session alone, never a bearer token: a reset link is a credential for someone else's account, so a token left in CI
+//! or held by an agent can't make one.
 
 use api_types::me::{AccountHistoryDto, AccountHistoryQueryDto};
 use api_types::operator::{
-    AccountDeactivatedDto, AccountKindDto, OperatorAccountActionDto, OperatorAccountDto, OperatorAccountListDto,
-    OperatorResetLinkDto, SignInsToEndDto,
+    AccountDeactivatedDto, AccountKindDto, AccountSignInsEndedDto, OperatorAccountActionDto, OperatorAccountDto,
+    OperatorAccountListDto, OperatorResetLinkDto, SignInsToEndDto,
 };
 use axum::Json;
 use axum::extract::State;
@@ -34,6 +34,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(count_sign_ins))
         .routes(routes!(deactivate_account))
         .routes(routes!(reactivate_account))
+        .routes(routes!(end_account_sign_ins))
         .routes(routes!(make_reset_link))
         .routes(routes!(get_account_history))
 }
@@ -68,6 +69,7 @@ fn to_account_dto(account: Account, as_of: domain::Timestamp, tz: &TimeZone) -> 
                 AccountAction::MakeResetLink => OperatorAccountActionDto::MakeResetLink,
                 AccountAction::Deactivate => OperatorAccountActionDto::Deactivate,
                 AccountAction::Reactivate => OperatorAccountActionDto::Reactivate,
+                AccountAction::EndSignIns => OperatorAccountActionDto::EndSignIns,
                 AccountAction::History => OperatorAccountActionDto::History,
             })
             .collect(),
@@ -97,8 +99,8 @@ async fn list_accounts(
     }))
 }
 
-/// How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For
-/// operators only.
+/// How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so
+/// before asking. For operators only.
 #[utoipa::path(get, path = "/operator/accounts/{user_id}/sign-ins", tag = "operator", security(("session" = [])),
     params(AccountParams),
     responses(
@@ -147,6 +149,28 @@ async fn deactivate_account(
             Deactivation::AlreadyOff => 0,
         },
     }))
+}
+
+/// Ends every sign-in of any account, local or provider: web sessions, sign-ins of clients and personal tokens. The
+/// account stays on and the person can sign in again. Records an entry even when none was open. For operators only.
+#[utoipa::path(post, path = "/operator/accounts/{user_id}/end-sign-ins", tag = "operator", security(("session" = [])),
+    params(AccountParams),
+    responses(
+        (status = 200, body = AccountSignInsEndedDto),
+        (status = 401, description = "`unauthenticated`", body = Problem),
+        (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
+        (status = 409, description = "`own_account`: the caller's own account", body = Problem),
+    ))]
+async fn end_account_sign_ins(
+    State(state): State<AppState>,
+    SessionUser(principal, _): SessionUser,
+    ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
+) -> Result<Json<AccountSignInsEndedDto>, ApiError> {
+    let ended_sign_ins = state
+        .services
+        .end_account_sign_ins(Operator::Account(principal), UserId::from_uuid(user_id))
+        .await?;
+    Ok(Json(AccountSignInsEndedDto { ended_sign_ins }))
 }
 
 /// Turns a local account back on. The sign-ins that ended stay ended. An account that isn't off answers `204` and

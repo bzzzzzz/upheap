@@ -7,7 +7,7 @@
 //! rules, and prints what it did.
 //!
 //! `upheap-server user list` lists every account, one tab-separated line each. `user deactivate` and `user
-//! reactivate` turn a local account off and on, and `user make-operator` and `user remove-operator` give and take
+//! reactivate` turn a local account off and on, `user end-sign-ins` ends any account's sign-ins, and `user make-operator` and `user remove-operator` give and take
 //! the operator role, which nothing else can (architecture.md, Authentication and authorization). Each prints what it
 //! did, and nothing when the account was so already but a line saying so.
 
@@ -25,7 +25,7 @@ use tracing_subscriber::fmt::writer::BoxMakeWriter;
 use crate::config::Config;
 use crate::terminal::for_terminal;
 
-const USAGE: &str = "usage: upheap-server user reset-link <username or email>\n       upheap-server user confirm <username or email>\n       upheap-server user list\n       upheap-server user deactivate <username or email>\n       upheap-server user reactivate <username or email>\n       upheap-server user make-operator <username or email>\n       upheap-server user remove-operator <username or email>";
+const USAGE: &str = "usage: upheap-server user reset-link <username or email>\n       upheap-server user confirm <username or email>\n       upheap-server user list\n       upheap-server user deactivate <username or email>\n       upheap-server user reactivate <username or email>\n       upheap-server user end-sign-ins <username or email>\n       upheap-server user make-operator <username or email>\n       upheap-server user remove-operator <username or email>";
 
 /// Exit codes, as documented in accounts.md (Resetting a password, Operators and accounts). `0` is a link made, an address
 /// confirmed or already confirmed, or an account change made or already so.
@@ -43,6 +43,7 @@ enum UserCommand {
     List,
     Deactivate { login: String },
     Reactivate { login: String },
+    EndSignIns { login: String },
     MakeOperator { login: String },
     RemoveOperator { login: String },
 }
@@ -55,6 +56,7 @@ fn parse_args(args: &[String]) -> Result<UserCommand, &'static str> {
         [verb] if verb == "list" => Ok(UserCommand::List),
         [verb, login] if verb == "deactivate" => Ok(UserCommand::Deactivate { login: login.clone() }),
         [verb, login] if verb == "reactivate" => Ok(UserCommand::Reactivate { login: login.clone() }),
+        [verb, login] if verb == "end-sign-ins" => Ok(UserCommand::EndSignIns { login: login.clone() }),
         [verb, login] if verb == "make-operator" => Ok(UserCommand::MakeOperator { login: login.clone() }),
         [verb, login] if verb == "remove-operator" => Ok(UserCommand::RemoveOperator { login: login.clone() }),
         _ => Err(USAGE),
@@ -104,6 +106,7 @@ pub async fn run(args: &[String]) -> ExitCode {
         UserCommand::List => list(&services).await,
         UserCommand::Deactivate { login } => deactivate(&services, &login).await,
         UserCommand::Reactivate { login } => reactivate(&services, &login).await,
+        UserCommand::EndSignIns { login } => end_sign_ins(&services, &login).await,
         UserCommand::MakeOperator { login } => make_operator(&services, &login).await,
         UserCommand::RemoveOperator { login } => remove_operator(&services, &login).await,
     }
@@ -145,6 +148,20 @@ async fn reactivate(services: &service::Services, login: &str) -> ExitCode {
     match done.await {
         Ok((user, done)) => finish(write_reactivated(&mut std::io::stdout(), &user.username, done)),
         Err(error) => fail(&error, login, "turn the account back on"),
+    }
+}
+
+/// Ends every sign-in of the account `login` names, and prints how many ended.
+async fn end_sign_ins(services: &service::Services, login: &str) -> ExitCode {
+    let login = login.trim();
+    let done = async {
+        let user = services.find_account_by_login(login).await?;
+        let ended = services.end_account_sign_ins(Operator::Server, user.id).await?;
+        Ok((user, ended))
+    };
+    match done.await {
+        Ok((user, ended)) => finish(write_sign_ins_ended(&mut std::io::stdout(), &user.username, ended)),
+        Err(error) => fail(&error, login, "end the account's sign-ins"),
     }
 }
 
@@ -276,6 +293,13 @@ fn write_deactivated(
     }
 }
 
+fn write_sign_ins_ended(stdout: &mut impl Write, username: &impl std::fmt::Display, ended: u32) -> std::io::Result<()> {
+    match ended {
+        1 => writeln!(stdout, "Ended 1 sign-in of @{username}."),
+        n => writeln!(stdout, "Ended {n} sign-ins of @{username}."),
+    }
+}
+
 fn write_reactivated(stdout: &mut impl Write, username: &impl std::fmt::Display, done: Applied) -> std::io::Result<()> {
     match done {
         Applied::Changed => writeln!(stdout, "Reactivated @{username}."),
@@ -395,6 +419,10 @@ mod tests {
             ok(eq(&UserCommand::Reactivate { login: "sam".into() }))
         );
         expect_that!(
+            parse_args(&args(&["end-sign-ins", "sam"])),
+            ok(eq(&UserCommand::EndSignIns { login: "sam".into() }))
+        );
+        expect_that!(
             parse_args(&args(&["make-operator", "sam"])),
             ok(eq(&UserCommand::MakeOperator { login: "sam".into() }))
         );
@@ -416,6 +444,8 @@ mod tests {
             &["deactivate"],
             &["deactivate", "sam", "extra"],
             &["reactivate"],
+            &["end-sign-ins"],
+            &["end-sign-ins", "sam", "extra"],
             &["make-operator"],
             &["remove-operator", "sam", "extra"],
             &["frobnicate", "sam"],
@@ -652,6 +682,34 @@ mod tests {
         expect_that!(
             said(|out| write_deactivated(out, &sam.username, Deactivation::Ended(3)))?,
             eq("Deactivated @sam. 3 sign-ins ended.\n")
+        );
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn ending_an_accounts_sign_ins_says_how_many_ended() -> anyhow::Result<()> {
+        // Arrange
+        let (services, _) = services_with_sam().await?;
+        services.sign_in("sam", "correct horse battery").await?;
+        let sam = services.find_account_by_login("sam").await?;
+
+        // Act
+        let ended = services.end_account_sign_ins(Operator::Server, sam.id).await?;
+        let ended_again = services.end_account_sign_ins(Operator::Server, sam.id).await?;
+
+        // Assert
+        expect_that!(
+            said(|out| write_sign_ins_ended(out, &sam.username, ended))?,
+            eq("Ended 2 sign-ins of @sam.\n")
+        );
+        expect_that!(
+            said(|out| write_sign_ins_ended(out, &sam.username, ended_again))?,
+            eq("Ended 0 sign-ins of @sam.\n")
+        );
+        expect_that!(
+            said(|out| write_sign_ins_ended(out, &sam.username, 1))?,
+            eq("Ended 1 sign-in of @sam.\n")
         );
         Ok(())
     }

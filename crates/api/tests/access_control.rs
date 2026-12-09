@@ -601,6 +601,14 @@ fn endpoints() -> Vec<Endpoint> {
         ),
         row(
             Method::POST,
+            "/operator/accounts/{user_id}/end-sign-ins",
+            Operator,
+            Target::AnAccount,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
             "/operator/accounts/{user_id}/reactivate",
             Operator,
             Target::AnAccount,
