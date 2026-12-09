@@ -135,8 +135,9 @@ Access tokens last 15 minutes, refresh tokens 30 days from their issue.
 
 **Instead of.** Long-lived access tokens, or refresh tokens that stay valid after use.
 
-**Consequences.** A client in use stays signed in indefinitely; a copied token ends the sign-in for everyone,
-which the real user notices and repairs by signing in again. Revocation and refresh serialise on the family row.
+**Consequences.** A client in use stays signed in indefinitely, except a provider account's, which ends 90 days after
+its sign-in and goes back to the browser; a copied token ends the sign-in for everyone, which the real user notices
+and repairs by signing in again. Revocation and refresh serialise on the family row.
 Tokens carry the user's full permissions; scopes can be added later since they would only narrow a role.
 
 ## 11. Sign-in attempts are limited per address, not per IP

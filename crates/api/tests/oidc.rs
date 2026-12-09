@@ -1005,6 +1005,76 @@ async fn an_operator_turns_a_provider_account_off_and_the_provider_cant_sign_it_
 
 #[gtest]
 #[tokio::test]
+async fn a_provider_accounts_cli_sign_in_ends_90_days_after_it_started_however_often_it_is_refreshed() -> Result<()> {
+    // Arrange: Sam signed in through the provider and then on the command line.
+    let h = harness().await?;
+    let session = sign_in_as_sam(&h).await?;
+    let (_, mut refresh_token) = h.app.sign_in_cli(&session).await?;
+
+    // Act: refreshed every 29 days, then 5 minutes before the 90 days are up, then a minute after.
+    let mut statuses = Vec::new();
+    for _ in 0..3 {
+        h.app.clock.advance(Duration::from_days(29));
+        let refreshed = h.app.refresh(&refresh_token).await?;
+        statuses.push(refreshed.status);
+        refresh_token = refreshed.body["refresh_token"].as_str().unwrap_or_default().to_owned();
+    }
+    h.app.clock.advance(Duration::from_minutes(3 * 24 * 60 - 5));
+    let last = h.app.refresh(&refresh_token).await?;
+    let last_refresh_token = last.body["refresh_token"].as_str().unwrap_or_default().to_owned();
+    h.app.clock.advance(Duration::from_minutes(6));
+    let late = h.app.refresh(&last_refresh_token).await?;
+    let started = begin(&h.app, None).await?;
+    let fresh_session = finish(&h, &started, sam())
+        .await?
+        .session_cookie
+        .context("no session cookie")?;
+    let listed = h
+        .app
+        .send(Method::GET, "/api/v1/me/sign-ins", Some(&fresh_session), None)
+        .await?;
+
+    // Assert
+    expect_that!(statuses, each(eq(&StatusCode::OK)));
+    expect_that!(last.status, eq(StatusCode::OK), "{}", last.body);
+    // The access token lasts only until the sign-in ends.
+    expect_that!(last.body["expires_in"], eq(&json!(300)));
+    expect_that!(late.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(late.body["error"], eq(&json!("invalid_grant")));
+    expect_that!(
+        late.body["error_description"].as_str().unwrap_or_default(),
+        contains_substring("expired")
+    );
+    // The last refresh token expired with the sign-in, so it is no longer listed as live.
+    expect_that!(listed.body["sign_ins"], eq(&json!([])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_password_accounts_cli_sign_in_on_a_server_with_a_provider_lasts_while_it_is_refreshed_in_time() -> Result<()>
+{
+    // Arrange: Ada has a password account on a server that also signs people in through a provider.
+    let h = harness().await?;
+    let (session, _) = h.plain.register_as("ada@example.test", "Ada Lee").await?;
+    let (_, mut refresh_token) = h.app.sign_in_cli(&session).await?;
+
+    // Act: refreshed every 29 days, past the 90 days a provider account's sign-in lasts.
+    let mut statuses = Vec::new();
+    for _ in 0..4 {
+        h.app.clock.advance(Duration::from_days(29));
+        let refreshed = h.app.refresh(&refresh_token).await?;
+        statuses.push(refreshed.status);
+        refresh_token = refreshed.body["refresh_token"].as_str().unwrap_or_default().to_owned();
+    }
+
+    // Assert
+    expect_that!(statuses, each(eq(&StatusCode::OK)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_provider_that_cant_be_reached_sends_the_person_back_to_sign_in() -> Result<()> {
     let h = harness().await?;
     let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

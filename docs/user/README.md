@@ -47,6 +47,8 @@ upheap auth login --server https://upheap.example.com
 ```
 
 It opens the browser, you sign in there, and the sign-in goes in the keychain. The CLI never sees your password.
+The sign-in renews itself while you use it at least every 30 days. If you sign in to Upheap through your organisation's
+provider, it ends 90 days after you signed in all the same, and the CLI asks you to run `upheap auth login` again.
 On Linux the keychain is the Secret Service, so a desktop keyring (GNOME Keyring or KWallet) must be running. On a
 machine with no browser or no keyring, use a personal token: [tokens.md](tokens.md). Behind a sign-on proxy, where
 personal tokens don't work, sign in with `upheap auth login --device` instead ([sso-proxy.md](sso-proxy.md#without-a-browser)).
@@ -85,6 +87,9 @@ and unarchiving doesn't hand it back.
 A team's admin can add you to the team directly, and your email shows to its members only once you act in it. To leave,
 use Leave team on the team's page; tick "Don't let this team add me again" to stop its admins adding you back. You can
 lift that under Account, Teams you blocked, or by joining through one of the team's invite links.
+
+In the CLI, `upheap team leave infra` leaves the team, and with `--block` also blocks it. `upheap team blocks` lists the
+teams you blocked, and `upheap team unblock infra` lifts a block.
 
 ## 4. Put everything in
 
