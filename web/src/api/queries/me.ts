@@ -63,7 +63,8 @@ export function useWaiting() {
 /**
  * The person's notifications (ux.md, Notifications): the bell's dot is in the navigation, so it's fetched for every
  * page, once signed in. Fetched again every 30 s like Waiting for me, and on window focus. Writes of the person's own
- * never make one for them, so none invalidates it; the acknowledging mutations write its cache from their responses.
+ * never make one for them, so only leaving a team invalidates it (it changes how a row's team link reads); the
+ * acknowledging mutations write its cache from their responses.
  */
 export function useNotifications() {
   return useQuery({

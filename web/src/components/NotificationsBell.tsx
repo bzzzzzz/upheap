@@ -107,8 +107,10 @@ function NotificationList({
   }
 
   const seen = (row: Notification, index: number) => {
-    // The next row still to see, whose first action takes focus once this one has moved among the seen.
-    const next = data.rows.slice(index + 1).find((other) => other.acknowledged_at === null);
+    // The next row still to see, else the nearest one above, whose first action takes focus once this one has moved
+    // among the seen. Only unseen rows have actions.
+    const unseen = (other: Notification) => other.acknowledged_at === null;
+    const next = data.rows.slice(index + 1).find(unseen) ?? data.rows.slice(0, index).findLast(unseen);
     acknowledge.mutate(row.id, {
       onSuccess: () =>
         focusAfterRender(() =>
