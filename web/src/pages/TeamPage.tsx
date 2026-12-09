@@ -744,10 +744,14 @@ function RoleBadge({ role }: { role: TeamMember["role"] }) {
   );
 }
 
-function AddedBadge() {
+/** Why a member is marked added. Shown as text, not a tooltip, so touch, keyboard and screen readers get it too. */
+const ADDED_EXPLANATION = "Added by an admin. Hasn't acted in the team yet.";
+
+/** The "Added" badge on a wide row; `describedBy` names the row's visible explanation. */
+function AddedBadge({ describedBy }: { describedBy: string }) {
   return (
     <span
-      title="Added by an admin. Hasn't acted in the team yet."
+      aria-describedby={describedBy}
       className="shrink-0 rounded-md border border-dashed border-line bg-surface px-2 py-0.5 text-xs text-ink-soft"
     >
       Added
@@ -785,6 +789,7 @@ function MemberRow({
   const [history, setHistory] = useState(false);
   const can = (action: TeamMember["allowed_actions"][number]) => member.allowed_actions.includes(action);
   const roleChange = can("promote") ? "admin" : can("demote") ? "member" : null;
+  const explanationId = useId();
 
   return (
     <li className="flex flex-col">
@@ -792,9 +797,17 @@ function MemberRow({
         <Avatar name={member.display_name} id={member.user_id} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="font-medium break-words">{memberName(member, you)}</span>
-          <span className="text-xs break-words text-muted">@{member.username}</span>
+          <span className="text-xs break-words text-muted">
+            @{member.username}
+            {member.added && (
+              <>
+                {" · "}
+                <span id={explanationId}>{ADDED_EXPLANATION}</span>
+              </>
+            )}
+          </span>
         </div>
-        {member.added && <AddedBadge />}
+        {member.added && <AddedBadge describedBy={explanationId} />}
         <RoleBadge role={member.role} />
         {roleChange && (
           <button
@@ -867,6 +880,7 @@ function PhoneMemberRow({
   const [asked, setAsked] = useState<Asking["kind"] | null>(null);
   const [history, setHistory] = useState(false);
   const questionId = useId();
+  const explanationId = useId();
   const can = (action: TeamMember["allowed_actions"][number]) => member.allowed_actions.includes(action);
   const roleChange = can("promote") ? "admin" : can("demote") ? "member" : null;
   // Giving up your own admin role asks first.
@@ -908,11 +922,16 @@ function PhoneMemberRow({
         onClose={close}
         showTitle={false}
         role={confirming ? "alertdialog" : "dialog"}
-        describedBy={confirming ? questionId : undefined}
+        describedBy={confirming ? questionId : member.added ? explanationId : undefined}
       >
         <p className="px-3 pt-2.5 pb-1.5 text-[13px] break-words text-muted">
           {member.display_name} · @{member.username} · {roleLabel}
         </p>
+        {member.added && (
+          <p id={explanationId} className="-mt-1 px-3 pb-1.5 text-[13px] break-words text-muted">
+            {ADDED_EXPLANATION}
+          </p>
+        )}
         {confirming ? (
           <div className="flex flex-col gap-2 px-1 pb-1">
             <p id={questionId} className="px-2 pb-1 text-[15px] text-ink">

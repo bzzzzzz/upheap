@@ -1209,8 +1209,10 @@ Activity, Data) under a ⋯, then:
   heap's, with the team tags that suggest it (picked from the team's tags alone, or made there and linked), and which
   heaps use it. Archiving an option there names the heaps whose open items switch.
 - **Members**, with a search whose results are a listbox under it (arrows move, Enter adds), member rows with an
-  avatar, role, Make admin or Make member and Remove (and an "Added" badge, "· added" on a phone, with a tooltip,
-  for a member an admin added who hasn't acted in the team yet), and Leave team, or why the only admin can't leave. Removing a
+  avatar, role, Make admin or Make member and Remove (and an "Added" badge, "· added" on a phone,
+  for a member an admin added who hasn't acted in the team yet; why is plain text, not a tooltip, so touch, keyboard
+  and screen readers get it: after the @username on a wide row, describing the badge, and under the header of the
+  member's sheet on a phone, describing the sheet), and Leave team, or why the only admin can't leave. Removing a
   member says which heaps they lose, that their items stay, and that the team's invite links stop working. It's confirmed inline on a wide screen and in the
   member's actions sheet on a phone, where heap rows open the heap.
 
