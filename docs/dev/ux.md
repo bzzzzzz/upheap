@@ -66,7 +66,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
    sign-in if needed, or says the item can't be seen.
 6. **Admin basics** (setup, occasional). On the Team page: add members, make or unmake admins, remove someone; add,
    rename and archive heaps, with the archived banner to unarchive; custom parameters in the heap's Settings; leave,
-   or read why the only admin can't; leave, and block the team from adding you again.
+   blocking the team from adding you again if you like, or read why the only admin can't.
 
 ## Toolkit
 

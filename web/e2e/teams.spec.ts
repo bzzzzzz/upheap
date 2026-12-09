@@ -352,16 +352,7 @@ test("leaving asks first, and the last admin is told why they can't", async ({ p
   await createTeam(page, "Rota");
   await expect(page.getByText("You are the only admin, so you can't leave until someone else is one.")).toBeVisible();
   await addMember(page, grace.username);
-  if (isPhone(page)) {
-    await members(page).getByRole("button", { name: "Actions for Grace Hopper" }).click();
-    await page.getByRole("dialog", { name: "Grace Hopper" }).getByRole("button", { name: "Make admin" }).click();
-  } else {
-    await members(page)
-      .getByRole("listitem")
-      .filter({ hasText: "Grace Hopper" })
-      .getByRole("button", { name: "Make admin" })
-      .click();
-  }
+  await makeAdmin(page, "Grace Hopper");
 
   const leave = page.getByRole("button", { name: "Leave team" });
   await leave.click();
@@ -374,7 +365,7 @@ test("leaving asks first, and the last admin is told why they can't", async ({ p
   await expect(page.getByRole("link", { name: "Open Rota" })).toHaveCount(0);
 });
 
-/** Makes Grace an admin of the team the page shows, from the member list. */
+/** Makes the member `name` an admin of the team the page shows, from the member list. */
 async function makeAdmin(page: Page, name: string) {
   if (isPhone(page)) {
     await members(page)
@@ -413,6 +404,11 @@ test("leaving with the block keeps the team from adding you, until you lift it i
   const block = confirm.getByRole("checkbox", { name: "Don't let this team add me again" });
   await expect(block).not.toBeChecked();
   await expect(block).toHaveAccessibleDescription(/Its admins can't add you back/);
+  // Ticked, then cancelled: the next confirm starts unticked.
+  await block.check();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Leave team" }).click();
+  await expect(block).not.toBeChecked();
   await block.check();
   await confirm.getByRole("button", { name: "Leave", exact: true }).click();
   await expect(page).toHaveURL(/\/teams$/);
