@@ -45,9 +45,20 @@ At every startup with the setting off, the server ends the sign-ins of every loc
 the issuer configured now): its web sessions, OAuth sign-ins and personal tokens. Each account that had a live one
 gets an entry in its account history saying how many ended and why; an account with nothing live gets none, so a
 restart adds nothing. A sign-in an older instance still running with passwords on makes later is refused on each
-request. Passwords stay in the database. A person who has a
-local account and signs in through the provider with its email is refused, not linked, and is told to ask whoever runs
-the server.
+request. Passwords stay in the database. A person who has a local account and signs in through the provider with its
+email is refused, not linked, and is told to ask whoever runs the server.
+
+This refusal (`email_taken`) comes with password sign-in on as well. When someone tells you of it, find the account
+holding the address with `upheap-server user list`:
+
+- **It is theirs.** They sign in with its password, or with a reset link you make
+  ([accounts.md](accounts.md#resetting-a-password)) while password sign-in is on.
+- **It is unconfirmed and someone else's**, such as an account registered under their address that never opened the
+  mailed link. Free the address with `upheap-server user free-address <username>` or Free address on the Accounts page
+  ([accounts.md](accounts.md#operators-and-accounts)); their next provider sign-in then works.
+- **It is confirmed.** It can't be freed: whoever opened the link mailed to that address owns it. Talk to that
+  account's owner. An account made while the server had no mail counts as confirmed too, so on a server without mail
+  no account's address can be freed.
 
 If the provider is down nobody can sign in, and people already signed in through it stay signed in. To let local
 accounts in again, set the variable back to `true` (or unset it) and restart. They sign in with their passwords, and
@@ -154,8 +165,20 @@ admin out, the team shows that it has no admin; see [Making a team admin](accoun
 
 The provider is asked only at a browser sign-in, so removing someone there ends nothing in Upheap by itself: their web
 sessions last until they expire, a command-line sign-in renews itself while it is used at least every 30 days, and a
-personal token lasts until its expiry. Behind a sign-on proxy that lets bearer tokens through, those tokens pass the
-proxy too.
+personal token lasts until its expiry, which for a provider account is a year at most. Behind a sign-on proxy that
+lets bearer tokens through, those tokens pass the proxy too.
+
+A provider account's command-line sign-in ends 90 days after it started, however often it is used: then the person
+runs `upheap auth login` again. That goes through the browser, but a web session still open there approves it without
+asking the provider. So with nothing done in Upheap, a removed person's command-line access ends at the latest 90 days
+after their web sessions do, which last `SESSION_TTL_DAYS` ([configuration](configuration.md)). A local
+account's sign-in has no such limit.
+
+A provider account's command-line sign-in ends 90 days after it started, however often it is used: then the person
+runs `upheap auth login` again. That goes through the browser, but a web session still open there approves it without
+asking the provider. So with nothing done in Upheap, a removed person's command-line access ends at the latest 90 days
+after their web sessions do, which last `SESSION_TTL_DAYS` ([configuration](configuration.md)). A local
+account's sign-in has no such limit.
 
 With [SCIM](#provisioning-over-scim), the provider's deactivation ends all of them at once. Without it, an operator does
 it on the Accounts page or in the shell (see [Operators and accounts](accounts.md#operators-and-accounts)):

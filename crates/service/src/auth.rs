@@ -559,8 +559,8 @@ impl Services {
     /// one transaction, as [`Services::end_sign_ins`] does. Passwords stay, so turning passwords back on lets them
     /// sign in again. Each account that had a live sign-in gets an entry in its account history, made by `startup`;
     /// one with nothing live gets none, so a restart records nothing new. Returns how many live sign-ins ended, and 0
-    /// when passwords are on. The server runs it at startup; a
-    /// sign-in that slips in later (an older instance still running) is refused by the auth check.
+    /// when passwords are on. The server runs it at startup; a sign-in that slips in later (an older instance still
+    /// running) is refused by the auth check.
     pub async fn end_local_sign_ins(&self) -> Result<u64, ServiceError> {
         if self.settings.password_sign_in {
             return Ok(0);

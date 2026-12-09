@@ -67,6 +67,9 @@ pub enum ServiceError {
     /// which has none in Upheap.
     #[error("the account is managed by the sign-in provider")]
     AccountProviderManaged,
+    /// An operator freeing the address of an account whose address is confirmed: whoever confirmed it owns it.
+    #[error("the address is confirmed, so it can't be freed")]
+    AddressConfirmed,
     /// An operator turning off their own account, which would lock them out.
     #[error("an operator can't turn off their own account")]
     OwnAccount,
@@ -138,6 +141,9 @@ pub enum ServiceError {
     /// Making a personal token for a user who has the most live ones they may.
     #[error("you have {max} live personal tokens, the most you can have; revoke one first")]
     TooManyPersonalTokens { max: u64 },
+    /// Making a personal token that never expires for a provider account, whose tokens must expire.
+    #[error("A provider account's token must expire: pick 30 days, 90 days or 1 year.")]
+    TokenExpiryNotOffered,
     /// Making a heap in a team that has the most heaps it may.
     #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
     TooManyHeaps,

@@ -749,7 +749,9 @@ and not on what a teammate added while it worked.
    tokens could be added without changing the permission model, since a scope would only ever narrow a role's
    permissions.
 2. Access tokens are short-lived and refresh tokens rotate on each use, within the family of one sign-in, so a client
-   in use stays signed in.
+   in use stays signed in. A provider account's family ends 90 days after its code exchange, and no token in it
+   expires later: the provider is asked only at a browser sign-in, and this sends the person back to the browser,
+   where a web session can still approve the next sign-in until it expires.
 3. A refresh token presented a second time means someone holds a copy, so the whole family is revoked, the
    legitimate client included, which then signs in again. A code presented twice within its lifetime revokes the
    family its first exchange issued (RFC 6749 §4.1.2); past that it's only refused, so a code left in a browser's
@@ -772,7 +774,8 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
 1. The secret is made as session tokens are, and only its hash is stored. Its prefix tells it from an OAuth token,
    so the bearer check looks in one table, and lets secret scanners find a leaked one.
 2. It never rotates, which is the point: the copy on the machine stays good until it expires or is revoked. The
-   person picks the expiry, and "never" is allowed.
+   person picks the expiry, and "never" is allowed for a local account only: a provider account's token must
+   expire, so none outlives the person's removal at the provider, and the server start gives an older one a year.
 3. Revoked and expired tokens are kept, so a request that presents one can be told which it was.
 4. Tokens are made, listed and revoked with the session cookie (or the proxy's own header) only, so a token can't make
    another, and a copy that leaks can't be used to keep access after it is revoked.
