@@ -73,6 +73,15 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
         }
         return Ok(());
     }
+    // Fetched before anything is printed, so a failure doesn't follow a full list.
+    let notifications = match client
+        .get::<NotificationsDto>(&["me", "notifications"], NO_QUERY, &token)
+        .await
+    {
+        Ok(fetched) => fetched.value.unacknowledged,
+        Err(err) if is_not_found(&err) => 0,
+        Err(err) => return Err(err.into()),
+    };
     if rows.is_empty() {
         let what = if others == 0 {
             "Nothing waits"
@@ -141,14 +150,6 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
             waiting.value.count
         ))?;
     }
-    let notifications = match client
-        .get::<NotificationsDto>(&["me", "notifications"], NO_QUERY, &token)
-        .await
-    {
-        Ok(fetched) => fetched.value.unacknowledged,
-        Err(err) if is_not_found(&err) => 0,
-        Err(err) => return Err(err.into()),
-    };
     match notifications {
         0 => {}
         1 => out.line("1 new notification: upheap notification list")?,
