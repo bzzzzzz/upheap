@@ -317,7 +317,7 @@ pub struct TeamAddBlockDto {
 #[schema(as = TeamRef)]
 pub struct TeamRefDto {
     pub id: Uuid,
-    /// The team's path is `/teams/{slug}`.
+    /// The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`.
     pub slug: String,
     pub name: String,
 }

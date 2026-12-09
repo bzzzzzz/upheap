@@ -98,8 +98,8 @@ What it is not:
    (The agent loop §6).
 6. Users join a team in two ways: an admin picks an existing user, who is added directly, or the person comes
    through one of the team's invite links (Invite links). A group-managed team takes neither (Group-managed teams §1).
-   A person added directly can leave and block that team from adding them again, and lift the block later; joining
-   through the team's invite link lifts it too.
+   A member can leave and block that team from adding them again, and lift the block later; joining through the
+   team's invite link lifts it too.
 7. A team admin can make any other member an admin, remove admin rights from another admin, and remove another admin
    from the team.
 8. A team always has at least one admin. The last admin can't leave, be demoted or be removed until another member
@@ -395,7 +395,7 @@ The main view and the answer to "what should I work on?"
 | Register and create teams | ✓ | ✓ |
 | List own teams and heaps | ✓ | ✓ |
 | Leave a team | ✓ | ✓ (not the last admin) |
-| Leave a team and block it from adding you again; lift the block | ✓ | ✓ (not the last admin) |
+| Leave a team and block it from adding you again (as for leaving); lift the block | ✓ | ✓ |
 | Add and edit items (not one another member's agent has) | ✓ | ✓ |
 | Add and edit tags, a heap's and the team's, and make a heap tag a team tag | ✓ | ✓ |
 | Edit a heap's context and links | ✓ | ✓ |

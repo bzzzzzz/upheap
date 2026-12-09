@@ -27,7 +27,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Path)]
 struct TeamBlockParams {
-    /// The blocked team's `id`, from the list.
+    /// The blocked team's `id`, from the list. An ID, not the slug: the caller is out of the team, can't look its
+    /// slug up, and the slug can change.
     team: Uuid,
 }
 

@@ -158,19 +158,22 @@ async fn remove_member(State(state): State<AppState>, path: MemberPath) -> Resul
     params(TeamParams), request_body(content = Option<LeaveTeamDto>, description = "Left out, it is `{}`"),
     responses(
         (status = 204, description = "Left the team"),
+        (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "`last_admin` or `personal_team`", body = Problem),
     ))]
 async fn leave_team(State(state): State<AppState>, path: TeamPath, body: Bytes) -> Result<StatusCode, ApiError> {
-    // Clients send no body to leave, so an empty one, with or without a content type, is the default.
-    let LeaveTeamDto { block_adds } = if body.is_empty() {
-        LeaveTeamDto { block_adds: false }
+    // Clients send no body to leave, so an empty one, with or without a content type, is the default, and so is
+    // `null`, which the document allows.
+    let request: Option<LeaveTeamDto> = if body.is_empty() {
+        None
     } else {
         serde_json::from_slice(&body).map_err(|e| ApiError::BadRequest {
             code: "invalid_body",
             detail: format!("Failed to parse the request body as JSON: {e}"),
         })?
     };
+    let block_adds = request.is_some_and(|r| r.block_adds);
     state
         .services
         .leave_team(path.principal, path.team_id, block_adds)

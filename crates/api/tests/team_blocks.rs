@@ -117,7 +117,12 @@ async fn leaving_with_no_body_or_no_block_writes_no_block() -> Result<()> {
     // Arrange
     let (app, ada, grace, team, grace_id) = ada_adds_grace().await?;
 
-    for body in [None, Some(json!({})), Some(json!({ "block_adds": false }))] {
+    for body in [
+        None,
+        Some(Value::Null),
+        Some(json!({})),
+        Some(json!({ "block_adds": false })),
+    ] {
         // Act
         let left = leave(&app, &grace, &team, body).await?;
         let added = add_member(&app, &ada, &team, &grace_id).await?;
