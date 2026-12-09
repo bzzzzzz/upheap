@@ -12,7 +12,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::oauth::{
     ACCESS_TOKEN_LIFETIME, AUTHORIZATION_CODE_LIFETIME, AuthorizationError, AuthorizationParams, AuthorizationRequest,
-    DeviceName, GrantError, KEEP_ENDED_GRANTS_FOR, REFRESH_TOKEN_LIFETIME, TokenKind, find_client, is_code_verifier,
+    DeviceName, GrantError, KEEP_ENDED_GRANTS_FOR, PROVIDER_SIGN_IN_MAX_AGE, REFRESH_TOKEN_LIFETIME, TokenKind,
+    find_client, is_code_verifier,
 };
 use domain::{Duration, Timestamp, TokenFamilyId, ValidationError};
 use sha2::{Digest, Sha256};
@@ -240,7 +241,7 @@ impl Services {
                 None => Err(GrantError::CodeUsed.into()),
             };
         }
-        let pair = issue_pair(&txn, family_id, now).await?;
+        let pair = issue_pair(&txn, family_id, now, None).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(user_id = %code.user_id, %family_id, client_id = exchange.client_id, "authorization code exchanged");
         // After a successful exchange only: a failed one costs the caller nothing more, so a stream of bad codes
@@ -252,7 +253,8 @@ impl Services {
     /// Uses a refresh token up and issues the next pair in its family.
     ///
     /// Fails with [`GrantError`] for a refresh token that is unknown, expired, revoked or another client's. One that
-    /// was used already revokes its whole family.
+    /// was used already revokes its whole family. A provider account's family ends [`PROVIDER_SIGN_IN_MAX_AGE`] after
+    /// it started: a refresh after that is refused as expired, and no token issued before it outlives it.
     pub async fn refresh_tokens(
         &self,
         client_id: &str,
@@ -283,14 +285,19 @@ impl Services {
         if token.used_at.is_some() {
             return revoke_after_reuse(txn, family.id, now, GrantError::RefreshTokenUsed).await;
         }
-        if token.expires_at <= now {
+        let ends_at = if self.is_provider_account_in(&txn, family.user_id).await? {
+            Some(later(family.created_at, PROVIDER_SIGN_IN_MAX_AGE)?)
+        } else {
+            None
+        };
+        if token.expires_at <= now || ends_at.is_some_and(|ends_at| ends_at <= now) {
             return Err(GrantError::RefreshTokenExpired.into());
         }
         if !store::oauth::use_refresh_token(&txn, &token_hash, now).await? {
             // Another refresh with this token got there first.
             return revoke_after_reuse(txn, family.id, now, GrantError::RefreshTokenUsed).await;
         }
-        let pair = issue_pair(&txn, family.id, now).await?;
+        let pair = issue_pair(&txn, family.id, now, ends_at).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(user_id = %family.user_id, family_id = %family.id, "tokens refreshed");
         Ok(pair)
@@ -431,10 +438,12 @@ async fn revoke_after_reuse(
     Err(error.into())
 }
 
+/// Issues the next pair in the family, each token expiring after its lifetime, or at `ends_at` if that comes first.
 async fn issue_pair(
     txn: &DatabaseTransaction,
     family_id: TokenFamilyId,
     now: Timestamp,
+    ends_at: Option<Timestamp>,
 ) -> Result<TokenPair, ServiceError> {
     let access_token = OAuthSecret::generate();
     let refresh_token = OAuthSecret::generate();
@@ -442,12 +451,13 @@ async fn issue_pair(
         (&access_token, TokenKind::Access, ACCESS_TOKEN_LIFETIME),
         (&refresh_token, TokenKind::Refresh, REFRESH_TOKEN_LIFETIME),
     ] {
+        let expires_at = later(now, lifetime)?;
         let token = store::oauth::NewToken {
             token_hash: &token.to_hash(),
             family_id,
             kind,
             created_at: now,
-            expires_at: later(now, lifetime)?,
+            expires_at: ends_at.map_or(expires_at, |ends_at| expires_at.min(ends_at)),
         };
         store::oauth::insert_token(txn, &token).await?;
     }

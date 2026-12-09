@@ -331,6 +331,28 @@ async fn codes_and_access_tokens_expire() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_local_accounts_sign_in_lasts_while_it_is_refreshed_in_time() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, _) = app.register("ada@example.test").await?;
+    let (_, mut refresh_token) = app.sign_in_cli(&session).await?;
+
+    // Act: refreshed every 29 days, past the 90 days a provider account's sign-in lasts.
+    let mut statuses = Vec::new();
+    for _ in 0..4 {
+        app.clock.advance(Duration::from_days(29));
+        let refreshed = refresh(&app, &refresh_token).await?;
+        statuses.push(refreshed.status);
+        refresh_token = text(&refreshed.body["refresh_token"]);
+    }
+
+    // Assert
+    expect_that!(statuses, each(eq(&StatusCode::OK)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_exchange_removes_codes_and_sign_ins_that_ended_a_day_ago() -> Result<()> {
     // Arrange: A is signed in and ended, B is signed in, and one approved code is never exchanged.
     let app = TestApp::start().await?;

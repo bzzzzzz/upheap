@@ -749,7 +749,8 @@ and not on what a teammate added while it worked.
    tokens could be added without changing the permission model, since a scope would only ever narrow a role's
    permissions.
 2. Access tokens are short-lived and refresh tokens rotate on each use, within the family of one sign-in, so a client
-   in use stays signed in.
+   in use stays signed in. A provider account's family ends 90 days after its code exchange, and no token in it
+   expires later: the provider is asked only at a browser sign-in, and this makes the person go back to it.
 3. A refresh token presented a second time means someone holds a copy, so the whole family is revoked, the
    legitimate client included, which then signs in again. A code presented twice within its lifetime revokes the
    family its first exchange issued (RFC 6749 §4.1.2); past that it's only refused, so a code left in a browser's

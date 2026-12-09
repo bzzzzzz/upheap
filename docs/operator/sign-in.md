@@ -152,6 +152,10 @@ sessions last until they expire, a command-line sign-in renews itself while it i
 personal token lasts until its expiry. Behind a sign-on proxy that lets bearer tokens through, those tokens pass the
 proxy too.
 
+A provider account's command-line sign-in ends 90 days after it started, however often it is used: then the person
+signs in through the browser again, and the provider is asked. So even with nothing done in Upheap, a removed person's
+command-line sign-ins end within 90 days. A local account's sign-in has no such limit.
+
 With [SCIM](#provisioning-over-scim), the provider's deactivation ends all of them at once. Without it, an operator does
 it on the Accounts page or in the shell (see [Operators and accounts](accounts.md#operators-and-accounts)):
 
