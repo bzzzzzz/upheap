@@ -693,6 +693,19 @@ impl TestApp {
         .await
     }
 
+    /// Refreshes the CLI's sign-in with `refresh_token`.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<TestResponse> {
+        self.post_form(
+            "/api/v1/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+                ("client_id", CLI_CLIENT),
+            ],
+        )
+        .await
+    }
+
     /// Signs the CLI in as the user of `session` and returns its access and refresh tokens.
     pub async fn sign_in_cli(&self, session: &str) -> Result<(String, String)> {
         let code = self.approve_cli(session).await?;

@@ -298,10 +298,19 @@ impl Services {
     /// Whether the user has an identity at the configured issuer, which makes theirs a provider account: the provider
     /// owns its state, and it has no password in Upheap. No account is one when no provider is configured.
     pub(crate) async fn is_provider_account(&self, user_id: UserId) -> Result<bool, ServiceError> {
+        self.is_provider_account_in(&self.db, user_id).await
+    }
+
+    /// [`Services::is_provider_account`], read through `db`: a transaction's own connection, for one.
+    pub(crate) async fn is_provider_account_in(
+        &self,
+        db: &impl store::ConnectionTrait,
+        user_id: UserId,
+    ) -> Result<bool, ServiceError> {
         let Some(issuer) = self.identity_issuer() else {
             return Ok(false);
         };
-        Ok(store::identities::find_identity_subject(&self.db, issuer, user_id)
+        Ok(store::identities::find_identity_subject(db, issuer, user_id)
             .await?
             .is_some())
     }

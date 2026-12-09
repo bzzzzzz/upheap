@@ -59,6 +59,8 @@ pub struct TokenFamily {
     pub id: TokenFamilyId,
     pub user_id: UserId,
     pub client_id: String,
+    /// When the code was exchanged, which started the family.
+    pub created_at: Timestamp,
     /// How the family was revoked, which ends every token in it. `None` while it's live.
     pub revocation: Option<TokenRevocation>,
 }
@@ -390,6 +392,7 @@ fn to_family(row: oauth_token_families::Model) -> Result<TokenFamily, StoreError
         id: TokenFamilyId::from_uuid(read.uuid(&row.id)?),
         user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
         client_id: row.client_id,
+        created_at: read.timestamp(row.created_at)?,
         revocation: read.token_revocation(row.revoked_at, row.revoke_reason.as_deref())?,
     })
 }
