@@ -13,6 +13,7 @@ import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { NoPasswordCard, PasswordCard } from "../components/PasswordCard";
 import { ProblemText } from "../components/ProblemText";
 import { SignInsSection } from "../components/SignIns";
+import { TeamBlocksSection } from "../components/TeamBlocks";
 import { useTheme, type Theme } from "../components/theme";
 import { leaveAfterSignOut } from "../signOutRedirect";
 import { Saving } from "../components/Saving";
@@ -87,6 +88,7 @@ export function AccountPage() {
           <NoPasswordCard />
         )}
         <AppearanceSection itemOpening={me.item_opening} />
+        <TeamBlocksSection />
         {me.allowed_actions.includes("manage_sign_ins") && <SignInsSection />}
         <HistoryCard />
         {me.allowed_actions.includes("sign_out") && (
