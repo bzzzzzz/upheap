@@ -1166,6 +1166,7 @@ function AddMember({ team, phone }: { team: Team; phone: boolean }) {
 function LeaveTeam({ team }: { team: Team }) {
   const leave = useLeaveTeam(team);
   const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation();
+  const [blockAdds, setBlockAdds] = useState(false);
 
   if (!team.allowed_actions.includes("leave")) {
     // Only worth saying where someone else could be made an admin.
@@ -1209,13 +1210,33 @@ function LeaveTeam({ team }: { team: Team }) {
           autoFocus
           disabled={leave.isPending}
           aria-busy={leave.isPending || undefined}
-          onClick={() => leave.mutate()}
+          onClick={() => leave.mutate(blockAdds && !team.managed_by_groups)}
           className={`${compactButtonClass.danger} py-1.5 text-[13px] max-sm:min-h-11`}
         >
           <Saving pending={leave.isPending} />
           Leave
         </button>
       </div>
+      {/* The server ignores a block on a team whose members come from groups, so there it would promise nothing. */}
+      {!team.managed_by_groups && (
+        <div className="flex basis-full items-start gap-2.5 pointer-coarse:min-h-11 pointer-coarse:items-center">
+          <input
+            id="leave-block-adds"
+            type="checkbox"
+            checked={blockAdds}
+            onChange={(event) => setBlockAdds(event.target.checked)}
+            aria-describedby="leave-block-adds-hint"
+            className="mt-0.5 size-4 shrink-0 accent-ink pointer-coarse:size-5"
+          />
+          <div className="min-w-0 text-overdue-ink">
+            <label htmlFor="leave-block-adds">Don't let this team add me again</label>
+            <p id="leave-block-adds-hint" className="text-xs text-muted">
+              Its admins can't add you back. You can lift this in account settings, or by joining through an invite
+              link.
+            </p>
+          </div>
+        </div>
+      )}
       <ProblemText error={leave.error} className="text-overdue-ink" />
     </div>
   );

@@ -82,6 +82,10 @@ that went with it. The web app asks first before archiving a heap that has heaps
 Only a team's admins can do either. Archiving takes back any turn an agent has in those heaps,
 and unarchiving doesn't hand it back.
 
+A team's admin can add you to the team directly, and your email shows to its members only once you act in it. To leave,
+use Leave team on the team's page; tick "Don't let this team add me again" to stop its admins adding you back. You can
+lift that under Account, Teams you blocked, or by joining through one of the team's invite links.
+
 ## 4. Put everything in
 
 Add items as they come up, each with how much it's needed and whatever else you know. Only the title is required.

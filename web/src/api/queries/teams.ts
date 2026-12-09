@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, ensureOk, unwrap } from "../client";
-import type { DataDays, Role, Team } from "../schema";
+import type { DataDays, Role, Team, TeamAddBlock } from "../schema";
 import {
   apiKey,
   rankedKey,
@@ -119,9 +119,15 @@ export function useLeaveTeam(team: Team) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
-    mutationFn: async () =>
-      ensureOk(await api.POST("/api/v1/teams/{team}/leave", { params: { path: { team: team.slug } } })),
-    onSuccess: async () => {
+    // With no body unless the team is to be blocked from adding the user again.
+    mutationFn: async (blockAdds: boolean) =>
+      ensureOk(
+        await api.POST("/api/v1/teams/{team}/leave", {
+          params: { path: { team: team.slug } },
+          ...(blockAdds && { body: { block_adds: true } }),
+        }),
+      ),
+    onSuccess: async (_, blockAdds) => {
       // In place of the team's page, so Back doesn't lead to a team the user is no longer in.
       await navigate({ to: "/teams", replace: true });
       for (const queryKey of teamKeys(team.slug)) queryClient.removeQueries({ queryKey });
@@ -138,7 +144,33 @@ export function useLeaveTeam(team: Team) {
         }
       }
       await invalidateMe(queryClient);
+      if (blockAdds) await queryClient.invalidateQueries({ queryKey: teamBlocksKey });
     },
+  });
+}
+
+const teamBlocksKey = apiKey("/api/v1/me/team-blocks");
+
+/** The teams the signed-in user left and blocked from adding them again, newest first. Only Account asks. */
+export function useTeamBlocks() {
+  return useQuery({
+    queryKey: teamBlocksKey,
+    queryFn: async () => unwrap(await api.GET("/api/v1/me/team-blocks")).blocks,
+    staleTime: 30_000,
+  });
+}
+
+/** Lifts a block, so the team's admins can add the user again. Lifting one that's gone already succeeds. */
+export function useLiftTeamBlock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (block: TeamAddBlock) =>
+      ensureOk(await api.DELETE("/api/v1/me/team-blocks/{team}", { params: { path: { team: block.team.id } } })),
+    onSuccess: (_, block) =>
+      queryClient.setQueryData<TeamAddBlock[]>(teamBlocksKey, (list) =>
+        list?.filter((other) => other.team.id !== block.team.id),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: teamBlocksKey }),
   });
 }
 
