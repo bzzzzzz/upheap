@@ -66,7 +66,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
    sign-in if needed, or says the item can't be seen.
 6. **Admin basics** (setup, occasional). On the Team page: add members, make or unmake admins, remove someone; add,
    rename and archive heaps, with the archived banner to unarchive; custom parameters in the heap's Settings; leave,
-   or read why the only admin can't.
+   blocking the team from adding you again if you like, or read why the only admin can't.
 
 ## Toolkit
 
@@ -1212,7 +1212,9 @@ Activity, Data) under a ⋯, then:
   avatar, role, Make admin or Make member and Remove (and an "Added" badge, "· added" on a phone,
   for a member an admin added who hasn't acted in the team yet; why is plain text, not a tooltip, so touch, keyboard
   and screen readers get it: after the @username on a wide row, describing the badge, and under the header of the
-  member's sheet on a phone, describing the sheet), and Leave team, or why the only admin can't leave. Removing a
+  member's sheet on a phone, describing the sheet), and Leave team, or why the only admin can't leave. Leave team's
+  confirm has a "Don't let this team add me again" checkbox, off by default and absent on a group-managed team, where
+  the server ignores blocks; it sits on its own line under the question and the buttons. Removing a
   member says which heaps they lose, that their items stay, and that the team's invite links stop working. It's confirmed inline on a wide screen and in the
   member's actions sheet on a phone, where heap rows open the heap.
 
@@ -1498,6 +1500,15 @@ it is shown once, the secret in a read-only field that selects itself on focus, 
 field is selected for copying by hand when the clipboard isn't there), and the command to use it, without the secret.
 Done closes the panel and gives focus back to Make a token. The secret lives only in the page's state, so leaving the
 page drops it.
+
+## Teams you blocked
+
+Account's Teams you blocked card, after Appearance and before Command line, lists the teams the user left with "Don't
+let this team add me again" ticked. It is there only when there is a block (or the list failed, or a notice is
+showing). A row has the team's name, when it was blocked, and an **Unblock** button named for the team. Unblock acts at
+once, with no confirm, since a block is easy to make again; the other rows' buttons are disabled while it is pending.
+After it the card says "Unblocked {team}. Its admins can add you again." in a status line and focus moves to the
+heading, since the row is gone. The card stays, even after the last block, until the page is left.
 
 ## History
 
