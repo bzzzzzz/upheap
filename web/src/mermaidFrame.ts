@@ -5,12 +5,18 @@ import mermaid from "mermaid";
 // on HTML labels (an `<img>` in a label) and the CSS ones (a `url()`). Mermaid drops a listed key at any depth, so
 // `htmlLabels` covers `flowchart.htmlLabels` too, and a diagram keeps its other flowchart and theme settings. An image
 // shape (`A@{ img: "…" }`) isn't a setting: the policy stops it, and the blocked image fails the drawing.
+//
+// Mermaid 12 gives most diagram types the ELK layout and the `neo` look by default. Diagrams keep the dagre layout and
+// the classic look they were drawn with before, and a diagram can't switch either: a set value here wins over
+// Mermaid's per-diagram defaults, and `look` and `layout` in `secure` keep a diagram's own settings out.
 mermaid.initialize({
   startOnLoad: false,
   securityLevel: "strict",
   htmlLabels: false,
   flowchart: { htmlLabels: false },
   theme: "neutral",
+  look: "classic",
+  layout: "dagre",
   secure: [
     "secure",
     "securityLevel",
@@ -22,6 +28,8 @@ mermaid.initialize({
     "themeCSS",
     "fontFamily",
     "altFontFamily",
+    "look",
+    "layout",
   ],
 });
 
