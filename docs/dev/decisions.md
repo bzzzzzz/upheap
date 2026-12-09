@@ -407,8 +407,13 @@ account by choosing its address.
 
 **Consequences.** A person with both a local account and a provider account can't merge them yet; they sign in with
 the one that exists, and a provider user has no password. Changing the configured issuer makes everyone known at the
-old one new at the new one, and their emails then clash with their own accounts. The identity table keys on the issuer
-string, so it must be kept exactly as the provider names itself ([architecture.md](architecture.md#authentication-and-authorization)
+old one new at the new one, and their emails then clash with their own accounts. A local account whose address was
+never confirmed, such as one someone registered under another person's address, blocks that person's provider sign-in
+too, until an operator frees the address (`upheap-server user free-address`). We kept the refusal there rather than
+hand the address to the provider sign-in: that would trust the provider's "verified" again, and an operator's look
+costs little. Only an unconfirmed address can be freed, since a confirmed one was proven by its owner. An account
+made while the server had no mail counts as confirmed, so on such a server it can't be freed and keeps blocking the
+provider sign-in for its address; the operator settles it with whoever holds the account. The identity table keys on the issuer string, so it must be kept exactly as the provider names itself ([architecture.md](architecture.md#authentication-and-authorization)
 §3).
 
 ## 39. Machines without a browser sign in with a personal token, not a device code

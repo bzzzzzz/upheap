@@ -7,7 +7,7 @@
 use api_types::me::{AccountHistoryDto, AccountHistoryQueryDto};
 use api_types::operator::{
     AccountDeactivatedDto, AccountKindDto, AccountSignInsEndedDto, OperatorAccountActionDto, OperatorAccountDto,
-    OperatorAccountListDto, OperatorResetLinkDto, SignInsToEndDto,
+    OperatorAccountListDto, OperatorAddressStateDto, OperatorResetLinkDto, SignInsToEndDto,
 };
 use axum::Json;
 use axum::extract::State;
@@ -16,7 +16,7 @@ use domain::UserId;
 use domain::due::describe_ago;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
-use service::operators::{Account, AccountAction, AccountKind, Deactivation, Operator};
+use service::operators::{Account, AccountAction, AccountKind, AddressState, Deactivation, Operator};
 use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -36,6 +36,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(reactivate_account))
         .routes(routes!(end_account_sign_ins))
         .routes(routes!(make_reset_link))
+        .routes(routes!(free_address))
         .routes(routes!(get_account_history))
 }
 
@@ -57,7 +58,11 @@ fn to_account_dto(account: Account, as_of: domain::Timestamp, tz: &TimeZone) -> 
             AccountKind::Local => AccountKindDto::Local,
             AccountKind::Provider => AccountKindDto::Provider,
         },
-        confirmed: account.confirmed,
+        address: match account.address {
+            AddressState::Confirmed => OperatorAddressStateDto::Confirmed,
+            AddressState::Unconfirmed => OperatorAddressStateDto::Unconfirmed,
+            AddressState::NotVerified => OperatorAddressStateDto::NotVerified,
+        },
         deactivated: account.deactivated,
         operator: account.operator,
         last_sign_in_at: account.last_sign_in_at.map(domain::Timestamp::as_millis),
@@ -71,6 +76,7 @@ fn to_account_dto(account: Account, as_of: domain::Timestamp, tz: &TimeZone) -> 
                 AccountAction::Reactivate => OperatorAccountActionDto::Reactivate,
                 AccountAction::EndSignIns => OperatorAccountActionDto::EndSignIns,
                 AccountAction::History => OperatorAccountActionDto::History,
+                AccountAction::FreeAddress => OperatorAccountActionDto::FreeAddress,
             })
             .collect(),
     }
@@ -218,6 +224,29 @@ async fn make_reset_link(
         url: format!("{}/reset/{}", state.services.base_url(), made.token.expose()),
         expires_at: made.expires_at.as_millis(),
     }))
+}
+
+/// Takes the address off a local account whose address isn't confirmed, so its owner can sign in with it at the
+/// provider. The address becomes a placeholder, the account's mailed links are cancelled, and the account keeps its
+/// data and stays unconfirmed. For operators only.
+#[utoipa::path(post, path = "/operator/accounts/{user_id}/free-address", tag = "operator", security(("session" = [])),
+    params(AccountParams),
+    responses(
+        (status = 204, description = "The address is freed"),
+        (status = 401, description = "`unauthenticated`", body = Problem),
+        (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
+        (status = 409, description = "`address_confirmed`: whoever confirmed it owns it; `account_provider_managed`: the sign-in provider owns the account", body = Problem),
+    ))]
+async fn free_address(
+    State(state): State<AppState>,
+    SessionUser(principal, _): SessionUser,
+    ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .services
+        .free_account_address(Operator::Account(principal), UserId::from_uuid(user_id))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The account's history, newest first, as the person's own (`/me/history`) but worded for an operator: who turned

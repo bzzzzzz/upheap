@@ -642,6 +642,14 @@ fn endpoints() -> Vec<Endpoint> {
             StatusCode::OK,
         ),
         row(
+            Method::POST,
+            "/operator/accounts/{user_id}/free-address",
+            Operator,
+            Target::AnAccount,
+            RequestBody::Empty,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
             Method::GET,
             "/operator/accounts/{user_id}/history",
             Operator,
