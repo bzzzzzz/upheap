@@ -15,7 +15,7 @@ use domain::oauth::{
     DeviceName, GrantError, KEEP_ENDED_GRANTS_FOR, PROVIDER_SIGN_IN_MAX_AGE, REFRESH_TOKEN_LIFETIME, TokenKind,
     find_client, is_code_verifier,
 };
-use domain::{Duration, Timestamp, TokenFamilyId, ValidationError};
+use domain::{Duration, Timestamp, TokenFamilyId, UserId, ValidationError};
 use sha2::{Digest, Sha256};
 use store::{DatabaseTransaction, StoreError, TransactionTrait};
 
@@ -116,6 +116,9 @@ impl Services {
     /// locked as a sign-in locks it, so a code can't be made with a session that a SCIM deactivation has ended. Fails
     /// with [`ServiceError::Unauthenticated`] when the session is gone. Behind a sign-on proxy there is no session
     /// (`None`), and the account is checked for deactivation instead.
+    ///
+    /// The code carries when the person last signed in in the browser: the session's start, or now behind a proxy,
+    /// which asks the provider on every request.
     pub async fn approve_authorization(
         &self,
         principal: Principal,
@@ -132,17 +135,19 @@ impl Services {
         store::teams::lock_team(&txn, personal_team).await?;
         // After the lock: a deactivation that held it has ended the session by now.
         let now = self.now();
-        match session {
+        let signed_in_at = match session {
             Some(session) => {
-                if store::sessions::find_session_user(&txn, &session.to_hash(), now)
+                store::sessions::find_live_session(&txn, &session.to_hash(), now)
                     .await?
-                    .is_none()
-                {
-                    return Err(ServiceError::Unauthenticated);
-                }
+                    .ok_or(ServiceError::Unauthenticated)?
+                    .created_at
             }
-            None => self.refuse_deactivated(&txn, principal.user_id).await?,
-        }
+            None => {
+                self.refuse_deactivated(&txn, principal.user_id).await?;
+                // The proxy asked the provider on this very request.
+                now
+            }
+        };
         store::oauth::insert_auth_code(
             &txn,
             &store::oauth::NewAuthCode {
@@ -152,6 +157,7 @@ impl Services {
                 redirect_uri: request.redirect_uri.as_str(),
                 code_challenge: &request.code_challenge,
                 created_at: now,
+                signed_in_at,
                 expires_at: later(now, AUTHORIZATION_CODE_LIFETIME)?,
             },
         )
@@ -172,7 +178,8 @@ impl Services {
     /// The code's person's personal team is locked first, as a sign-in locks it, so the exchange and a SCIM
     /// deactivation of the person's last record go one after the other: a code the deactivation expired, or any code
     /// of a person the provider has deactivated, is refused as expired, and a family issued before it is revoked by
-    /// it.
+    /// it. A provider account's code made from a session that [`PROVIDER_SIGN_IN_MAX_AGE`] has passed since its
+    /// sign-in is refused as expired, and the first pair's tokens end with the sign-in, as a refresh's do.
     ///
     /// A successful exchange also removes a few codes and sign-ins that ended over [`KEEP_ENDED_GRANTS_FOR`] ago.
     pub async fn exchange_authorization_code(&self, exchange: CodeExchange<'_>) -> Result<TokenPair, ServiceError> {
@@ -219,6 +226,10 @@ impl Services {
             }
             other => other?,
         }
+        let ends_at = self.provider_sign_in_end(&txn, code.user_id, code.signed_in_at).await?;
+        if ends_at.is_some_and(|ends_at| ends_at <= now) {
+            return Err(GrantError::CodeExpired.into());
+        }
         let family_id = TokenFamilyId::from_uuid(self.new_id(now));
         store::oauth::insert_token_family(
             &txn,
@@ -227,6 +238,7 @@ impl Services {
             exchange.client_id,
             exchange.device_name,
             now,
+            code.signed_in_at,
         )
         .await?;
         if !store::oauth::use_auth_code(&txn, &code_hash, now, family_id).await? {
@@ -241,7 +253,7 @@ impl Services {
                 None => Err(GrantError::CodeUsed.into()),
             };
         }
-        let pair = issue_pair(&txn, family_id, now, None).await?;
+        let pair = issue_pair(&txn, family_id, now, ends_at).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(user_id = %code.user_id, %family_id, client_id = exchange.client_id, "authorization code exchanged");
         // After a successful exchange only: a failed one costs the caller nothing more, so a stream of bad codes
@@ -254,7 +266,8 @@ impl Services {
     ///
     /// Fails with [`GrantError`] for a refresh token that is unknown, expired, revoked or another client's. One that
     /// was used already revokes its whole family. A provider account's family ends [`PROVIDER_SIGN_IN_MAX_AGE`] after
-    /// it started: a refresh after that is refused as expired, and no token issued before it outlives it.
+    /// the person last signed in through the provider in the browser: a refresh after that is refused as expired, and
+    /// no token issued before it outlives it.
     pub async fn refresh_tokens(
         &self,
         client_id: &str,
@@ -285,11 +298,9 @@ impl Services {
         if token.used_at.is_some() {
             return revoke_after_reuse(txn, family.id, now, GrantError::RefreshTokenUsed).await;
         }
-        let ends_at = if self.is_provider_account_in(&txn, family.user_id).await? {
-            Some(later(family.created_at, PROVIDER_SIGN_IN_MAX_AGE)?)
-        } else {
-            None
-        };
+        let ends_at = self
+            .provider_sign_in_end(&txn, family.user_id, family.signed_in_at)
+            .await?;
         if token.expires_at <= now || ends_at.is_some_and(|ends_at| ends_at <= now) {
             return Err(GrantError::RefreshTokenExpired.into());
         }
@@ -301,6 +312,21 @@ impl Services {
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(user_id = %family.user_id, family_id = %family.id, "tokens refreshed");
         Ok(pair)
+    }
+
+    /// When a provider account's sign-in that the provider last vouched for at `signed_in_at` ends, or `None` for an
+    /// account with no provider, which is never capped.
+    async fn provider_sign_in_end(
+        &self,
+        txn: &DatabaseTransaction,
+        user_id: UserId,
+        signed_in_at: Timestamp,
+    ) -> Result<Option<Timestamp>, ServiceError> {
+        if self.is_provider_account_in(txn, user_id).await? {
+            Ok(Some(later(signed_in_at, PROVIDER_SIGN_IN_MAX_AGE)?))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Revokes the family of an access or refresh token (RFC 7009), which ends the client's sign-in. A token this

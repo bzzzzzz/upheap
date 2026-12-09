@@ -38,6 +38,8 @@ pub struct NewAuthCode<'a> {
     pub redirect_uri: &'a str,
     pub code_challenge: &'a CodeChallenge,
     pub created_at: Timestamp,
+    /// When the provider last signed the person in in the browser, which the 90-day cap counts from.
+    pub signed_in_at: Timestamp,
     pub expires_at: Timestamp,
 }
 
@@ -48,6 +50,8 @@ pub struct AuthCode {
     pub client_id: String,
     pub redirect_uri: String,
     pub code_challenge: CodeChallenge,
+    /// When the provider last signed the person in in the browser, which the 90-day cap counts from.
+    pub signed_in_at: Timestamp,
     pub expires_at: Timestamp,
     /// When it was exchanged, and the token family that exchange issued. `None` while it's unused.
     pub used: Option<(Timestamp, TokenFamilyId)>,
@@ -61,6 +65,8 @@ pub struct TokenFamily {
     pub client_id: String,
     /// When the code was exchanged, which started the family.
     pub created_at: Timestamp,
+    /// When the provider last signed the person in in the browser, which the 90-day cap counts from.
+    pub signed_in_at: Timestamp,
     /// How the family was revoked, which ends every token in it. `None` while it's live.
     pub revocation: Option<TokenRevocation>,
 }
@@ -113,12 +119,14 @@ pub async fn insert_token_family(
     client_id: &str,
     device_name: Option<&DeviceName>,
     created_at: Timestamp,
+    signed_in_at: Timestamp,
 ) -> Result<(), StoreError> {
     let row = oauth_token_families::ActiveModel {
         id: Set(id_to_db(id.as_uuid())),
         user_id: Set(id_to_db(user_id.as_uuid())),
         client_id: Set(client_id.to_owned()),
         created_at: Set(created_at.as_millis()),
+        signed_in_at: Set(signed_in_at.as_millis()),
         revoked_at: Set(None),
         device_name: Set(device_name.map(|name| name.as_str().to_owned())),
         revoke_reason: Set(None),
@@ -393,6 +401,7 @@ fn to_family(row: oauth_token_families::Model) -> Result<TokenFamily, StoreError
         user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
         client_id: row.client_id,
         created_at: read.timestamp(row.created_at)?,
+        signed_in_at: read.timestamp(row.signed_in_at)?,
         revocation: read.token_revocation(row.revoked_at, row.revoke_reason.as_deref())?,
     })
 }
@@ -405,6 +414,7 @@ pub async fn insert_auth_code(db: &impl ConnectionTrait, code: &NewAuthCode<'_>)
         redirect_uri: Set(code.redirect_uri.to_owned()),
         code_challenge: Set(code.code_challenge.as_str().to_owned()),
         created_at: Set(code.created_at.as_millis()),
+        signed_in_at: Set(code.signed_in_at.as_millis()),
         expires_at: Set(code.expires_at.as_millis()),
         used_at: Set(None),
         family_id: Set(None),
@@ -435,6 +445,7 @@ pub async fn find_auth_code(db: &impl ConnectionTrait, code_hash: &str) -> Resul
         client_id: row.client_id,
         redirect_uri: row.redirect_uri,
         code_challenge: CodeChallenge::from_stored(row.code_challenge),
+        signed_in_at: read.timestamp(row.signed_in_at)?,
         expires_at: read.timestamp(row.expires_at)?,
         used,
     }))
