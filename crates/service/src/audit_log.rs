@@ -1302,7 +1302,7 @@ fn insert_parameter_names(names: &mut Names, parameters: Vec<domain::parameter::
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use domain::text_diff::{DiffPiece, DiffPieceKind};
     use googletest::prelude::*;
@@ -1310,7 +1310,7 @@ mod tests {
 
     use super::*;
     use crate::diff_budget::READ_DIFF_BUDGET;
-    use crate::diff_budget::costly::{random_words, reordered_pair};
+    use crate::diff_budget::costly::{SLACK, random_words, reordered_pair};
 
     fn piece(kind: DiffPieceKind, text: &str) -> DiffPiece {
         DiffPiece {
@@ -2160,8 +2160,8 @@ mod tests {
 
         let page = present_page(entries, None, &Names::default(), &HashMap::new(), &TimeZone::UTC);
 
-        // The budget, and time to read the texts and present the page around it.
-        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + Duration::from_secs(2)));
+        // The budget, and time to read the texts and present the page around it (see SLACK).
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + SLACK));
         expect_that!(
             page.entries,
             each(field!(
