@@ -19,7 +19,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::Problem;
-use crate::extract::{ApiJson, clear_session_cookies, session_cookie, session_token};
+use crate::extract::{ApiJson, clear_session_cookie, session_cookie, session_token};
 use crate::{ApiError, AppState, CookieSettings};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -158,9 +158,9 @@ async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<R
         Some(provider_logout_url) => (StatusCode::OK, axum::Json(SignedOut { provider_logout_url })).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     };
-    for cleared in clear_session_cookies(cookies) {
-        response.headers_mut().append(header::SET_COOKIE, cleared);
-    }
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, clear_session_cookie(cookies));
     Ok(response)
 }
 
