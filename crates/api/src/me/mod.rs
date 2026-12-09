@@ -5,6 +5,7 @@ pub(crate) mod history;
 pub(crate) mod password;
 pub(crate) mod personal_tokens;
 pub(crate) mod sign_ins;
+pub(crate) mod team_blocks;
 
 use api_types::agents::{ResultRowDto, ResultsDto, ResultsQuery, RunLinkDto};
 use api_types::audit::{AcrossHeapsAuditDto, AcrossHeapsAuditEntryDto, AcrossHeapsAuditQuery};

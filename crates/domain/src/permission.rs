@@ -56,6 +56,7 @@ pub const fn audit_permission(action: AuditAction) -> Permission {
         | AuditAction::MemberRoleChanged
         | AuditAction::MemberRemoved
         | AuditAction::MemberLeft
+        | AuditAction::TeamAddBlockLifted
         | AuditAction::MemberJoined
         | AuditAction::GroupMemberAdded
         | AuditAction::GroupMemberRemoved

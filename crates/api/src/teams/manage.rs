@@ -1,7 +1,8 @@
 //! Changing teams: creating and renaming them, and their members and roles.
 
-use api_types::teams::{AddMemberDto, CreateNamedDto, MemberPatchDto, TeamDto, TeamPatchDto};
+use api_types::teams::{AddMemberDto, CreateNamedDto, LeaveTeamDto, MemberPatchDto, TeamDto, TeamPatchDto};
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use domain::UserId;
@@ -92,7 +93,7 @@ pub(super) async fn update_team(
         (status = 200, description = "Already a member", body = TeamDto),
         (status = 403, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`personal_team`, `team_group_managed` or `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address", body = Problem),
+        (status = 409, description = "`personal_team`, `team_group_managed`, `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address, or `user_not_addable`: the user can't be added to this team", body = Problem),
         (status = 422, description = "`user_not_found`", body = Problem),
     ))]
 async fn add_member(
@@ -150,15 +151,29 @@ async fn remove_member(State(state): State<AppState>, path: MemberPath) -> Resul
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Leaves the team. The last admin can't leave until another member is an admin.
+/// Leaves the team. The last admin can't leave until another member is an admin. The body is optional: with
+/// `{"block_adds": true}` the team can't add the caller again until they lift the block (`/me/team-blocks`) or join
+/// through its invite link.
 #[utoipa::path(post, path = "/teams/{team}/leave", tag = "teams", security(("session" = [])),
-    params(TeamParams),
+    params(TeamParams), request_body(content = Option<LeaveTeamDto>, description = "Left out, it is `{}`"),
     responses(
         (status = 204, description = "Left the team"),
         (status = 404, body = Problem),
         (status = 409, description = "`last_admin` or `personal_team`", body = Problem),
     ))]
-async fn leave_team(State(state): State<AppState>, path: TeamPath) -> Result<StatusCode, ApiError> {
-    state.services.leave_team(path.principal, path.team_id).await?;
+async fn leave_team(State(state): State<AppState>, path: TeamPath, body: Bytes) -> Result<StatusCode, ApiError> {
+    // Clients send no body to leave, so an empty one, with or without a content type, is the default.
+    let LeaveTeamDto { block_adds } = if body.is_empty() {
+        LeaveTeamDto { block_adds: false }
+    } else {
+        serde_json::from_slice(&body).map_err(|e| ApiError::BadRequest {
+            code: "invalid_body",
+            detail: format!("Failed to parse the request body as JSON: {e}"),
+        })?
+    };
+    state
+        .services
+        .leave_team(path.principal, path.team_id, block_adds)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }

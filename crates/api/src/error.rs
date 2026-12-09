@@ -531,6 +531,11 @@ fn classify_service(err: &ServiceError) -> Classified {
             field: Some("user_id"),
             ..simple(StatusCode::CONFLICT, "user_unconfirmed", Category::Conflict)
         },
+        // Says nothing of why: the person may have blocked the team.
+        ServiceError::UserNotAddable { .. } => Classified {
+            title: "This person can't be added to this team.".to_owned(),
+            ..simple(StatusCode::CONFLICT, "user_not_addable", Category::Conflict)
+        },
         ServiceError::UserNotFound { .. } => Classified {
             field: Some("user_id"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "user_not_found", Category::Caller)

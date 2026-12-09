@@ -14,6 +14,7 @@ coded_enum! {
         MemberRoleChanged = "member_role_changed",
         MemberRemoved = "member_removed",
         MemberLeft = "member_left",
+        TeamAddBlockLifted = "team_add_block_lifted",
         MemberJoined = "member_joined",
         GroupMemberAdded = "group_member_added",
         GroupMemberRemoved = "group_member_removed",
@@ -151,6 +152,8 @@ coded_enum! {
         Tags = "tags",
         Parameters = "parameters",
         Role = "role",
+        /// On a member who left: whether they also blocked the team from adding them again.
+        BlockAdds = "block_adds",
         Weight = "weight",
         NeedWeight = "need_weight",
         AgeWeight = "age_weight",

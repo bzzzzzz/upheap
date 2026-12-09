@@ -34,6 +34,7 @@ pub mod sessions;
 pub mod sign_in_attempts;
 pub mod steps;
 pub mod tags;
+pub mod team_add_blocks;
 pub mod teams;
 #[cfg(feature = "testing")]
 pub mod testing;

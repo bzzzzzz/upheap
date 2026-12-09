@@ -1,8 +1,10 @@
 //! Teams as their members see them. Changing teams and their members is in `manage`.
 
+mod blocks;
 mod invite_links;
 mod manage;
 
+pub use blocks::TeamAddBlock;
 use domain::audit::{AuditAction, EntityType};
 use domain::heap::{Heap, HeapPriority};
 use domain::permission::{

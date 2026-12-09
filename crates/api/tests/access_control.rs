@@ -144,6 +144,8 @@ enum Target {
     SignIn,
     /// A personal token of the caller, in `{id}`.
     PersonalToken,
+    /// A team the caller never blocked, by its ID, in `{team}`.
+    TeamBlock,
     /// A lookup text in the query string.
     UserQuery,
     /// The CLI's authorization request in the query string.
@@ -546,6 +548,22 @@ fn endpoints() -> Vec<Endpoint> {
             "/me/personal-tokens/{id}",
             SignedIn,
             Target::PersonalToken,
+            RequestBody::Empty,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::GET,
+            "/me/team-blocks",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::DELETE,
+            "/me/team-blocks/{team}",
+            SignedIn,
+            Target::TeamBlock,
             RequestBody::Empty,
             StatusCode::NO_CONTENT,
         ),
@@ -2448,6 +2466,9 @@ impl World {
                         .to_owned();
                 }
                 path = path.replace("{id}", &id);
+            }
+            Target::TeamBlock => {
+                path = endpoint.path.replace("{team}", "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f41");
             }
             Target::UserQuery => path.push_str("?query=example"),
             Target::AuthorizationQuery => path.push_str(&format!(

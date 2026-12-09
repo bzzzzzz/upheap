@@ -174,6 +174,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(me::password::routes())
         .merge(me::email::routes())
         .merge(me::personal_tokens::routes())
+        .merge(me::team_blocks::routes())
         .merge(me::history::routes())
         .merge(operator::routes());
     let v1 = v1.merge(turns::routes()).merge(work::routes());

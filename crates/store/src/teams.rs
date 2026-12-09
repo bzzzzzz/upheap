@@ -216,7 +216,7 @@ pub async fn list_teams_for_user(db: &impl ConnectionTrait, user_id: UserId) -> 
         .collect()
 }
 
-fn to_team(row: teams::Model) -> Result<Team, StoreError> {
+pub(crate) fn to_team(row: teams::Model) -> Result<Team, StoreError> {
     let read = RowReader {
         table: "teams",
         id: &row.id,

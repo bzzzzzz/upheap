@@ -319,6 +319,7 @@ impl Services {
 
     /// Adds an existing user to the team as a member. Adding someone who is already a member changes nothing and
     /// succeeds. Fails with [`ServiceError::UserNotFound`] when there is no such user, with
+    /// [`ServiceError::UserNotAddable`] when the user blocked the team from adding them,
     /// [`ServiceError::UserUnconfirmed`] when the user hasn't confirmed their address, and with
     /// [`domain::team::TeamError::PersonalTeam`] on a personal team and [`domain::team::TeamError::GroupManaged`] on
     /// a group-managed one.
@@ -339,6 +340,9 @@ impl Services {
         store::users::find_user(&txn, user_id)
             .await?
             .ok_or(ServiceError::UserNotFound { user_id })?;
+        if store::team_add_blocks::is_blocked(&txn, team_id, user_id).await? {
+            return Err(ServiceError::UserNotAddable { user_id });
+        }
         if !store::users::is_email_confirmed(&txn, user_id).await? {
             return Err(ServiceError::UserUnconfirmed { user_id });
         }
@@ -485,15 +489,23 @@ impl Services {
         } else {
             AuditAction::MemberRemoved
         };
-        self.end_membership(txn, principal, &locked, target, action).await
+        self.end_membership(txn, principal, &locked, target, action, false)
+            .await
     }
 
-    /// Takes the caller out of the team. Fails with [`domain::team::TeamError::LastAdmin`] for the last admin.
-    pub async fn leave_team(&self, principal: Principal, team_id: TeamId) -> Result<(), ServiceError> {
+    /// Takes the caller out of the team, and with `block_adds`, stops the team from adding them again until they lift
+    /// the block or join through an invite link. Fails with [`domain::team::TeamError::LastAdmin`] for the last
+    /// admin, and then blocks nothing.
+    pub async fn leave_team(
+        &self,
+        principal: Principal,
+        team_id: TeamId,
+        block_adds: bool,
+    ) -> Result<(), ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let locked = lock_team_for(&txn, principal, team_id, Permission::LeaveTeam).await?;
         let target = locked.find(principal.user_id).ok_or(ServiceError::NotFound)?;
-        self.end_membership(txn, principal, &locked, target, AuditAction::MemberLeft)
+        self.end_membership(txn, principal, &locked, target, AuditAction::MemberLeft, block_adds)
             .await
     }
 
@@ -504,12 +516,16 @@ impl Services {
         locked: &LockedTeam,
         target: Membership,
         action: AuditAction,
+        block_adds: bool,
     ) -> Result<(), ServiceError> {
         let team_id = locked.team.id;
         locked.team.ensure_shared()?;
         ensure_admin_remains(team_id, &locked.members, target.user_id, None)?;
         let now = self.now();
         store::teams::delete_membership(&txn, team_id, target.user_id).await?;
+        if block_adds {
+            store::team_add_blocks::insert_block(&txn, team_id, target.user_id, now).await?;
+        }
         self.release_lost_access(&txn, target.user_id, Some(team_id), principal, now)
             .await?;
         // Leaving by choice ends no link; a removal ends them all, so the person can't come back through one.
@@ -518,13 +534,17 @@ impl Services {
         } else {
             0
         };
+        let mut diff = json!({ AuditField::Role.code(): target.role.code() });
+        if block_adds {
+            diff[AuditField::BlockAdds.code()] = json!(true);
+        }
         let entry = self.team_audit_entry(
             principal,
             team_id,
             action,
             EntityType::User,
             *target.user_id.as_uuid(),
-            json!({ AuditField::Role.code(): target.role.code() }),
+            diff,
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;

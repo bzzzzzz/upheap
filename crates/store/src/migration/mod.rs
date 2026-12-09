@@ -78,6 +78,7 @@ mod m20270112_000072_identity_synced_issued_at;
 mod m20270113_000073_step_authors;
 mod m20270114_000074_step_editors;
 mod m20270115_000075_audit_log_actor_index;
+mod m20270116_000076_team_add_blocks;
 
 pub struct Migrator;
 
@@ -160,6 +161,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270113_000073_step_authors::Migration),
             Box::new(m20270114_000074_step_editors::Migration),
             Box::new(m20270115_000075_audit_log_actor_index::Migration),
+            Box::new(m20270116_000076_team_add_blocks::Migration),
         ]
     }
 }

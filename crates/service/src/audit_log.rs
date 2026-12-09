@@ -692,6 +692,7 @@ pub(crate) const fn describe_action(action: AuditAction, about_actor: bool) -> (
         (AuditAction::MemberRemoved, _) => ("removed member", true),
         // Only the member themselves leaves.
         (AuditAction::MemberLeft, _) => ("left the team", false),
+        (AuditAction::TeamAddBlockLifted, _) => ("lifted their block on being added", false),
         // The entry is about the link, so the line reads "Sam joined through Ana's invite link".
         (AuditAction::MemberJoined, _) => ("joined through", true),
         // The entry is about the person signing in; `describe_phrase` names the groups.
@@ -793,6 +794,7 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::SavedViewCreated
         | AuditAction::ParameterCreated
         | AuditAction::InviteLinkCreated
+        | AuditAction::TeamAddBlockLifted
         | AuditAction::PasswordChanged
         | AuditAction::PasswordResetLinkMade
         | AuditAction::PasswordReset
@@ -1007,6 +1009,7 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Due => "Due",
         AuditField::Tags => "Tags",
         AuditField::Role => "Role",
+        AuditField::BlockAdds => "Blocked being added again",
         AuditField::Weight => "Weight",
         AuditField::NeedWeight => "Need weight",
         AuditField::AgeWeight => "Age weight",
@@ -1171,6 +1174,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::BlockedReason
         | AuditField::Weight
         | AuditField::Used
+        | AuditField::BlockAdds
         | AuditField::NeedWeight
         | AuditField::AgeWeight
         | AuditField::DeadlineWeight
