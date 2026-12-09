@@ -222,6 +222,9 @@ export function invalidateTeamParameters(queryClient: QueryClient, team: string,
   ]);
 }
 
+/** The teams the person blocked from adding them. Leaving with a block and joining through an invite link change it. */
+export const teamBlocksKey = apiKey("/api/v1/me/team-blocks");
+
 /** `/me` and what waits for the person, which counts the heaps they are in. */
 export function invalidateMe(queryClient: QueryClient) {
   return Promise.all([

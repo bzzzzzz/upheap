@@ -1167,7 +1167,6 @@ function LeaveTeam({ team }: { team: Team }) {
   const leave = useLeaveTeam(team);
   const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation();
   const [blockAdds, setBlockAdds] = useState(false);
-  const blockAddsId = useId();
   const blockAddsHintId = useId();
 
   if (!team.allowed_actions.includes("leave")) {
@@ -1225,23 +1224,22 @@ function LeaveTeam({ team }: { team: Team }) {
       </div>
       {/* The server ignores a block on a team whose members come from groups, so there it would promise nothing. */}
       {!team.managed_by_groups && (
-        <div className="flex basis-full items-start gap-2.5 pointer-coarse:min-h-11 pointer-coarse:items-center">
+        <label className="flex basis-full items-start gap-2.5 text-ink pointer-coarse:min-h-11">
           <input
-            id={blockAddsId}
             type="checkbox"
             checked={blockAdds}
             onChange={(event) => setBlockAdds(event.target.checked)}
             aria-describedby={blockAddsHintId}
             className="mt-0.5 size-4 shrink-0 accent-ink pointer-coarse:size-5"
           />
-          <div className="min-w-0 text-ink">
-            <label htmlFor={blockAddsId}>Don't let this team add me again</label>
-            <p id={blockAddsHintId} className="text-xs text-muted">
+          <span className="min-w-0">
+            Don't let this team add me again
+            <span id={blockAddsHintId} className="block text-xs text-muted">
               Its admins can't add you back. You can lift this in account settings, or by joining through an invite
               link.
-            </p>
-          </div>
-        </div>
+            </span>
+          </span>
+        </label>
       )}
       <ProblemText error={leave.error} className="text-overdue-ink" />
     </div>

@@ -4,6 +4,7 @@ import { api, ensureOk, unwrap } from "../client";
 import type { DataDays, Role, Team, TeamAddBlock } from "../schema";
 import {
   apiKey,
+  teamBlocksKey,
   rankedKey,
   closedKey,
   tagsKey,
@@ -119,12 +120,11 @@ export function useLeaveTeam(team: Team) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
-    // With no body unless the team is to be blocked from adding the user again.
     mutationFn: async (blockAdds: boolean) =>
       ensureOk(
         await api.POST("/api/v1/teams/{team}/leave", {
           params: { path: { team: team.slug } },
-          ...(blockAdds && { body: { block_adds: true } }),
+          body: { block_adds: blockAdds },
         }),
       ),
     onSuccess: async (_, blockAdds) => {
@@ -148,8 +148,6 @@ export function useLeaveTeam(team: Team) {
     },
   });
 }
-
-const teamBlocksKey = apiKey("/api/v1/me/team-blocks");
 
 /** The teams the signed-in user left and blocked from adding them again, newest first. Only Account asks. */
 export function useTeamBlocks() {

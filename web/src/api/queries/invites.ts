@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { api, ApiProblem, unwrap } from "../client";
 import type { InviteRegistration } from "../schema";
 import { registeredFrom } from "./auth";
-import { apiKey, inviteLinksKey, invalidateMe, removeUserQueries } from "./keys";
+import { apiKey, inviteLinksKey, invalidateMe, removeUserQueries, teamBlocksKey } from "./keys";
 
 /** The team's invite links, every one made and past, newest first. Admins only: `enabled` is whether the caller is. */
 export function useInviteLinks(team: string, enabled: boolean) {
@@ -54,8 +54,9 @@ export function useJoinByInvite(token: string) {
       const result = await api.POST("/api/v1/invites/{token}/join", { params: { path: { token } } });
       return { team: unwrap(result), created: result.response.status === 201 };
     },
-    // The new team shows in the shell. Awaited, so the landing finds it there.
-    onSuccess: () => invalidateMe(queryClient),
+    // The new team shows in the shell. Awaited, so the landing finds it there. Joining lifts a block on the team.
+    onSuccess: () =>
+      Promise.all([invalidateMe(queryClient), queryClient.invalidateQueries({ queryKey: teamBlocksKey })]),
     onError: (error) => refreshInvitationAfter(queryClient, token, error),
   });
 }
