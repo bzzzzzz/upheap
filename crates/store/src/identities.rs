@@ -4,7 +4,9 @@
 
 use domain::{Timestamp, UserId};
 use sea_orm::sea_query::{Expr, Query};
-use sea_orm::{ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect,
+};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
@@ -93,6 +95,31 @@ pub async fn list_users_without_identity_at(
             read.uuid(&id).map(UserId::from_uuid)
         })
         .collect()
+}
+
+/// How many users have an identity, but none at `provider` (none at all when `provider` is `None`): the accounts of
+/// another issuer, among those [`list_users_without_identity_at`] lists.
+pub async fn count_users_only_at_other_providers(
+    db: &impl ConnectionTrait,
+    provider: Option<&str>,
+) -> Result<u64, StoreError> {
+    let mut other = Query::select()
+        .column(user_identities::Column::UserId)
+        .from(user_identities::Entity)
+        .to_owned();
+    if let Some(provider) = provider {
+        other.and_where(user_identities::Column::Provider.ne(provider));
+    }
+    let mut query = users::Entity::find().filter(users::Column::Id.in_subquery(other));
+    if let Some(provider) = provider {
+        let at_provider = Query::select()
+            .column(user_identities::Column::UserId)
+            .from(user_identities::Entity)
+            .and_where(user_identities::Column::Provider.eq(provider))
+            .to_owned();
+        query = query.filter(users::Column::Id.not_in_subquery(at_provider));
+    }
+    Ok(query.count(db).await?)
 }
 
 /// The subject `user_id` has at `provider`, or `None` when they have no identity there.
