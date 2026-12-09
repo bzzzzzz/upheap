@@ -39,6 +39,8 @@ pub enum AccountKind {
 pub enum AccountAction {
     /// Make a reset link: a local, active account, on a server with password sign-in.
     MakeResetLink,
+    /// Take its address off: a local account whose address isn't confirmed.
+    FreeAddress,
     /// Turn it off: an active account that isn't the operator's own: a local one, or a provider one while SCIM
     /// isn't set up.
     Deactivate,
@@ -50,12 +52,22 @@ pub enum AccountAction {
     History,
 }
 
+/// Whether an account's address was checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressState {
+    Confirmed,
+    /// Waiting for its owner to open the mailed link.
+    Unconfirmed,
+    /// A local account's address on a server without mail, where no address is ever checked.
+    NotVerified,
+}
+
 /// An account as an operator sees it in the list.
 #[derive(Debug)]
 pub struct Account {
     pub user: User,
     pub kind: AccountKind,
-    pub confirmed: bool,
+    pub address: AddressState,
     /// An operator turned a local account off, or the provider turned a provider account off over SCIM.
     pub deactivated: bool,
     pub operator: bool,
@@ -169,13 +181,23 @@ impl Services {
                     allowed_actions.push(AccountAction::Deactivate);
                 }
             }
+            if record.unconfirmed && kind == AccountKind::Local {
+                allowed_actions.push(AccountAction::FreeAddress);
+            }
             if !own {
                 allowed_actions.push(AccountAction::EndSignIns);
             }
             allowed_actions.push(AccountAction::History);
+            let address = if record.unconfirmed {
+                AddressState::Unconfirmed
+            } else if kind == AccountKind::Local && !self.has_mail() {
+                AddressState::NotVerified
+            } else {
+                AddressState::Confirmed
+            };
             accounts.push(Account {
                 kind,
-                confirmed: !record.unconfirmed,
+                address,
                 deactivated: record.turned_off || provider_off,
                 allowed_actions,
                 operator: record.operator,
@@ -321,6 +343,48 @@ impl Services {
 
         tracing::info!(user_id = %user.id, "account turned back on by an operator");
         Ok(Applied::Changed)
+    }
+
+    /// Takes the address off a local account whose address isn't confirmed, in one transaction with the entry that
+    /// records it: the address becomes `<user id>@freed.invalid`, a placeholder that is no mailbox, so the person it
+    /// was typed for can sign in with it at the provider. The account keeps its data and stays unconfirmed, and its
+    /// working mailed links are cancelled, since the confirmation link went to that person's mailbox. Answers the
+    /// account as it was.
+    ///
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account, and with
+    /// [`ServiceError::AddressConfirmed`] for an address that is confirmed: whoever confirmed it owns it.
+    pub async fn free_account_address(&self, by: Operator, user_id: UserId) -> Result<User, ServiceError> {
+        self.authorize_operator(by).await?;
+        let user = self.find_account(user_id).await?;
+        self.refuse_provider_account(user.id).await?;
+        let personal_team = self.load_personal_team(&self.db, &user).await?;
+        let freed = domain::user::Email::parse(&format!("{}@freed.invalid", user.id.as_uuid().simple()))?;
+
+        let now = self.now();
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        store::teams::lock_team(&txn, personal_team).await?;
+        if !store::users::set_unconfirmed_email(&txn, user.id, &freed).await? {
+            return Err(ServiceError::AddressConfirmed);
+        }
+        crate::email_change::cancel_address_links(&txn, user.id, now).await?;
+        let diff = json!({
+            AuditField::Email.code(): { "before": user.email.as_str(), "after": freed.as_str() },
+            AuditField::MadeBy.code(): "operator",
+        });
+        self.record_account_change(
+            &txn,
+            Self::actor_of(by, user.id),
+            user.id,
+            personal_team,
+            AuditAction::EmailChanged,
+            diff,
+            now,
+        )
+        .await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(user_id = %user.id, "address freed by an operator");
+        Ok(user)
     }
 
     /// Makes a reset link for the account `user_id`, as [`Services::create_password_reset_link`] does, with the

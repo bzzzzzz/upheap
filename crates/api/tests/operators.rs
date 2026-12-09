@@ -65,6 +65,7 @@ async fn a_caller_who_is_no_operator_gets_not_found_from_every_operator_endpoint
         post(&app, &session, &format!("{base}/reactivate")).await?,
         post(&app, &session, &format!("{base}/end-sign-ins")).await?,
         post(&app, &session, &format!("{base}/reset-link")).await?,
+        post(&app, &session, &format!("{base}/free-address")).await?,
         get(&app, &session, &format!("{base}/history")).await?,
     ];
     let anonymous = app.send(Method::GET, "/api/v1/operator/accounts", None, None).await?;
@@ -91,7 +92,7 @@ async fn an_operators_bearer_token_makes_no_reset_link_and_turns_nothing_off() -
     let (access, _) = app.sign_in_cli(&ada).await?;
     let made = app.make_personal_token(&ada, "ci", None).await?;
     let personal = made.body["secret"].as_str().context("no secret")?.to_owned();
-    let writes = ["reset-link", "deactivate", "reactivate", "end-sign-ins"].map(|action| format!("{base}/{action}"));
+    let writes = ["reset-link", "free-address", "deactivate", "reactivate", "end-sign-ins"].map(|action| format!("{base}/{action}"));
 
     // Act
     let mut refused = Vec::new();
@@ -112,7 +113,7 @@ async fn an_operators_bearer_token_makes_no_reset_link_and_turns_nothing_off() -
         .await?;
 
     // Assert
-    expect_that!(refused.len(), eq(8));
+    expect_that!(refused.len(), eq(10));
     for response in &refused {
         expect_that!(response.status, eq(StatusCode::UNAUTHORIZED));
         expect_that!(response.body.get("url"), none());
@@ -151,7 +152,7 @@ async fn an_operator_lists_every_account_and_losing_the_role_ends_it_at_once() -
     );
     expect_that!(accounts[0]["kind"], eq(&json!("local")));
     expect_that!(accounts[0]["operator"], eq(&json!(true)));
-    expect_that!(accounts[0]["confirmed"], eq(&json!(true)));
+    expect_that!(accounts[0]["address"], eq(&json!("not_verified")));
     expect_that!(accounts[0]["deactivated"], eq(&json!(false)));
     expect_that!(accounts[0]["last_sign_in_label"], eq(&json!("3 days ago")));
     expect_that!(accounts[1]["operator"], eq(&json!(false)));
@@ -611,5 +612,130 @@ async fn the_list_says_which_actions_each_account_allows_and_the_endpoints_hold_
     expect_that!(own_end.body["code"], eq(&json!("own_account")));
     expect_that!(link_for_off.status, eq(StatusCode::FORBIDDEN));
     expect_that!(link_for_off.body["code"], eq(&json!("account_turned_off")));
+    Ok(())
+}
+
+/// A server with mail where Ada is an operator and Eve registered `victim@corp.test` and never confirmed it.
+async fn operator_and_unconfirmed_eve(dir: &std::path::Path) -> Result<(TestApp, String, String)> {
+    let plain = TestApp::start().await?;
+    let (ada, _) = plain.register_as("ada@example.test", "Ada Lee").await?;
+    plain.services.grant_operator("ada").await?;
+    let app = plain.with_mail(dir)?;
+    let registered = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({
+                "email": "victim@corp.test",
+                "username": "eve",
+                "display_name": "Eve Fox",
+                "password": PASSWORD,
+            })),
+        )
+        .await?;
+    anyhow::ensure!(
+        registered.status == StatusCode::ACCEPTED,
+        "register failed: {}",
+        registered.body
+    );
+    let eve = app.services.find_account_by_login("eve").await?.id.to_string();
+    Ok((app, ada, eve))
+}
+
+#[gtest]
+#[tokio::test]
+async fn freeing_an_unconfirmed_address_swaps_in_a_placeholder_and_cancels_the_confirmation_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, ada, eve) = operator_and_unconfirmed_eve(dir.path()).await?;
+    let mail = common::wait_for_mails(dir.path(), 1).await?;
+    let (_, token) = mail[0].split_once("/confirm/").context("no link in the mail")?;
+    let token: String = token
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let base = format!("/operator/accounts/{eve}");
+
+    // Act
+    let before = get(&app, &ada, "/operator/accounts").await?;
+    let freed = post(&app, &ada, &format!("{base}/free-address")).await?;
+    let after = get(&app, &ada, "/operator/accounts").await?;
+    let history = get(&app, &ada, &format!("{base}/history")).await?;
+    let confirmed = app
+        .send(Method::POST, &format!("/api/v1/email-confirmations/{token}"), None, None)
+        .await?;
+
+    // Assert
+    let eve_in = |list: &TestResponse| -> Result<Value> {
+        list.body["accounts"]
+            .as_array()
+            .context("no accounts")?
+            .iter()
+            .find(|account| account["username"] == json!("eve"))
+            .cloned()
+            .context("no eve")
+    };
+    let placeholder = format!("{}@freed.invalid", eve.replace('-', ""));
+    expect_that!(eve_in(&before)?["address"], eq(&json!("unconfirmed")));
+    expect_that!(
+        eve_in(&before)?["allowed_actions"],
+        eq(&json!(["make_reset_link", "deactivate", "free_address", "end_sign_ins", "history"]))
+    );
+    expect_that!(freed.status, eq(StatusCode::NO_CONTENT));
+    expect_that!(eve_in(&after)?["email"], eq(&json!(placeholder)));
+    expect_that!(eve_in(&after)?["address"], eq(&json!("unconfirmed")));
+    expect_that!(
+        descriptions(&history),
+        elements_are![eq(&format!("Address changed from victim@corp.test to {placeholder}."))]
+    );
+    expect_that!(confirmed.status, eq(StatusCode::CONFLICT));
+    expect_that!(confirmed.body["code"], eq(&json!("confirmation_link_cancelled")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_confirmed_or_provider_account_keeps_its_address_and_offers_no_free_address() -> Result<()> {
+    // Arrange: Bo was made while mail was off, so his address counts as confirmed.
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    app.services.grant_operator("ada").await?;
+    let (bo, _) = app.register_as("bo@example.test", "Bo Park").await?;
+    let bo_id = user_id(&app, &bo).await?;
+    let (cy, _) = app.register_as("cy@example.test", "Cy Moe").await?;
+    let cy_id = user_id(&app, &cy).await?;
+    let issuer = "https://issuer.example";
+    app.link_identity(&cy_id, issuer, "subject-1").await?;
+    let with_provider = app.with_oidc(common::oidc::settings_for(issuer)?);
+
+    // Act
+    let listed = get(&with_provider, &admin, "/operator/accounts").await?;
+    let confirmed = post(&with_provider, &admin, &format!("/operator/accounts/{bo_id}/free-address")).await?;
+    let provider = post(&with_provider, &admin, &format!("/operator/accounts/{cy_id}/free-address")).await?;
+    let unknown = post(
+        &with_provider,
+        &admin,
+        &format!("/operator/accounts/{}/free-address", uuid::Uuid::nil()),
+    )
+    .await?;
+    let bo_after = get(&with_provider, &admin, "/operator/accounts").await?;
+
+    // Assert
+    let accounts = listed.body["accounts"].as_array().context("no accounts")?;
+    for account in accounts {
+        expect_that!(
+            account["allowed_actions"].as_array().map(|actions| actions.contains(&json!("free_address"))),
+            some(eq(false))
+        );
+    }
+    expect_that!(accounts[1]["address"], eq(&json!("not_verified")));
+    expect_that!(accounts[2]["address"], eq(&json!("confirmed")));
+    expect_that!(confirmed.status, eq(StatusCode::CONFLICT));
+    expect_that!(confirmed.body["code"], eq(&json!("address_confirmed")));
+    expect_that!(provider.status, eq(StatusCode::CONFLICT));
+    expect_that!(provider.body["code"], eq(&json!("account_provider_managed")));
+    expect_that!(unknown.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(bo_after.body["accounts"][1]["email"], eq(&json!("bo@example.test")));
     Ok(())
 }

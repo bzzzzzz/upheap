@@ -67,6 +67,9 @@ pub enum ServiceError {
     /// which has none in Upheap.
     #[error("the account is managed by the sign-in provider")]
     AccountProviderManaged,
+    /// An operator freeing the address of an account whose address is confirmed: whoever confirmed it owns it.
+    #[error("the address is confirmed, so it can't be freed")]
+    AddressConfirmed,
     /// An operator turning off their own account, which would lock them out.
     #[error("an operator can't turn off their own account")]
     OwnAccount,
