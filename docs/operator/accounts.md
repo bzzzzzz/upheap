@@ -51,9 +51,8 @@ too, but keeps the agent heaps.
 ## Operators and accounts
 
 An operator of the server has the **Accounts** page in the web app: every account with its state and last sign-in, and
-for a local account Deactivate, Reactivate and Make reset link, Free address for a local account whose address isn't
-confirmed, for a provider account Deactivate and Reactivate when
-SCIM isn't set up, for every account but your own End sign-ins, and each account's History. With SCIM, Deactivate isn't
+for a local account Deactivate, Reactivate and Make reset link, and Free address while its address is unconfirmed, for a
+provider account Deactivate and Reactivate when SCIM isn't set up, for every account but your own End sign-ins, and each account's History. With SCIM, Deactivate isn't
 offered for a provider account, since the provider turns them off, but Reactivate undoes an operator's earlier
 turn-off. The changes take the browser sign-in only: a personal token or a command-line sign-in can read the list but
 not change an account or make a reset link, so a token in CI or an agent on the operator's machine can't take over
@@ -74,9 +73,11 @@ upheap-server user list                       # one tab-separated line for each 
 upheap-server user deactivate sam             # a provider account only when SCIM isn't set up
 upheap-server user reactivate sam
 upheap-server user end-sign-ins sam           # any account, an operator's own included
+upheap-server user free-address sam           # a local account whose address is unconfirmed only
 ```
 
-`user list` prints the username, name, email, `local` or `provider`, `confirmed` or `unconfirmed`, `active` or
+`user list` prints the username, name, email, `local` or `provider`, `confirmed`, `unconfirmed` or `not verified` (a
+local account while the server has no mail, where nobody checks an address), `active` or
 `deactivated`, `operator` for an operator, and the last sign-in in UTC or `never`. `user deactivate` ends every sign-in
 of the account (web sessions, command-line sign-ins and personal tokens), keeps its items, teams and memberships,
 takes back what the person's agent holds ([Agents when someone loses access](#agents-when-someone-loses-access)), and
@@ -86,11 +87,20 @@ since the provider turns those off; `user reactivate` takes only an operator's t
 [When someone is removed at the provider](sign-in.md#when-someone-is-removed-at-the-provider).
 `user end-sign-ins` ends every web session, command-line sign-in and personal token of any account, local or provider,
 keeps the account on, takes back the open turns the person's agent holds (their agent heaps stay), and prints `Ended 3
-sign-ins of @sam.`; the person can sign in again and make new tokens. Every change is in the account's history. The
+sign-ins of @sam.`; the person can sign in again and make new tokens. `user free-address` takes the address off an
+account that never confirmed it, such as one someone registered under another person's address, so that person can
+register it or sign in with it through the provider ([sign-in.md](sign-in.md#provider-only)). The address
+becomes `<account id>@freed.invalid`, which no mail reaches, the account's mailed links stop working, and it prints
+`Freed sam@example.com from @sam. The account can't sign in until its owner gives a new address.` The account keeps
+its items and teams; its owner, signing in with the password, gives a real address on the Check your mail card. It
+refuses a confirmed address, since whoever opened the link mailed there owns it, and so an account made while the
+server had no mail, which counts as confirmed; and a provider account, which the provider manages. Every change is in
+the account's history. The
 commands take the same environment variables as the server (at least `DATABASE_URL` and `BASE_URL`), run no migrations
 and start no server, so run them once the server of the same version has started. Exit codes: `0` done, or already so,
-`2` wrong arguments, `3` no such user, `4` the account signs in through the provider and SCIM is set up (`deactivate`
-only), `5` the database can't be reached, `1` anything else, a database a version behind included.
+`2` wrong arguments, `3` no such user, `4` the account signs in through the provider and SCIM is set up
+(`deactivate`), or signs in through the provider at all (`free-address`), `5` the database can't be reached, `6` the
+address is confirmed (`free-address` only), `1` anything else, a database a version behind included.
 
 ## Password guessing
 

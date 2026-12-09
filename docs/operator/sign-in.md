@@ -46,8 +46,8 @@ identity): its web sessions, OAuth sign-ins and personal tokens. A sign-in an ol
 passwords on makes later is refused on each request. Passwords stay in the database. A person who has a local account
 and signs in through the provider with its email is refused, not linked, and is told to ask whoever runs the server.
 
-When someone is refused that way (`email_taken` in the server's log), find the account holding the address with
-`upheap-server user list`:
+This refusal (`email_taken`) comes with password sign-in on as well. When someone tells you of it, find the account
+holding the address with `upheap-server user list`:
 
 - **It is theirs.** They sign in with its password, or with a reset link you make
   ([accounts.md](accounts.md#resetting-a-password)) while password sign-in is on.

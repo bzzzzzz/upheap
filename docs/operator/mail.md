@@ -40,7 +40,9 @@ invite link stays while it is in the inviting team) is deleted on a later regist
 its last link, and its address and username become free; `user confirm` works until then. A turned-off account and
 an operator stay. A person who mistyped their address can correct it on the Check your
 mail card, which mails the link to the new address. Accounts made before mail was set up, or while it was off, and provider accounts
-count as confirmed; with mail off, nobody has to confirm. If the mail doesn't come, confirm an account by hand:
+count as confirmed; with mail off, nobody has to confirm. Without mail an address is never checked, so the team member
+lookup finds people by username and name only, not by email, and the operator's list shows a local account's address
+as not verified. If the mail doesn't come, confirm an account by hand:
 
 ```sh
 upheap-server user confirm sam          # a username or an email address
