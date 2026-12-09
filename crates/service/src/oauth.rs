@@ -438,33 +438,33 @@ async fn revoke_after_reuse(
     Err(error.into())
 }
 
-/// Issues the next pair in the family, each token expiring after its lifetime, or at `ends_at` if that comes first.
+/// Issues the next pair in the family, each token lasting its lifetime, or until `ends_at` if that comes first.
 async fn issue_pair(
     txn: &DatabaseTransaction,
     family_id: TokenFamilyId,
     now: Timestamp,
     ends_at: Option<Timestamp>,
 ) -> Result<TokenPair, ServiceError> {
+    let lasting = |lifetime: Duration| ends_at.map_or(lifetime, |ends_at| lifetime.min(ends_at.since(now)));
     let access_token = OAuthSecret::generate();
     let refresh_token = OAuthSecret::generate();
     for (token, kind, lifetime) in [
         (&access_token, TokenKind::Access, ACCESS_TOKEN_LIFETIME),
         (&refresh_token, TokenKind::Refresh, REFRESH_TOKEN_LIFETIME),
     ] {
-        let expires_at = later(now, lifetime)?;
         let token = store::oauth::NewToken {
             token_hash: &token.to_hash(),
             family_id,
             kind,
             created_at: now,
-            expires_at: ends_at.map_or(expires_at, |ends_at| expires_at.min(ends_at)),
+            expires_at: later(now, lasting(lifetime))?,
         };
         store::oauth::insert_token(txn, &token).await?;
     }
     Ok(TokenPair {
         access_token,
         refresh_token,
-        expires_in: ACCESS_TOKEN_LIFETIME,
+        expires_in: lasting(ACCESS_TOKEN_LIFETIME),
     })
 }
 
