@@ -705,9 +705,9 @@ and not on what a teammate added while it worked.
    own checks, so a run whose item someone else sent again hears `run_over`.
 3. **Taking back stays open** to every member who may edit items, holder or not, so an item never stays held by
    someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
-   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's links. The heap's context stays open only to admins: every
-   run in the heap reads it as its instructions, so a member who could write it could steer a teammate's agent on
-   work that teammate sent.
+   order; marking another item as blocked by it; renaming or merging a tag it carries. The heap's context and links
+   stay open only to admins: every run in the heap reads the context as its instructions and gets the links with it,
+   so a member who could write them could steer a teammate's agent on work that teammate sent.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
    knowing the rule. An item held with its note (point 7) gives a teammate no actions at all, as taking it back is
