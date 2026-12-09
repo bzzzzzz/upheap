@@ -141,6 +141,9 @@ pub enum ServiceError {
     /// Making a personal token for a user who has the most live ones they may.
     #[error("you have {max} live personal tokens, the most you can have; revoke one first")]
     TooManyPersonalTokens { max: u64 },
+    /// Naming a new agent (or bringing a removed one back) for a user who has the most live agents they may.
+    #[error("you have {max} agents, the most you can have; remove one first")]
+    TooManyAgents { max: usize },
     /// Making a personal token that never expires for a provider account, whose tokens must expire.
     #[error("A provider account's token must expire: pick 30 days, 90 days or 1 year.")]
     TokenExpiryNotOffered,

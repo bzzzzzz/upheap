@@ -438,6 +438,21 @@ impl TestApp {
         Ok(row.try_get("", "agent_id")?)
     }
 
+    /// The database's backend, for a test that only means something on MySQL or Postgres.
+    pub fn backend(&self) -> store::DbBackend {
+        self.db.get_database_backend()
+    }
+
+    /// Opens a transaction that holds the heap `heap_id`'s lock, as a write in it does, until it is dropped or
+    /// ended. On SQLite the whole database locks instead, so a test that waits on it runs on MySQL or Postgres only.
+    pub async fn hold_heap_lock(&self, heap_id: &str) -> Result<store::DatabaseTransaction> {
+        use store::TransactionTrait;
+        let txn = self.db.begin().await?;
+        let id = domain::HeapId::from_uuid(heap_id.parse()?);
+        store::heaps::lock_heap(&txn, id).await?.context("no heap")?;
+        Ok(txn)
+    }
+
     /// Moves the end of the run `run_id` to `ended_at` (UTC milliseconds), so a test can put it long ago.
     pub async fn set_run_ended_at(&self, run_id: &str, ended_at: i64) -> Result<()> {
         let id: uuid::Uuid = run_id.parse()?;

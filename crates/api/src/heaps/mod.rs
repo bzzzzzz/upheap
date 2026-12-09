@@ -253,6 +253,7 @@ async fn clear_default_heap(State(state): State<AppState>, path: HeapPath) -> Re
     responses(
         (status = 200, body = AgentHeapChangeDto),
         (status = 404, body = Problem),
+        (status = 409, description = "`too_many_agents`: `agent` names a new agent and you have 50", body = Problem),
         (status = 422, description = "`invalid_fields`: `agent` is not a name a claim would accept", body = Problem),
     ))]
 async fn add_agent_heap(

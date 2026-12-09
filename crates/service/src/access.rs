@@ -287,7 +287,9 @@ pub(crate) async fn list_held_elsewhere<'a>(
 /// The turns are read with locking reads, and this must run after the heap lock: several writes read before taking
 /// it, and on MySQL a plain read fixes the transaction's snapshot, so it could miss a turn opened meanwhile. Under
 /// the lock, a turn opened by the transaction that ended an all-the-way send's previous stage is always seen. The
-/// origin may be in another heap, whose lock isn't taken: a note sent in the same instant may be missed.
+/// origin may be in another heap (a heap made from the note), whose lock most writes don't take: a note sent in the
+/// same instant may be missed, and the write then stands as if made just before the send. Adding an item split from
+/// the note does lock that heap, in heap ID order, so a send of the note is seen ([`crate::Services::create_item`]).
 pub(crate) async fn ensure_not_held(
     db: &impl ConnectionTrait,
     principal: Principal,
