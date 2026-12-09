@@ -558,9 +558,10 @@ impl Services {
     /// account](Services::is_provider_account), so also one whose identity is at an issuer no longer configured) in
     /// one transaction, as [`Services::end_sign_ins`] does. Passwords stay, so turning passwords back on lets them
     /// sign in again. Each account that had a live sign-in gets an entry in its account history, made by `startup`;
-    /// one with nothing live gets none, so a restart records nothing new. Returns how many live sign-ins ended, and 0
-    /// when passwords are on. The server runs it at startup; a sign-in that slips in later (an older instance still
-    /// running) is refused by the auth check.
+    /// one with nothing live gets none, so a restart records nothing new. The open turns each local user's agent holds
+    /// are taken back too, as [`Services::end_account_sign_ins`] does, also for a user with nothing live. Returns how
+    /// many live sign-ins ended, and 0 when passwords are on. The server runs it at startup; a sign-in that slips in
+    /// later (an older instance still running) is refused by the auth check.
     pub async fn end_local_sign_ins(&self) -> Result<u64, ServiceError> {
         if self.settings.password_sign_in {
             return Ok(0);
@@ -581,12 +582,15 @@ impl Services {
         }
         let mut ended = 0;
         for user_id in store::identities::list_users_without_identity_at(&txn, issuer).await? {
+            // The server has no account of its own, so the person is the actor, as for the server's shell.
+            let actor = Principal { user_id, run: None };
             let ended_sign_ins = self.end_sign_ins(&txn, user_id, None, None, now).await?;
+            // Also with nothing live: an account that can't sign in keeps no item held by its agent.
+            self.take_back_open_turns(&txn, user_id, None, actor, now).await?;
             if ended_sign_ins == 0 {
                 continue;
             }
             ended += u64::from(ended_sign_ins);
-            // The server has no account of its own, so the person is the actor, as for the server's shell.
             let user = store::users::find_user(&txn, user_id)
                 .await?
                 .ok_or_else(|| StoreError::corrupt("users", &user_id.to_string(), "listed user is missing"))?;
@@ -594,7 +598,7 @@ impl Services {
             let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "startup" });
             self.record_account_change(
                 &txn,
-                Principal { user_id, run: None },
+                actor,
                 user_id,
                 personal_team,
                 AuditAction::AccountSignInsEnded,

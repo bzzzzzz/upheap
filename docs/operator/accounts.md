@@ -46,7 +46,8 @@ Removing someone from a team, their leaving it, the provider's groups taking the
 off (an operator, or SCIM) take back the open turns their agent holds in the team's heaps (every heap, for an
 account turned off), whether a run is going or not, and take those heaps out of their agent heaps. Turning the account
 back on, or rejoining the team, restores neither. An operator ending an account's sign-ins takes back the open turns
-too, but keeps the agent heaps.
+too, but keeps the agent heaps, and so does a startup with password sign-in off for every local account
+([sign-in.md](sign-in.md#provider-only)).
 
 ## Operators and accounts
 

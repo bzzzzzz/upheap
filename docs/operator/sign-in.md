@@ -42,9 +42,10 @@ reset-link`. Joining
 a team by invite link as a provider user keeps working.
 
 At every startup with the setting off, the server ends the sign-ins of every local account (one with no identity at
-the issuer configured now): its web sessions, OAuth sign-ins and personal tokens. Each account that had a live one
-gets an entry in its account history saying how many ended and why; an account with nothing live gets none, so a
-restart adds nothing. A sign-in an older instance still running with passwords on makes later is refused on each
+the issuer configured now): its web sessions, OAuth sign-ins and personal tokens. It also takes back the open turns
+the account's agent holds, as an operator ending its sign-ins does, whether or not it had a live sign-in. Each account
+that had a live one gets an entry in its account history saying how many ended and why; an account with nothing live
+gets none, so a restart adds nothing. A sign-in an older instance still running with passwords on makes later is refused on each
 request. Passwords stay in the database. A person who has a local account and signs in through the provider with its
 email is refused, not linked, and is told to ask whoever runs the server.
 
