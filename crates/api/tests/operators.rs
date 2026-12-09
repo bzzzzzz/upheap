@@ -92,7 +92,8 @@ async fn an_operators_bearer_token_makes_no_reset_link_and_turns_nothing_off() -
     let (access, _) = app.sign_in_cli(&ada).await?;
     let made = app.make_personal_token(&ada, "ci", None).await?;
     let personal = made.body["secret"].as_str().context("no secret")?.to_owned();
-    let writes = ["reset-link", "free-address", "deactivate", "reactivate", "end-sign-ins"].map(|action| format!("{base}/{action}"));
+    let writes = ["reset-link", "free-address", "deactivate", "reactivate", "end-sign-ins"]
+        .map(|action| format!("{base}/{action}"));
 
     // Act
     let mut refused = Vec::new();
@@ -663,7 +664,12 @@ async fn freeing_an_unconfirmed_address_swaps_in_a_placeholder_and_cancels_the_c
     let after = get(&app, &ada, "/operator/accounts").await?;
     let history = get(&app, &ada, &format!("{base}/history")).await?;
     let confirmed = app
-        .send(Method::POST, &format!("/api/v1/email-confirmations/{token}"), None, None)
+        .send(
+            Method::POST,
+            &format!("/api/v1/email-confirmations/{token}"),
+            None,
+            None,
+        )
         .await?;
 
     // Assert
@@ -680,7 +686,13 @@ async fn freeing_an_unconfirmed_address_swaps_in_a_placeholder_and_cancels_the_c
     expect_that!(eve_in(&before)?["address"], eq(&json!("unconfirmed")));
     expect_that!(
         eve_in(&before)?["allowed_actions"],
-        eq(&json!(["make_reset_link", "deactivate", "free_address", "end_sign_ins", "history"]))
+        eq(&json!([
+            "make_reset_link",
+            "deactivate",
+            "free_address",
+            "end_sign_ins",
+            "history"
+        ]))
     );
     expect_that!(freed.status, eq(StatusCode::NO_CONTENT));
     expect_that!(eve_in(&after)?["email"], eq(&json!(placeholder)));
@@ -711,8 +723,18 @@ async fn a_confirmed_or_provider_account_keeps_its_address_and_offers_no_free_ad
 
     // Act
     let listed = get(&with_provider, &admin, "/operator/accounts").await?;
-    let confirmed = post(&with_provider, &admin, &format!("/operator/accounts/{bo_id}/free-address")).await?;
-    let provider = post(&with_provider, &admin, &format!("/operator/accounts/{cy_id}/free-address")).await?;
+    let confirmed = post(
+        &with_provider,
+        &admin,
+        &format!("/operator/accounts/{bo_id}/free-address"),
+    )
+    .await?;
+    let provider = post(
+        &with_provider,
+        &admin,
+        &format!("/operator/accounts/{cy_id}/free-address"),
+    )
+    .await?;
     let unknown = post(
         &with_provider,
         &admin,
@@ -725,7 +747,9 @@ async fn a_confirmed_or_provider_account_keeps_its_address_and_offers_no_free_ad
     let accounts = listed.body["accounts"].as_array().context("no accounts")?;
     for account in accounts {
         expect_that!(
-            account["allowed_actions"].as_array().map(|actions| actions.contains(&json!("free_address"))),
+            account["allowed_actions"]
+                .as_array()
+                .map(|actions| actions.contains(&json!("free_address"))),
             some(eq(false))
         );
     }

@@ -437,7 +437,10 @@ async fn an_unconfirmed_local_account_holds_the_address_until_an_operator_frees_
     let refused = finish(&h, &started, sam()).await?;
     expect_that!(location(&refused)?, starts_with(refusal_location("email_taken")));
 
-    h.app.services.free_account_address(Operator::Server, squatter.id).await?;
+    h.app
+        .services
+        .free_account_address(Operator::Server, squatter.id)
+        .await?;
     let started = begin(&h.app, None).await?;
     let answered = finish(&h, &started, sam()).await?;
     expect_that!(location(&answered)?, eq(&format!("{APP_URL}/login/provider")));

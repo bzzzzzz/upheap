@@ -46,6 +46,17 @@ identity): its web sessions, OAuth sign-ins and personal tokens. A sign-in an ol
 passwords on makes later is refused on each request. Passwords stay in the database. A person who has a local account
 and signs in through the provider with its email is refused, not linked, and is told to ask whoever runs the server.
 
+When someone is refused that way (`email_taken` in the server's log), find the account holding the address with
+`upheap-server user list`:
+
+- **It is theirs.** They sign in with its password, or with a reset link you make
+  ([accounts.md](accounts.md#resetting-a-password)) while password sign-in is on.
+- **It is unconfirmed and someone else's**, such as an account registered under their address that never opened the
+  mailed link. Free the address with `upheap-server user free-address <username>` or Free address on the Accounts page
+  ([accounts.md](accounts.md#operators-and-accounts)); their next provider sign-in then works.
+- **It is confirmed.** It can't be freed: whoever opened the link mailed to that address owns it. Talk to that
+  account's owner. An account made while the server had no mail counts as confirmed too.
+
 If the provider is down nobody can sign in, and people already signed in through it stay signed in. To let local
 accounts in again, set the variable back to `true` (or unset it) and restart. They sign in with their passwords, and
 make tokens again, since their old sign-ins and tokens ended. People who only have the provider have no password and

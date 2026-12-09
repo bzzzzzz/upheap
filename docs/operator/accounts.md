@@ -51,10 +51,11 @@ too, but keeps the agent heaps.
 ## Operators and accounts
 
 An operator of the server has the **Accounts** page in the web app: every account with its state and last sign-in, and
-for a local account Deactivate, Reactivate and Make reset link, for a provider account Deactivate and Reactivate when
+for a local account Deactivate, Reactivate and Make reset link, Free address for a local account whose address isn't
+confirmed, for a provider account Deactivate and Reactivate when
 SCIM isn't set up, for every account but your own End sign-ins, and each account's History. With SCIM, Deactivate isn't
 offered for a provider account, since the provider turns them off, but Reactivate undoes an operator's earlier
-turn-off. Those four take the browser sign-in only: a personal token or a command-line sign-in can read the list but
+turn-off. The changes take the browser sign-in only: a personal token or a command-line sign-in can read the list but
 not change an account or make a reset link, so a token in CI or an agent on the operator's machine can't take over
 another account. Only the server's shell makes an operator, so nobody can grant the role from the web:
 
