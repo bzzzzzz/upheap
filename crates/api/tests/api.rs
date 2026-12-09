@@ -590,7 +590,7 @@ async fn me(app: &TestApp, cookie: String) -> Result<serde_json::Value> {
 
 #[gtest]
 #[tokio::test]
-async fn secure_session_cookies_are_host_prefixed_and_win_over_unprefixed_ones() -> Result<()> {
+async fn secure_session_cookies_are_host_prefixed_and_unprefixed_ones_are_ignored() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (_, _) = app.register("ada@example.test").await?;
@@ -621,8 +621,7 @@ async fn secure_session_cookies_are_host_prefixed_and_win_over_unprefixed_ones()
     );
     expect_that!(planted_first, eq(&json!("ada")));
     expect_that!(planted_last, eq(&json!("ada")));
-    // Sessions opened before the prefix stay signed in for one release.
-    expect_that!(unprefixed_only, eq(&json!("ada")));
+    expect_that!(unprefixed_only, eq(&serde_json::Value::Null));
     let cleared: Vec<_> = signed_out
         .headers
         .get_all(header::SET_COOKIE)
@@ -631,10 +630,54 @@ async fn secure_session_cookies_are_host_prefixed_and_win_over_unprefixed_ones()
         .collect();
     expect_that!(
         cleared,
-        unordered_elements_are![
-            starts_with("__Host-heap_session=; Path=/;"),
-            starts_with("heap_session=; Path=/;"),
-        ]
+        elements_are![eq(
+            &"__Host-heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
+        )]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn plain_http_session_cookies_are_unprefixed() -> Result<()> {
+    // Arrange
+    let secure = TestApp::start().await?;
+    secure.register("ada@example.test").await?;
+    let app = secure.with_plain_http();
+    let signed_in = sign_in(&app, "ada", "a long test password").await?;
+    let ada = signed_in.session_cookie.clone().context("no session cookie")?;
+
+    // Act
+    let unprefixed = me(&app, format!("heap_session={ada}")).await?;
+    let prefixed = me(&app, format!("__Host-heap_session={ada}")).await?;
+    let signed_out = app
+        .send_with(
+            Method::POST,
+            "/api/v1/auth/logout",
+            None,
+            None,
+            &[common::CSRF, ("cookie", &format!("heap_session={ada}"))],
+        )
+        .await?;
+
+    // Assert
+    expect_that!(
+        signed_in.headers.get(header::SET_COOKIE).and_then(|v| v.to_str().ok()),
+        some(eq(&format!(
+            "heap_session={ada}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600"
+        )))
+    );
+    expect_that!(unprefixed, eq(&json!("ada")));
+    expect_that!(prefixed, eq(&serde_json::Value::Null));
+    let cleared: Vec<_> = signed_out
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    expect_that!(
+        cleared,
+        elements_are![eq(&"heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")]
     );
     Ok(())
 }
