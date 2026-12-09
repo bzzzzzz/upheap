@@ -240,6 +240,9 @@ pub enum ServiceError {
     /// The user to add to a team hasn't confirmed their address.
     #[error("user {user_id} hasn't confirmed their address")]
     UserUnconfirmed { user_id: UserId },
+    /// The user to add to a team can't be added to it. The message doesn't say why.
+    #[error("user {user_id} can't be added to the team")]
+    UserNotAddable { user_id: UserId },
     /// An archived saved view can't be changed.
     #[error("saved view {view_id} is archived")]
     SavedViewArchived { view_id: SavedViewId },

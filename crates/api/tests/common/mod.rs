@@ -334,6 +334,23 @@ impl TestApp {
         }
     }
 
+    /// The same server reached over plain HTTP: a second router over the same database and clock, whose cookies are
+    /// neither `Secure` nor `__Host-` prefixed.
+    pub fn with_plain_http(&self) -> TestApp {
+        TestApp {
+            router: api::router(AppState {
+                services: self.services.clone(),
+                cookies: CookieSettings {
+                    secure: false,
+                    ..test_cookies()
+                },
+            }),
+            services: self.services.clone(),
+            clock: self.clock.clone(),
+            db: self.db.clone(),
+        }
+    }
+
     /// How many questions wait for the user with `user_id`, and how many rows the list holds when it is capped at
     /// `max_rows`, which the cap's real size makes too many questions to make in a test.
     pub async fn waiting_capped(&self, user_id: &str, max_rows: usize) -> Result<(u32, usize)> {
@@ -515,7 +532,8 @@ impl TestApp {
             .headers()
             .get(header::SET_COOKIE)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("__Host-heap_session="))
+            .map(|v| v.strip_prefix("__Host-").unwrap_or(v))
+            .and_then(|v| v.strip_prefix("heap_session="))
             .and_then(|v| v.split(';').next())
             .filter(|v| !v.is_empty())
             .map(str::to_owned);

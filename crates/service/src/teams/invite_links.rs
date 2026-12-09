@@ -169,6 +169,7 @@ impl Services {
         let removed_at = last_removed_at(&txn, team_id, principal.user_id).await?;
         link.check_join(now, removed_at)?;
         self.admit_through_link(&txn, principal, &link, now).await?;
+        store::team_add_blocks::delete_block(&txn, team_id, principal.user_id).await?;
         let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
         txn.commit().await.map_err(StoreError::from)?;
 

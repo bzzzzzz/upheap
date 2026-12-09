@@ -24,7 +24,7 @@ use utoipa::IntoParams;
 use crate::CookieSettings;
 use crate::{ApiError, AppState};
 
-/// The session cookie's name over plain HTTP, and the one a secure server read before the prefix, for one release.
+/// The session cookie's name over plain HTTP.
 pub(crate) const SESSION_COOKIE: &str = "heap_session";
 /// The session cookie's name when cookies are `Secure`. A browser takes a `__Host-` cookie only from this host, with
 /// `Path=/` and no `Domain`, so a sibling subdomain can't plant one that signs the person in to another account.
@@ -282,16 +282,11 @@ fn bearer_token(headers: &HeaderMap) -> Option<OAuthSecret> {
     valid.then(|| OAuthSecret::from_client(token.to_owned()))
 }
 
-/// The session token from the `Cookie` header, if there is one. When cookies are `Secure`, the `__Host-` cookie wins
-/// over an unprefixed one, which is read only when there is none: sessions opened before the prefix stay signed in
-/// for one release.
+/// The session token from the `Cookie` header, if there is one. When cookies are `Secure`, only the `__Host-` cookie
+/// counts: an unprefixed one could have been planted by a sibling subdomain.
 pub(crate) fn session_token(headers: &HeaderMap, settings: &CookieSettings) -> Option<SessionToken> {
-    let value = if settings.secure {
-        cookie_value(headers, SECURE_SESSION_COOKIE).or_else(|| cookie_value(headers, SESSION_COOKIE))
-    } else {
-        cookie_value(headers, SESSION_COOKIE)
-    };
-    value.map(SessionToken::from_client)
+    let name = cookie_name(settings, SESSION_COOKIE, SECURE_SESSION_COOKIE);
+    cookie_value(headers, name).map(SessionToken::from_client)
 }
 
 /// The value of the cookie called `name` in the `Cookie` headers, if there is one.
@@ -326,18 +321,12 @@ pub(crate) fn session_cookie(token: &SessionToken, settings: &CookieSettings) ->
     set_cookie(name, token.expose(), settings.max_age.as_secs(), settings)
 }
 
-/// The `Set-Cookie` values that remove the session cookie: when cookies are `Secure`, the unprefixed one from before
-/// the prefix too, so signing out doesn't leave an older session behind it.
-pub(crate) fn clear_session_cookies(settings: &CookieSettings) -> Vec<HeaderValue> {
+/// The `Set-Cookie` value that removes the session cookie.
+pub(crate) fn clear_session_cookie(settings: &CookieSettings) -> HeaderValue {
     if settings.secure {
-        vec![
-            HeaderValue::from_static("__Host-heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"),
-            HeaderValue::from_static("heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"),
-        ]
+        HeaderValue::from_static("__Host-heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure")
     } else {
-        vec![HeaderValue::from_static(
-            "heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
-        )]
+        HeaderValue::from_static("heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
     }
 }
 
