@@ -136,10 +136,14 @@ fn render(
     out.line("")?;
     out.line_toned("Links", Tone::Strong)?;
     if heap.links.is_empty() {
-        out.line_toned(
-            &format!("  None. Add one with: upheap heap edit {handle} --link \"<name>=<url>\""),
-            Tone::Dim,
-        )?;
+        let hint = if heap.allowed_actions.contains(&HeapActionDto::EditLinks) {
+            format!("  None. Add one with: upheap heap edit {handle} --link \"<name>=<url>\"")
+        } else if heap.archived_at.is_none() {
+            "  None. An admin of the team can add one.".to_owned()
+        } else {
+            "  None.".to_owned()
+        };
+        out.line_toned(&hint, Tone::Dim)?;
     } else {
         let rows: Vec<Vec<Cell>> = heap
             .links
@@ -162,9 +166,8 @@ fn render(
             &format!("  None. Write one with: upheap heap edit {handle} --context-file <file>"),
             Tone::Dim,
         )?,
-        // Links are open to every member of an active heap, so their action without the context's means the reader
-        // isn't an admin; on an archived heap nobody writes either.
-        None if heap.allowed_actions.contains(&HeapActionDto::EditLinks) => {
+        // On an active heap only an admin is offered the context; on an archived one nobody writes it.
+        None if heap.archived_at.is_none() => {
             out.line_toned("  None. An admin of the team can write one.", Tone::Dim)?;
         }
         None => out.line_toned("  None.", Tone::Dim)?,

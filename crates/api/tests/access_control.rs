@@ -851,8 +851,8 @@ fn endpoints() -> Vec<Endpoint> {
             RequestBody::Name,
             StatusCode::OK,
         ),
-        // The same route again: a context needs ConfigureHeap, since agent runs read it as their instructions, and
-        // links need only EditItems.
+        // The same route again: a context and links need ConfigureHeap, since agent runs read the context as their
+        // instructions and get the links with it.
         row(
             Method::PATCH,
             "/teams/{team}/heaps/{heap}",
@@ -864,7 +864,7 @@ fn endpoints() -> Vec<Endpoint> {
         row(
             Method::PATCH,
             "/teams/{team}/heaps/{heap}",
-            edit,
+            configure,
             Target::HeapVersion,
             RequestBody::HeapLinks,
             StatusCode::OK,

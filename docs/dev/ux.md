@@ -204,8 +204,8 @@ The **Context** tab holds the Links card and, under it, the Context card. A heap
 that note above them.
 
 The Links card lists the heap's named links, each name a link that opens its address in a new tab, in the order saved.
-With none, everyone sees a muted line saying what links are for. Every member sees Edit (not on an archived heap),
-which turns the card into a form: one row per link with a name field, an address field, buttons
+With none, everyone sees a muted line saying what links are for. An admin sees Edit (not on an archived heap); a
+member sees the links read-only. Edit turns the card into a form: one row per link with a name field, an address field, buttons
 to move it up or down and a button to remove it, an "Add a link" button that adds an empty row and focuses its name
 field, Save and Cancel. On a phone each field takes the full width of its row and the buttons sit on their own line.
 Edit on a heap with no links opens with no rows and focus on "Add a link"; Remove moves focus to the next row's name

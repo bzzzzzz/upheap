@@ -24,13 +24,14 @@ pub struct EditArgs {
     /// Clear the heap's context. Only an admin of the team may
     #[arg(long)]
     pub no_context: bool,
-    /// Add a named link, or change the address of the one with that name: NAME=URL (repeatable)
+    /// Add a named link, or change the address of the one with that name: NAME=URL (repeatable). Only an admin of the
+    /// team may change the links
     #[arg(long, value_name = "NAME=URL", value_parser = parse_link)]
     pub link: Vec<(String, String)>,
-    /// Remove the link with this name (repeatable)
+    /// Remove the link with this name (repeatable). Only an admin of the team may
     #[arg(long, value_name = "NAME")]
     pub unlink: Vec<String>,
-    /// Remove all the heap's links
+    /// Remove all the heap's links. Only an admin of the team may
     #[arg(long, conflicts_with_all = ["link", "unlink"])]
     pub no_links: bool,
     /// Put the heap under this heap of the same team: team/heap or its slug
