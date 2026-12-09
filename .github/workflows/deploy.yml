@@ -67,15 +67,18 @@ jobs:
 
       # Every setting listed here is set again on each deploy, so a manual change to one is undone. Settings not
       # listed keep their values on the service; the public (allUsers) binding is one, as it isn't part of a revision.
+      # Environment variables and secrets are updated, not replaced, so one set on the service by hand (mail, a
+      # sign-in provider) stays; dropping one from this list leaves it on the service until it is removed there.
+      # The service runs as upheap-run, which may read the database URL secret and nothing else (operations.md).
       - name: Deploy to Cloud Run
         run: >-
           gcloud run deploy upheap
           --image "$IMAGE"
           --region "$REGION"
-          --service-account "${{ vars.GCP_PROJECT_NUMBER }}-compute@developer.gserviceaccount.com"
+          --service-account "upheap-run@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com"
           --port 8080
-          --set-secrets DATABASE_URL=upheap-database-url:latest
-          --set-env-vars "BASE_URL=${{ vars.BASE_URL }},DATABASE_MAX_CONNECTIONS=3,ALLOW_REGISTRATION=false"
+          --update-secrets DATABASE_URL=upheap-database-url:latest
+          --update-env-vars "BASE_URL=${{ vars.BASE_URL }},DATABASE_MAX_CONNECTIONS=3,ALLOW_REGISTRATION=false"
           --cpu 1
           --memory 512Mi
           --concurrency 80
