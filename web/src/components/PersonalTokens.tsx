@@ -230,9 +230,9 @@ function MakeForm({
   onCancel: () => void;
   onMake: (name: string, expires: PersonalTokenExpiry) => void;
 }) {
-  // Only what the server offers this account; until the list is read, the expiring ones, which every account may pick.
+  // Only what the server offers this account. The form opens from the card that reads the list, so it is loaded.
   const offered = usePersonalTokens().data?.expiries;
-  const choices = expiries.filter((expiry) => (offered ? offered.includes(expiry.value) : expiry.value !== "never"));
+  const choices = expiries.filter((expiry) => offered?.includes(expiry.value));
   const [name, setName] = useState("");
   const [expires, setExpires] = useState<PersonalTokenExpiry>("90_days");
   const submit = (event: FormEvent<HTMLFormElement>) => {
