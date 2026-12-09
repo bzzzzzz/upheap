@@ -337,11 +337,12 @@ impl Services {
         Err(ServiceError::PasswordSignInOff { label })
     }
 
-    /// Fails with [`ServiceError::Unauthenticated`] for a local user (one with no identity at the provider) while
-    /// passwords are off. Sign-ins that an older instance made, or that slipped in after startup ended them, stop
-    /// working here.
+    /// Fails with [`ServiceError::Unauthenticated`] for a local user (not a [provider
+    /// account](Services::is_provider_account)) while passwords are off. Sign-ins that an older instance made, that
+    /// slipped in after startup ended them, or of an account whose identity is at an issuer no longer configured,
+    /// stop working here.
     pub(crate) async fn ensure_not_local_user_while_passwords_off(&self, user_id: UserId) -> Result<(), ServiceError> {
-        if !self.settings.password_sign_in && !store::identities::has_identity(&self.db, user_id).await? {
+        if !self.settings.password_sign_in && !self.is_provider_account(user_id).await? {
             return Err(ServiceError::Unauthenticated);
         }
         Ok(())

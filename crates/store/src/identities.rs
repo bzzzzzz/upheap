@@ -69,29 +69,21 @@ pub async fn move_identity(
     Ok(())
 }
 
-/// Whether `user_id` has an identity at a provider.
-pub async fn has_identity(db: &impl ConnectionTrait, user_id: UserId) -> Result<bool, StoreError> {
-    let row = user_identities::Entity::find()
-        .filter(user_identities::Column::UserId.eq(id_to_db(user_id.as_uuid())))
-        .limit(1)
-        .one(db)
-        .await?;
-    Ok(row.is_some())
-}
-
-/// Every user with no identity at a provider: the local accounts.
-pub async fn list_users_without_identity(db: &impl ConnectionTrait) -> Result<Vec<UserId>, StoreError> {
-    let with_identity = Query::select()
-        .column(user_identities::Column::UserId)
-        .from(user_identities::Entity)
-        .to_owned();
-    let ids = users::Entity::find()
-        .select_only()
-        .column(users::Column::Id)
-        .filter(users::Column::Id.not_in_subquery(with_identity))
-        .into_tuple::<String>()
-        .all(db)
-        .await?;
+/// Every user with no identity at `provider`, or every user when `provider` is `None`: the local accounts.
+pub async fn list_users_without_identity_at(
+    db: &impl ConnectionTrait,
+    provider: Option<&str>,
+) -> Result<Vec<UserId>, StoreError> {
+    let mut query = users::Entity::find().select_only().column(users::Column::Id);
+    if let Some(provider) = provider {
+        let with_identity = Query::select()
+            .column(user_identities::Column::UserId)
+            .from(user_identities::Entity)
+            .and_where(user_identities::Column::Provider.eq(provider))
+            .to_owned();
+        query = query.filter(users::Column::Id.not_in_subquery(with_identity));
+    }
+    let ids = query.into_tuple::<String>().all(db).await?;
     ids.into_iter()
         .map(|id| {
             let read = RowReader {

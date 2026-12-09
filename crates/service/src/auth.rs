@@ -554,8 +554,9 @@ impl Services {
         Ok(Principal { user_id, run: None })
     }
 
-    /// While passwords are off, ends every sign-in of every local user in one transaction: their web sessions,
-    /// OAuth token families and live personal tokens. Passwords stay, so turning passwords back on lets them sign in
+    /// While passwords are off, ends every sign-in of every local user (not a [provider
+    /// account](Services::is_provider_account), so also one whose identity is at an issuer no longer configured) in
+    /// one transaction: their web sessions, OAuth token families and live personal tokens. Passwords stay, so turning passwords back on lets them sign in
     /// again. Returns how many sessions, families and tokens ended, and 0 when passwords are on. The server runs it
     /// at startup; a sign-in that slips in later (an older instance still running) is refused by the auth check.
     pub async fn end_local_sign_ins(&self) -> Result<u64, ServiceError> {
@@ -565,7 +566,7 @@ impl Services {
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let mut ended = 0;
-        for user_id in store::identities::list_users_without_identity(&txn).await? {
+        for user_id in store::identities::list_users_without_identity_at(&txn, self.identity_issuer()).await? {
             ended += store::sessions::delete_user_sessions(&txn, user_id).await?;
             ended += store::oauth::revoke_user_token_families(&txn, user_id, None, now).await?;
             ended += store::personal_tokens::revoke_user_personal_tokens(&txn, user_id, None, now).await?;

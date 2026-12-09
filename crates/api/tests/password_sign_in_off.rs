@@ -61,6 +61,11 @@ async fn local_sign_ins(on: &TestApp, email: &str) -> Result<SignIns> {
     })
 }
 
+async fn user_id(app: &TestApp, session: &str) -> Result<String> {
+    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+    Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
+}
+
 async fn me_status(app: &TestApp, sign_ins: &SignIns) -> Result<[StatusCode; 3]> {
     Ok([
         app.send(Method::GET, "/api/v1/me", Some(&sign_ins.session), None)
@@ -223,6 +228,28 @@ async fn ending_local_sign_ins_is_kept_when_passwords_come_back() -> Result<()> 
         )
         .await?;
     expect_that!(back.status, eq(StatusCode::OK), "{}", back.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_old_issuers_account_counts_as_local() -> Result<()> {
+    let h = harness().await?;
+    let old = local_sign_ins(&h.on, "kim@example.test").await?;
+    let kim = user_id(&h.on, &old.session).await?;
+    h.on.link_identity(&kim, "https://old-issuer.example.test/", "subject-kim")
+        .await?;
+    let current = local_sign_ins(&h.on, "joe@example.test").await?;
+    let joe = user_id(&h.on, &current.session).await?;
+    h.on.link_identity(&joe, &h.provider.issuer, "subject-joe").await?;
+
+    // The auth check refuses the old issuer's account before startup ends anything.
+    expect_that!(me_status(&h.off, &old).await?, eq([StatusCode::UNAUTHORIZED; 3]));
+    expect_that!(me_status(&h.off, &current).await?, eq([StatusCode::OK; 3]));
+
+    expect_that!(h.off.services.end_local_sign_ins().await?, eq(3));
+    expect_that!(me_status(&h.on, &old).await?, eq([StatusCode::UNAUTHORIZED; 3]));
+    expect_that!(me_status(&h.off, &current).await?, eq([StatusCode::OK; 3]));
     Ok(())
 }
 
