@@ -34,6 +34,11 @@ what only the new state shows, such as the Reopen button.
 
 ## Reproducing a suspected race
 
-Slow the CPU in the test with
+When the browser is the slow part, slow the CPU in the test with
 `(await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 12 })`, then run
 `npx playwright test e2e/<file>.spec.ts --repeat-each 10 --project phone`.
+
+When the server is the slow part, as in a flake that shows only under a full run, CPU throttling won't reproduce it:
+hold the suspected request instead, with a temporary
+`await page.route("**/api/**/items/*", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); })`
+narrowed to that request. Remove it before committing.
