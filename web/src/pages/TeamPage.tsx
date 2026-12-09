@@ -1224,22 +1224,21 @@ function LeaveTeam({ team }: { team: Team }) {
       </div>
       {/* The server ignores a block on a team whose members come from groups, so there it would promise nothing. */}
       {!team.managed_by_groups && (
-        <label className="flex basis-full items-start gap-2.5 text-ink pointer-coarse:min-h-11">
-          <input
-            type="checkbox"
-            checked={blockAdds}
-            onChange={(event) => setBlockAdds(event.target.checked)}
-            aria-describedby={blockAddsHintId}
-            className="mt-0.5 size-4 shrink-0 accent-ink pointer-coarse:size-5"
-          />
-          <span className="min-w-0">
+        <div className="basis-full text-ink">
+          <label className="flex items-center gap-2.5 pointer-coarse:min-h-11">
+            <input
+              type="checkbox"
+              checked={blockAdds}
+              onChange={(event) => setBlockAdds(event.target.checked)}
+              aria-describedby={blockAddsHintId}
+              className="size-4 shrink-0 accent-ink pointer-coarse:size-5"
+            />
             Don't let this team add me again
-            <span id={blockAddsHintId} className="block text-xs text-muted">
-              Its admins can't add you back. You can lift this in account settings, or by joining through an invite
-              link.
-            </span>
-          </span>
-        </label>
+          </label>
+          <p id={blockAddsHintId} className="pl-6.5 text-xs text-muted pointer-coarse:pl-7.5">
+            Its admins can't add you back. You can lift this in account settings, or by joining through an invite link.
+          </p>
+        </div>
       )}
       <ProblemText error={leave.error} className="text-overdue-ink" />
     </div>

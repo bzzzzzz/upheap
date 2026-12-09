@@ -401,7 +401,7 @@ test("leaving with the block keeps the team from adding you, until you lift it i
 
   await page.getByRole("button", { name: "Leave team" }).click();
   const confirm = page.getByRole("group", { name: "Leave team" });
-  const block = confirm.getByRole("checkbox", { name: "Don't let this team add me again" });
+  const block = confirm.getByRole("checkbox", { name: "Don't let this team add me again", exact: true });
   await expect(block).not.toBeChecked();
   await expect(block).toHaveAccessibleDescription(/Its admins can't add you back/);
   // Ticked, then cancelled: the next confirm starts unticked.
