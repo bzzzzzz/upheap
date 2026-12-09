@@ -177,7 +177,7 @@ The tables and columns are in the migrations. These are the conventions they fol
   gets two turns. The request's steps are written in that transaction too, before the turn, so an agent never finds
   the task without them.
   **A turn's holder** is its `opened_by`: the person whose send opened it, who added the item to a heap that
-  prepares (or whose run added it), or who asked for changes. The sender holds it, not the first loop to claim, so
+  prepares, or who asked for changes. The sender holds it, not the first loop to claim, so
   the sender knows whose machine, access and cost the work gets; changes asked by someone else are theirs, so the
   work doesn't go to someone who didn't ask for it. It is set when the turn opens and never changes, and the next
   turn of an all-the-way send keeps it, so the item is never unheld between stages. Only the holder's runs
@@ -476,8 +476,8 @@ a fixed time.
    read before the lock reads the item again under the lock and refuses when it has left that heap.
 3. **Blocking.** Setting a blocker walks the chain inside that transaction and refuses a request that would reach
    the item itself. A blocker must be an open item of the same heap when it is set, and leaving the blocked state
-   clears it. Closing a blocker as done frees what it blocks, in the same transaction and each with its own audit
-   entry. Closing it as won't do frees nothing: an item whose blocker is closed that way, or is in another heap after
+   clears it. Closing a blocker as done frees what it blocks, except an item someone else holds
+   ([Held items](#held-items)), in the same transaction and each with its own audit entry. Closing it as won't do frees nothing: an item whose blocker is closed that way, or is in another heap after
    a move (§2), stays blocked and waits for the person until they unblock it, which is read off the item and its
    blocker, never stored.
 4. Ranking still tolerates a cycle in stored data, by ignoring the edge that closes it, so one bad row can't break
@@ -735,8 +735,9 @@ and not on what a teammate added while it worked.
    holder sent, and its `became` may pass the turn on to the items made from the note, so a teammate can't rewrite
    one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
    item added without a split isn't held through its origin, and the items are open to everyone again once the
-   note's turn ends. The origin may be in another heap, whose lock isn't taken, so a note sent in the same instant
-   may be missed.
+   note's turn ends. The origin may be in another heap, a heap made from the note, whose lock most writes don't
+   take: a note sent in the same instant may be missed, and the write stands as if made just before the send. A
+   split into that heap locks the note's heap too, in heap ID order, so a send of the note made meanwhile is seen.
 8. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
    tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
    someone else holds is left as it is: its stage and its turn. A made task that had a turn of someone else's open

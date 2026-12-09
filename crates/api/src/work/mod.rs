@@ -243,7 +243,7 @@ fn split_heaps(raw: &str) -> Vec<String> {
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 403, description = "`forbidden`, or from inside a run `run_forbidden`", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
+        (status = 409, description = "`heap_archived`, or `too_many_agents`: `agent` names a new agent and you have 50", body = Problem),
         (status = 422, description = "`invalid_fields` (`field` `heaps` or `agent`)", body = Problem),
     ))]
 async fn claim_run(

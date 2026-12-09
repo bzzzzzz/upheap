@@ -7,7 +7,8 @@ use domain::oauth::DeviceName;
 use domain::{AgentId, HeapId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TryInsertResult,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TryInsertResult,
 };
 
 use crate::StoreError;
@@ -58,6 +59,23 @@ pub async fn find_or_insert_agent(
         }
         .corrupt("an agent made a moment ago is gone".to_owned())
     })
+}
+
+/// Whether `user_id` has an agent named `name` that is not removed.
+pub async fn has_live_agent(db: &impl ConnectionTrait, user_id: UserId, name: &DeviceName) -> Result<bool, StoreError> {
+    Ok(find_agent_row(db, user_id, name.as_str(), false)
+        .await?
+        .is_some_and(|row| row.removed_at.is_none()))
+}
+
+/// How many agents of `user_id` are not removed.
+pub async fn count_live_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<usize, StoreError> {
+    let count = agents::Entity::find()
+        .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(agents::Column::RemovedAt.is_null())
+        .count(db)
+        .await?;
+    Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
 /// Says the agent was heard asking for work at `now`.

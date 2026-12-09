@@ -682,3 +682,35 @@ async fn an_own_heap_write_is_audited_with_the_agent_in_the_personal_team() -> R
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_person_has_at_most_fifty_live_agents_and_naming_an_existing_one_still_works() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    for n in 0..50 {
+        let added = w.add_own(&w.heap, &format!("host-{n}")).await?;
+        anyhow::ensure!(added.status == StatusCode::OK, "add failed: {}", added.body);
+    }
+
+    // Act
+    let new_by_add = w.add_own(&w.heap, "one-more").await?;
+    let new_by_claim = w.claim(json!({ "agent": "one-more" })).await?;
+    let existing_by_claim = w.claim(json!({ "agent": "host-0" })).await?;
+    let without_name = w.claim(json!({})).await?;
+    let removed = w.remove_agent("host-1", true).await?;
+    let after_removing = w.claim(json!({ "agent": "one-more" })).await?;
+    let revived = w.claim(json!({ "agent": "host-1" })).await?;
+
+    // Assert
+    expect_that!(new_by_add.status, eq(StatusCode::CONFLICT));
+    expect_that!(new_by_add.body["code"], eq(&json!("too_many_agents")));
+    expect_that!(new_by_claim.status, eq(StatusCode::CONFLICT));
+    expect_that!(new_by_claim.body["code"], eq(&json!("too_many_agents")));
+    expect_that!(existing_by_claim.status.is_success(), eq(true));
+    expect_that!(without_name.status.is_success(), eq(true));
+    expect_that!(removed.status, eq(StatusCode::OK));
+    expect_that!(after_removing.status.is_success(), eq(true));
+    expect_that!(revived.status, eq(StatusCode::CONFLICT));
+    Ok(())
+}

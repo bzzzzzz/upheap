@@ -293,6 +293,7 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::TooManyPersonalTokens { .. } => {
             simple(StatusCode::CONFLICT, "too_many_personal_tokens", Category::Conflict)
         }
+        ServiceError::TooManyAgents { .. } => simple(StatusCode::CONFLICT, "too_many_agents", Category::Conflict),
         ServiceError::HeapFull => simple(StatusCode::CONFLICT, "heap_full", Category::Conflict),
         ServiceError::HeapParent(HeapParentError::Missing) => {
             simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)

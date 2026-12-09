@@ -26,7 +26,7 @@ use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
-use domain::{AgentId, HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
+use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{
@@ -238,14 +238,9 @@ impl Services {
             Some(name) => {
                 let now = self.now();
                 let stamp = self.db.begin().await.map_err(StoreError::from)?;
-                let id = store::agents::find_or_insert_agent(
-                    &stamp,
-                    principal.user_id,
-                    name,
-                    AgentId::from_uuid(self.new_id(now)),
-                    now,
-                )
-                .await?;
+                let id = self
+                    .find_or_insert_agent_within_cap(&stamp, principal.user_id, name, now)
+                    .await?;
                 store::agents::set_last_claim_at(&stamp, id, now).await?;
                 stamp.commit().await.map_err(StoreError::from)?;
                 Some(id)

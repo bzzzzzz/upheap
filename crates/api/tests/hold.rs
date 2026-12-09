@@ -418,6 +418,125 @@ async fn placing_blocking_by_it_renaming_its_tags_and_the_heaps_context_stay_ope
     Ok(())
 }
 
+/// Ben splits a task from Ada's note and blocks it on another note, then Ada sends the note, so the task is held
+/// with it. Returns the blocker's key, the task's key and the task as it is.
+async fn held_task_blocked_on_a_note(w: &World) -> Result<(String, String, Value)> {
+    let blocker = w.note(&w.ada, "Get the CA").await?;
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let task = w.split_task(&w.ben, &note, "Rotate the certs").await?;
+    let blocker_id = w.get(&w.ben, &blocker).await?["id"].clone();
+    let blocked = w
+        .edit(
+            &w.ben,
+            &task,
+            json!({ "state": "blocked", "blocked_by_item_id": blocker_id }),
+        )
+        .await?;
+    anyhow::ensure!(blocked.status == StatusCode::OK, "block failed: {}", blocked.body);
+    let sent = w.send(&w.ada, &note, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    Ok((blocker, task, blocked.body))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_teammate_closing_a_blocker_as_done_leaves_the_held_item_it_blocks_as_it_was() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let (blocker, held, blocked) = held_task_blocked_on_a_note(&w).await?;
+    let entries_before = w.app.audit_entries(blocked["id"].as_str().context("no id")?).await?;
+
+    // Act
+    let closed = w.edit(&w.ben, &blocker, json!({ "state": "done" })).await?;
+    let after = w.get(&w.ada, &held).await?;
+    let entries_after = w.app.audit_entries(blocked["id"].as_str().context("no id")?).await?;
+
+    // Assert
+    expect_that!(closed.status, eq(StatusCode::OK), "{}", closed.body);
+    expect_that!(after["state"], eq(&json!("blocked")));
+    expect_that!(after["blocked_by"]["id"], eq(&blocked["blocked_by"]["id"]));
+    expect_that!(after["blocker_gone"], not(eq(&Value::Null)));
+    expect_that!(after["version"], eq(&blocked["version"]));
+    expect_that!(entries_after.len(), eq(entries_before.len()));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_holder_closing_a_blocker_as_done_frees_the_held_item_it_blocks() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let (blocker, held, blocked) = held_task_blocked_on_a_note(&w).await?;
+
+    // Act
+    let closed = w.edit(&w.ada, &blocker, json!({ "state": "done" })).await?;
+    let after = w.get(&w.ada, &held).await?;
+
+    // Assert
+    expect_that!(closed.status, eq(StatusCode::OK), "{}", closed.body);
+    expect_that!(after["state"], eq(&json!("open")));
+    expect_that!(after["blocked_by"], eq(&Value::Null));
+    expect_that!(
+        after["version"],
+        eq(&json!(blocked["version"].as_u64().unwrap_or(0) + 1))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_split_from_a_note_in_another_heap_waits_for_that_heaps_lock() -> Result<()> {
+    // Arrange: a heap made from Ada's note, and a write in the note's heap (such as a send of the note) holding its
+    // lock. SQLite locks the whole database, so this runs on MySQL and Postgres.
+    let w = world().await?;
+    if w.app.backend() == store::DbBackend::Sqlite {
+        return Ok(());
+    }
+    let note = w.note(&w.ada, "Certs are a mess").await?;
+    let note_id = w.get(&w.ada, &note).await?["id"].clone();
+    let made = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/heaps", w.app.team_url(&w.team).await?),
+            Some(&w.ada),
+            Some(json!({ "name": "Cert rotation", "origin_id": note_id })),
+        )
+        .await?;
+    anyhow::ensure!(made.status == StatusCode::CREATED, "heap failed: {}", made.body);
+    let made_url = w
+        .app
+        .heap_url(made.body["id"].as_str().context("made heap id")?)
+        .await?;
+    let lock = w.app.hold_heap_lock(&w.heap).await?;
+
+    // Act: Ben splits a task from the note into the made heap while the lock is held, then the lock is let go.
+    let items_url = format!("{made_url}/items");
+    let add = w.app.send(
+        Method::POST,
+        &items_url,
+        Some(&w.ben),
+        Some(json!({
+            "title": "Rotate the certs",
+            "need": "expected",
+            "origin": { "item_id": note_id, "age": "keep" },
+        })),
+    );
+    tokio::pin!(add);
+    let while_locked = tokio::time::timeout(std::time::Duration::from_millis(500), &mut add).await;
+    let waited = while_locked.is_err();
+    drop(lock);
+    let added = match while_locked {
+        Ok(done) => done?,
+        Err(_) => add.await?,
+    };
+
+    // Assert
+    expect_that!(waited, eq(true), "the add didn't wait for the note's heap");
+    expect_that!(added.status, eq(StatusCode::CREATED), "{}", added.body);
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_held_item_offers_a_teammate_only_taking_it_back_and_its_holder_the_usual() -> Result<()> {

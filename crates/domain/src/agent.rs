@@ -3,6 +3,9 @@
 use crate::oauth::DeviceName;
 use crate::{AgentId, Timestamp, UserId};
 
+/// The most live (not removed) agents a person may have.
+pub const MAX_AGENTS: usize = 50;
+
 /// One person's agent with a given name, made by the first claim that names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {

@@ -952,11 +952,34 @@ impl Services {
         if send.is_some() && run.is_some() {
             return Err(run_forbidden(RunForbidden::AddSent));
         }
+        // Outside a run, an item split from the note this heap was made from locks the note's heap too, in heap ID
+        // order (as `lock_run_and` does), so `ensure_not_held` below sees a send of the note made meanwhile. A run
+        // splits only its own item, whose heap `check_run_add` already locked.
+        let origin_read = match (fields.origin, &run) {
+            (Some(origin), None) => origin_elsewhere(&txn, heap_id, origin.item_id).await?,
+            _ => None,
+        };
+        let origin_heap_id = origin_read.as_ref().map(|read| read.heap_id);
+        if let Some(other) = origin_heap_id.filter(|other| *other < heap_id) {
+            store::heaps::lock_heap(&txn, other).await?;
+        }
         let access = authorize_heap_write(&txn, principal, heap_id, Permission::EditItems).await?;
+        if let Some(other) = origin_heap_id.filter(|other| *other > heap_id) {
+            store::heaps::lock_heap(&txn, other).await?;
+        }
         let origin_item = match fields.origin {
             Some(origin) => Some(self.find_origin(&txn, &fields, &access.heap, origin).await?),
             None => None,
         };
+        if let (Some(read), Some(origin)) = (&origin_read, &origin_item)
+            && origin.heap_id != read.heap_id
+        {
+            // The note moved to another heap after it was read: that heap isn't locked, so the add is tried again.
+            return Err(ServiceError::VersionConflict {
+                expected: read.version,
+                current: origin.version,
+            });
+        }
         if let Some(run) = &run {
             // A run splits only its own item, and gives no need above it (Moves §2 and §3).
             if let Some(origin) = &origin_item {
@@ -1376,8 +1399,8 @@ impl Services {
     }
 
     /// Writes `edited`, the new form of `current`, with its `item_updated` entry, if `current` is still the stored
-    /// version. An item closed as done frees the items it blocks first. Says the saved item and how many
-    /// items it freed. The caller holds the heap lock.
+    /// version. An item closed as done frees the items it blocks first, except those someone else holds. Says
+    /// the saved item and how many items it freed. The caller holds the heap lock.
     pub(crate) async fn save_edited_item(
         &self,
         txn: &store::DatabaseTransaction,
@@ -1450,8 +1473,9 @@ impl Services {
     }
 
     /// Frees every item of `heap` that `blocker`, which is being closed as done, blocks: each goes to open, gets its next
-    /// version, and an `item_updated` entry naming the blocker as the reason. Says how many it freed. The caller holds
-    /// the heap lock.
+    /// version, and an `item_updated` entry naming the blocker as the reason. An item held by someone other than the
+    /// caller (as [`ensure_not_held`] reads it) stays blocked, untouched: it then reads as a blocker gone, which waits for
+    /// its holder. Says how many it freed. The caller holds the heap lock.
     async fn free_blocked_items(
         &self,
         txn: &store::DatabaseTransaction,
@@ -1461,7 +1485,15 @@ impl Services {
         now: Timestamp,
     ) -> Result<usize, ServiceError> {
         let blocked = store::items::list_items_blocked_by_locking(txn, heap.id, blocker.id).await?;
+        let mut freed = 0;
         for before in &blocked {
+            let mut turn = store::turns::find_open_turn_locking(txn, before.id).await?;
+            if turn.is_none() {
+                turn = find_origin_turn(txn, before, true).await?;
+            }
+            if turn.is_some_and(|turn| turn.is_held_by_another(principal.user_id)) {
+                continue;
+            }
             let after = store::items::update_item(txn, &before.freed(), before.version, now)
                 .await?
                 .ok_or(ServiceError::VersionConflict {
@@ -1477,8 +1509,9 @@ impl Services {
                 now,
             );
             store::audit::insert_audit_entry(txn, &entry).await?;
+            freed += 1;
         }
-        Ok(blocked.len())
+        Ok(freed)
     }
 
     /// Withdraws every open question of `item`, which is being closed: each gets its next version and a
@@ -1566,6 +1599,24 @@ async fn find_origin(
         return Ok(None);
     };
     find_viewable_item(db, viewer, origin_id).await
+}
+
+/// The note `origin_id`, read without a lock, when `heap_id` was made from it and it is in another heap: that heap
+/// must be locked too before the note's hold is checked (see [`ensure_not_held`]). `None` otherwise.
+async fn origin_elsewhere(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+    origin_id: ItemId,
+) -> Result<Option<Item>, ServiceError> {
+    let made_from_it = store::heaps::find_heap(db, heap_id)
+        .await?
+        .is_some_and(|heap| heap.origin_id == Some(origin_id));
+    if !made_from_it {
+        return Ok(None);
+    }
+    Ok(store::items::find_item(db, origin_id)
+        .await?
+        .filter(|origin| origin.heap_id != heap_id))
 }
 
 /// The item `item_id` with its heap and team, when it exists and `viewer` may view that heap; none otherwise.
@@ -2560,25 +2611,44 @@ const fn run_forbidden(reason: RunForbidden) -> ServiceError {
 /// Refuses a patch made in a run unless it only sets the context, makes a note or a reminder a task, or starts the
 /// item. Any other field, or any other state, refuses the whole patch.
 fn check_run_patch(patch: &ItemPatch) -> Result<(), ServiceError> {
-    match patch.state {
+    // Every field is named, with no `..`, so a field added to `ItemPatch` fails the build until it is classified here.
+    let ItemPatch {
+        title,
+        // The context may be set.
+        description: _,
+        need,
+        kind,
+        stage,
+        effort,
+        impact,
+        due,
+        // Only read together with `due`, which is refused, so alone it changes nothing.
+        due_starts_at: _,
+        tags,
+        parameters,
+        state,
+        blocked_by,
+        blocked_reason,
+    } = patch;
+    match state {
         None | Some(StateKind::InProgress) => {}
         Some(StateKind::Done) => return Err(RunError::Forbidden(RunForbidden::Done).into()),
         Some(_) => return Err(forbidden()),
     }
-    if patch.kind.is_some_and(|kind| kind != Kind::Task) {
+    if kind.is_some_and(|kind| kind != Kind::Task) {
         return Err(forbidden());
     }
-    let other_fields = patch.title.is_some()
-        || patch.need.is_some()
-        || patch.stage.is_some()
-        || patch.effort.is_some()
-        || patch.impact.is_some()
-        || patch.due.is_some()
-        || patch.tags.is_some()
-        || !patch.parameters.is_empty()
-        || patch.blocked_by.is_some()
-        || patch.blocked_reason.is_some();
-    if other_fields {
+    let refused = title.is_some()
+        || need.is_some()
+        || stage.is_some()
+        || effort.is_some()
+        || impact.is_some()
+        || due.is_some()
+        || tags.is_some()
+        || !parameters.is_empty()
+        || blocked_by.is_some()
+        || blocked_reason.is_some();
+    if refused {
         return Err(forbidden());
     }
     Ok(())

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use domain::agent::Agent;
+use domain::agent::{Agent, MAX_AGENTS};
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::heap::Heap;
 use domain::item::Item;
@@ -237,6 +237,25 @@ pub(crate) async fn holder_takes_work_from(
 }
 
 impl Services {
+    /// The id of `user_id`'s agent named `name`, made or brought back when it isn't live. Fails with
+    /// [`ServiceError::TooManyAgents`] when that would make a live agent beyond [`MAX_AGENTS`]. Naming a live agent
+    /// always works. The count takes no lock, so two requests that race to name new agents at 49 may both pass: the
+    /// cap is a soft bound, as [`domain::heap::MAX_TEAM_HEAPS`] is.
+    pub(crate) async fn find_or_insert_agent_within_cap(
+        &self,
+        db: &impl ConnectionTrait,
+        user_id: UserId,
+        name: &DeviceName,
+        now: Timestamp,
+    ) -> Result<AgentId, ServiceError> {
+        if !store::agents::has_live_agent(db, user_id, name).await?
+            && store::agents::count_live_agents(db, user_id).await? >= MAX_AGENTS
+        {
+            return Err(ServiceError::TooManyAgents { max: MAX_AGENTS });
+        }
+        Ok(store::agents::find_or_insert_agent(db, user_id, name, AgentId::from_uuid(self.new_id(now)), now).await?)
+    }
+
     /// The caller's agents that are not removed, ordered by name then ID, each with its own heaps (see
     /// [`Services::list_agent_heaps`] for which and in what order).
     pub async fn list_agents(&self, principal: Principal) -> Result<Vec<(Agent, Vec<AgentHeap>)>, ServiceError> {
@@ -279,14 +298,9 @@ impl Services {
                 None,
             ),
             Some(name) => {
-                let id = store::agents::find_or_insert_agent(
-                    &txn,
-                    principal.user_id,
-                    name,
-                    AgentId::from_uuid(self.new_id(now)),
-                    now,
-                )
-                .await?;
+                let id = self
+                    .find_or_insert_agent_within_cap(&txn, principal.user_id, name, now)
+                    .await?;
                 (store::agents::add_own_heap(&txn, id, heap_id, now).await?, Some(id))
             }
         };

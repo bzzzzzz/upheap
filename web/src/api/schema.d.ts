@@ -9757,6 +9757,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `too_many_agents`: `agent` names a new agent and you have 50 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `invalid_fields`: `agent` is not a name a claim would accept */
             422: {
                 headers: {
@@ -15211,7 +15220,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `too_many_agents`: `agent` names a new agent and you have 50 */
             409: {
                 headers: {
                     [name: string]: unknown;

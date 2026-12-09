@@ -4309,6 +4309,16 @@
               }
             }
           },
+          "409": {
+            "description": "`too_many_agents`: `agent` names a new agent and you have 50",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`invalid_fields`: `agent` is not a name a claim would accept",
             "content": {
@@ -13008,7 +13018,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`",
+            "description": "`heap_archived`, or `too_many_agents`: `agent` names a new agent and you have 50",
             "content": {
               "application/json": {
                 "schema": {

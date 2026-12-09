@@ -138,6 +138,9 @@ pub enum ServiceError {
     /// Making a personal token for a user who has the most live ones they may.
     #[error("you have {max} live personal tokens, the most you can have; revoke one first")]
     TooManyPersonalTokens { max: u64 },
+    /// Naming a new agent (or bringing a removed one back) for a user who has the most live agents they may.
+    #[error("you have {max} agents, the most you can have; remove one first")]
+    TooManyAgents { max: usize },
     /// Making a heap in a team that has the most heaps it may.
     #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
     TooManyHeaps,
