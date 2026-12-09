@@ -141,8 +141,8 @@ async fn get_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<
 }
 
 /// Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under
-/// another heap of the team; send the heap's `version` in `If-Match`. The name, slug, `agents_prepare` and `parent_id`
-/// need an admin, the context and links any member. A body that sets a field the caller may not change is refused whole
+/// another heap of the team; send the heap's `version` in `If-Match`. The name, slug, context, links, `agents_prepare`
+/// and `parent_id` need an admin. A body that sets a field the caller may not change is refused whole
 /// with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
 /// parent) follows the team's name and slug, so a new name or slug on it is refused.
 #[utoipa::path(patch, path = "/teams/{team}/heaps/{heap}", tag = "heaps", security(("session" = [])),

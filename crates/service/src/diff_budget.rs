@@ -55,6 +55,13 @@ pub(crate) async fn run_off_workers<T: Send + 'static>(work: impl FnOnce() -> T 
 /// Texts whose word diff is costly, for tests.
 #[cfg(test)]
 pub(crate) mod costly {
+    use std::time::Duration;
+
+    /// How far past [`super::READ_DIFF_BUDGET`] a test lets a read of costly diffs run: the work around the budget takes a
+    /// fraction of a second in a debug build, and the full diffs a test makes would take tens of seconds or more. 5 s
+    /// tells those apart with room for a slow or loaded runner.
+    pub(crate) const SLACK: Duration = Duration::from_secs(5);
+
     /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
     /// same. 10,000 is the most a 20,000-character text holds.
     pub(crate) fn random_words(count: usize) -> Vec<String> {

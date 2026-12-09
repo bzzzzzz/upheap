@@ -459,7 +459,7 @@ impl TestApp {
             request = request.header(*name, *value);
         }
         if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("heap_session={session}"));
+            request = request.header(header::COOKIE, format!("__Host-heap_session={session}"));
         }
         let request = match body {
             Some(body) => request
@@ -487,7 +487,7 @@ impl TestApp {
             request = request.header(*name, *value);
         }
         if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("heap_session={session}"));
+            request = request.header(header::COOKIE, format!("__Host-heap_session={session}"));
         }
         self.dispatch(request.body(Body::from(bytes))?).await
     }
@@ -515,7 +515,7 @@ impl TestApp {
             .headers()
             .get(header::SET_COOKIE)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("heap_session="))
+            .and_then(|v| v.strip_prefix("__Host-heap_session="))
             .and_then(|v| v.split(';').next())
             .filter(|v| !v.is_empty())
             .map(str::to_owned);

@@ -944,6 +944,31 @@ async fn a_direct_add_of_a_removed_person_still_works() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_member_who_joined_through_a_link_is_not_added_and_their_email_shows() -> Result<()> {
+    // Arrange
+    let setup = setup().await?;
+    let token = new_token(&setup).await?;
+    let (sam, sam_id) = newcomer(&setup, "sam@example.test", "Sam").await?;
+
+    // Act
+    join_through(&setup, &token, Some(&sam)).await?;
+    let team = setup
+        .app
+        .send(Method::GET, &setup.team_url, Some(&setup.ana), None)
+        .await?;
+
+    // Assert
+    let sam_entry = team.body["members"]
+        .as_array()
+        .and_then(|members| members.iter().find(|m| m["user_id"] == sam_id.as_str()))
+        .context("Sam is not in the team")?;
+    expect_that!(sam_entry["added"], eq(&json!(false)));
+    expect_that!(sam_entry["email"], eq(&json!("sam@example.test")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn joining_needs_a_browser_session_and_opening_takes_either() -> Result<()> {
     // Arrange
     let setup = setup().await?;

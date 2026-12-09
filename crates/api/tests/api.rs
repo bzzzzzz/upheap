@@ -2,8 +2,8 @@
 
 mod common;
 
-use anyhow::Result;
-use axum::http::{Method, StatusCode};
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode, header};
 use common::TestApp;
 use domain::Duration;
 use domain::team::Role;
@@ -577,6 +577,82 @@ async fn sessions_expire_and_sign_out_ends_them() -> Result<()> {
     expect_that!(signed_in.status, eq(StatusCode::OK));
     expect_that!(after_logout.status, eq(StatusCode::UNAUTHORIZED));
     expect_that!(after_expiry.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
+/// The username of whoever a request with the `Cookie` header `cookie` is signed in as.
+async fn me(app: &TestApp, cookie: String) -> Result<serde_json::Value> {
+    let response = app
+        .send_with(Method::GET, "/api/v1/me", None, None, &[("cookie", &cookie)])
+        .await?;
+    Ok(response.body["user"]["username"].clone())
+}
+
+#[gtest]
+#[tokio::test]
+async fn secure_session_cookies_are_host_prefixed_and_win_over_unprefixed_ones() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (_, _) = app.register("ada@example.test").await?;
+    let (planted, _) = app.register("eve@example.test").await?;
+    let signed_in = sign_in(&app, "ada", "a long test password").await?;
+    let ada = signed_in.session_cookie.clone().context("no session cookie")?;
+
+    // Act
+    let planted_first = me(&app, format!("heap_session={planted}; __Host-heap_session={ada}")).await?;
+    let planted_last = me(&app, format!("__Host-heap_session={ada}; heap_session={planted}")).await?;
+    let unprefixed_only = me(&app, format!("heap_session={ada}")).await?;
+    let signed_out = app
+        .send_with(
+            Method::POST,
+            "/api/v1/auth/logout",
+            None,
+            None,
+            &[common::CSRF, ("cookie", &format!("__Host-heap_session={ada}"))],
+        )
+        .await?;
+
+    // Assert
+    expect_that!(
+        signed_in.headers.get(header::SET_COOKIE).and_then(|v| v.to_str().ok()),
+        some(eq(&format!(
+            "__Host-heap_session={ada}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure"
+        )))
+    );
+    expect_that!(planted_first, eq(&json!("ada")));
+    expect_that!(planted_last, eq(&json!("ada")));
+    // Sessions opened before the prefix stay signed in for one release.
+    expect_that!(unprefixed_only, eq(&json!("ada")));
+    let cleared: Vec<_> = signed_out
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    expect_that!(
+        cleared,
+        unordered_elements_are![
+            starts_with("__Host-heap_session=; Path=/;"),
+            starts_with("heap_session=; Path=/;"),
+        ]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn signing_in_sweeps_expired_sessions() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    app.register("ada@example.test").await?;
+    app.clock.advance(Duration::from_days(31));
+
+    // Act
+    let signed_in = sign_in(&app, "ada", "a long test password").await?;
+
+    // Assert
+    expect_that!(signed_in.status, eq(StatusCode::OK));
+    expect_that!(app.count_rows("sessions").await?, eq(1));
     Ok(())
 }
 

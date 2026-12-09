@@ -227,6 +227,8 @@ enum RequestBody {
     Name,
     /// A new context for the heap.
     HeapContext,
+    /// A new list of links for the heap.
+    HeapLinks,
     /// A new need weight for the heap.
     Weights,
     /// A new priority for the heap.
@@ -857,13 +859,22 @@ fn endpoints() -> Vec<Endpoint> {
             RequestBody::Name,
             StatusCode::OK,
         ),
-        // The same route again: a context needs only EditItems, a name needs ManageHeaps.
+        // The same route again: a context and links need ConfigureHeap, since agent runs read the context as their
+        // instructions and get the links with it.
         row(
             Method::PATCH,
             "/teams/{team}/heaps/{heap}",
-            edit,
+            configure,
             Target::HeapVersion,
             RequestBody::HeapContext,
+            StatusCode::OK,
+        ),
+        row(
+            Method::PATCH,
+            "/teams/{team}/heaps/{heap}",
+            configure,
+            Target::HeapVersion,
+            RequestBody::HeapLinks,
             StatusCode::OK,
         ),
         row(
@@ -2287,6 +2298,7 @@ impl World {
             RequestBody::NewView => Some(json!({ "name": "Blocked", "view": { "blocked": "shown" } })),
             RequestBody::Name => Some(json!({ "name": self.unique_name("name") })),
             RequestBody::HeapContext => Some(json!({ "context": "Where the work is reviewed" })),
+            RequestBody::HeapLinks => Some(json!({ "links": [{ "name": "Repo", "url": "https://example.com" }] })),
             RequestBody::Weights => Some(json!({ "need": 11 })),
             RequestBody::HeapPriority => Some(json!({ "priority": 3 })),
             RequestBody::RankingPreview => Some(json!({})),

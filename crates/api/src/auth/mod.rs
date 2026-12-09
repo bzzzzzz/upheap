@@ -19,7 +19,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::Problem;
-use crate::extract::{ApiJson, clear_session_cookie, session_cookie, session_token};
+use crate::extract::{ApiJson, clear_session_cookies, session_cookie, session_token};
 use crate::{ApiError, AppState, CookieSettings};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -149,18 +149,19 @@ async fn change_confirmation_address(
     ))]
 async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let cookies = &state.cookies;
-    let provider_logout_url = match (state.services.proxy_auth(), session_token(&headers)) {
+    let provider_logout_url = match (state.services.proxy_auth(), session_token(&headers, cookies)) {
         (Some(proxy), _) => proxy.logout_url().map(str::to_owned),
         (None, Some(token)) => state.services.sign_out(&token).await?,
         (None, None) => None,
     };
-    let cleared = [(header::SET_COOKIE, clear_session_cookie(cookies))];
-    Ok(match provider_logout_url {
-        Some(provider_logout_url) => {
-            (StatusCode::OK, cleared, axum::Json(SignedOut { provider_logout_url })).into_response()
-        }
-        None => (StatusCode::NO_CONTENT, cleared).into_response(),
-    })
+    let mut response = match provider_logout_url {
+        Some(provider_logout_url) => (StatusCode::OK, axum::Json(SignedOut { provider_logout_url })).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    };
+    for cleared in clear_session_cookies(cookies) {
+        response.headers_mut().append(header::SET_COOKIE, cleared);
+    }
+    Ok(response)
 }
 
 fn signed_in(status: StatusCode, grant: &SessionGrant, cookies: &CookieSettings) -> Response {

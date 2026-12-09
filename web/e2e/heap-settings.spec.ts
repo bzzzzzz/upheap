@@ -435,7 +435,7 @@ test("a context saved by someone else meanwhile is shown above the draft, which 
   await card.getByRole("button", { name: "Edit" }).click();
   await fillEditor(field, "My version");
 
-  // Another member saves a context while the form is open, through the API with the page's session.
+  // Someone else saves a context while the form is open, through the API with the page's session.
   const url = `/api/v1${heapPath}`;
   const current = await page.request.get(url);
   expect(current.ok()).toBe(true);

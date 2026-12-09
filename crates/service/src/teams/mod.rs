@@ -42,8 +42,13 @@ pub struct TeamDetail {
 #[derive(Debug)]
 pub struct MemberView {
     pub membership: Membership,
-    /// The member's user, for their display name and email, which teammates see.
+    /// The member's user, for their display name and, when [`email_shown`](Self::email_shown), their email.
     pub user: User,
+    /// True until the member has acted in the team: made it, joined it through an invite link or their groups, or
+    /// changed something in it since they were added.
+    pub added: bool,
+    /// Whether the caller may see the member's email: the member has acted in the team, or is the caller.
+    pub email_shown: bool,
     /// Empty unless the caller is an admin.
     pub allowed_actions: Vec<MemberAction>,
 }
@@ -212,6 +217,12 @@ pub(super) async fn load_team_detail(
         .ok_or(ServiceError::NotFound)?;
     let user_ids: Vec<UserId> = memberships.iter().map(|m| m.user_id).collect();
     let users = store::users::list_users(db, &user_ids).await?;
+    // A member has acted when the team's log has an entry of theirs from their join on. Every join by choice writes one
+    // (`team_created`, `member_joined`, `group_member_added`), but a direct add writes `member_added` with the admin as
+    // actor, so it doesn't count: the added member's email stays hidden until they do something in the team. Entries
+    // that only carry the member as actor (a rename recorded in every team, an operator's promotion) don't count
+    // either; the store says which.
+    let latest = store::audit::find_latest_entry_times_by_actor(db, team.id, &user_ids).await?;
     let members = memberships
         .iter()
         .map(|membership| {
@@ -225,8 +236,13 @@ pub(super) async fn load_team_detail(
                     id: membership.user_id.to_string(),
                     problem: "member has no user".to_owned(),
                 })?;
+            let added = latest
+                .get(&membership.user_id)
+                .is_none_or(|t| *t < membership.joined_at);
             Ok(MemberView {
                 allowed_actions: allowed_member_actions(&memberships, &caller, membership),
+                added,
+                email_shown: !added || membership.user_id == principal.user_id,
                 membership: *membership,
                 user,
             })

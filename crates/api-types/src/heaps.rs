@@ -17,8 +17,10 @@ pub enum HeapActionDto {
     Rename,
     Archive,
     Unarchive,
-    /// Write the heap's context and links, on `PATCH` with `context` or `links`. Every member has it while the heap is active.
+    /// Write the heap's context, on `PATCH` with `context`. Offered to admins while the heap is active.
     EditContext,
+    /// Change the heap's links, on `PATCH` with `links`. Offered to admins while the heap is active.
+    EditLinks,
     /// Change the heap's weights and its parameters' weights, on `PATCH …/weights`.
     EditWeights,
     /// Set whether agents prepare new notes, on `PATCH` with `agents_prepare`. Offered to admins while the heap is
@@ -37,6 +39,7 @@ impl From<HeapAction> for HeapActionDto {
             HeapAction::Archive => Self::Archive,
             HeapAction::Unarchive => Self::Unarchive,
             HeapAction::EditContext => Self::EditContext,
+            HeapAction::EditLinks => Self::EditLinks,
             HeapAction::EditWeights => Self::EditWeights,
             HeapAction::SetAgentsPrepare => Self::SetAgentsPrepare,
             HeapAction::SetPriority => Self::SetPriority,
@@ -171,13 +174,12 @@ pub struct HeapPatchDto {
     /// slug stop working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
-    /// At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug
-    /// need an admin.
+    /// At most 20,000 characters, trimmed; blank or `null` clears it. Needs an admin.
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable)]
     pub context: Option<Option<String>>,
-    /// The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Any member may
-    /// change it. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
+    /// The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Needs an
+    /// admin. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
     /// `http` or `https` one of up to 2,000 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<HeapLinkDto>>,

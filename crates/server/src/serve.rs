@@ -695,8 +695,9 @@ mod tests {
 
         // Assert
         assert_that!(refusal.is_err() || refused.is_empty(), eq(true));
-        // Well under the 5 s timeouts, so a close by a timeout can't pass for a refusal.
-        assert_that!(refused_within, lt(Duration::from_secs(1)));
+        // A refusal takes milliseconds. The limit is well under the 5 s timeouts, so a close by a timeout can't pass for a
+        // refusal, and wide enough for a loaded runner.
+        assert_that!(refused_within, lt(Duration::from_secs(2)));
         assert_that!(from_a, starts_with("HTTP/1.1 200"));
         assert_that!(from_c, starts_with("HTTP/1.1 200"));
         Ok(())

@@ -188,6 +188,24 @@ test("a member is added from the search with the keyboard, and removing one says
   await expect(page.getByText("No one matches.")).toBeVisible();
   await search.fill("");
 
+  // Sam was added by an admin and hasn't acted yet: the row says so, and why, in text that touch, keyboard and screen
+  // readers reach too. The member who made the team isn't marked.
+  const why = "Added by an admin. Hasn't acted in the team yet.";
+  if (isPhone(page)) {
+    await expect(members(page).getByRole("listitem").filter({ hasText: "Sam Ortiz" })).toContainText("Member · added");
+    await members(page).getByRole("button", { name: "Actions for Sam Ortiz" }).click();
+    const sheet = page.getByRole("dialog", { name: "Sam Ortiz" });
+    await expect(sheet.getByText(why)).toBeVisible();
+    await expect(sheet).toHaveAccessibleDescription(why);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+  } else {
+    const samRow = members(page).getByRole("listitem").filter({ hasText: "Sam Ortiz" });
+    await expect(samRow.getByText(why)).toBeVisible();
+    await expect(samRow.getByText("Added", { exact: true })).toHaveAccessibleDescription(why);
+  }
+  await expect(members(page).getByText(why)).toHaveCount(isPhone(page) ? 0 : 1);
+
   const question =
     "Remove Sam Ortiz from Acme? They lose access to Acme and Launch. Their items stay. Acme's invite links stop working.";
   if (isPhone(page)) {

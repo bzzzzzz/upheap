@@ -521,8 +521,10 @@ for a username) are authentication plumbing, not domain data, so ending one dele
 and reset opens its session in one place, which is where a turned-off account is refused; behind the sign-on proxy,
 it is refused at registration and on every request.
 
-1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
-   included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a
+1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Over HTTPS the session cookie and the
+   provider sign-in's are named `__Host-…`, which a browser takes only from this host, so a sibling subdomain can't
+   plant one that signs the person in to another account. Every state-changing request, sign-in included, carries a
+   custom header. Browsers only let same-origin scripts set one, and the server never approves a
    CORS preflight, so the header and `SameSite=Lax` block cross-site request forgery without a per-session token.
 2. **Non-web clients:** the OAuth 2.0 authorization code flow with PKCE against the server's own endpoints.
    - The client opens the web app's consent page and listens on a loopback redirect. The page checks the request with
@@ -666,7 +668,9 @@ it is refused at registration and on every request.
 4. Finding users to add is for admins of a shared team and is built so it can't list addresses: a name matches by
    word prefix, an email only when typed in full, and a match shows the email only when the email matched. An
    account whose address isn't confirmed is never found, and adding one is refused: whoever registered it may still
-   move it to another address, so the admin wouldn't be adding the address's owner.
+   move it to another address, so the admin wouldn't be adding the address's owner. A team shows a member's email to
+   teammates only once the member has acted in the team (made it, joined by link or groups, or changed something in
+   it since being added), read from the audit log, so adding someone doesn't reveal their address.
 5. An invite link is the one thing opened by holding its token, signed in or not. That shows the team's name and the
    maker's name and nothing else of the team. Joining checks the link under the team lock, so a revocation that
    commits while a join waits for the lock wins.
@@ -705,7 +709,9 @@ and not on what a teammate added while it worked.
    own checks, so a run whose item someone else sent again hears `run_over`.
 3. **Taking back stays open** to every member who may edit items, holder or not, so an item never stays held by
    someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
-   order; marking another item as blocked by it; renaming or merging a tag it carries; the heap's context and links.
+   order; marking another item as blocked by it; renaming or merging a tag it carries. The heap's context and links
+   stay open only to admins: every run in the heap reads the context as its instructions and gets the links with it,
+   so a member who could write them could steer a teammate's agent on work that teammate sent.
 4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
    someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
    knowing the rule. An item held with its note (point 7) gives a teammate no actions at all, as taking it back is

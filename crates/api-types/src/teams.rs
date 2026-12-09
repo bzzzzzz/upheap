@@ -65,7 +65,15 @@ pub struct MemberDto {
     /// The member's path is `/teams/{team}/members/{username}`.
     pub username: String,
     pub display_name: String,
+    /// `""` while the member is `added`, except in your own entry.
     pub email: String,
+    /// True until the member has acted in the team: made it, joined it through an invite link or their groups, or
+    /// changed something in it since they were added. Their `email` is `""` then, except in your own entry.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub added: bool,
     pub role: RoleDto,
     /// UTC milliseconds.
     pub joined_at: i64,

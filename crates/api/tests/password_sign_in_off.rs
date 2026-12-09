@@ -251,7 +251,7 @@ async fn provider_sign_in(app: &TestApp, provider: &FakeProvider, redirect: &str
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={cookie}"))],
+            &[("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await?;
     let next = callback
@@ -266,7 +266,7 @@ async fn provider_sign_in(app: &TestApp, provider: &FakeProvider, redirect: &str
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
+            &[CSRF, ("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);

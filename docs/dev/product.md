@@ -395,8 +395,8 @@ The main view and the answer to "what should I work on?"
 | Leave a team | ✓ | ✓ (not the last admin) |
 | Add and edit items (not one another member's agent has) | ✓ | ✓ |
 | Add and edit tags, a heap's and the team's, and make a heap tag a team tag | ✓ | ✓ |
-| Edit a heap's context and links | ✓ | ✓ |
 | Send an item to their own agent, take one back from anyone's, answer a question | ✓ | ✓ |
+| Edit a heap's context and links, which agents read as their instructions and with them | | ✓ |
 | Set a heap so agents prepare what's added | | ✓ |
 | Rename the team | | ✓ |
 | Join a team through a working invite link | ✓ | ✓ |
