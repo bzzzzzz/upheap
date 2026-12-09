@@ -29,14 +29,11 @@ export function useInvitation(token: string) {
 }
 
 /**
- * Whether a failed join or registration is the invitation having changed: the link ended or was revoked, the viewer
- * was removed, or the session ended. The page then becomes the state that says so, instead of showing the error.
+ * Whether a failed join or registration is the invitation having changed: the link ended or was revoked, or the
+ * session ended. The page then becomes the state that says so, instead of showing the error.
  */
 export function isInvitationChange(error: Error): boolean {
-  return (
-    error instanceof ApiProblem &&
-    (error.status === 401 || error.code === "removed_from_team" || error.code.startsWith("invite_link_"))
-  );
+  return error instanceof ApiProblem && (error.status === 401 || error.code.startsWith("invite_link_"));
 }
 
 /** Reads the invitation again after a write that found it changed (`isInvitationChange`). */

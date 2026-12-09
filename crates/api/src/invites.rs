@@ -50,7 +50,6 @@ fn to_invitation_dto(view: InvitationView) -> InvitationDto {
     let viewer = view.viewer.map(|viewer| match viewer {
         InviteViewer::NotMember => (InviteViewerStatusDto::NotMember, None),
         InviteViewer::Member => (InviteViewerStatusDto::Member, Some(view.team.slug.as_str().to_owned())),
-        InviteViewer::Removed => (InviteViewerStatusDto::Removed, None),
     });
     InvitationDto {
         team_name: view.team.name.as_str().to_owned(),
@@ -88,7 +87,7 @@ async fn open_invite(
 
 /// Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's
 /// decision in their browser, not something a client holding a token can do for itself. The link must be working at
-/// this moment, and must not have been made before the caller was removed from the team. Answers `200` with the team
+/// this moment. Answers `200` with the team
 /// unchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps
 /// working for others.
 #[utoipa::path(post, path = "/invites/{token}/join", tag = "teams", security(("session" = [])),
@@ -97,7 +96,6 @@ async fn open_invite(
         (status = 201, description = "Joined", body = TeamDto),
         (status = 200, description = "Already in the team", body = TeamDto),
         (status = 401, description = "`unauthenticated`: no session cookie, or the request carried a bearer token", body = Problem),
-        (status = 403, description = "`removed_from_team`: removed from the team after the link was made", body = Problem),
         (status = 404, description = "No such link", body = Problem),
         (status = 409, description = "`invite_link_ended`, `invite_link_revoked` or `team_group_managed`", body = Problem),
     ))]

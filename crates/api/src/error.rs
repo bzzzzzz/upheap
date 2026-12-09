@@ -509,9 +509,6 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::InviteLink(InviteLinkError::Revoked { .. }) => {
             simple(StatusCode::CONFLICT, "invite_link_revoked", Category::Conflict)
         }
-        ServiceError::InviteLink(InviteLinkError::RemovedSinceMade { .. }) => {
-            simple(StatusCode::FORBIDDEN, "removed_from_team", Category::Permission)
-        }
         ServiceError::ResetLink(ResetLinkError::Used) => {
             simple(StatusCode::CONFLICT, "reset_link_used", Category::Conflict)
         }
