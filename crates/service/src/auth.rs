@@ -556,9 +556,10 @@ impl Services {
 
     /// While passwords are off, ends every sign-in of every local user (not a [provider
     /// account](Services::is_provider_account), so also one whose identity is at an issuer no longer configured) in
-    /// one transaction: their web sessions, OAuth token families and live personal tokens. Passwords stay, so turning passwords back on lets them sign in
-    /// again. Returns how many sessions, families and tokens ended, and 0 when passwords are on. The server runs it
-    /// at startup; a sign-in that slips in later (an older instance still running) is refused by the auth check.
+    /// one transaction: their web sessions, OAuth token families and live personal tokens. Passwords stay, so turning
+    /// passwords back on lets them sign in again. Returns how many sessions, families and tokens ended, and 0 when
+    /// passwords are on. The server runs it at startup; a sign-in that slips in later (an older instance still
+    /// running) is refused by the auth check.
     pub async fn end_local_sign_ins(&self) -> Result<u64, ServiceError> {
         if self.settings.password_sign_in {
             return Ok(0);
