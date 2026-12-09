@@ -52,6 +52,7 @@ import { HeapPath } from "../components/HeapPath";
 import { HeapSwitcher, openItemCount } from "../components/HeapSwitcher";
 import { useListSearch, ListSearchProvider } from "../components/listSearch";
 import { Logo } from "../components/Logo";
+import { NotificationsBell } from "../components/NotificationsBell";
 import { useKeyboardInset, usePhoneTabsHeight } from "../components/media";
 import { ProblemText } from "../components/ProblemText";
 import { Sheet, sheetRowClass } from "../components/Sheet";
@@ -358,9 +359,17 @@ function Sidebar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined
       <div className="hidden items-center gap-2 px-3 font-semibold tracking-tight lg:flex">
         <Logo className="size-5 text-accent" />
         Upheap
+        <NotificationsBell
+          placement="bottom start"
+          iconClass="size-4"
+          className="-my-1 -mr-2 ml-auto flex size-8 items-center justify-center rounded-lg font-normal text-ink-soft outline-none hover:bg-line/60 hover:text-ink"
+        />
       </div>
 
       <div className="flex flex-col gap-1 lg:gap-0.5 lg:border-b lg:border-line lg:pb-4">
+        <div className="lg:hidden">
+          <NotificationsBell placement="end top" iconClass="size-5" label="Alerts" className={navItemClass} />
+        </div>
         <button
           type="button"
           onClick={onFind}
@@ -487,6 +496,11 @@ function PhoneTopBar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undef
       {/* Only for a heap that is there, so a heap not found offers no link to its settings. */}
       {heap && <PhoneContextLink heapRef={heapRef} />}
       <div className="ml-auto flex shrink-0 items-center">
+        <NotificationsBell
+          placement="bottom end"
+          iconClass="size-5"
+          className="flex size-11 items-center justify-center rounded-lg text-ink-soft"
+        />
         <button
           type="button"
           onClick={onFind}

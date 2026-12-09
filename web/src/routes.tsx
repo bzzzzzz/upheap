@@ -623,9 +623,14 @@ const teamsRoute = createRoute({
 const teamRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams/$team",
+  // `leave=1` opens the Leave team confirm, which a notification links to (ux.md, Notifications); any other value means nothing.
+  validateSearch: (search: Record<string, unknown>): { leave?: 1 } => ({
+    ...(search.leave === 1 || search.leave === "1" ? { leave: 1 as const } : {}),
+  }),
   component: function TeamRoute() {
     const { team } = teamRoute.useParams();
-    return <TeamPage key={team} team={team} />;
+    const { leave } = teamRoute.useSearch();
+    return <TeamPage key={team} team={team} leaveOpen={leave === 1} />;
   },
 });
 

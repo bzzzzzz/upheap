@@ -26,6 +26,7 @@ pub mod heaps;
 pub mod items;
 pub mod me;
 pub mod moves;
+pub mod notifications;
 pub mod oauth;
 pub mod oidc;
 pub mod operators;

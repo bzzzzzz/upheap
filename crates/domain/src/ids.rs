@@ -85,6 +85,7 @@ id_type!(SavedViewId);
 id_type!(InviteLinkId);
 id_type!(ParameterId);
 id_type!(OptionId);
+id_type!(NotificationId);
 id_type!(
     /// A personal token (`domain::personal_token`).
     PersonalTokenId
@@ -102,6 +103,7 @@ mod tests {
     use crate::invite_link::InviteLinkState;
     use crate::item::{Kind, Need, Size, Stage, StateKind};
     use crate::list_view::{BlockedLayout, ChildrenMode, RemindersMode, StateMode};
+    use crate::notification::NotificationKind;
     use crate::question::{QuestionKind, QuestionState};
     use crate::run::{RunEnd, RunReached};
     use crate::step::StepState;
@@ -311,6 +313,7 @@ mod tests {
             QuestionKind,
             ["question", "request", "review", "document_review", "done_proposal"]
         );
+        pinned!(NotificationKind, ["team_added"]);
         pinned!(QuestionState, ["open", "answered", "withdrawn"]);
         pinned!(StateMode, ["pinned", "shown", "hidden"]);
         pinned!(BlockedLayout, ["grouped", "mixed"]);

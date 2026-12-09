@@ -3,7 +3,7 @@
 use domain::handle::Handle;
 use domain::team::{Membership, Role, Team};
 use domain::text::Name;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use domain::{TeamId, UserId, Version};
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
@@ -104,6 +104,33 @@ pub async fn find_membership(
         .one(db)
         .await?;
     row.map(to_membership).transpose()
+}
+
+/// The teams among `team_ids`, in no particular order. Unknown IDs are left out. For a short list, not chunked.
+pub async fn list_teams(db: &impl ConnectionTrait, team_ids: &[TeamId]) -> Result<Vec<Team>, StoreError> {
+    teams::Entity::find()
+        .filter(teams::Column::Id.is_in(team_ids.iter().map(|id| id_to_db(id.as_uuid()))))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(to_team)
+        .collect()
+}
+
+/// The teams among `team_ids` that `user_id` belongs to. For a short list, not chunked.
+pub async fn member_teams_among(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    team_ids: &[TeamId],
+) -> Result<HashSet<TeamId>, StoreError> {
+    let rows = team_members::Entity::find()
+        .filter(team_members::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(team_members::Column::TeamId.is_in(team_ids.iter().map(|id| id_to_db(id.as_uuid()))))
+        .all(db)
+        .await?;
+    rows.into_iter()
+        .map(|row| to_membership(row).map(|m| m.team_id))
+        .collect()
 }
 
 /// Every membership of `team_id`, in the order members joined.

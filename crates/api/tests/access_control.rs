@@ -38,6 +38,9 @@ enum Access {
     SignedInWithMail,
     /// Any signed-in user; nothing is scoped to a team.
     SignedIn,
+    /// Any signed-in user, on a row of their own. The target is a row nobody has, so every signed-in caller gets
+    /// `not_found`; `notifications.rs` tests the endpoint itself.
+    SignedInOwnRow,
     /// Operators only. Nobody here is one, so every signed-in caller gets `not_found`; `operators.rs` tests the
     /// endpoints themselves.
     Operator,
@@ -146,6 +149,8 @@ enum Target {
     PersonalToken,
     /// A team the caller never blocked, by its ID, in `{team}`.
     TeamBlock,
+    /// A notification nobody has, in `{notification}`.
+    Notification,
     /// A lookup text in the query string.
     UserQuery,
     /// The CLI's authorization request in the query string.
@@ -284,7 +289,9 @@ struct Endpoint {
 }
 
 fn endpoints() -> Vec<Endpoint> {
-    use Access::{Heap, Mail, Operator, Provider, Public, SharedTeam, SignedIn, SignedInWithMail, Team};
+    use Access::{
+        Heap, Mail, Operator, Provider, Public, SharedTeam, SignedIn, SignedInOwnRow, SignedInWithMail, Team,
+    };
     use Permission::{ConfigureHeap, EditItems, LeaveTeam, ManageHeaps, ManageTeam, ViewHeap, ViewTeam};
     let view = Heap {
         permission: ViewHeap,
@@ -568,6 +575,30 @@ fn endpoints() -> Vec<Endpoint> {
             Target::TeamBlock,
             RequestBody::Empty,
             StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::GET,
+            "/me/notifications",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/me/notifications/acknowledge",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/me/notifications/{notification}/acknowledge",
+            SignedInOwnRow,
+            Target::Notification,
+            RequestBody::Empty,
+            StatusCode::OK,
         ),
         row(
             Method::POST,
@@ -1635,6 +1666,7 @@ fn expected_outcome(endpoint: &Endpoint, caller: Caller, archived: bool) -> Outc
         }
         Access::SignedInWithMail => return Outcome::problem(StatusCode::NOT_FOUND, "not_found"),
         Access::SignedIn
+        | Access::SignedInOwnRow
         | Access::Operator
         | Access::Heap { .. }
         | Access::Team { .. }
@@ -1644,7 +1676,7 @@ fn expected_outcome(endpoint: &Endpoint, caller: Caller, archived: bool) -> Outc
         {
             return Outcome::problem(StatusCode::UNAUTHORIZED, "unauthenticated");
         }
-        Access::Operator => return Outcome::problem(StatusCode::NOT_FOUND, "not_found"),
+        Access::Operator | Access::SignedInOwnRow => return Outcome::problem(StatusCode::NOT_FOUND, "not_found"),
         Access::SignedIn => return Outcome::success(endpoint.success),
         Access::OwnRun => {
             return if matches!(caller, Caller::Outsider) {
@@ -2497,6 +2529,11 @@ impl World {
             }
             Target::TeamBlock => {
                 path = endpoint.path.replace("{team}", "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f41");
+            }
+            Target::Notification => {
+                path = endpoint
+                    .path
+                    .replace("{notification}", "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f42");
             }
             Target::UserQuery => path.push_str("?query=example"),
             Target::AuthorizationQuery => path.push_str(&format!(

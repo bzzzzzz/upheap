@@ -99,7 +99,8 @@ What it is not:
 6. Users join a team in two ways: an admin picks an existing user, who is added directly, or the person comes
    through one of the team's invite links (Invite links). A group-managed team takes neither (Group-managed teams §1).
    A member can leave and block that team from adding them again, and lift the block later; joining through the
-   team's invite link lifts it too.
+   team's invite link lifts it too. A person an admin added directly is told in the app, under a bell, the next time
+   they open it.
 7. A team admin can make any other member an admin, remove admin rights from another admin, and remove another admin
    from the team.
 8. A team always has at least one admin. The last admin can't leave, be demoted or be removed until another member
@@ -233,6 +234,7 @@ What it is not:
    back to send it when its blocker is done.
 8. Nothing reaches the person unless they look: a question, a finished task and an agent's progress all wait in
    Upheap. The person can see what their agent has done across their heaps as one short history of results.
+   Notifications in the app wait under the bell until the person marks them seen; nothing is sent.
 
 ## Review
 

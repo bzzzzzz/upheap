@@ -57,7 +57,7 @@ const nameFormClasses: NameFormClasses = {
  * A team's heaps, tags and members, by its slug `team` (S-team: WideTeam, PhoneTeam). What each person can change comes from
  * `allowed_actions`, so a personal team shows no member controls, no link name and no Rename.
  */
-export function TeamPage({ team: slug }: { team: string }) {
+export function TeamPage({ team: slug, leaveOpen = false }: { team: string; leaveOpen?: boolean }) {
   const team = useTeam(slug);
   const phone = useMedia(PHONE);
 
@@ -84,7 +84,7 @@ export function TeamPage({ team: slug }: { team: string }) {
       <TagsSection team={data} />
       <ParametersSection team={data} />
       <MembersSection team={data} phone={phone} />
-      <LeaveTeam team={data} />
+      <LeaveTeam team={data} open={leaveOpen} />
     </main>
   );
 }
@@ -1163,11 +1163,28 @@ function AddMember({ team, phone }: { team: Team; phone: boolean }) {
   );
 }
 
-function LeaveTeam({ team }: { team: Team }) {
+/**
+ * `open` is a one-shot signal from a link (ux.md, Notifications): it opens the confirm and is then taken off the
+ * address, so Cancel, a reload or Back don't open it again, and the same link works again on this page.
+ */
+function LeaveTeam({ team, open }: { team: Team; open: boolean }) {
   const leave = useLeaveTeam(team);
+  const navigate = useNavigate();
   const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation();
   const [blockAdds, setBlockAdds] = useState(false);
   const blockAddsHintId = useId();
+  useEffect(() => {
+    if (!open) return;
+    ask();
+    void navigate({
+      to: "/teams/$team",
+      params: { team: team.slug },
+      search: (previous) => ({ ...previous, leave: undefined }),
+      replace: true,
+    });
+    // `ask` is new on every render; the signal alone decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!team.allowed_actions.includes("leave")) {
     // Only worth saying where someone else could be made an admin.

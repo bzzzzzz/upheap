@@ -14,6 +14,7 @@ import {
   heapRecordKeys,
   invalidateMe,
   invalidateTeam,
+  notificationsKey,
 } from "./keys";
 
 /** The team whose slug is `team`. */
@@ -144,6 +145,7 @@ export function useLeaveTeam(team: Team) {
         }
       }
       await invalidateMe(queryClient);
+      await queryClient.invalidateQueries({ queryKey: notificationsKey });
       if (blockAdds) await queryClient.invalidateQueries({ queryKey: teamBlocksKey });
     },
   });

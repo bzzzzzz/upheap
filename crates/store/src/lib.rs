@@ -21,6 +21,7 @@ pub mod identities;
 pub mod invite_links;
 pub mod items;
 mod migration;
+pub mod notifications;
 pub mod oauth;
 pub mod oidc_sign_ins;
 pub mod parameters;
