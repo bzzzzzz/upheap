@@ -19,7 +19,7 @@ Set up by hand on 2026-11-08:
 | Cloud Run service | `upheap`, public, 1 CPU and 512 MiB, 80 requests per instance, at most 3 instances, startup probe on `/readyz`, startup CPU boost |
 | Configuration | `DATABASE_URL` from the Secret Manager secret `upheap-database-url` (Neon's pooled URL, `sslmode=require`), `BASE_URL=https://upheap.barbashov.dev`, `DATABASE_MAX_CONNECTIONS=3`, `ALLOW_REGISTRATION=false` |
 | Domain | `upheap.barbashov.dev`, a Cloud Run domain mapping; DNS has a `CNAME` from `upheap` to `ghs.googlehosted.com` |
-| Runtime identity | The default compute service account, with `secretmanager.secretAccessor` on the secret |
+| Runtime identity | The service account `upheap-run`, whose only role is `secretmanager.secretAccessor` on the secret; it has none on the project |
 
 Every deploy pushes an image, so without cleanup the repository grows with each merge, and Artifact Registry's free
 tier holds 0.5 GB. The cleanup is tight because this is still a test deployment: the 10 newest images bound how
@@ -44,7 +44,15 @@ hand from the Actions tab, without waiting for CI.
 It builds the Docker image on the GitHub runner, pushes it to Artifact Registry, and runs `gcloud run deploy` with
 every setting in the table above, so a manual change to one of them is undone on the next deploy: change the
 workflow instead. Settings the workflow doesn't list keep their value on the service, and so does the public
-(`allUsers`) binding, which isn't part of a revision.
+(`allUsers`) binding, which isn't part of a revision. Environment variables and secrets are added to the service's
+set rather than replacing it, so one set by hand, such as `MAIL_URL` or a sign-in provider's settings, survives a
+deploy. A secret one belongs in Secret Manager, readable by `upheap-run`, and goes on the service with
+`gcloud run services update upheap --region=us-west1 --update-secrets=NAME=secret:latest`. Taking one off is
+`--remove-env-vars` or `--remove-secrets` on the same command; dropping it from the workflow doesn't.
+
+The service runs as its own service account, `upheap-run`, rather than the project's default compute account, so
+code running in the server, or anything that reaches the metadata server through it, gets a token that can read the
+database URL and nothing else in the project.
 
 The workflow signs in through Workload Identity Federation, not a service-account key in a repository secret:
 GitHub's OIDC token is exchanged for the `github-deploy` service account, so there is no key to leak or rotate. Only `deploy.yml`, run from `main`
@@ -58,6 +66,7 @@ with no cache ([Pinned inputs and advisories](#pinned-inputs-and-advisories)).
 PROJECT_ID=upheap
 PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
 DEPLOY_SA=github-deploy@$PROJECT_ID.iam.gserviceaccount.com
+RUN_SA=upheap-run@$PROJECT_ID.iam.gserviceaccount.com
 REPO=bzzzzzz/upheap
 REPO_ID=$(gh api repos/$REPO --jq .id)
 
@@ -77,8 +86,12 @@ cat > /tmp/cleanup.json <<'EOF'
 ]
 EOF
 gcloud artifacts repositories set-cleanup-policies upheap --location=us-west1 --policy=/tmp/cleanup.json --no-dry-run
-# Lets the deploy start revisions that run as the runtime service account.
-gcloud iam service-accounts add-iam-policy-binding $PROJECT_NUMBER-compute@developer.gserviceaccount.com \
+# The runtime identity: reads the database URL and nothing else. The deploy may start revisions that run as it, and
+# as no other account.
+gcloud iam service-accounts create upheap-run --display-name="Upheap server runtime"
+gcloud secrets add-iam-policy-binding upheap-database-url \
+  --member=serviceAccount:$RUN_SA --role=roles/secretmanager.secretAccessor
+gcloud iam service-accounts add-iam-policy-binding $RUN_SA \
   --member=serviceAccount:$DEPLOY_SA --role=roles/iam.serviceAccountUser
 
 gcloud iam workload-identity-pools create github --location=global --display-name=GitHub
@@ -93,7 +106,6 @@ gcloud iam service-accounts add-iam-policy-binding $DEPLOY_SA --role=roles/iam.w
 gcloud beta run domain-mappings create --service=upheap --domain=upheap.barbashov.dev --region=us-west1
 
 gh variable set GCP_PROJECT_ID --body $PROJECT_ID
-gh variable set GCP_PROJECT_NUMBER --body $PROJECT_NUMBER
 gh variable set GCP_REGION --body us-west1
 gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body $DEPLOY_SA
 gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER \
@@ -190,29 +202,27 @@ links already mailed and pasted around, so Upheap doesn't do it yet.
 
 ### In production
 
-Checked 2026-12-07. Cloud Run writes every request, path and `Referer` included, to the log
+Checked 2026-12-08. Cloud Run writes every request, path and `Referer` included, to the log
 `run.googleapis.com/requests` in the project's `_Default` log bucket, kept 30 days and copied nowhere else (the
 project has only the `_Default` and `_Required` sinks). Cloud Run can't mask a field. Reading the log takes
-`logging.logEntries.list` on the project, and these have it:
-
-| Who | Through |
-| --- | --- |
-| The owner | `roles/owner` on the project, and organization admin above it |
-| The default compute service account, the service's runtime identity | `roles/cloudbuild.builds.builder` on the project |
-| The Cloud Build service account | `roles/cloudbuild.builds.builder` on the project |
+`logging.logEntries.list` on the project, and only the owner has it, through `roles/owner` on the project and
+organization admin above it. The project's other bindings are Google's service agents, which act only for their own
+service.
 
 Nobody else has a role on the project or the organization, and the log bucket's views have no grants of their own.
-The runtime identity's access means code running in the service can read the log, and so can a change merged to
-`main`, since `github-deploy` may start revisions that run as that account. Removing the role from the compute service
-account, if nothing in the project needs it, closes that. To leave these requests out of the log altogether, exclude
-them from the `_Default` sink:
+The runtime identity, `upheap-run`, has no role on the project, so code running in the service can't read the log,
+and neither can a change merged to `main` that starts a revision as it. Until 2026-12-08 the default compute account
+and the Cloud Build service account both had `roles/cloudbuild.builds.builder`, which can read it. Nothing uses
+Cloud Build, so both roles were removed. A build would now need a service account given its own roles.
+
+To leave these requests out of the log altogether, exclude them from the `_Default` sink:
 
 ```sh
 gcloud logging sinks update _Default --add-exclusion=name=sign-in-links,filter='log_id("run.googleapis.com/requests") AND (httpRequest.requestUrl=~"/(reset|confirm|change-email|invite)/|/api/v1/(password-resets|email-confirmations|email-changes|invites)/" OR httpRequest.referer=~"/(reset|confirm|change-email|invite)/")'
 ```
 
-Neither is done today. Re-check the list after any change to the project's IAM:
-`gcloud projects get-iam-policy upheap` and `gcloud logging sinks list`.
+That isn't done: only the owner can read the log, and those requests help when a link doesn't work. Re-check the
+list after any change to the project's IAM: `gcloud projects get-iam-policy upheap` and `gcloud logging sinks list`.
 
 ## Rolling back
 
