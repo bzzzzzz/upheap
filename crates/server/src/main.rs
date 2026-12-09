@@ -130,6 +130,10 @@ async fn run(config: Config) -> anyhow::Result<()> {
         .end_local_sign_ins()
         .await
         .context("can't end local sign-ins")?;
+    services
+        .cap_provider_personal_tokens()
+        .await
+        .context("can't cap provider personal tokens")?;
     let cookies = CookieSettings {
         secure: config.https(),
         max_age: StdDuration::from_secs(u64::from(config.session_ttl_days) * 24 * 60 * 60),

@@ -2163,7 +2163,7 @@
             }
           },
           "422": {
-            "description": "`field_empty` or `invalid_fields` (`field` `name`)",
+            "description": "`field_empty` or `invalid_fields` (`field` `name`), or `token_expiry_not_offered`: `never` for a provider account",
             "content": {
               "application/json": {
                 "schema": {
@@ -3063,6 +3063,67 @@
           },
           "409": {
             "description": "`own_account`: the caller's own account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/operator/accounts/{user_id}/free-address": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Takes the address off a local account whose address isn't confirmed, so its owner can sign in with it at the\nprovider. The address becomes a placeholder, the account's mailed links are cancelled, and the account keeps its\ndata and stays unconfirmed. For operators only.",
+        "operationId": "free_address",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The account's `id`, from the list.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The address is freed"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller isn't an operator, or there is no such account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`address_confirmed`: whoever confirmed it owns it; `account_provider_managed`: the sign-in provider owns the account",
             "content": {
               "application/json": {
                 "schema": {
@@ -18868,21 +18929,20 @@
           "display_name",
           "email",
           "kind",
-          "confirmed",
+          "address",
           "deactivated",
           "operator",
           "allowed_actions"
         ],
         "properties": {
+          "address": {
+            "$ref": "#/components/schemas/OperatorAddressState"
+          },
           "allowed_actions": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OperatorAccountAction"
             }
-          },
-          "confirmed": {
-            "type": "boolean",
-            "description": "Whether the address is confirmed."
           },
           "deactivated": {
             "type": "boolean",
@@ -18930,6 +18990,7 @@
         "description": "What the caller may do about an account in the list.",
         "enum": [
           "make_reset_link",
+          "free_address",
           "deactivate",
           "reactivate",
           "end_sign_ins",
@@ -18950,6 +19011,15 @@
             }
           }
         }
+      },
+      "OperatorAddressState": {
+        "type": "string",
+        "description": "Whether an account's address was checked.",
+        "enum": [
+          "confirmed",
+          "unconfirmed",
+          "not_verified"
+        ]
       },
       "OperatorResetLink": {
         "type": "object",
@@ -19525,9 +19595,17 @@
         "type": "object",
         "description": "The caller's live personal tokens, newest first.",
         "required": [
-          "tokens"
+          "tokens",
+          "expiries"
         ],
         "properties": {
+          "expiries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalTokenExpiry"
+            },
+            "description": "The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that\nsigns in through the provider, whose tokens must expire."
+          },
           "tokens": {
             "type": "array",
             "items": {

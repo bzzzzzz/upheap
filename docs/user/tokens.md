@@ -18,5 +18,9 @@ is refused with exit 2 before a request is made, `auth login` included, so a com
 To use a token with another server, set `UPHEAP_SERVER` to it.
 
 A token can do anything you can, until it expires or you revoke it on the same page. Changing or resetting your
-password revokes all of them. When the server refuses the token, the command exits 6 and says whether it was revoked,
-has expired or isn't one the server knows.
+password revokes all of them. When the server refuses the token, the command exits 6 and says whether it was
+revoked, has expired or isn't one the server knows.
+
+If you sign in through your organisation's provider, a token lasts 30 days, 90 days or a year ("never" isn't
+offered), so it can't outlive your removal there. A never-expiring token you made earlier was given an end a year
+after the server next started.

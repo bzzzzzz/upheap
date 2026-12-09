@@ -14,6 +14,7 @@ use common::{CSRF, TestApp, TestResponse};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
+use service::operators::Operator;
 
 const EMAIL: &str = "sam@example.test";
 
@@ -413,6 +414,44 @@ async fn an_email_of_a_local_account_is_refused_and_nothing_is_made() -> Result<
     expect_that!(h.app.count_rows("users").await?, eq(users));
     expect_that!(h.app.count_rows("user_identities").await?, eq(0));
     expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_unconfirmed_local_account_holds_the_address_until_an_operator_frees_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let h = harness().await?;
+    let app = h.plain.with_mail_and_oidc(dir.path(), h.provider.settings()?)?;
+    let h = Harness { app, ..h };
+    let registered = h
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({
+                "email": EMAIL,
+                "username": "squatter",
+                "display_name": "Local Sam",
+                "password": "a long test password",
+            })),
+        )
+        .await?;
+    expect_that!(registered.status, eq(StatusCode::ACCEPTED), "{}", registered.body);
+    let squatter = h.app.services.find_account_by_login("squatter").await?;
+
+    let started = begin(&h.app, None).await?;
+    let refused = finish(&h, &started, sam()).await?;
+    expect_that!(location(&refused)?, starts_with(refusal_location("email_taken")));
+
+    h.app
+        .services
+        .free_account_address(Operator::Server, squatter.id)
+        .await?;
+    let started = begin(&h.app, None).await?;
+    let answered = finish(&h, &started, sam()).await?;
+    expect_that!(location(&answered)?, eq(&format!("{APP_URL}/login/provider")));
     Ok(())
 }
 

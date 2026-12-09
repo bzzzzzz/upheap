@@ -61,6 +61,11 @@ async fn local_sign_ins(on: &TestApp, email: &str) -> Result<SignIns> {
     })
 }
 
+async fn user_id(app: &TestApp, session: &str) -> Result<String> {
+    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+    Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
+}
+
 async fn me_status(app: &TestApp, sign_ins: &SignIns) -> Result<[StatusCode; 3]> {
     Ok([
         app.send(Method::GET, "/api/v1/me", Some(&sign_ins.session), None)
@@ -226,6 +231,28 @@ async fn ending_local_sign_ins_is_kept_when_passwords_come_back() -> Result<()> 
     Ok(())
 }
 
+#[gtest]
+#[tokio::test]
+async fn an_old_issuers_account_counts_as_local() -> Result<()> {
+    let h = harness().await?;
+    let old = local_sign_ins(&h.on, "kim@example.test").await?;
+    let kim = user_id(&h.on, &old.session).await?;
+    h.on.link_identity(&kim, "https://old-issuer.example.test/", "subject-kim")
+        .await?;
+    let current = local_sign_ins(&h.on, "joe@example.test").await?;
+    let joe = user_id(&h.on, &current.session).await?;
+    h.on.link_identity(&joe, &h.provider.issuer, "subject-joe").await?;
+
+    // The auth check refuses the old issuer's account before startup ends anything.
+    expect_that!(me_status(&h.off, &old).await?, eq([StatusCode::UNAUTHORIZED; 3]));
+    expect_that!(me_status(&h.off, &current).await?, eq([StatusCode::OK; 3]));
+
+    expect_that!(h.off.services.end_local_sign_ins().await?, eq(3));
+    expect_that!(me_status(&h.on, &old).await?, eq([StatusCode::UNAUTHORIZED; 3]));
+    expect_that!(me_status(&h.off, &current).await?, eq([StatusCode::OK; 3]));
+    Ok(())
+}
+
 /// Signs Sam in through the provider on `app`, with the username step, and returns the session.
 async fn provider_sign_in(app: &TestApp, provider: &FakeProvider, redirect: &str) -> Result<String> {
     let started = app
@@ -326,4 +353,63 @@ async fn the_provider_data_says_whether_passwords_are_on() -> Result<()> {
     expect_that!(off.body["password_sign_in"], eq(&Value::Bool(false)));
     expect_that!(still_on.body["password_sign_in"], eq(&Value::Bool(true)));
     Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn ending_another_issuers_accounts_logs_a_warning() -> Result<()> {
+    let h = harness().await?;
+    local_sign_ins(&h.on, "sam@example.test").await?;
+    let current = local_sign_ins(&h.on, "joe@example.test").await?;
+    let joe = user_id(&h.on, &current.session).await?;
+    h.on.link_identity(&joe, &h.provider.issuer, "subject-joe").await?;
+    let old = local_sign_ins(&h.on, "kim@example.test").await?;
+    let kim = user_id(&h.on, &old.session).await?;
+
+    // A local account and one at the configured issuer: nothing to warn about.
+    let log = warnings_while(h.off.services.end_local_sign_ins()).await?;
+    expect_that!(log, not(contains_substring("another issuer")));
+
+    h.on.link_identity(&kim, "https://old-issuer.example.test/", "subject-kim")
+        .await?;
+    let log = warnings_while(h.off.services.end_local_sign_ins()).await?;
+    expect_that!(log, contains_substring("another issuer"));
+    expect_that!(log, contains_substring("accounts=1"));
+    expect_that!(
+        log,
+        contains_substring(format!("issuer=\"{}\"", h.provider.issuer).as_str())
+    );
+    expect_that!(log, not(contains_substring("kim@example.test")));
+    Ok(())
+}
+
+/// The warnings logged on this thread while `work` runs, as plain text. The test runtime runs on one thread, so the
+/// thread's subscriber sees everything `work` logs.
+async fn warnings_while<T>(work: impl Future<Output = Result<T, service::ServiceError>>) -> Result<String> {
+    #[derive(Clone, Default)]
+    struct Buffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .map_err(|_| std::io::Error::other("poisoned"))?
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buffer = Buffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    work.await?;
+    drop(guard);
+    let bytes = buffer.0.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
+    Ok(String::from_utf8(bytes)?)
 }

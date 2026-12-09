@@ -56,6 +56,20 @@ export function useDeactivateAccount() {
   });
 }
 
+/** Takes the address off an unconfirmed local account. Repeating it is harmless while the account is unconfirmed. */
+export function useFreeAddress() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (account: OperatorAccount) =>
+      ensureOk(
+        await api.POST("/api/v1/operator/accounts/{user_id}/free-address", {
+          params: { path: { user_id: account.id } },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: accountsKey }),
+  });
+}
+
 /** Ends every sign-in of an account, which stays on. Repeating it is harmless: it answers how many ended this time. */
 export function useEndSignIns() {
   const queryClient = useQueryClient();

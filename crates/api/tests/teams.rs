@@ -593,7 +593,7 @@ fn found(response: &TestResponse) -> Vec<(String, Value)> {
 
 #[gtest]
 #[tokio::test]
-async fn admins_find_users_by_the_start_of_a_name_or_by_a_whole_email() -> Result<()> {
+async fn admins_find_users_by_the_start_of_a_name_or_a_username_but_without_mail_not_by_email() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada Lovelace").await?;
@@ -613,6 +613,7 @@ async fn admins_find_users_by_the_start_of_a_name_or_by_a_whole_email() -> Resul
     let by_last_name = find("HOPPER").await?;
     let inside_a_word = find("opper").await?;
     let by_email = find("Grace@Navy.test").await?;
+    let by_username = find("grace").await?;
     let start_of_an_email = find("grace@n").await?;
     let email_without_local_part = find("%40navy").await?;
     let email_text_without_at = find("example.test").await?;
@@ -625,10 +626,8 @@ async fn admins_find_users_by_the_start_of_a_name_or_by_a_whole_email() -> Resul
     let grace = || ("Grace Hopper".to_owned(), json!(null));
     expect_that!(found(&by_last_name), elements_are![eq(&grace())]);
     expect_that!(found(&inside_a_word), is_empty());
-    expect_that!(
-        found(&by_email),
-        elements_are![eq(&("Grace Hopper".to_owned(), json!("grace@navy.test")))]
-    );
+    expect_that!(found(&by_email), is_empty());
+    expect_that!(found(&by_username), elements_are![eq(&grace())]);
     expect_that!(found(&start_of_an_email), is_empty());
     expect_that!(found(&email_without_local_part), is_empty());
     expect_that!(found(&email_text_without_at), is_empty());

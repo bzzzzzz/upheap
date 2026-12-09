@@ -41,10 +41,23 @@ Try again. The server refuses password sign-in, sign-up (also through an invite 
 reset-link`. Joining
 a team by invite link as a provider user keeps working.
 
-At every startup with the setting off, the server ends the sign-ins of every local account (one with no provider
-identity): its web sessions, OAuth sign-ins and personal tokens. A sign-in an older instance still running with
-passwords on makes later is refused on each request. Passwords stay in the database. A person who has a local account
-and signs in through the provider with its email is refused, not linked, and is told to ask whoever runs the server.
+At every startup with the setting off, the server ends the sign-ins of every local account (one with no identity at
+the issuer configured now): its web sessions, OAuth sign-ins and personal tokens. A sign-in an older instance still
+running with passwords on makes later is refused on each request. Passwords stay in the database. A person who has a
+local account and signs in through the provider with its email is refused, not linked, and is told to ask whoever runs
+the server.
+
+This refusal (`email_taken`) comes with password sign-in on as well. When someone tells you of it, find the account
+holding the address with `upheap-server user list`:
+
+- **It is theirs.** They sign in with its password, or with a reset link you make
+  ([accounts.md](accounts.md#resetting-a-password)) while password sign-in is on.
+- **It is unconfirmed and someone else's**, such as an account registered under their address that never opened the
+  mailed link. Free the address with `upheap-server user free-address <username>` or Free address on the Accounts page
+  ([accounts.md](accounts.md#operators-and-accounts)); their next provider sign-in then works.
+- **It is confirmed.** It can't be freed: whoever opened the link mailed to that address owns it. Talk to that
+  account's owner. An account made while the server had no mail counts as confirmed too, so on a server without mail
+  no account's address can be freed.
 
 If the provider is down nobody can sign in, and people already signed in through it stay signed in. To let local
 accounts in again, set the variable back to `true` (or unset it) and restart. They sign in with their passwords, and
@@ -56,10 +69,17 @@ wait for it.
 An account is the provider's when it has an identity at the issuer configured now (`UPHEAP_OIDC_ISSUER`, or
 `UPHEAP_PROXY_AUTH_ISSUER`). Move to a provider with another issuer, or to none, and the accounts of the old one are
 local again: they can sign in with a password if they have one, ask for a password reset, which is how one without a
-password gets back in, and you can [deactivate](accounts.md) them. [Provider only](#provider-only) is the exception:
-there an identity at any issuer keeps an account from counting as local, so startup doesn't end their sign-ins. A
-person who signs in through the new provider with the same email is refused, not linked, as any local account is.
-Moving back to the old issuer makes them the provider's again.
+password gets back in, and you can [deactivate](accounts.md) them. A person who signs in through the new provider with
+the same email is refused, not linked, as any local account is. Moving back to the old issuer makes them the
+provider's again. With [provider only](#provider-only) on, the next startup ends the old issuer's accounts' sign-ins,
+as it does for every local account, and their sessions and tokens stop working at once. They get back in only when
+you move back to the old issuer or, with an OpenID Connect provider, turn passwords on; behind a sign-on proxy, where
+passwords must stay off, only moving back works.
+
+The issuer is compared byte for byte, so a small edit (a trailing slash, another realm path) is a move to another
+issuer too. When startup ends the sign-ins of accounts whose identities are all at another issuer, it logs a warning
+with how many there are and the issuer configured now. Seeing it after an edit you didn't mean as a move says the
+issuer value is wrong: put it back as it was. The sign-ins it ended stay ended.
 
 ## Behind a sign-on proxy
 
@@ -149,8 +169,14 @@ admin out, the team shows that it has no admin; see [Making a team admin](accoun
 
 The provider is asked only at a browser sign-in, so removing someone there ends nothing in Upheap by itself: their web
 sessions last until they expire, a command-line sign-in renews itself while it is used at least every 30 days, and a
-personal token lasts until its expiry. Behind a sign-on proxy that lets bearer tokens through, those tokens pass the
-proxy too.
+personal token lasts until its expiry, which for a provider account is a year at most. Behind a sign-on proxy that
+lets bearer tokens through, those tokens pass the proxy too.
+
+A provider account's command-line sign-in ends 90 days after it started, however often it is used: then the person
+runs `upheap auth login` again. That goes through the browser, but a web session still open there approves it without
+asking the provider. So with nothing done in Upheap, a removed person's command-line access ends at the latest 90 days
+after their web sessions do, which last `SESSION_TTL_DAYS` ([configuration](configuration.md)). A local
+account's sign-in has no such limit.
 
 A provider account's command-line sign-in ends 90 days after the person last signed in through the provider in the
 browser, however often it is used: then the person runs `upheap auth login` again. A web session still open can approve

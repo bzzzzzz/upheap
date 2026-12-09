@@ -942,6 +942,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/accounts/{user_id}/free-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Takes the address off a local account whose address isn't confirmed, so its owner can sign in with it at the
+         *     provider. The address becomes a placeholder, the account's mailed links are cancelled, and the account keeps its
+         *     data and stays unconfirmed. For operators only.
+         */
+        post: operations["free_address"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/accounts/{user_id}/history": {
         parameters: {
             query?: never;
@@ -4966,9 +4987,8 @@ export interface components {
         };
         /** @description An account in the operator's list. */
         OperatorAccount: {
+            address: components["schemas"]["OperatorAddressState"];
             allowed_actions: components["schemas"]["OperatorAccountAction"][];
-            /** @description Whether the address is confirmed. */
-            confirmed: boolean;
             /** @description Whether an operator turned the account off, or the provider turned a provider account off over SCIM. */
             deactivated: boolean;
             display_name: string;
@@ -4991,11 +5011,16 @@ export interface components {
          * @description What the caller may do about an account in the list.
          * @enum {string}
          */
-        OperatorAccountAction: "make_reset_link" | "deactivate" | "reactivate" | "end_sign_ins" | "history";
+        OperatorAccountAction: "make_reset_link" | "free_address" | "deactivate" | "reactivate" | "end_sign_ins" | "history";
         /** @description Every account on the server, by display name ignoring case, then username. */
         OperatorAccountList: {
             accounts: components["schemas"]["OperatorAccount"][];
         };
+        /**
+         * @description Whether an account's address was checked.
+         * @enum {string}
+         */
+        OperatorAddressState: "confirmed" | "unconfirmed" | "not_verified";
         /** @description A reset link just made. This is the only time it is shown. */
         OperatorResetLink: {
             /**
@@ -5252,6 +5277,11 @@ export interface components {
         PersonalTokenExpiry: "30_days" | "90_days" | "1_year" | "never";
         /** @description The caller's live personal tokens, newest first. */
         PersonalTokenList: {
+            /**
+             * @description The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that
+             *     signs in through the provider, whose tokens must expire.
+             */
+            expiries: components["schemas"]["PersonalTokenExpiry"][];
             tokens: components["schemas"]["PersonalToken"][];
         };
         /** @description A personal token just made. */
@@ -6715,6 +6745,7 @@ export type OidcRegistered = components['schemas']['OidcRegistered'];
 export type OperatorAccount = components['schemas']['OperatorAccount'];
 export type OperatorAccountAction = components['schemas']['OperatorAccountAction'];
 export type OperatorAccountList = components['schemas']['OperatorAccountList'];
+export type OperatorAddressState = components['schemas']['OperatorAddressState'];
 export type OperatorResetLink = components['schemas']['OperatorResetLink'];
 export type OptionArrangement = components['schemas']['OptionArrangement'];
 export type OriginInput = components['schemas']['OriginInput'];
@@ -8301,7 +8332,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `field_empty` or `invalid_fields` (`field` `name`) */
+            /** @description `field_empty` or `invalid_fields` (`field` `name`), or `token_expiry_not_offered`: `never` for a provider account */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8911,6 +8942,54 @@ export interface operations {
                 };
             };
             /** @description `own_account`: the caller's own account */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    free_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's `id`, from the list. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address is freed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't an operator, or there is no such account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `address_confirmed`: whoever confirmed it owns it; `account_provider_managed`: the sign-in provider owns the account */
             409: {
                 headers: {
                     [name: string]: unknown;
