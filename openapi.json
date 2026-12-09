@@ -2163,7 +2163,7 @@
             }
           },
           "422": {
-            "description": "`field_empty` or `invalid_fields` (`field` `name`)",
+            "description": "`field_empty` or `invalid_fields` (`field` `name`), or `token_expiry_not_offered`: `never` for a provider account",
             "content": {
               "application/json": {
                 "schema": {
@@ -19595,9 +19595,17 @@
         "type": "object",
         "description": "The caller's live personal tokens, newest first.",
         "required": [
-          "tokens"
+          "tokens",
+          "expiries"
         ],
         "properties": {
+          "expiries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalTokenExpiry"
+            },
+            "description": "The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that\nsigns in through the provider, whose tokens must expire."
+          },
           "tokens": {
             "type": "array",
             "items": {

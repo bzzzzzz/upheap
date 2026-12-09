@@ -141,6 +141,9 @@ pub enum ServiceError {
     /// Making a personal token for a user who has the most live ones they may.
     #[error("you have {max} live personal tokens, the most you can have; revoke one first")]
     TooManyPersonalTokens { max: u64 },
+    /// Making a personal token that never expires for a provider account, whose tokens must expire.
+    #[error("A provider account's token must expire: pick 30 days, 90 days or 1 year.")]
+    TokenExpiryNotOffered,
     /// Making a heap in a team that has the most heaps it may.
     #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
     TooManyHeaps,
