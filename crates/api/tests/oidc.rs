@@ -60,7 +60,7 @@ fn assert_signed_out_without_provider(response: &TestResponse) {
     expect_that!(response.status, eq(StatusCode::NO_CONTENT));
     expect_that!(response.body, eq(&Value::Null));
     expect_that!(
-        set_cookies(response, "heap_session"),
+        set_cookies(response, "__Host-heap_session"),
         elements_are![contains_substring("Max-Age=0")]
     );
 }
@@ -69,7 +69,7 @@ fn assert_signed_out_without_provider(response: &TestResponse) {
 fn logout_query(h: &Harness, response: &TestResponse) -> Result<HashMap<String, String>> {
     expect_that!(response.status, eq(StatusCode::OK), "{}", response.body);
     expect_that!(
-        set_cookies(response, "heap_session"),
+        set_cookies(response, "__Host-heap_session"),
         elements_are![contains_substring("Max-Age=0")]
     );
     let url = response.body["provider_logout_url"].as_str().context("no URL")?;
@@ -144,7 +144,7 @@ async fn begin(app: &TestApp, redirect: Option<&str>) -> Result<Started> {
 }
 
 async fn callback(app: &TestApp, cookie: Option<&str>, query: &str) -> Result<TestResponse> {
-    let cookie = cookie.map(|value| format!("upheap_oidc={value}"));
+    let cookie = cookie.map(|value| format!("__Host-upheap_oidc={value}"));
     let headers: Vec<(&str, &str)> = cookie.iter().map(|cookie| ("cookie", cookie.as_str())).collect();
     app.send_with(
         Method::GET,
@@ -169,7 +169,7 @@ async fn pending(app: &TestApp, cookie: &str) -> Result<TestResponse> {
         "/api/v1/auth/oidc/pending",
         None,
         None,
-        &[("cookie", &format!("upheap_oidc={cookie}"))],
+        &[("cookie", &format!("__Host-upheap_oidc={cookie}"))],
     )
     .await
 }
@@ -180,7 +180,7 @@ async fn register(app: &TestApp, cookie: &str, username: &str) -> Result<TestRes
         "/api/v1/auth/oidc/register",
         None,
         Some(json!({ "username": username })),
-        &[CSRF, ("cookie", &format!("upheap_oidc={cookie}"))],
+        &[CSRF, ("cookie", &format!("__Host-upheap_oidc={cookie}"))],
     )
     .await
 }
@@ -241,11 +241,11 @@ async fn a_new_person_picks_a_username_even_when_registration_is_closed() -> Res
 
     let started = begin(&h.app, None).await?;
     expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(0));
-    let cookies = set_cookies(&started.response, "upheap_oidc");
+    let cookies = set_cookies(&started.response, "__Host-upheap_oidc");
     expect_that!(
         cookies,
         elements_are![eq(&format!(
-            "upheap_oidc={}; Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=900; Secure",
+            "__Host-upheap_oidc={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900; Secure",
             started.cookie
         ))]
     );
@@ -257,7 +257,7 @@ async fn a_new_person_picks_a_username_even_when_registration_is_closed() -> Res
     let answered = finish(&h, &started, sam()).await?;
     expect_that!(answered.status, eq(StatusCode::SEE_OTHER));
     expect_that!(location(&answered)?, eq(&format!("{APP_URL}/login/provider")));
-    expect_that!(set_cookies(&answered, "upheap_oidc"), is_empty());
+    expect_that!(set_cookies(&answered, "__Host-upheap_oidc"), is_empty());
     expect_that!(answered.session_cookie, none());
 
     expect_that!(h.app.count_rows("oidc_sign_ins").await?, eq(1));
@@ -270,7 +270,7 @@ async fn a_new_person_picks_a_username_even_when_registration_is_closed() -> Res
     expect_that!(registered.body["redirect"], eq(&Value::Null));
     expect_that!(registered.body["user"]["email"], eq(&json!(EMAIL)));
     expect_that!(
-        set_cookies(&registered, "upheap_oidc"),
+        set_cookies(&registered, "__Host-upheap_oidc"),
         elements_are![contains_substring("Max-Age=0")]
     );
     let session = registered.session_cookie.context("no session cookie")?;
@@ -295,7 +295,7 @@ async fn a_known_person_is_signed_in_and_their_details_are_left_as_they_are() ->
     expect_that!(answered.status, eq(StatusCode::SEE_OTHER));
     expect_that!(location(&answered)?, eq(&format!("{APP_URL}/")));
     expect_that!(
-        set_cookies(&answered, "upheap_oidc"),
+        set_cookies(&answered, "__Host-upheap_oidc"),
         elements_are![contains_substring("Max-Age=0")]
     );
     let session = answered.session_cookie.context("no session cookie")?;
@@ -399,7 +399,7 @@ async fn an_email_of_a_local_account_is_refused_and_nothing_is_made() -> Result<
         ))
     );
     expect_that!(
-        set_cookies(&answered, "upheap_oidc"),
+        set_cookies(&answered, "__Host-upheap_oidc"),
         elements_are![contains_substring("Max-Age=0")]
     );
     expect_that!(h.app.count_rows("users").await?, eq(users));
@@ -668,6 +668,33 @@ async fn a_sign_in_that_wasnt_verified_has_no_username_step() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_secure_server_reads_only_the_prefixed_sign_in_cookie() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let started = begin(&h.app, None).await?;
+    finish(&h, &started, sam()).await?;
+
+    // Act
+    let unprefixed = h
+        .app
+        .send_with(
+            Method::GET,
+            "/api/v1/auth/oidc/pending",
+            None,
+            None,
+            &[("cookie", &format!("upheap_oidc={}", started.cookie))],
+        )
+        .await?;
+    let prefixed = pending(&h.app, &started.cookie).await?;
+
+    // Assert
+    expect_that!(unprefixed.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(prefixed.status, eq(StatusCode::OK));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_cli_authorization_request_is_the_page_to_return_to() -> Result<()> {
     let h = harness().await?;
     let path = format!(
@@ -738,7 +765,7 @@ async fn register_needs_the_csrf_header() -> Result<()> {
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[("cookie", &format!("upheap_oidc={}", started.cookie))],
+            &[("cookie", &format!("__Host-upheap_oidc={}", started.cookie))],
         )
         .await?;
     expect_that!(response.status, eq(StatusCode::FORBIDDEN));
@@ -1046,7 +1073,7 @@ async fn a_field_the_username_step_does_not_have_is_refused_and_the_step_can_be_
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam", "display_name": "Sam" })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={}", started.cookie))],
+            &[CSRF, ("cookie", &format!("__Host-upheap_oidc={}", started.cookie))],
         )
         .await?;
     let registered = register(&h.app, &started.cookie, "sam").await?;

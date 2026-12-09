@@ -174,7 +174,7 @@ export interface paths {
         };
         /**
          * Starts a sign-in: sends the browser to the provider.
-         * @description A link to follow, not a request to make. Sets the `upheap_oidc` cookie that the callback and the username step
+         * @description A link to follow, not a request to make. Sets the sign-in cookie that the callback and the username step
          *     read. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to
          *     `provider_unreachable`.
          */

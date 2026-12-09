@@ -70,7 +70,7 @@ struct StartQuery {
 
 /// Starts a sign-in: sends the browser to the provider.
 ///
-/// A link to follow, not a request to make. Sets the `upheap_oidc` cookie that the callback and the username step
+/// A link to follow, not a request to make. Sets the sign-in cookie that the callback and the username step
 /// read. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to
 /// `provider_unreachable`.
 #[utoipa::path(get, path = "/auth/oidc/start", tag = "auth", params(StartQuery),
@@ -124,7 +124,7 @@ async fn callback(
 ) -> Result<Response, ApiError> {
     let app_url = state.services.oidc_app_url()?;
     let cookies = &state.cookies;
-    let sign_in = oidc_state(&headers);
+    let sign_in = oidc_state(&headers, cookies);
     let query = OidcCallbackQuery {
         code: query.code,
         state: query.state,
@@ -153,13 +153,14 @@ async fn callback(
         (status = 404, description = "`not_found`: no provider, or no verified sign-in in this browser, or it ended; behind a sign-on proxy, the person has an account already", body = Problem),
     ))]
 async fn pending(State(state): State<AppState>, headers: HeaderMap) -> Result<axum::Json<OidcPendingDto>, ApiError> {
+    let cookies = &state.cookies;
     let pending = match state.services.proxy_auth() {
         Some(proxy) => {
             let (token, audience) = proxy_token(&headers, proxy)?;
             state.services.load_proxy_pending(token, audience).await?
         }
         None => {
-            let sign_in = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
+            let sign_in = oidc_state(&headers, cookies).ok_or(service::ServiceError::NotFound)?;
             state.services.load_oidc_pending(&sign_in).await?
         }
     };
@@ -203,7 +204,7 @@ async fn register(
         };
         return Ok((StatusCode::CREATED, axum::Json(dto)).into_response());
     }
-    let sign_in = oidc_state(&headers).ok_or(service::ServiceError::NotFound)?;
+    let sign_in = oidc_state(&headers, cookies).ok_or(service::ServiceError::NotFound)?;
     let registered = state.services.register_oidc_user(&sign_in, &body.username).await?;
     let dto = OidcRegisteredDto {
         user: UserDto::from(&registered.grant.user),

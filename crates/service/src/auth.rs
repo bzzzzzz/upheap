@@ -322,6 +322,7 @@ impl Services {
         if let Err(error) = store::sign_in_attempts::clear_sign_in_attempts(&self.db, &attempts_key).await {
             tracing::warn!(?error, "can't clear sign-in attempts");
         }
+        self.delete_expired_sessions().await;
         tracing::info!(user_id = %grant.user.id, "user signed in");
         Ok(grant)
     }
@@ -639,6 +640,15 @@ impl Services {
             .saturating_add(live_clients)
             .saturating_add(revoked_tokens);
         Ok(u32::try_from(ended).unwrap_or(u32::MAX))
+    }
+
+    /// Housekeeping after a sign-in: deletes a few sessions that have expired, and with them the ID tokens they kept.
+    /// A few per sign-in keep up with the sessions sign-ins open. A failure is logged and never fails the sign-in.
+    pub(crate) async fn delete_expired_sessions(&self) {
+        const BATCH: u64 = 10;
+        if let Err(error) = store::sessions::delete_expired_sessions(&self.db, self.now(), BATCH).await {
+            tracing::warn!(?error, "can't delete expired sessions");
+        }
     }
 
     /// Opens a session for the user, the one place every sign-in, registration and password reset does. Refuses with

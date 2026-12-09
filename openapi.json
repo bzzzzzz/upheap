@@ -447,7 +447,7 @@
           "auth"
         ],
         "summary": "Starts a sign-in: sends the browser to the provider.",
-        "description": "A link to follow, not a request to make. Sets the `upheap_oidc` cookie that the callback and the username step\nread. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to\n`provider_unreachable`.",
+        "description": "A link to follow, not a request to make. Sets the sign-in cookie that the callback and the username step\nread. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to\n`provider_unreachable`.",
         "operationId": "start",
         "parameters": [
           {
@@ -22251,7 +22251,8 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "heap_session"
+        "name": "heap_session",
+        "description": "Named `__Host-heap_session` when the server is reached over HTTPS."
       }
     }
   },
