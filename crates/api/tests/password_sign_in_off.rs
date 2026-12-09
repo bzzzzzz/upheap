@@ -405,6 +405,56 @@ async fn a_provider_user_signs_in_and_joins_a_team_by_invite() -> Result<()> {
     Ok(())
 }
 
+/// An item in `email`'s own heap, sent to their agent, so it is held by an open turn. Returns the account's session
+/// and the item's URL.
+async fn item_held_by_agent(on: &TestApp, email: &str) -> Result<(String, String)> {
+    let (session, heap) = on.register(email).await?;
+    let accepted = on.accept_heap(&session, &heap).await?;
+    expect_that!(accepted.status, eq(StatusCode::OK), "{}", accepted.body);
+    let item = on
+        .create_item(
+            &session,
+            &heap,
+            json!({ "title": "Rotate the certs", "send": { "reach": "one" } }),
+        )
+        .await?;
+    expect_that!(item.status, eq(StatusCode::CREATED), "{}", item.body);
+    let item_url = on.item_url(item.body["id"].as_str().context("no item id")?).await?;
+    let held = on.send(Method::GET, &item_url, Some(&session), None).await?;
+    expect_that!(held.body["turn"], not(eq(&Value::Null)));
+    Ok((session, item_url))
+}
+
+#[gtest]
+#[tokio::test]
+async fn startup_takes_back_the_open_turns_of_local_accounts_agents() -> Result<()> {
+    // Arrange: Lee is still signed in; Pat signed out, so startup has no sign-in of Pat's to end.
+    let h = harness().await?;
+    let (_, lee_item) = item_held_by_agent(&h.on, "lee@example.test").await?;
+    let (pat, pat_item) = item_held_by_agent(&h.on, "pat@example.test").await?;
+    let signed_out = h.on.send(Method::POST, "/api/v1/auth/logout", Some(&pat), None).await?;
+    expect_that!(signed_out.status.is_success(), eq(true), "{}", signed_out.body);
+
+    // Act
+    expect_that!(h.off.services.end_local_sign_ins().await?, eq(1));
+
+    // Assert: with passwords back on, each finds their item no longer held.
+    for (email, item_url) in [("lee@example.test", &lee_item), ("pat@example.test", &pat_item)] {
+        let back =
+            h.on.send(
+                Method::POST,
+                "/api/v1/auth/login",
+                None,
+                Some(json!({ "login": email, "password": PASSWORD })),
+            )
+            .await?;
+        let session = back.session_cookie.context("no session")?;
+        let read = h.on.send(Method::GET, item_url, Some(&session), None).await?;
+        expect_that!(read.body["turn"], eq(&Value::Null), "{email}: {}", read.body);
+    }
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_provider_data_says_whether_passwords_are_on() -> Result<()> {
