@@ -1163,12 +1163,28 @@ function AddMember({ team, phone }: { team: Team; phone: boolean }) {
   );
 }
 
-/** With `open`, the confirm is there from the start: a link opens it (ux.md, Notifications). */
+/**
+ * `open` is a one-shot signal from a link (ux.md, Notifications): it opens the confirm and is then taken off the
+ * address, so Cancel, a reload or Back don't open it again, and the same link works again on this page.
+ */
 function LeaveTeam({ team, open }: { team: Team; open: boolean }) {
   const leave = useLeaveTeam(team);
-  const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation(open);
+  const navigate = useNavigate();
+  const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation();
   const [blockAdds, setBlockAdds] = useState(false);
   const blockAddsHintId = useId();
+  useEffect(() => {
+    if (!open) return;
+    ask();
+    void navigate({
+      to: "/teams/$team",
+      params: { team: team.slug },
+      search: (previous) => ({ ...previous, leave: undefined }),
+      replace: true,
+    });
+    // `ask` is new on every render; the signal alone decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!team.allowed_actions.includes("leave")) {
     // Only worth saying where someone else could be made an admin.
