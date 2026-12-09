@@ -131,8 +131,7 @@ enum Voice<'a> {
 impl Services {
     /// The caller's own password changes, reset links made for them, passwords set with one, address changes asked
     /// and made, the sign-in provider's and an operator's turn-offs and turn-ons, ended sign-ins, and changes to their
-    /// own settings,
-    /// newest first. `limit` is clamped to 1..=[`crate::audit_log::MAX_AUDIT_PAGE`].
+    /// own settings, newest first. `limit` is clamped to 1..=[`crate::audit_log::MAX_AUDIT_PAGE`].
     pub async fn list_account_history(
         &self,
         principal: Principal,
