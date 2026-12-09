@@ -1,5 +1,5 @@
 //! The operator role and its endpoints: who may call them, the account list, turning a local account off and on,
-//! reset links and the history as an operator reads it.
+//! ending an account's sign-ins, reset links and the history as an operator reads it.
 
 mod common;
 
@@ -63,6 +63,7 @@ async fn a_caller_who_is_no_operator_gets_not_found_from_every_operator_endpoint
         get(&app, &session, &format!("{base}/sign-ins")).await?,
         post(&app, &session, &format!("{base}/deactivate")).await?,
         post(&app, &session, &format!("{base}/reactivate")).await?,
+        post(&app, &session, &format!("{base}/end-sign-ins")).await?,
         post(&app, &session, &format!("{base}/reset-link")).await?,
         get(&app, &session, &format!("{base}/history")).await?,
     ];
@@ -90,7 +91,7 @@ async fn an_operators_bearer_token_makes_no_reset_link_and_turns_nothing_off() -
     let (access, _) = app.sign_in_cli(&ada).await?;
     let made = app.make_personal_token(&ada, "ci", None).await?;
     let personal = made.body["secret"].as_str().context("no secret")?.to_owned();
-    let writes = ["reset-link", "deactivate", "reactivate"].map(|action| format!("{base}/{action}"));
+    let writes = ["reset-link", "deactivate", "reactivate", "end-sign-ins"].map(|action| format!("{base}/{action}"));
 
     // Act
     let mut refused = Vec::new();
@@ -111,7 +112,7 @@ async fn an_operators_bearer_token_makes_no_reset_link_and_turns_nothing_off() -
         .await?;
 
     // Assert
-    expect_that!(refused.len(), eq(6));
+    expect_that!(refused.len(), eq(8));
     for response in &refused {
         expect_that!(response.status, eq(StatusCode::UNAUTHORIZED));
         expect_that!(response.body.get("url"), none());
@@ -214,6 +215,60 @@ async fn turning_an_account_off_ends_every_sign_in_and_blocks_the_next_one() -> 
     expect_that!(
         own,
         elements_are![eq(&"Turned off by whoever runs the server. 3 sign-ins ended.")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn ending_an_accounts_sign_ins_ends_each_kind_and_keeps_the_account_on() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    app.services.grant_operator("ada").await?;
+    let (bo, _) = app.register_as("bo@example.test", "Bo Park").await?;
+    let (access, refresh) = app.sign_in_cli(&bo).await?;
+    let made = app.make_personal_token(&bo, "ci", None).await?;
+    let personal = made.body["secret"].as_str().context("no secret")?.to_owned();
+    let bo_id = user_id(&app, &bo).await?;
+    let base = format!("/operator/accounts/{bo_id}");
+
+    // Act
+    let ended = post(&app, &admin, &format!("{base}/end-sign-ins")).await?;
+    let session_after = get(&app, &bo, "/me").await?;
+    let access_after = app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
+    let personal_after = app.send_bearer(Method::GET, "/api/v1/me", &personal, None).await?;
+    let refreshed = app
+        .post_form(
+            "/api/v1/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &refresh),
+                ("client_id", common::CLI_CLIENT),
+            ],
+        )
+        .await?;
+    let again = post(&app, &admin, &format!("{base}/end-sign-ins")).await?;
+    let signed_in = login(&app, "bo@example.test").await?;
+    let listed = get(&app, &admin, "/operator/accounts").await?;
+    let history = get(&app, &admin, &format!("{base}/history")).await?;
+
+    // Assert
+    expect_that!(ended.status, eq(StatusCode::OK));
+    expect_that!(ended.body, eq(&json!({ "ended_sign_ins": 3 })));
+    expect_that!(session_after.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(access_after.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(personal_after.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(refreshed.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(again.body, eq(&json!({ "ended_sign_ins": 0 })));
+    expect_that!(signed_in.status, eq(StatusCode::OK));
+    expect_that!(listed.body["accounts"][1]["deactivated"], eq(&json!(false)));
+    expect_that!(
+        descriptions(&history),
+        elements_are![
+            eq(&"Sign-ins ended by Ada Lee. No sign-ins were open."),
+            eq(&"Sign-ins ended by Ada Lee. 3 sign-ins ended."),
+        ]
     );
     Ok(())
 }
@@ -444,6 +499,7 @@ async fn the_list_says_which_actions_each_account_allows_and_the_endpoints_hold_
     // Act
     let listed = get(&app, &ada, "/operator/accounts").await?;
     let own_off = post(&app, &ada, &format!("/operator/accounts/{ada_id}/deactivate")).await?;
+    let own_end = post(&app, &ada, &format!("/operator/accounts/{ada_id}/end-sign-ins")).await?;
     let link_for_off = post(&app, &ada, &format!("/operator/accounts/{cy_id}/reset-link")).await?;
 
     // Assert
@@ -453,12 +509,14 @@ async fn the_list_says_which_actions_each_account_allows_and_the_endpoints_hold_
         actions,
         eq(&vec![
             json!(["history"]),
-            json!(["make_reset_link", "deactivate", "history"]),
-            json!(["reactivate", "history"]),
+            json!(["make_reset_link", "deactivate", "end_sign_ins", "history"]),
+            json!(["reactivate", "end_sign_ins", "history"]),
         ])
     );
     expect_that!(own_off.status, eq(StatusCode::CONFLICT));
     expect_that!(own_off.body["code"], eq(&json!("own_account")));
+    expect_that!(own_end.status, eq(StatusCode::CONFLICT));
+    expect_that!(own_end.body["code"], eq(&json!("own_account")));
     expect_that!(link_for_off.status, eq(StatusCode::FORBIDDEN));
     expect_that!(link_for_off.body["code"], eq(&json!("account_turned_off")));
     Ok(())

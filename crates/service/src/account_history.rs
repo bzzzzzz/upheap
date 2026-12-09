@@ -41,6 +41,7 @@ pub enum AccountEventKind {
     PasswordReset,
     AccountDeactivated,
     AccountReactivated,
+    AccountSignInsEnded,
     HeapPriorityChanged,
     EmailChangeAsked,
     EmailChanged,
@@ -53,12 +54,13 @@ pub enum AccountEventKind {
 
 impl AccountEventKind {
     /// Every kind. The actions the history reads are derived from it, so a new kind is read as soon as it's listed.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::PasswordChanged,
         Self::PasswordResetLinkMade,
         Self::PasswordReset,
         Self::AccountDeactivated,
         Self::AccountReactivated,
+        Self::AccountSignInsEnded,
         Self::HeapPriorityChanged,
         Self::EmailChangeAsked,
         Self::EmailChanged,
@@ -77,6 +79,7 @@ impl AccountEventKind {
             Self::PasswordReset => AuditAction::PasswordReset,
             Self::AccountDeactivated => AuditAction::AccountDeactivated,
             Self::AccountReactivated => AuditAction::AccountReactivated,
+            Self::AccountSignInsEnded => AuditAction::AccountSignInsEnded,
             Self::HeapPriorityChanged => AuditAction::HeapPriorityChanged,
             Self::EmailChangeAsked => AuditAction::EmailChangeAsked,
             Self::EmailChanged => AuditAction::EmailChanged,
@@ -354,6 +357,13 @@ fn describe_account_event(
             Voice::Own => "Turned back on by whoever runs the server.".to_owned(),
             Voice::Operator { .. } => format!("Reactivated {origin}."),
         },
+        (AccountEventKind::AccountSignInsEnded, _) => {
+            let who = match voice {
+                Voice::Own => "Every sign-in ended by whoever runs the server.".to_owned(),
+                Voice::Operator { .. } => format!("Sign-ins ended {origin}."),
+            };
+            format!("{who}{}", ended_sign_ins(ended))
+        }
         (AccountEventKind::PasswordResetLinkMade, _) if made_by != Some("mail") && voice != Voice::Own => {
             format!("Reset link made {origin}.")
         }
@@ -732,6 +742,28 @@ mod tests {
         assert_eq!(
             describe_for_operator(kind, diff(), None),
             "Reactivated from the server."
+        );
+    }
+
+    #[test]
+    fn an_operators_ending_of_sign_ins_is_counted_in_both_views() {
+        let kind = AccountEventKind::AccountSignInsEnded;
+        let ended = |n| json!({ "ended_sign_ins": n, "made_by": "operator" });
+        assert_eq!(
+            describe(kind, ended(3)),
+            "Every sign-in ended by whoever runs the server. 3 sign-ins ended."
+        );
+        assert_eq!(
+            describe(kind, ended(0)),
+            "Every sign-in ended by whoever runs the server. No sign-ins were open."
+        );
+        assert_eq!(
+            describe_for_operator(kind, ended(1), Some("Ana Lee")),
+            "Sign-ins ended by Ana Lee. 1 sign-in ended."
+        );
+        assert_eq!(
+            describe_for_operator(kind, ended(2), None),
+            "Sign-ins ended from the server. 2 sign-ins ended."
         );
     }
 

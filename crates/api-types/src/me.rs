@@ -146,6 +146,8 @@ pub enum AccountEventKindDto {
     AccountDeactivated,
     /// The sign-in provider, or an operator, turned the account back on.
     AccountReactivated,
+    /// An operator ended every sign-in of the account; it stays on.
+    AccountSignInsEnded,
     /// The user changed their own priority for a heap.
     HeapPriorityChanged,
     /// The user asked to change their address, and a link was mailed to the new one.

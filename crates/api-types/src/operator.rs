@@ -26,6 +26,8 @@ pub enum OperatorAccountActionDto {
     Deactivate,
     /// `POST .../reactivate`: a local account an operator turned off, not the caller's own.
     Reactivate,
+    /// `POST .../end-sign-ins`: every account but the caller's own.
+    EndSignIns,
     /// `GET .../history`: every account.
     History,
 }
@@ -74,6 +76,14 @@ pub struct SignInsToEndDto {
 pub struct AccountDeactivatedDto {
     /// How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 for an account that was off
     /// already.
+    pub ended_sign_ins: u32,
+}
+
+/// What ending an account's sign-ins did.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AccountSignInsEnded)]
+pub struct AccountSignInsEndedDto {
+    /// How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 when none was open.
     pub ended_sign_ins: u32,
 }
 
