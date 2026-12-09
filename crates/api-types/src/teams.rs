@@ -154,7 +154,7 @@ pub struct AddMemberDto {
 }
 
 /// What to do besides leaving a team. The whole body is optional.
-#[derive(Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 #[schema(as = LeaveTeamRequest)]
 #[serde(deny_unknown_fields)]
 pub struct LeaveTeamDto {
