@@ -975,8 +975,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For
-         *     operators only.
+         * How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so
+         *     before asking. For operators only.
          */
         get: operations["count_sign_ins"];
         put?: never;

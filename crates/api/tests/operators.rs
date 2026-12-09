@@ -275,6 +275,45 @@ async fn ending_an_accounts_sign_ins_ends_each_kind_and_keeps_the_account_on() -
 
 #[gtest]
 #[tokio::test]
+async fn ending_an_accounts_sign_ins_takes_back_its_agents_open_turns_and_keeps_its_agent_heaps() -> Result<()> {
+    // Arrange: Bo's agent holds an item in Bo's heap, which is in Bo's agent heaps.
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    app.services.grant_operator("ada").await?;
+    let (bo, heap) = app.register_as("bo@example.test", "Bo Park").await?;
+    let accepted = app.accept_heap(&bo, &heap).await?;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    let item = app
+        .create_item(
+            &bo,
+            &heap,
+            json!({ "title": "Rotate the certs", "send": { "reach": "one" } }),
+        )
+        .await?;
+    assert_eq!(item.status, StatusCode::CREATED, "{}", item.body);
+    let item_url = app.item_url(item.body["id"].as_str().context("no item id")?).await?;
+    let held = app.send(Method::GET, &item_url, Some(&bo), None).await?;
+    let bo_id = user_id(&app, &bo).await?;
+
+    // Act
+    let ended = post(&app, &admin, &format!("/operator/accounts/{bo_id}/end-sign-ins")).await?;
+    let signed_in = login(&app, "bo@example.test").await?;
+    let session = signed_in.session_cookie.context("no session")?;
+    let read = app.send(Method::GET, &item_url, Some(&session), None).await?;
+    let listed = app
+        .send(Method::GET, "/api/v1/me/agent-heaps", Some(&session), None)
+        .await?;
+
+    // Assert
+    expect_that!(held.body["turn"], not(eq(&Value::Null)));
+    expect_that!(ended.status, eq(StatusCode::OK));
+    expect_that!(read.body["turn"], eq(&Value::Null));
+    expect_that!(listed.body["heaps"].as_array().map(Vec::len), some(eq(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_password_sign_in_while_the_account_is_turned_off_is_refused_or_ended() -> Result<()> {
     // Arrange: one account per round, since a turned-off account can't race again.
     let app = TestApp::start().await?;

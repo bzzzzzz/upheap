@@ -83,6 +83,21 @@ closed(
       await expect(toast).toBeVisible();
       await expect(row).not.toContainText("Deactivated");
       await expect(row.locator(".opacity-60")).toHaveCount(0);
+
+      // Ending an account's sign-ins asks first, keeps the account on, and says so afterwards with no Undo. The
+      // sign-in that turning it off ended is gone, so none is open.
+      await chooseAction(page, "Ola Berg", "End sign-ins…");
+      const endQuestion = "End every sign-in of Ola Berg? No sign-ins are open. Their account stays on.";
+      const endConfirm = isPhone(page)
+        ? page.getByRole("alertdialog", { name: "Ola Berg" })
+        : page.getByRole("alertdialog", { name: endQuestion });
+      await expect(endConfirm).toContainText(endQuestion);
+      await endConfirm.getByRole("button", { name: "End sign-ins", exact: true }).click();
+      const ended = page.getByRole("status").filter({ hasText: "Ended Ola Berg's sign-ins." });
+      await expect(ended).toBeVisible();
+      await expect(ended.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(row).not.toContainText("Deactivated");
     } finally {
       await context.close();
     }

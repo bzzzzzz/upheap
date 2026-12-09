@@ -1,8 +1,8 @@
-//! What an operator does about accounts: list them, turn a local one off and on, end any one's sign-ins, make a
-//! reset link and read an account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the pages don't
-//! show that operators exist (architecture.md, Authentication and authorization). The writes take the session alone,
-//! never a bearer token: a reset link is a credential for someone else's account, so a token left in CI or held by
-//! an agent can't make one.
+//! What an operator does about accounts: list them, turn a local one off and on, end any one's sign-ins, make a reset
+//! link and read an account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the
+//! pages don't show that operators exist (architecture.md, Authentication and authorization). The writes take the
+//! session alone, never a bearer token: a reset link is a credential for someone else's account, so a token left in CI
+//! or held by an agent can't make one.
 
 use api_types::me::{AccountHistoryDto, AccountHistoryQueryDto};
 use api_types::operator::{
@@ -99,8 +99,8 @@ async fn list_accounts(
     }))
 }
 
-/// How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For
-/// operators only.
+/// How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so
+/// before asking. For operators only.
 #[utoipa::path(get, path = "/operator/accounts/{user_id}/sign-ins", tag = "operator", security(("session" = [])),
     params(AccountParams),
     responses(

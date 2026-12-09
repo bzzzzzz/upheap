@@ -633,10 +633,10 @@ it is refused at registration and on every request.
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
      exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
      of its accounts. Turning an account off keeps everything it owns, and ends its sign-ins and cancels its email
-     change and confirmation links in one transaction, so none works once it is back on. The operator's writes
-     (turning an account off or on, making a reset link) take the browser session only, never a bearer token or the
-     command-line client's ID token: a reset link is a credential for someone else's account, so a token left in CI
-     or held by an agent mustn't make one. The reads take either.
+     change and confirmation links in one transaction, so none works once it is back on. The operator's writes (turning
+     an account off or on, ending an account's sign-ins, making a reset link) take the browser session only, never a
+     bearer token or the command-line client's ID token: a reset link is a credential for someone else's account, so a
+     token left in CI or held by an agent mustn't make one. The reads take either.
 6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and
    the service layer enforces access ([Access control](#access-control)).
 

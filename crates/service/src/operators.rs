@@ -1,5 +1,6 @@
-//! The operator role and what an operator does about accounts: list them, turn a local one off and on, end any
-//! one's sign-ins, make a reset link for one and read an account's history (architecture.md, Authentication and authorization).
+//! The operator role and what an operator does about accounts: list them, turn a local one off and on, end any one's
+//! sign-ins, make a reset link for one and read an account's history (architecture.md, Authentication and
+//! authorization).
 //!
 //! An account is an operator when `users.operator_since` is set, read on every call, so taking the role away takes
 //! effect on the person's next request. Only the server's shell grants or removes it; nothing here takes a caller
@@ -182,7 +183,7 @@ impl Services {
         Ok(accounts)
     }
 
-    /// How many live sign-ins and personal tokens turning the account off would end.
+    /// How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end.
     pub async fn count_sign_ins_to_end(
         &self,
         principal: Principal,
@@ -249,9 +250,10 @@ impl Services {
         Ok(Deactivation::Ended(ended_sign_ins))
     }
 
-    /// Ends every web session, OAuth sign-in and personal token of the account, local or provider, and takes back
-    /// what its agent holds, in one transaction with the entry that records it, which is written even when nothing
-    /// was open. The account stays on, and the person can sign in again. Answers how many ended.
+    /// Ends every web session, OAuth sign-in and personal token of the account, local or provider, and takes back the
+    /// open turns its agent holds (its agent heaps stay), in one transaction with the entry that records it, which is
+    /// written even when nothing was open. The account stays on, and the person can sign in again. Answers how many
+    /// ended.
     ///
     /// Fails with [`ServiceError::OwnAccount`] for an operator's own account, which would sign them out of the page
     /// they act from. The shell can end any account's sign-ins.
@@ -268,7 +270,7 @@ impl Services {
         // The personal team first: sign-ins open a session under its lock.
         store::teams::lock_team(&txn, personal_team).await?;
         let ended_sign_ins = self.end_sign_ins(&txn, user.id, None, None, now).await?;
-        self.release_lost_access(&txn, user.id, None, Self::actor_of(by, user.id), now)
+        self.take_back_open_turns(&txn, user.id, None, Self::actor_of(by, user.id), now)
             .await?;
         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "operator" });
         self.record_account_change(

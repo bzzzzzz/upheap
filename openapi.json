@@ -3219,7 +3219,7 @@
         "tags": [
           "operator"
         ],
-        "summary": "How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For\noperators only.",
+        "summary": "How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so\nbefore asking. For operators only.",
         "operationId": "count_sign_ins",
         "parameters": [
           {
