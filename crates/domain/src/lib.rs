@@ -21,6 +21,7 @@ pub mod invite_link;
 pub mod item;
 pub mod item_move;
 pub mod list_view;
+pub mod notification;
 pub mod oauth;
 pub mod oidc;
 pub mod parameter;
@@ -43,8 +44,9 @@ pub mod user;
 pub mod validation;
 
 pub use ids::{
-    AgentId, CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, InviteLinkId, ItemId, OptionId,
-    ParameterId, PersonalTokenId, QuestionId, RunId, SavedViewId, StepId, TagId, TeamId, TokenFamilyId, TurnId, UserId,
+    AgentId, CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, InviteLinkId, ItemId, NotificationId,
+    OptionId, ParameterId, PersonalTokenId, QuestionId, RunId, SavedViewId, StepId, TagId, TeamId, TokenFamilyId,
+    TurnId, UserId,
 };
 pub use time::{Duration, Timestamp};
 pub use validation::ValidationError;
