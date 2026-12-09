@@ -86,8 +86,8 @@ A team's admin can add you to the team directly, and your email shows to its mem
 use Leave team on the team's page; tick "Don't let this team add me again" to stop its admins adding you back. You can
 lift that under Account, Teams you blocked, or by joining through one of the team's invite links.
 
-In the CLI, `upheap team leave infra --block` leaves the team and blocks it, `upheap team blocks` lists the teams you
-blocked, and `upheap team unblock infra` lifts the block.
+In the CLI, `upheap team leave infra` leaves the team, and with `--block` also blocks it. `upheap team blocks` lists the
+teams you blocked, and `upheap team unblock infra` lifts a block.
 
 ## 4. Put everything in
 
