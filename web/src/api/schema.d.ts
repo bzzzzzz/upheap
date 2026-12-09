@@ -5252,6 +5252,11 @@ export interface components {
         PersonalTokenExpiry: "30_days" | "90_days" | "1_year" | "never";
         /** @description The caller's live personal tokens, newest first. */
         PersonalTokenList: {
+            /**
+             * @description The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that
+             *     signs in through the provider, whose tokens must expire.
+             */
+            expiries: components["schemas"]["PersonalTokenExpiry"][];
             tokens: components["schemas"]["PersonalToken"][];
         };
         /** @description A personal token just made. */
@@ -8301,7 +8306,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `field_empty` or `invalid_fields` (`field` `name`) */
+            /** @description `field_empty` or `invalid_fields` (`field` `name`), or `token_expiry_not_offered`: `never` for a provider account */
             422: {
                 headers: {
                     [name: string]: unknown;

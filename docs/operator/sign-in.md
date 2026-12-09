@@ -149,8 +149,8 @@ admin out, the team shows that it has no admin; see [Making a team admin](accoun
 
 The provider is asked only at a browser sign-in, so removing someone there ends nothing in Upheap by itself: their web
 sessions last until they expire, a command-line sign-in renews itself while it is used at least every 30 days, and a
-personal token lasts until its expiry. Behind a sign-on proxy that lets bearer tokens through, those tokens pass the
-proxy too.
+personal token lasts until its expiry, which for a provider account is a year at most. Behind a sign-on proxy that
+lets bearer tokens through, those tokens pass the proxy too.
 
 A provider account's command-line sign-in ends 90 days after it started, however often it is used: then the person
 runs `upheap auth login` again. That goes through the browser, but a web session still open there approves it without

@@ -50,10 +50,10 @@ export function PersonalTokensSection({
         A token can do anything you can.
       </p>
       {tokens.error && <ProblemText error={tokens.error} className="mt-3 text-overdue-ink" />}
-      {tokens.data?.length === 0 && <p className="mt-3 text-sm text-ink-soft">No tokens yet.</p>}
-      {tokens.data && tokens.data.length > 0 && (
+      {tokens.data?.tokens.length === 0 && <p className="mt-3 text-sm text-ink-soft">No tokens yet.</p>}
+      {tokens.data && tokens.data.tokens.length > 0 && (
         <ul className="mt-3">
-          {tokens.data.map((token) => (
+          {tokens.data.tokens.map((token) => (
             <TokenRow
               key={token.id}
               token={token}
@@ -230,6 +230,9 @@ function MakeForm({
   onCancel: () => void;
   onMake: (name: string, expires: PersonalTokenExpiry) => void;
 }) {
+  // Only what the server offers this account; until the list is read, the expiring ones, which every account may pick.
+  const offered = usePersonalTokens().data?.expiries;
+  const choices = expiries.filter((expiry) => (offered ? offered.includes(expiry.value) : expiry.value !== "never"));
   const [name, setName] = useState("");
   const [expires, setExpires] = useState<PersonalTokenExpiry>("90_days");
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -269,7 +272,7 @@ function MakeForm({
           onChange={(event) => setExpires(event.target.value as PersonalTokenExpiry)}
           className={fieldClass}
         >
-          {expiries.map((expiry) => (
+          {choices.map((expiry) => (
             <option key={expiry.value} value={expiry.value}>
               {expiry.label}
             </option>
