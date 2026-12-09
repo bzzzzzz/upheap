@@ -628,6 +628,14 @@ fn describe_phrase(
     {
         return (Cow::Borrowed("was made an admin by whoever runs the server"), false);
     }
+    if action == AuditAction::AccountSignInsEnded
+        && diff.get(AuditField::MadeBy.code()).and_then(Value::as_str) == Some("startup")
+    {
+        return (
+            Cow::Borrowed("had every sign-in ended when the server started, as password sign-in was off"),
+            false,
+        );
+    }
     if is_operators_account_change(action, diff) {
         let phrase = match action {
             AuditAction::AccountDeactivated => "was turned off by whoever runs the server",
@@ -1278,11 +1286,13 @@ fn describe_recorded_due(value: &Value, tz: &TimeZone) -> Option<String> {
     Some(describe_due_date(Due { at, firm }, tz))
 }
 
-/// Who made a reset link, as the entry's `made_by` records it (see `password_reset.rs`), in account history's words.
+/// Who made an account change (a reset link, a turn-off, ended sign-ins), as the entry's `made_by` records it, in
+/// account history's words.
 fn describe_made_by(code: &str) -> Option<&'static str> {
     match code {
         "operator" => Some("Whoever runs the server"),
         "mail" => Some("Mail, asked on the sign-in page"),
+        "startup" => Some("The server, when it started"),
         _ => None,
     }
 }
@@ -2108,6 +2118,15 @@ mod tests {
             ))]
         );
         expect_that!(
+            made_by("startup"),
+            elements_are![eq(&change(
+                "made_by",
+                "Made by",
+                None,
+                Some("The server, when it started")
+            ))]
+        );
+        expect_that!(
             made_by("robot"),
             elements_are![eq(&change("made_by", "Made by", None, Some("robot")))]
         );
@@ -2136,6 +2155,13 @@ mod tests {
         expect_that!(
             phrase(AuditAction::PasswordResetLinkMade, &operator),
             eq(&(Cow::Borrowed("had a reset link made by whoever runs the server"), false))
+        );
+        expect_that!(
+            phrase(AuditAction::AccountSignInsEnded, &json!({ "made_by": "startup" })),
+            eq(&(
+                Cow::Borrowed("had every sign-in ended when the server started, as password sign-in was off"),
+                false
+            ))
         );
         // The provider's own pushes keep their words.
         expect_that!(
