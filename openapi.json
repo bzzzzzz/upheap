@@ -826,7 +826,7 @@
         "tags": [
           "teams"
         ],
-        "summary": "Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's\ndecision in their browser, not something a client holding a token can do for itself. The link must be working at\nthis moment, and must not have been made before the caller was removed from the team. Answers `200` with the team\nunchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps\nworking for others.",
+        "summary": "Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's\ndecision in their browser, not something a client holding a token can do for itself. The link must be working at\nthis moment. Answers `200` with the team unchanged when the caller is already in it, as member or admin, whatever\nthe link's state. The link keeps working for others.",
         "operationId": "join_by_invite",
         "parameters": [
           {
@@ -862,16 +862,6 @@
           },
           "401": {
             "description": "`unauthenticated`: no session cookie, or the request carried a bearer token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`removed_from_team`: removed from the team after the link was made",
             "content": {
               "application/json": {
                 "schema": {
@@ -16972,8 +16962,7 @@
         "description": "Where a signed-in person stands in the team a link is for.",
         "enum": [
           "not_member",
-          "member",
-          "removed"
+          "member"
         ]
       },
       "Item": {

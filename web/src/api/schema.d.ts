@@ -331,9 +331,8 @@ export interface paths {
         /**
          * Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's
          *     decision in their browser, not something a client holding a token can do for itself. The link must be working at
-         *     this moment, and must not have been made before the caller was removed from the team. Answers `200` with the team
-         *     unchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps
-         *     working for others.
+         *     this moment. Answers `200` with the team unchanged when the caller is already in it, as member or admin, whatever
+         *     the link's state. The link keeps working for others.
          */
         post: operations["join_by_invite"];
         delete?: never;
@@ -4233,7 +4232,7 @@ export interface components {
          * @description Where a signed-in person stands in the team a link is for.
          * @enum {string}
          */
-        InviteViewerStatus: "not_member" | "member" | "removed";
+        InviteViewerStatus: "not_member" | "member";
         Item: {
             /** @description Whether an agent run added the item. Unlike `origin`, it is set for a caller who can't see the origin. */
             added_in_run: boolean;
@@ -7530,15 +7529,6 @@ export interface operations {
             };
             /** @description `unauthenticated`: no session cookie, or the request carried a bearer token */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `removed_from_team`: removed from the team after the link was made */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

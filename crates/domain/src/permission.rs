@@ -559,18 +559,16 @@ pub enum InvitationAction {
 }
 
 /// What a viewer can do with the invite link they hold at `now`. `viewer_is_member` is `None` when nobody is signed
-/// in, else whether they are already in the team. `last_removed_at` is their last removal from the team, if any.
-/// Joining is offered only to a signed-in outsider the link would admit: working, and not made before their removal.
-/// Creating an account is offered to someone signed out while the link works; a new account has no removal.
+/// in, else whether they are already in the team. Joining is offered to a signed-in outsider while the link works,
+/// and creating an account to someone signed out.
 pub fn allowed_invitation_actions(
     link: &InviteLink,
     viewer_is_member: Option<bool>,
     now: Timestamp,
-    last_removed_at: Option<Timestamp>,
 ) -> Vec<InvitationAction> {
     match viewer_is_member {
-        None if link.check_join(now, None).is_ok() => vec![InvitationAction::CreateAccount],
-        Some(false) if link.check_join(now, last_removed_at).is_ok() => vec![InvitationAction::Join],
+        None if link.check_join(now).is_ok() => vec![InvitationAction::CreateAccount],
+        Some(false) if link.check_join(now).is_ok() => vec![InvitationAction::Join],
         _ => Vec::new(),
     }
 }
@@ -1390,12 +1388,7 @@ mod tests {
             let link = link(false);
             let now = link.created_at;
             expect_that!(
-                allowed_invitation_actions(&link, Some(false), now, None),
-                elements_are![eq(&InvitationAction::Join)]
-            );
-            let earlier_removal = Some(Timestamp::EPOCH);
-            expect_that!(
-                allowed_invitation_actions(&link, Some(false), now, earlier_removal),
+                allowed_invitation_actions(&link, Some(false), now),
                 elements_are![eq(&InvitationAction::Join)]
             );
         }
@@ -1404,7 +1397,7 @@ mod tests {
         fn a_signed_out_viewer_may_create_an_account_through_a_working_link() {
             let link = link(false);
             expect_that!(
-                allowed_invitation_actions(&link, None, link.created_at, None),
+                allowed_invitation_actions(&link, None, link.created_at),
                 elements_are![eq(&InvitationAction::CreateAccount)]
             );
         }
@@ -1413,17 +1406,7 @@ mod tests {
         fn nothing_is_offered_to_a_member() {
             let link = link(false);
             expect_that!(
-                allowed_invitation_actions(&link, Some(true), link.created_at, None),
-                is_empty()
-            );
-        }
-
-        #[gtest]
-        fn nothing_is_offered_to_someone_removed_since_the_link_was_made() {
-            let link = link(false);
-            let removed = Some(after(&link, Duration::from_millis(1)));
-            expect_that!(
-                allowed_invitation_actions(&link, Some(false), link.created_at, removed),
+                allowed_invitation_actions(&link, Some(true), link.created_at),
                 is_empty()
             );
         }
@@ -1432,18 +1415,15 @@ mod tests {
         fn nothing_is_offered_on_an_ended_or_revoked_link() {
             let working = link(false);
             let ended = after(&working, INVITE_LINK_LIFETIME);
-            expect_that!(
-                allowed_invitation_actions(&working, Some(false), ended, None),
-                is_empty()
-            );
-            expect_that!(allowed_invitation_actions(&working, None, ended, None), is_empty());
+            expect_that!(allowed_invitation_actions(&working, Some(false), ended), is_empty());
+            expect_that!(allowed_invitation_actions(&working, None, ended), is_empty());
             let revoked = link(true);
             expect_that!(
-                allowed_invitation_actions(&revoked, Some(false), revoked.created_at, None),
+                allowed_invitation_actions(&revoked, Some(false), revoked.created_at),
                 is_empty()
             );
             expect_that!(
-                allowed_invitation_actions(&revoked, None, revoked.created_at, None),
+                allowed_invitation_actions(&revoked, None, revoked.created_at),
                 is_empty()
             );
         }

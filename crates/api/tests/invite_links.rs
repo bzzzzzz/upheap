@@ -839,31 +839,11 @@ async fn a_person_removed_after_the_link_was_made_cannot_join_through_it() -> Re
     expect_that!(opened.body["state"], eq(&json!("revoked")));
     expect_that!(
         opened.body["viewer"],
-        eq(&json!({ "status": "removed", "team_slug": null }))
+        eq(&json!({ "status": "not_member", "team_slug": null }))
     );
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(refused.body["code"], eq(&json!("invite_link_revoked")));
     expect_that!(admitted.status, eq(StatusCode::CREATED));
-    Ok(())
-}
-
-/// A link made in the same moment as a removal outlives it, since only links made before are revoked, but the
-/// removed person still can't join through it: a tie goes to the removal.
-#[gtest]
-#[tokio::test]
-async fn a_link_made_in_the_moment_of_a_removal_does_not_admit_the_removed_person() -> Result<()> {
-    // Arrange
-    let setup = setup().await?;
-    let (sam, sam_id) = join(&setup, "sam@example.test", "Sam", Role::Member).await?;
-    remove(&setup, &sam_id).await?;
-    let token = new_token(&setup).await?;
-
-    // Act
-    let refused = join_through(&setup, &token, Some(&sam)).await?;
-
-    // Assert
-    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(refused.body["code"], eq(&json!("removed_from_team")));
     Ok(())
 }
 

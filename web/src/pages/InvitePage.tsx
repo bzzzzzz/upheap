@@ -122,10 +122,6 @@ function Opened({
           </p>
           <p className="text-sm text-ink-soft">Ask the team for a new one.</p>
         </Notice>
-      ) : viewer?.status === "removed" ? (
-        <Notice moveFocus={moveFocus} heading={`You were removed from ${team}.`}>
-          <p className="text-sm text-ink-soft">This link can't add you back. Ask one of the team's admins.</p>
-        </Notice>
       ) : viewer && actions.includes("join") ? (
         <Confirm invitation={invitation} token={token} land={land} moveFocus={moveFocus} />
       ) : (
