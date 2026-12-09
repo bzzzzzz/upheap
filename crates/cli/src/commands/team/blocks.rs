@@ -5,7 +5,7 @@ use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::output::{Mode, Output, Tone};
+use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -33,15 +33,20 @@ pub async fn run(args: BlocksArgs, app: &App, out: &mut Output) -> Result<(), Cl
             out.line("You haven't blocked any team. `upheap team leave <team> --block` makes one.")?;
         }
         Mode::Human => {
-            for block in &fetched.value.blocks {
-                let blocked = format!("blocked {}", block.created_label);
-                out.line_parts(&[
-                    (block.team.slug.as_str(), Tone::Strong),
-                    ("  ", Tone::Plain),
-                    (block.team.name.as_str(), Tone::Plain),
-                    ("  ", Tone::Plain),
-                    (blocked.as_str(), Tone::Dim),
-                ])?;
+            let rows: Vec<Vec<Cell>> = fetched
+                .value
+                .blocks
+                .iter()
+                .map(|block| {
+                    vec![
+                        Cell::toned(block.team.slug.clone(), Tone::Strong),
+                        Cell::new(block.team.name.clone()),
+                        Cell::toned(format!("blocked {}", block.created_label), Tone::Dim),
+                    ]
+                })
+                .collect();
+            for line in out.render_table(&rows) {
+                out.table_line("", &line)?;
             }
         }
     }
