@@ -150,6 +150,20 @@ async fn a_first_sign_in_with_a_mapped_group_joins_the_team_after_the_username_s
 
 #[gtest]
 #[tokio::test]
+async fn joining_through_the_groups_makes_no_notification() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+
+    // Act
+    first_sign_in(&h, json!(["sre"])).await?;
+
+    // Assert
+    expect_that!(h.app.count_rows("notifications").await?, eq(0));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_first_sign_in_without_a_mapped_group_joins_nothing() -> Result<()> {
     let h = harness().await?;
 

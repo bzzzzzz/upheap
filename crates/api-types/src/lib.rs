@@ -24,6 +24,7 @@ pub mod invite_links;
 pub mod items;
 pub mod list_view;
 pub mod me;
+pub mod notifications;
 pub mod oauth;
 pub mod operator;
 pub mod parameters;

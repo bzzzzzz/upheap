@@ -1956,6 +1956,205 @@
         ]
       }
     },
+    "/api/v1/me/notifications": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "The caller's notifications: how many are unacknowledged, and the latest 50.",
+        "operationId": "list_notifications",
+        "parameters": [
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notifications"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/acknowledge": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Acknowledges all the caller's notifications and returns the list, as `GET /me/notifications` does.",
+        "operationId": "acknowledge_all_notifications",
+        "parameters": [
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notifications"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/{notification}/acknowledge": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Acknowledges one of the caller's notifications and returns the list, as `GET /me/notifications` does. One already\nacknowledged stays as it is.",
+        "operationId": "acknowledge_notification",
+        "parameters": [
+          {
+            "name": "notification",
+            "in": "path",
+            "description": "One of the caller's notifications, by `id`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notifications"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such notification of the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/password": {
       "post": {
         "tags": [
@@ -18651,6 +18850,85 @@
           "heap_not_agents"
         ]
       },
+      "Notification": {
+        "type": "object",
+        "description": "One notification.",
+        "required": [
+          "id",
+          "kind",
+          "created_at",
+          "created_label",
+          "acknowledged_at",
+          "team_added"
+        ],
+        "properties": {
+          "acknowledged_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "UTC milliseconds; `null` while the caller hasn't acknowledged it."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds."
+          },
+          "created_label": {
+            "type": "string",
+            "description": "When, as days ago in the client's time zone (`Time-Zone` header)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "team_added": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TeamAdded",
+                "description": "What a `team_added` tells; `null` on the other kinds."
+              }
+            ]
+          }
+        }
+      },
+      "NotificationKind": {
+        "type": "string",
+        "description": "What a notification tells. More kinds can join.",
+        "enum": [
+          "team_added"
+        ]
+      },
+      "Notifications": {
+        "type": "object",
+        "description": "The caller's notifications.",
+        "required": [
+          "unacknowledged",
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "description": "The latest 50: unacknowledged ones first, then acknowledged ones, newest first in each group."
+          },
+          "unacknowledged": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of the caller's notifications are unacknowledged. At most 50 are in `rows`; this is the true count.",
+            "minimum": 0
+          }
+        }
+      },
       "OAuthApproval": {
         "type": "object",
         "description": "Where to send the browser now that the user allowed the request.",
@@ -21590,6 +21868,28 @@
           }
         }
       },
+      "TeamAdded": {
+        "type": "object",
+        "description": "An admin adding the caller to a team.",
+        "required": [
+          "team",
+          "actor",
+          "membership"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserRef",
+            "description": "The admin who added the caller, as they are now."
+          },
+          "membership": {
+            "$ref": "#/components/schemas/TeamMembership"
+          },
+          "team": {
+            "$ref": "#/components/schemas/TeamRef",
+            "description": "The team as it is now."
+          }
+        }
+      },
       "TeamData": {
         "type": "object",
         "description": "What agents cost and how items and runs came and went, over the period.",
@@ -21658,6 +21958,15 @@
             "description": "The member's path is `/teams/{team}/members/{username}`."
           }
         }
+      },
+      "TeamMembership": {
+        "type": "string",
+        "description": "Whether the caller is still in the team, and if not, how they went.",
+        "enum": [
+          "member",
+          "left",
+          "removed"
+        ]
       },
       "TeamParameter": {
         "type": "object",

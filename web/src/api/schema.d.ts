@@ -592,6 +592,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's notifications: how many are unacknowledged, and the latest 50. */
+        get: operations["list_notifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledges all the caller's notifications and returns the list, as `GET /me/notifications` does. */
+        post: operations["acknowledge_all_notifications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/{notification}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledges one of the caller's notifications and returns the list, as `GET /me/notifications` does. One already
+         *     acknowledged stays as it is.
+         */
+        post: operations["acknowledge_notification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/password": {
         parameters: {
             query?: never;
@@ -4877,6 +4931,40 @@ export interface components {
          * @enum {string}
          */
         NotSent: "heap_not_agents";
+        /** @description One notification. */
+        Notification: {
+            /**
+             * Format: int64
+             * @description UTC milliseconds; `null` while the caller hasn't acknowledged it.
+             */
+            acknowledged_at: number | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            /** @description When, as days ago in the client's time zone (`Time-Zone` header). */
+            created_label: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["NotificationKind"];
+            team_added: null | components["schemas"]["TeamAdded"];
+        };
+        /**
+         * @description What a notification tells. More kinds can join.
+         * @enum {string}
+         */
+        NotificationKind: "team_added";
+        /** @description The caller's notifications. */
+        Notifications: {
+            /** @description The latest 50: unacknowledged ones first, then acknowledged ones, newest first in each group. */
+            rows: components["schemas"]["Notification"][];
+            /**
+             * Format: int32
+             * @description How many of the caller's notifications are unacknowledged. At most 50 are in `rows`; this is the true count.
+             */
+            unacknowledged: number;
+        };
         /** @description Where to send the browser now that the user allowed the request. */
         OAuthApproval: {
             /** @description The request's redirect URI with `code` and `state` added. */
@@ -6142,6 +6230,14 @@ export interface components {
         TeamAddBlockList: {
             blocks: components["schemas"]["TeamAddBlock"][];
         };
+        /** @description An admin adding the caller to a team. */
+        TeamAdded: {
+            /** @description The admin who added the caller, as they are now. */
+            actor: components["schemas"]["UserRef"];
+            membership: components["schemas"]["TeamMembership"];
+            /** @description The team as it is now. */
+            team: components["schemas"]["TeamRef"];
+        };
         /** @description What agents cost and how items and runs came and went, over the period. */
         TeamData: {
             /** @description Every day or week of the period, oldest first, zeros included. */
@@ -6170,6 +6266,11 @@ export interface components {
             /** @description The member's path is `/teams/{team}/members/{username}`. */
             username: string;
         };
+        /**
+         * @description Whether the caller is still in the team, and if not, how they went.
+         * @enum {string}
+         */
+        TeamMembership: "member" | "left" | "removed";
         /** @description A team's parameter, with the heaps that use it. */
         TeamParameter: {
             allowed_actions: components["schemas"]["ParameterAction"][];
@@ -6731,6 +6832,9 @@ export type Need = components['schemas']['Need'];
 export type NewComments = components['schemas']['NewComments'];
 export type NewStepRequest = components['schemas']['NewStepRequest'];
 export type NotSent = components['schemas']['NotSent'];
+export type Notification = components['schemas']['Notification'];
+export type NotificationKind = components['schemas']['NotificationKind'];
+export type Notifications = components['schemas']['Notifications'];
 export type OAuthApproval = components['schemas']['OAuthApproval'];
 export type OAuthAuthorizationRequest = components['schemas']['OAuthAuthorizationRequest'];
 export type OAuthClient = components['schemas']['OAuthClient'];
@@ -6839,8 +6943,10 @@ export type Team = components['schemas']['Team'];
 export type TeamAction = components['schemas']['TeamAction'];
 export type TeamAddBlock = components['schemas']['TeamAddBlock'];
 export type TeamAddBlockList = components['schemas']['TeamAddBlockList'];
+export type TeamAdded = components['schemas']['TeamAdded'];
 export type TeamData = components['schemas']['TeamData'];
 export type TeamMember = components['schemas']['TeamMember'];
+export type TeamMembership = components['schemas']['TeamMembership'];
 export type TeamParameter = components['schemas']['TeamParameter'];
 export type TeamParameterList = components['schemas']['TeamParameterList'];
 export type TeamParameterPatchRequest = components['schemas']['TeamParameterPatchRequest'];
@@ -8178,6 +8284,129 @@ export interface operations {
                 };
             };
             /** @description `not_found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_notifications: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notifications"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledge_all_notifications: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notifications"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledge_notification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /** @description One of the caller's notifications, by `id`. */
+                notification: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notifications"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such notification of the caller's */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -2,6 +2,7 @@
 
 pub(crate) mod email;
 pub(crate) mod history;
+pub(crate) mod notifications;
 pub(crate) mod password;
 pub(crate) mod personal_tokens;
 pub(crate) mod sign_ins;

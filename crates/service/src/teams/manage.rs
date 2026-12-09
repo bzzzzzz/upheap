@@ -7,13 +7,15 @@
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
 use domain::heap::{Heap, HeapPolicy};
+use domain::notification::NotificationKind;
 use domain::permission::Permission;
 use domain::team::{Membership, Role, Team, ensure_admin_remains};
 use domain::text::Name;
 use domain::user::User;
 use domain::validation::Field;
-use domain::{HeapId, TeamId, Timestamp, UserId, Version};
+use domain::{HeapId, NotificationId, TeamId, Timestamp, UserId, Version};
 use serde_json::json;
+use store::notifications::Notification;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use super::{TeamDetail, load_team_detail};
@@ -365,6 +367,15 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        let notification = Notification {
+            id: NotificationId::from_uuid(self.new_id(now)),
+            kind: NotificationKind::TeamAdded,
+            team_id: Some(team_id),
+            actor_id: Some(principal.user_id),
+            created_at: now,
+            acknowledged_at: None,
+        };
+        store::notifications::insert_notification(&txn, user_id, &notification).await?;
         let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
