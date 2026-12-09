@@ -510,10 +510,11 @@ pub async fn turns_last_limited(db: &impl ConnectionTrait, turn_ids: &[TurnId]) 
     Ok(limited)
 }
 
-/// The run of each of `agent_ids` that ended as limited last, with how it ended (by `ended_at`, ties by larger id). Agents with none are
-/// left out. One query for all: a person has at most [`domain::agent::MAX_AGENTS`] agents, so the list needs no
-/// chunking. It reads every limited run of those agents and keeps the last of each in memory: limited runs are rare (one
-/// each time an account hits its limit), so that stays small; if it grows, move the choice into the query.
+/// The run of each of `agent_ids` that ended as limited last (by `ended_at`, ties by larger id), with how it ended.
+/// Agents with none are left out. One query for all: a person has at most [`domain::agent::MAX_AGENTS`] agents, so the
+/// list needs no chunking. It reads every limited run of those agents and keeps the last of each in memory: limited
+/// runs are rare (one each time an account hits its limit), so that stays small; if it grows, move the choice into the
+/// query.
 pub async fn last_limited_runs(
     db: &impl ConnectionTrait,
     agent_ids: &[AgentId],
