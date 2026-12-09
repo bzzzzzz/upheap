@@ -412,7 +412,7 @@ async fn a_reset_link_is_made_for_the_account_by_the_operator_and_cancels_the_ol
 
 #[gtest]
 #[tokio::test]
-async fn provider_accounts_are_listed_read_only() -> Result<()> {
+async fn without_scim_an_operator_turns_a_provider_account_off_and_on() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (admin, _) = app.register_as("ada@example.test", "Ada Lee").await?;
@@ -427,18 +427,71 @@ async fn provider_accounts_are_listed_read_only() -> Result<()> {
     // Act
     let listed = get(&with_provider, &admin, "/operator/accounts").await?;
     let off = post(&with_provider, &admin, &format!("{base}/deactivate")).await?;
+    let listed_off = get(&with_provider, &admin, "/operator/accounts").await?;
     let on = post(&with_provider, &admin, &format!("{base}/reactivate")).await?;
     let link = post(&with_provider, &admin, &format!("{base}/reset-link")).await?;
-    let history = get(&with_provider, &admin, &format!("{base}/history")).await?;
 
     // Assert
     expect_that!(listed.body["accounts"][1]["kind"], eq(&json!("provider")));
+    expect_that!(
+        listed.body["accounts"][1]["allowed_actions"],
+        eq(&json!(["deactivate", "end_sign_ins", "history"]))
+    );
+    expect_that!(off.status, eq(StatusCode::OK));
+    expect_that!(
+        listed_off.body["accounts"][1]["allowed_actions"],
+        eq(&json!(["reactivate", "end_sign_ins", "history"]))
+    );
+    expect_that!(listed_off.body["accounts"][1]["deactivated"], eq(&json!(true)));
+    expect_that!(on.status, eq(StatusCode::NO_CONTENT));
     expect_that!(link.status, eq(StatusCode::CONFLICT));
     expect_that!(link.body["code"], eq(&json!("account_provider_managed")));
-    expect_that!(off.status, eq(StatusCode::CONFLICT));
-    expect_that!(off.body["code"], eq(&json!("account_provider_managed")));
-    expect_that!(on.status, eq(StatusCode::CONFLICT));
-    expect_that!(history.status, eq(StatusCode::OK));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn with_scim_a_provider_account_is_not_turned_off_but_an_earlier_turn_off_is_undone() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (admin, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    app.services.grant_operator("ada").await?;
+    let (bo, _) = app.register_as("bo@example.test", "Bo Park").await?;
+    let bo_id = user_id(&app, &bo).await?;
+    let issuer = "https://issuer.example";
+    app.link_identity(&bo_id, issuer, "subject-1").await?;
+    let without_scim = app.with_oidc(common::oidc::settings_for(issuer)?);
+    let with_scim = app
+        .with_scim_groups(
+            common::oidc::settings_for(issuer)?,
+            &[],
+            "scim-token-of-at-least-32-characters",
+        )
+        .await?;
+    let base = format!("/operator/accounts/{bo_id}");
+
+    // Act
+    let listed = get(&with_scim, &admin, "/operator/accounts").await?;
+    let refused = post(&with_scim, &admin, &format!("{base}/deactivate")).await?;
+    let turned_off = post(&without_scim, &admin, &format!("{base}/deactivate")).await?;
+    let listed_off = get(&with_scim, &admin, "/operator/accounts").await?;
+    let on = post(&with_scim, &admin, &format!("{base}/reactivate")).await?;
+    let listed_on = get(&with_scim, &admin, "/operator/accounts").await?;
+
+    // Assert
+    expect_that!(
+        listed.body["accounts"][1]["allowed_actions"],
+        eq(&json!(["end_sign_ins", "history"]))
+    );
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(refused.body["code"], eq(&json!("account_provider_managed")));
+    expect_that!(turned_off.status, eq(StatusCode::OK));
+    expect_that!(
+        listed_off.body["accounts"][1]["allowed_actions"],
+        eq(&json!(["reactivate", "end_sign_ins", "history"]))
+    );
+    expect_that!(on.status, eq(StatusCode::NO_CONTENT));
+    expect_that!(listed_on.body["accounts"][1]["deactivated"], eq(&json!(false)));
     Ok(())
 }
 

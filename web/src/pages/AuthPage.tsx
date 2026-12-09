@@ -9,7 +9,7 @@ import { BASE } from "../basePath";
 import { Field } from "../components/Field";
 import { Logo } from "../components/Logo";
 import { OperatorContact } from "../components/OperatorContact";
-import { ACCOUNT_DEACTIVATED, problemMessage } from "../components/ProblemText";
+import { ACCOUNT_DEACTIVATED, ACCOUNT_TURNED_OFF, problemMessage } from "../components/ProblemText";
 import { RequestId } from "../components/RequestId";
 import { CheckMail, type CheckMailCause } from "./CheckMail";
 import { Saving } from "../components/Saving";
@@ -62,6 +62,8 @@ function refusalLine(
       return `${label} can't be reached right now. Try again in a minute.`;
     case "account_deactivated":
       return ACCOUNT_DEACTIVATED;
+    case "account_turned_off":
+      return ACCOUNT_TURNED_OFF;
     default:
       return undefined;
   }

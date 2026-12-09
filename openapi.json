@@ -244,7 +244,7 @@
           "auth"
         ],
         "summary": "Where the provider sends the browser back. Registered with the provider as `{BASE_URL}/api/v1/auth/oidc/callback`.",
-        "description": "Always answers `303`. A known person is signed in and sent to the page the sign-in started from, or `/`. A new\none is sent to `/login/provider` to pick a username. A refusal is sent to `/login?sign_in_error=<code>`, with\n`redirect` when the sign-in started from a page, and `login` for `email_taken`. The codes are `email_taken`,\n`email_unverified`, `provider_refused`, `sign_in_expired`, `provider_unreachable` and `account_deactivated`.",
+        "description": "Always answers `303`. A known person is signed in and sent to the page the sign-in started from, or `/`. A new\none is sent to `/login/provider` to pick a username. A refusal is sent to `/login?sign_in_error=<code>`, with\n`redirect` when the sign-in started from a page, and `login` for `email_taken`. The codes are `email_taken`,\n`email_unverified`, `provider_refused`, `sign_in_expired`, `provider_unreachable`, `account_deactivated` and\n`account_turned_off`.",
         "operationId": "callback",
         "parameters": [
           {
@@ -2841,7 +2841,7 @@
         "tags": [
           "operator"
         ],
-        "summary": "Turns a local account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and\npersonal tokens). Its items, teams and memberships stay. An account that is off already answers with\n`ended_sign_ins` 0 and records nothing. For operators only.",
+        "summary": "Turns an account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and\npersonal tokens). Its items, teams and memberships stay. An account that is off already answers with\n`ended_sign_ins` 0 and records nothing. For operators only.",
         "operationId": "deactivate_account",
         "parameters": [
           {
@@ -2887,7 +2887,7 @@
             }
           },
           "409": {
-            "description": "`account_provider_managed`: the sign-in provider owns the account's state; `own_account`: the caller's own account",
+            "description": "`account_provider_managed`: the account signs in through the provider and SCIM is set up; `own_account`: the caller's own account",
             "content": {
               "application/json": {
                 "schema": {
@@ -3080,7 +3080,7 @@
         "tags": [
           "operator"
         ],
-        "summary": "Turns a local account back on. The sign-ins that ended stay ended. An account that isn't off answers `204` and\nrecords nothing. For operators only.",
+        "summary": "Turns an account back on, a provider account too. The sign-ins that ended stay ended. An account that isn't off\nanswers `204` and records nothing. For operators only.",
         "operationId": "reactivate_account",
         "parameters": [
           {
@@ -3110,16 +3110,6 @@
           },
           "404": {
             "description": "The caller isn't an operator, or there is no such account",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`account_provider_managed`: the sign-in provider owns the account's state",
             "content": {
               "application/json": {
                 "schema": {

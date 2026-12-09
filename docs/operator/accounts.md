@@ -51,10 +51,12 @@ too, but keeps the agent heaps.
 ## Operators and accounts
 
 An operator of the server has the **Accounts** page in the web app: every account with its state and last sign-in, and
-for a local account Deactivate, Reactivate and Make reset link, for every account but your own End sign-ins, and each
-account's History. Those four take the browser sign-in only: a personal token or a command-line sign-in can read the
-list but not change an account or make a reset link, so a token in CI or an agent on the operator's machine can't take
-over another account. Only the server's shell makes an operator, so nobody can grant the role from the web:
+for a local account Deactivate, Reactivate and Make reset link, for a provider account Deactivate and Reactivate when
+SCIM isn't set up, for every account but your own End sign-ins, and each account's History. With SCIM, Deactivate isn't
+offered for a provider account, since the provider turns them off, but Reactivate undoes an operator's earlier
+turn-off. Those four take the browser sign-in only: a personal token or a command-line sign-in can read the list but
+not change an account or make a reset link, so a token in CI or an agent on the operator's machine can't take over
+another account. Only the server's shell makes an operator, so nobody can grant the role from the web:
 
 ```sh
 upheap-server user make-operator sam          # a username or an email address
@@ -68,7 +70,7 @@ which the page does too:
 
 ```sh
 upheap-server user list                       # one tab-separated line for each account, with a header
-upheap-server user deactivate sam             # a local account only
+upheap-server user deactivate sam             # a provider account only when SCIM isn't set up
 upheap-server user reactivate sam
 upheap-server user end-sign-ins sam           # any account, an operator's own included
 ```
@@ -78,13 +80,15 @@ upheap-server user end-sign-ins sam           # any account, an operator's own i
 of the account (web sessions, command-line sign-ins and personal tokens), keeps its items, teams and memberships,
 takes back what the person's agent holds ([Agents when someone loses access](#agents-when-someone-loses-access)), and
 prints `Deactivated @sam. 3 sign-ins ended.`; the person then can't sign in until `user reactivate`, which restores
-nothing that ended. An account that signs in through the provider is managed by the provider, so both refuse it.
+nothing that ended. `user deactivate` refuses an account that signs in through the provider while SCIM is set up,
+since the provider turns those off; `user reactivate` takes only an operator's turn-off back, never the provider's. See
+[When someone is removed at the provider](sign-in.md#when-someone-is-removed-at-the-provider).
 `user end-sign-ins` ends every web session, command-line sign-in and personal token of any account, local or provider,
 keeps the account on, takes back the open turns the person's agent holds (their agent heaps stay), and prints `Ended 3
 sign-ins of @sam.`; the person can sign in again and make new tokens. Every change is in the account's history. The
 commands take the same environment variables as the server (at least `DATABASE_URL` and `BASE_URL`), run no migrations
 and start no server, so run them once the server of the same version has started. Exit codes: `0` done, or already so,
-`2` wrong arguments, `3` no such user, `4` the account signs in through the provider (`deactivate` and `reactivate`
+`2` wrong arguments, `3` no such user, `4` the account signs in through the provider and SCIM is set up (`deactivate`
 only), `5` the database can't be reached, `1` anything else, a database a version behind included.
 
 ## Password guessing

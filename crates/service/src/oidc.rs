@@ -238,6 +238,8 @@ pub enum OidcRefusal {
     ProviderUnreachable,
     /// The provider deactivated the person over SCIM, but its sign-in still let them through.
     AccountDeactivated,
+    /// An operator turned the account off.
+    AccountTurnedOff,
 }
 
 /// What [`Services::new_identity`] found.
@@ -264,6 +266,7 @@ impl OidcRefusal {
             Self::SignInExpired => "sign_in_expired",
             Self::ProviderUnreachable => "provider_unreachable",
             Self::AccountDeactivated => "account_deactivated",
+            Self::AccountTurnedOff => "account_turned_off",
         }
     }
 }
@@ -495,6 +498,19 @@ impl Services {
                     return refuse(
                         OidcRefusal::AccountDeactivated,
                         "the provider deactivated the account",
+                        None,
+                    );
+                }
+                Err(ServiceError::AccountTurnedOff) => {
+                    if moved_from.is_some() {
+                        // The move is kept, as above; SCIM's state for it isn't applied here.
+                        txn.commit().await.map_err(StoreError::from)?;
+                    } else {
+                        txn.rollback().await.map_err(StoreError::from)?;
+                    }
+                    return refuse(
+                        OidcRefusal::AccountTurnedOff,
+                        "an operator turned the account off",
                         None,
                     );
                 }

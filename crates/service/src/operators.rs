@@ -156,13 +156,15 @@ impl Services {
             };
             let own = matches!(by, Operator::Account(principal) if principal.user_id == record.user.id);
             let mut allowed_actions = Vec::new();
-            if kind == AccountKind::Local && !own {
+            if !own {
                 if record.turned_off {
                     allowed_actions.push(AccountAction::Reactivate);
-                } else {
+                } else if kind == AccountKind::Local {
                     if self.settings.password_sign_in {
                         allowed_actions.push(AccountAction::MakeResetLink);
                     }
+                    allowed_actions.push(AccountAction::Deactivate);
+                } else if self.settings.scim.is_none() {
                     allowed_actions.push(AccountAction::Deactivate);
                 }
             }
@@ -205,21 +207,21 @@ impl Services {
         })
     }
 
-    /// Turns a local account off: it can't sign in, every sign-in it has ends, and its working email change and
+    /// Turns an account off: it can't sign in, every sign-in it has ends, and its working email change and
     /// confirmation links are cancelled, so none works once it is back on, in one transaction with the entry that
     /// records it. The account, its items, teams and memberships stay. An account that is off already answers
     /// [`Deactivation::AlreadyOff`] and records nothing.
     ///
-    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account, whose state the provider owns, and
-    /// with [`ServiceError::OwnAccount`] for an operator's own account, which would lock them out. The shell can turn
-    /// off any local account.
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account while SCIM is set up, whose state the
+    /// provider then owns, and with [`ServiceError::OwnAccount`] for an operator's own account, which would lock them
+    /// out. The shell can turn off any account SCIM doesn't manage.
     pub async fn deactivate_account(&self, by: Operator, user_id: UserId) -> Result<Deactivation, ServiceError> {
         self.authorize_operator(by).await?;
         if matches!(by, Operator::Account(principal) if principal.user_id == user_id) {
             return Err(ServiceError::OwnAccount);
         }
         let user = self.find_account(user_id).await?;
-        self.refuse_provider_account(user.id).await?;
+        self.refuse_scim_managed_account(user.id).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();
@@ -289,14 +291,13 @@ impl Services {
         Ok(ended_sign_ins)
     }
 
-    /// Turns a local account back on. Nothing else is restored: the sign-ins that ended stay ended. An account that
-    /// isn't off answers [`Applied::Unchanged`] and records nothing.
-    ///
-    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account.
+    /// Turns an account back on, a provider account too, also while SCIM is set up: only an operator turns an account
+    /// off, and the provider's own deactivation is kept in its SCIM records, which this leaves alone. Nothing else is
+    /// restored: the sign-ins that ended stay ended. An account that isn't off answers [`Applied::Unchanged`] and
+    /// records nothing.
     pub async fn reactivate_account(&self, by: Operator, user_id: UserId) -> Result<Applied, ServiceError> {
         self.authorize_operator(by).await?;
         let user = self.find_account(user_id).await?;
-        self.refuse_provider_account(user.id).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();

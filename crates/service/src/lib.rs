@@ -314,6 +314,15 @@ impl Services {
         Ok(())
     }
 
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account while SCIM is set up, when the
+    /// provider's pushes own whether the person is on.
+    pub(crate) async fn refuse_scim_managed_account(&self, user_id: UserId) -> Result<(), ServiceError> {
+        if self.settings.scim.is_some() && self.is_provider_account(user_id).await? {
+            return Err(ServiceError::AccountProviderManaged);
+        }
+        Ok(())
+    }
+
     /// Refuses with [`ServiceError::PasswordSignInOff`] when the provider is the only way in.
     pub(crate) fn ensure_password_sign_in(&self) -> Result<(), ServiceError> {
         if self.settings.password_sign_in {
