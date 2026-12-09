@@ -38,7 +38,12 @@ fn to_member_dto(view: MemberView) -> MemberDto {
         user_id: *view.user.id.as_uuid(),
         username: view.user.username.to_string(),
         display_name: view.user.display_name.as_str().to_owned(),
-        email: view.user.email.as_str().to_owned(),
+        email: if view.email_shown {
+            view.user.email.as_str().to_owned()
+        } else {
+            String::new()
+        },
+        added: view.added,
         role: view.membership.role.into(),
         joined_at: view.membership.joined_at.as_millis(),
         allowed_actions: view.allowed_actions.into_iter().map(MemberActionDto::from).collect(),

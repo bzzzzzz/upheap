@@ -343,6 +343,49 @@ pub async fn count_joins_by_invite_link(
         .collect()
 }
 
+/// Actions that name a member as the actor without being their own act in the team, so they don't show that the
+/// member acted there.
+const NOT_OWN_ACT_IN_TEAM: &[AuditAction] = &[
+    // A display-name change is written into every team the user belongs to, so it says nothing about this one.
+    AuditAction::UserUpdated,
+    // A role change is an admin's act, and the operator's promotion of a member is recorded with the member as the
+    // actor, since an entry needs an account and the operator has none.
+    AuditAction::MemberRoleChanged,
+];
+
+/// The time of each of `actors`' newest entry in the team's audit log that is their own act in the team (not one of
+/// [`NOT_OWN_ACT_IN_TEAM`]), to tell whether a member has acted in the team since they joined. An actor with no such
+/// entry is absent from the map. One grouped query per [`IN_LIST_CHUNK`] actors, served by the
+/// `(team_id, actor_user_id, created_at)` index.
+pub async fn find_latest_entry_times_by_actor(
+    db: &impl ConnectionTrait,
+    team_id: TeamId,
+    actors: &[UserId],
+) -> Result<HashMap<UserId, Timestamp>, StoreError> {
+    let mut latest = HashMap::new();
+    for chunk in actors.chunks(IN_LIST_CHUNK) {
+        let rows: Vec<(String, i64)> = audit_log::Entity::find()
+            .select_only()
+            .column(audit_log::Column::ActorUserId)
+            .column_as(Expr::col(audit_log::Column::CreatedAt).max(), "latest")
+            .filter(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+            .filter(audit_log::Column::ActorUserId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(audit_log::Column::Action.is_not_in(NOT_OWN_ACT_IN_TEAM.iter().map(|action| action.code())))
+            .group_by(audit_log::Column::ActorUserId)
+            .into_tuple()
+            .all(db)
+            .await?;
+        for (actor, created_at) in rows {
+            let read = RowReader {
+                table: TABLE,
+                id: &actor,
+            };
+            latest.insert(UserId::from_uuid(read.uuid(&actor)?), read.timestamp(created_at)?);
+        }
+    }
+    Ok(latest)
+}
+
 fn to_entry(row: audit_log::Model) -> Result<AuditEntry, StoreError> {
     let read = RowReader {
         table: TABLE,

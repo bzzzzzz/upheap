@@ -744,6 +744,17 @@ function RoleBadge({ role }: { role: TeamMember["role"] }) {
   );
 }
 
+function AddedBadge() {
+  return (
+    <span
+      title="Added by an admin. Hasn't acted in the team yet."
+      className="shrink-0 rounded-md border border-dashed border-line bg-surface px-2 py-0.5 text-xs text-ink-soft"
+    >
+      Added
+    </span>
+  );
+}
+
 const memberName = (member: TeamMember, you: boolean) => `${member.display_name}${you ? " (you)" : ""}`;
 
 /**
@@ -783,6 +794,7 @@ function MemberRow({
           <span className="font-medium break-words">{memberName(member, you)}</span>
           <span className="text-xs break-words text-muted">@{member.username}</span>
         </div>
+        {member.added && <AddedBadge />}
         <RoleBadge role={member.role} />
         {roleChange && (
           <button
@@ -866,7 +878,7 @@ function PhoneMemberRow({
   const confirming = asked === "demote" && !asksFirst ? null : asked;
   const { ref: removeRow, returnFocus: returnToRemoveRow } = useReturnFocus<HTMLButtonElement>(confirming === "remove");
   const { ref: demoteRow, returnFocus: returnToDemoteRow } = useReturnFocus<HTMLButtonElement>(confirming === "demote");
-  const roleLabel = member.role === "admin" ? "Admin" : "Member";
+  const roleLabel = `${member.role === "admin" ? "Admin" : "Member"}${member.added ? " · added" : ""}`;
   const name = memberName(member, you);
   const close = () => {
     setOpen(false);

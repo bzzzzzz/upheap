@@ -6,6 +6,7 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
+use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -164,6 +165,108 @@ async fn an_added_member_sees_the_team_and_its_heaps() -> Result<()> {
         app.audit_entries(&grace_id).await?.last(),
         some(eq(&("member_added".to_owned(), json!({ "role": "member" }))))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_added_member_shows_their_email_only_once_they_act_in_the_team() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let ada_id = user_id(&app, &ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    let found = app
+        .send(Method::GET, "/api/v1/users?query=Gra", Some(&ada), None)
+        .await?;
+    let found_id = found.body["users"][0]["id"].as_str().context("Grace was not found")?;
+    app.clock.advance(Duration::from_minutes(1));
+
+    // Act
+    let added = add_member(&app, &ada, &team, found_id).await?;
+    let as_ada = get_team(&app, &ada, &team).await?;
+    let as_grace = get_team(&app, &grace, &team).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    app.new_item(&grace, &heap, json!({ "title": "Check the logs" }))
+        .await?;
+    let after_acting = get_team(&app, &ada, &team).await?;
+
+    // Assert
+    expect_that!(found_id, eq(&grace_id));
+    for team in [&added.body, &as_ada.body] {
+        expect_that!(member(team, &grace_id)["email"], eq(&json!("")));
+        expect_that!(member(team, &grace_id)["added"], eq(&json!(true)));
+        expect_that!(member(team, &ada_id)["email"], eq(&json!("ada@example.test")));
+        expect_that!(member(team, &ada_id)["added"], eq(&json!(false)));
+    }
+    expect_that!(
+        member(&as_grace.body, &grace_id)["email"],
+        eq(&json!("grace@example.test"))
+    );
+    expect_that!(member(&as_grace.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(
+        member(&after_acting.body, &grace_id)["email"],
+        eq(&json!("grace@example.test"))
+    );
+    expect_that!(member(&after_acting.body, &grace_id)["added"], eq(&json!(false)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_added_member_who_changes_their_display_name_stays_added() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, _) = app.shared_heap(&ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    add_member(&app, &ada, &team, &grace_id).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let me = app.send(Method::GET, "/api/v1/me", Some(&grace), None).await?;
+    let version = me.body["user"]["version"].clone();
+
+    // Act
+    let renamed = app
+        .patch(&grace, "/api/v1/me", &version, json!({ "display_name": "Countess" }))
+        .await?;
+    let as_ada = get_team(&app, &ada, &team).await?;
+
+    // Assert
+    expect_that!(renamed.status, eq(StatusCode::OK), "{}", renamed.body);
+    expect_that!(member(&as_ada.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(member(&as_ada.body, &grace_id)["email"], eq(&json!("")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_member_removed_and_added_again_is_added_until_they_act_again() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    add_member(&app, &ada, &team, &grace_id).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    app.new_item(&grace, &heap, json!({ "title": "Check the logs" }))
+        .await?;
+    let acted = get_team(&app, &ada, &team).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let path = app.member_url(&team, &grace_id).await?;
+    app.send(Method::DELETE, &path, Some(&ada), None).await?;
+    app.clock.advance(Duration::from_minutes(1));
+
+    // Act
+    let added_again = add_member(&app, &ada, &team, &grace_id).await?;
+
+    // Assert
+    expect_that!(member(&acted.body, &grace_id)["added"], eq(&json!(false)));
+    expect_that!(member(&added_again.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(member(&added_again.body, &grace_id)["email"], eq(&json!("")));
     Ok(())
 }
 
