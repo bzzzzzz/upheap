@@ -6165,7 +6165,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description The team's path is `/teams/{slug}`. */
+            /** @description The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`. */
             slug: string;
         };
         TeamSummary: {
@@ -8519,7 +8519,10 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The blocked team's `id`, from the list. */
+                /**
+                 * @description The blocked team's `id`, from the list. An ID, not the slug: the caller is out of the team, can't look its
+                 *     slug up, and the slug can change.
+                 */
                 team: string;
             };
             cookie?: never;
@@ -13986,6 +13989,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             404: {
                 headers: {

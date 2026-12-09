@@ -2544,7 +2544,7 @@
           {
             "name": "team",
             "in": "path",
-            "description": "The blocked team's `id`, from the list.",
+            "description": "The blocked team's `id`, from the list. An ID, not the slug: the caller is out of the team, can't look its\nslug up, and the slug can change.",
             "required": true,
             "schema": {
               "type": "string",
@@ -11264,6 +11264,16 @@
         "responses": {
           "204": {
             "description": "Left the team"
+          },
+          "400": {
+            "description": "`invalid_body`, such as an unknown field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "description": "",
@@ -21645,7 +21655,7 @@
           },
           "slug": {
             "type": "string",
-            "description": "The team's path is `/teams/{slug}`."
+            "description": "The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`."
           }
         }
       },
