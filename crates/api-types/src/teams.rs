@@ -153,6 +153,17 @@ pub struct AddMemberDto {
     pub user_id: Uuid,
 }
 
+/// What to do besides leaving a team. The whole body is optional.
+#[derive(Deserialize, ToSchema)]
+#[schema(as = LeaveTeamRequest)]
+#[serde(deny_unknown_fields)]
+pub struct LeaveTeamDto {
+    /// Also stop the team from adding the caller again, until they lift the block (`DELETE /me/team-blocks/{team}`)
+    /// or join through the team's invite link. Defaults to `false`.
+    #[serde(default)]
+    pub block_adds: bool,
+}
+
 /// A change to a team. Leave a field out to keep it.
 #[derive(Deserialize, ToSchema)]
 #[schema(as = TeamPatchRequest)]

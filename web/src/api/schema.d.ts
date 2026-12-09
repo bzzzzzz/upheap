@@ -749,6 +749,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/team-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The teams the caller blocked from adding them, newest first. */
+        get: operations["list_team_blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/team-blocks/{team}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Lifts the caller's block on a team, so it can add them again. Succeeds when there was no block. */
+        delete: operations["lift_team_block"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/waiting": {
         parameters: {
             query?: never;
@@ -2302,7 +2336,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Leaves the team. The last admin can't leave until another member is an admin. */
+        /**
+         * Leaves the team. The last admin can't leave until another member is an admin. The body is optional: with
+         *     `{"block_adds": true}` the team can't add the caller again until they lift the block (`/me/team-blocks`) or join
+         *     through its invite link.
+         */
         post: operations["leave_team"];
         delete?: never;
         options?: never;
@@ -3141,7 +3179,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "team_add_block_lifted" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -4618,6 +4656,14 @@ export interface components {
          * @enum {string}
          */
         Kind: "note" | "task" | "reminder";
+        /** @description What to do besides leaving a team. The whole body is optional. */
+        LeaveTeamRequest: {
+            /**
+             * @description Also stop the team from adding the caller again, until they lift the block (`DELETE /me/team-blocks/{team}`)
+             *     or join through the team's invite link. Defaults to `false`.
+             */
+            block_adds?: boolean;
+        };
         LinkTagsRequest: {
             /**
              * @description At most 50. Replaces the links: a heap parameter's, with tags of the same heap; a team parameter's, with tags
@@ -6050,6 +6096,21 @@ export interface components {
          * @enum {string}
          */
         TeamAction: "rename" | "change_slug" | "add_member" | "manage_invite_links" | "create_heap" | "leave";
+        /** @description A team the caller blocked from adding them. */
+        TeamAddBlock: {
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            /** @description When, as a date in the client's time zone (`Time-Zone` header). */
+            created_label: string;
+            team: components["schemas"]["TeamRef"];
+        };
+        /** @description The teams the caller blocked from adding them, newest first. */
+        TeamAddBlockList: {
+            blocks: components["schemas"]["TeamAddBlock"][];
+        };
         /** @description What agents cost and how items and runs came and went, over the period. */
         TeamData: {
             /** @description Every day or week of the period, oldest first, zeros included. */
@@ -6126,6 +6187,14 @@ export interface components {
              *     `personal_team` on a personal team. Links with the old slug stop working.
              */
             slug?: string | null;
+        };
+        /** @description A team by its handles. */
+        TeamRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`. */
+            slug: string;
         };
         TeamSummary: {
             /** @description Whether the team's members come from its groups at the sign-in provider. */
@@ -6612,6 +6681,7 @@ export type ItemVersion = components['schemas']['ItemVersion'];
 export type ItemsMoveRequest = components['schemas']['ItemsMoveRequest'];
 export type ItemsMoveResponse = components['schemas']['ItemsMoveResponse'];
 export type Kind = components['schemas']['Kind'];
+export type LeaveTeamRequest = components['schemas']['LeaveTeamRequest'];
 export type LinkTagsRequest = components['schemas']['LinkTagsRequest'];
 export type ListSort = components['schemas']['ListSort'];
 export type ListView = components['schemas']['ListView'];
@@ -6735,12 +6805,15 @@ export type TagListAction = components['schemas']['TagListAction'];
 export type TagPatchRequest = components['schemas']['TagPatchRequest'];
 export type Team = components['schemas']['Team'];
 export type TeamAction = components['schemas']['TeamAction'];
+export type TeamAddBlock = components['schemas']['TeamAddBlock'];
+export type TeamAddBlockList = components['schemas']['TeamAddBlockList'];
 export type TeamData = components['schemas']['TeamData'];
 export type TeamMember = components['schemas']['TeamMember'];
 export type TeamParameter = components['schemas']['TeamParameter'];
 export type TeamParameterList = components['schemas']['TeamParameterList'];
 export type TeamParameterPatchRequest = components['schemas']['TeamParameterPatchRequest'];
 export type TeamPatchRequest = components['schemas']['TeamPatchRequest'];
+export type TeamRef = components['schemas']['TeamRef'];
 export type TeamSummary = components['schemas']['TeamSummary'];
 export type TeamTagList = components['schemas']['TeamTagList'];
 export type Turn = components['schemas']['Turn'];
@@ -8430,6 +8503,79 @@ export interface operations {
             };
             /** @description No such sign-in, or it isn't the caller's */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_team_blocks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamAddBlockList"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lift_team_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The blocked team's `id`, from the list. An ID, not the slug: the caller is out of the team, can't look its
+                 *     slug up, and the slug can change.
+                 */
+                team: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lifted, or there was no block */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13908,7 +14054,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Left out, it is `{}` */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["LeaveTeamRequest"];
+            };
+        };
         responses: {
             /** @description Left the team */
             204: {
@@ -13916,6 +14067,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             404: {
                 headers: {
@@ -13988,7 +14148,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `personal_team`, `team_group_managed` or `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address */
+            /** @description `personal_team`, `team_group_managed`, `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address, or `user_not_addable`: the user can't be added to this team */
             409: {
                 headers: {
                     [name: string]: unknown;

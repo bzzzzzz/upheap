@@ -725,7 +725,8 @@ saying so.
 
 1. **Tightens [Data](#data) §4 from prefer to must.** Nothing a person made is deleted: archive columns and state
    transitions, never `DELETE`, and no `ON DELETE CASCADE`. The one exception in domain data is a team membership,
-   whose removal deletes the row while the audit log keeps the history ([architecture.md](architecture.md#data-model)).
+   whose removal deletes the row while the audit log keeps the history, and with it a person's block on a team adding
+   them again ([architecture.md](architecture.md#data-model)).
    Authentication plumbing that isn't domain data, ended sessions, sign-in attempt counts, identity-provider sign-ins
    waiting for a username, and ended OAuth codes and token families with their tokens, may be deleted. So may a
    never-confirmed account with nothing in it, and a document image no version of its item names

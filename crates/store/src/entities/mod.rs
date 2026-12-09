@@ -42,6 +42,7 @@ pub mod scim_users;
 pub mod sessions;
 pub mod sign_in_attempts;
 pub mod tags;
+pub mod team_add_blocks;
 pub mod team_members;
 pub mod teams;
 pub mod user_identities;

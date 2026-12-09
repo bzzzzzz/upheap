@@ -351,6 +351,10 @@ const NOT_OWN_ACT_IN_TEAM: &[AuditAction] = &[
     // A role change is an admin's act, and the operator's promotion of a member is recorded with the member as the
     // actor, since an entry needs an account and the operator has none.
     AuditAction::MemberRoleChanged,
+    // Leaving and lifting a block are written by someone who is out of the team, or about to be, so an entry of a
+    // past membership at the same instant as a re-add can't count for the new one.
+    AuditAction::MemberLeft,
+    AuditAction::TeamAddBlockLifted,
 ];
 
 /// The time of each of `actors`' newest entry in the team's audit log that is their own act in the team (not one of

@@ -303,6 +303,34 @@ pub struct PersonalTokenListDto {
     pub tokens: Vec<PersonalTokenDto>,
 }
 
+/// A team the caller blocked from adding them.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = TeamAddBlock)]
+pub struct TeamAddBlockDto {
+    pub team: TeamRefDto,
+    /// UTC milliseconds.
+    pub created_at: i64,
+    /// When, as a date in the client's time zone (`Time-Zone` header).
+    pub created_label: String,
+}
+
+/// A team by its handles.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = TeamRef)]
+pub struct TeamRefDto {
+    pub id: Uuid,
+    /// The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`.
+    pub slug: String,
+    pub name: String,
+}
+
+/// The teams the caller blocked from adding them, newest first.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = TeamAddBlockList)]
+pub struct TeamAddBlockListDto {
+    pub blocks: Vec<TeamAddBlockDto>,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Me)]
 pub struct MeDto {
