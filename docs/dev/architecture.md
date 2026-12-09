@@ -176,15 +176,14 @@ The tables and columns are in the migrations. These are the conventions they fol
   made while adding both open their turn in `create_item`'s transaction, so an item is never added unsent and never
   gets two turns. The request's steps are written in that transaction too, before the turn, so an agent never finds
   the task without them.
-  **A turn's holder** is its `opened_by`: the person whose send opened it, who added the item to a heap that
-  prepares, or who asked for changes. The sender holds it, not the first loop to claim, so
-  the sender knows whose machine, access and cost the work gets; changes asked by someone else are theirs, so the
-  work doesn't go to someone who didn't ask for it. It is set when the turn opens and never changes, and the next
-  turn of an all-the-way send keeps it, so the item is never unheld between stages. Only the holder's runs
-  claim the turn, so the person holds it, whichever of their agents (see below) runs it. Holding is read
-  off the open turn, never stored: an item is held exactly while its turn is open, and taking back ends both, with
-  no second state to keep in step. A turn with no recorded opener is held by nobody; the upgrade that brought
-  holders took back the open ones.
+  **A turn's holder** is its `opened_by`: the person whose send opened it, who added the item to a heap that prepares,
+  or who asked for changes. The sender holds it, not the first loop to claim, so the sender knows whose machine,
+  access and cost the work gets; changes asked by someone else are theirs, so the work doesn't go to someone who
+  didn't ask for it. It is set when the turn opens and never changes, and the next turn of an all-the-way send keeps
+  it, so the item is never unheld between stages. Only the holder's runs claim the turn, so the person holds it,
+  whichever of their agents (see below) runs it. Holding is read off the open turn, never stored: an item is held
+  exactly while its turn is open, and taking back ends both, with no second state to keep in step. A turn with no
+  recorded opener is held by nobody; the upgrade that brought holders took back the open ones.
 - **A person's agents** are named: one per person and name, the host name the CLI sends, made by the first claim
   that names it and recorded on the run it starts. A claim with no name has no agent. **The default set** is the
   heaps the person chose, rows of their own in `agent_heaps`: added by `work run` for the heaps it is started with,
@@ -477,9 +476,10 @@ a fixed time.
 3. **Blocking.** Setting a blocker walks the chain inside that transaction and refuses a request that would reach
    the item itself. A blocker must be an open item of the same heap when it is set, and leaving the blocked state
    clears it. Closing a blocker as done frees what it blocks, except an item someone else holds
-   ([Held items](#held-items)), in the same transaction and each with its own audit entry. Closing it as won't do frees nothing: an item whose blocker is closed that way, or is in another heap after
-   a move (§2), stays blocked and waits for the person until they unblock it, which is read off the item and its
-   blocker, never stored.
+   ([Held items](#held-items)), in the same transaction and each with its own audit entry. Closing it as won't do
+   frees nothing: an item whose blocker is closed that way, or is in another heap after a move (§2), stays blocked
+   and waits for the person until they unblock it, which is read off the item and its blocker, never stored. A held
+   item left blocked by a close as done waits for its holder the same way.
 4. Ranking still tolerates a cycle in stored data, by ignoring the edge that closes it, so one bad row can't break
    the list.
 

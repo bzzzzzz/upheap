@@ -463,6 +463,37 @@ async fn a_teammate_closing_a_blocker_as_done_leaves_the_held_item_it_blocks_as_
 
 #[gtest]
 #[tokio::test]
+async fn a_teammate_closing_a_blocker_as_done_leaves_an_item_held_by_its_own_turn_blocked() -> Result<()> {
+    // Arrange: Ben blocks Ada's task on a note, then Ada sends the task, so its own turn holds it.
+    let w = world().await?;
+    let blocker = w.note(&w.ben, "Get the CA").await?;
+    let task = w.defined_task(&w.ada, "Rotate the certs").await?;
+    let blocker_id = w.get(&w.ben, &blocker).await?["id"].clone();
+    let blocked = w
+        .edit(
+            &w.ben,
+            &task,
+            json!({ "state": "blocked", "blocked_by_item_id": blocker_id }),
+        )
+        .await?;
+    anyhow::ensure!(blocked.status == StatusCode::OK, "block failed: {}", blocked.body);
+    let sent = w.send(&w.ada, &task, json!({ "reach": "one" })).await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let before = w.get(&w.ada, &task).await?;
+
+    // Act
+    let closed = w.edit(&w.ben, &blocker, json!({ "state": "done" })).await?;
+    let after = w.get(&w.ada, &task).await?;
+
+    // Assert
+    expect_that!(closed.status, eq(StatusCode::OK), "{}", closed.body);
+    expect_that!(after["state"], eq(&json!("blocked")));
+    expect_that!(after["version"], eq(&before["version"]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_holder_closing_a_blocker_as_done_frees_the_held_item_it_blocks() -> Result<()> {
     // Arrange
     let w = world().await?;

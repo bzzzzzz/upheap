@@ -956,10 +956,13 @@ impl Services {
         // order (as `lock_run_and` does), so `ensure_not_held` below sees a send of the note made meanwhile. A run
         // splits only its own item, whose heap `check_run_add` already locked.
         let origin_read = match (fields.origin, &run) {
-            (Some(origin), None) => origin_elsewhere(&txn, heap_id, origin.item_id).await?,
+            (Some(origin), None) => origin_of_made_heap(&txn, heap_id, origin.item_id).await?,
             _ => None,
         };
-        let origin_heap_id = origin_read.as_ref().map(|read| read.heap_id);
+        let origin_heap_id = origin_read
+            .as_ref()
+            .map(|read| read.heap_id)
+            .filter(|other| *other != heap_id);
         if let Some(other) = origin_heap_id.filter(|other| *other < heap_id) {
             store::heaps::lock_heap(&txn, other).await?;
         }
@@ -974,7 +977,8 @@ impl Services {
         if let (Some(read), Some(origin)) = (&origin_read, &origin_item)
             && origin.heap_id != read.heap_id
         {
-            // The note moved to another heap after it was read: that heap isn't locked, so the add is tried again.
+            // The note moved to another heap after it was read, so the heap it is in may not be locked: the caller
+            // may try again.
             return Err(ServiceError::VersionConflict {
                 expected: read.version,
                 current: origin.version,
@@ -1601,9 +1605,9 @@ async fn find_origin(
     find_viewable_item(db, viewer, origin_id).await
 }
 
-/// The note `origin_id`, read without a lock, when `heap_id` was made from it and it is in another heap: that heap
+/// The note `origin_id`, read without a lock, when `heap_id` was made from it: when it is in another heap, that heap
 /// must be locked too before the note's hold is checked (see [`ensure_not_held`]). `None` otherwise.
-async fn origin_elsewhere(
+async fn origin_of_made_heap(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     origin_id: ItemId,
@@ -1614,9 +1618,7 @@ async fn origin_elsewhere(
     if !made_from_it {
         return Ok(None);
     }
-    Ok(store::items::find_item(db, origin_id)
-        .await?
-        .filter(|origin| origin.heap_id != heap_id))
+    Ok(store::items::find_item(db, origin_id).await?)
 }
 
 /// The item `item_id` with its heap and team, when it exists and `viewer` may view that heap; none otherwise.
