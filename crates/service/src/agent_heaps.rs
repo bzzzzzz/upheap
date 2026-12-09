@@ -838,8 +838,9 @@ impl Services {
     /// not, with `access_lost`. Their agent heaps stay. `actor` is the principal recorded on the entries.
     ///
     /// Each turn is taken back under its heap's lock, read again there: one that changed is skipped. The callers
-    /// hold team or personal-team locks, and taking heap locks after them is accepted on these rare paths: a
-    /// deadlock aborts one transaction and leaves nothing half-done.
+    /// hold team or personal-team locks, or none at startup, and may call this for several users in one transaction,
+    /// so heap locks aren't taken in one order across it. That is accepted on these rare paths: a deadlock aborts one
+    /// transaction and leaves nothing half-done (at startup, the server stops and a restart retries).
     pub(crate) async fn take_back_open_turns(
         &self,
         txn: &impl ConnectionTrait,
