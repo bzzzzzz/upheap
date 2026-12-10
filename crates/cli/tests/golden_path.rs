@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use serde_json::{Value, json};
 
 const HEAP: &str = "ada/website";
-const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--once"];
+const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
 
 /// What the agent's `upheap` calls returned, to check afterwards that none was refused.
 type Outcomes = Arc<Mutex<Vec<Outcome>>>;

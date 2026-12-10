@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::process::Command;
 use tokio::time::Instant;
 
-use super::{ToolError, ToolReport, ToolStart};
+use super::{Access, ToolError, ToolReport, ToolStart};
 use crate::output::spoken_duration;
 
 /// The most a run may cost, in US dollars: what the server accepts.
@@ -36,11 +36,15 @@ pub(super) fn last_line(text: &str) -> Option<&str> {
 pub(super) const WORKSPACE_INSTRUCTIONS: &str = include_str!("workspace.md");
 
 /// Makes `dir` if it isn't there, and the directories above it, and writes what the tool reads from the directory it
-/// starts in: `instructions_file`, over any an earlier run left. Whatever else is in `dir` is left as it is.
-fn set_up_directory(dir: &Path, instructions_file: &str) -> std::io::Result<()> {
+/// starts in: `instructions_file`, over any an earlier run left, when there is one. Whatever else is in `dir` is left
+/// as it is.
+fn set_up_directory(dir: &Path, instructions_file: Option<&str>) -> std::io::Result<()> {
     // `create_dir_all` succeeds on a directory that is there, which is the point: it is an item's, kept between runs.
     // It fails on a file in the way, which is a `NoDirectory` error to the caller.
     std::fs::create_dir_all(dir)?;
+    let Some(instructions_file) = instructions_file else {
+        return Ok(());
+    };
     // Written beside it and renamed over it, which replaces the name: a symlink or a hard link an agent left there
     // would send a write in place to the file it links to.
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -289,6 +293,8 @@ pub(super) async fn run(
     command.args(arguments);
     if let Some(dir) = start.dir {
         let made = dir.clone();
+        // A review's directory is nobody's own, so it holds no instructions.
+        let instructions_file = (start.access != Access::Review).then_some(instructions_file);
         let set_up = tokio::task::spawn_blocking(move || set_up_directory(&made, instructions_file)).await;
         if let Err(source) = set_up.unwrap_or_else(|panicked| Err(std::io::Error::other(panicked))) {
             return Err(ToolError::NoDirectory { dir, source });
@@ -534,7 +540,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, dir.path().join("CLAUDE.md"))?;
 
         // Act
-        set_up_directory(dir.path(), "CLAUDE.md")?;
+        set_up_directory(dir.path(), Some("CLAUDE.md"))?;
 
         // Assert
         verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
@@ -557,7 +563,7 @@ mod tests {
         std::fs::hard_link(&target, dir.path().join("CLAUDE.md"))?;
 
         // Act
-        set_up_directory(dir.path(), "CLAUDE.md")?;
+        set_up_directory(dir.path(), Some("CLAUDE.md"))?;
 
         // Assert
         verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
@@ -565,6 +571,20 @@ mod tests {
             std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
             eq(WORKSPACE_INSTRUCTIONS)
         )
+    }
+
+    #[gtest]
+    fn a_directory_set_up_without_an_instructions_file_is_made_and_left_empty() -> googletest::Result<()> {
+        // Arrange
+        let dir = tempfile::tempdir()?;
+        let inside = dir.path().join("review");
+
+        // Act
+        set_up_directory(&inside, None)?;
+
+        // Assert
+        verify_that!(inside.is_dir(), eq(true))?;
+        verify_that!(std::fs::read_dir(&inside)?.count(), eq(0))
     }
 
     #[gtest]

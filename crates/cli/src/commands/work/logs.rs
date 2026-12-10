@@ -24,6 +24,11 @@ pub(super) fn log_path(config_dir: &Path, run_id: &str) -> PathBuf {
     runs_dir(config_dir).join(format!("{run_id}.{EXTENSION}"))
 }
 
+/// The log of the review of the run `run_id`, which is `<run id>.review.jsonl`: it is pruned with the run's.
+pub(super) fn review_log_path(config_dir: &Path, run_id: &str) -> PathBuf {
+    runs_dir(config_dir).join(format!("{run_id}.review.{EXTENSION}"))
+}
+
 /// Removes the logs in `runs_dir` last written more than 7 days before `now`: files ending in `.jsonl`, nothing else.
 /// Never fails: what can't be removed is a warning.
 pub(super) fn prune(runs_dir: &Path, now: SystemTime) {
@@ -66,6 +71,14 @@ mod tests {
         expect_that!(
             log_path(Path::new("/config/upheap"), "abc-123"),
             eq(&PathBuf::from("/config/upheap/runs/abc-123.jsonl"))
+        );
+    }
+
+    #[gtest]
+    fn a_review_log_is_named_by_its_run_with_review_before_the_extension() {
+        expect_that!(
+            review_log_path(Path::new("/config/upheap"), "abc-123"),
+            eq(&PathBuf::from("/config/upheap/runs/abc-123.review.jsonl"))
         );
     }
 

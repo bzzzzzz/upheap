@@ -675,7 +675,7 @@ fn check_run_env(env: &Environment) -> Result<(), UsageError> {
 /// the config file names, as it never rotates and can do anything its owner can. Inside a run, every command talks
 /// only to `UPHEAP_SERVER`, whatever the sign-in, so an agent can't be talked into reaching another server. `auth login`
 /// is held to the token's rule too, though it doesn't send the token: it writes its server into the config file, which
-/// the next command would send the token to.
+/// the next command would send the token to. A review is held to the same rule as a run, since an agent runs there.
 fn check_server_flag(command: &Command, app: &App, has_env_token: bool) -> Result<(), UsageError> {
     let Some(flag) = command.shared().and_then(|shared| shared.server.as_deref()) else {
         return Ok(());
@@ -686,7 +686,7 @@ fn check_server_flag(command: &Command, app: &App, has_env_token: bool) -> Resul
     };
     let same = |own: Option<Url>| own.is_some_and(|own| config::server_key(&own) == config::server_key(&wanted));
     let server = flag.to_owned();
-    if app.env.run.is_some() {
+    if app.env.run.is_some() || app.env.review.is_some() {
         let own = app
             .env
             .server
