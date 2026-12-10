@@ -1,3 +1,6 @@
+The agent's Learned: lines, gathered from the whole log:
+Learned: the make target is `rotate-certs`, not `rotate` as docs/ops.md says.
+
 I'll start by finding where the certificate settings live.
 > Bash: grep -rn cert_ttl . | head -100
 src/module_1.rs:3: match found in a helper
@@ -40,6 +43,7 @@ Run it from the infra directory.
 error: no rule to make target 'rotate'
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…
 The target is called rotate-certs here.
+**Learned:** the make target is `rotate-certs`, not `rotate` as docs/ops.md says.
 > Bash: cd infra && make rotate-certs
 rotated 3 certificates
 > Bash: upheap work reached --result "Rotated the certs"

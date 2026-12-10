@@ -1,3 +1,6 @@
+The agent's Learned: lines, gathered from the whole log:
+Learned: certificates are rotated with `make rotate-certs` in infra.
+
 I'll start by finding where the certificate settings live.
 > bash: grep -rn cert_ttl . | head -100
 src/module_1.rs:3: match found in a helper
@@ -36,4 +39,5 @@ src/module_40.rs:120: match found in a helper
 The certs are rotated with `make rotate-certs`.
 > bash: cd infra && make rotate-certs
 rotated 3 certificates
+Learned: certificates are rotated with `make rotate-certs` in infra.
 The certificates are rotated.
