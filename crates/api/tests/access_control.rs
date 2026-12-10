@@ -1984,8 +1984,6 @@ impl World {
         Ok(key)
     }
 
-    /// Claims as `session` until the run holds `key`; the runs of other items it claims on the way stay live.
-    /// Returns the run's ID.
     async fn end_run(&self, session: &str, run: &str) -> Result<()> {
         let path = format!("/api/v1/work/runs/{run}/finish");
         let finished = self
@@ -2008,6 +2006,8 @@ impl World {
         Ok(())
     }
 
+    /// Claims as `session` until the run holds `key`; the runs of other items it claims on the way stay live.
+    /// Returns the run's ID.
     async fn claim_item(&self, session: &str, key: &str) -> Result<String> {
         let heaps = json!({ "heaps": [format!("{}/{}", self.team_slug, self.heap_slug)] });
         for _ in 0..50 {

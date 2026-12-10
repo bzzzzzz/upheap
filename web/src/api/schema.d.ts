@@ -5451,8 +5451,8 @@ export interface components {
             /** @description The input field the error is about, when there is one. */
             field?: string | null;
             /**
-             * @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review, for
-             *     `run_forbidden`: the need of the run's item.
+             * @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review
+             *     may give, for `review_need_above_run_item`: the need of the run's item.
              */
             highest?: string | null;
             /**
@@ -10560,7 +10560,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`; from inside a review (`Upheap-Review`): `run_forbidden` for what a run is refused too, and for a need above the run's item's (`highest` names it) */
+            /** @description From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`; from inside a review (`Upheap-Review`): the same codes for what a run is refused too, and `review_need_above_run_item` for a need above the run's item's (`highest` names it) */
             403: {
                 headers: {
                     [name: string]: unknown;

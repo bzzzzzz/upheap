@@ -136,6 +136,9 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
     expect_that!(added.body["added_in_run"], eq(&json!(true)));
     expect_that!(added.body["origin"]["key"], eq(&json!(s.held)));
     expect_that!(added.body["turn"], eq(&Value::Null));
+    let id = added.body["id"].as_str().context("id")?;
+    let runs = s.app.audit_runs(id).await?;
+    expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(s.run.clone()))]));
     expect_that!(finished.status, eq(StatusCode::OK));
     let review = &finished.body["review"];
     expect_that!(review["ended_at"].is_i64(), eq(true));
@@ -266,7 +269,7 @@ async fn a_review_adds_no_reminder_no_item_without_context_and_no_need_above_its
     expect_that!(no_context.status, eq(StatusCode::FORBIDDEN));
     expect_that!(code(&no_context), some(eq("run_add_needs_context")));
     expect_that!(critical.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&critical), some(eq("run_forbidden")));
+    expect_that!(code(&critical), some(eq("review_need_above_run_item")));
     expect_that!(critical.body["highest"], eq(&json!("expected")));
     Ok(())
 }

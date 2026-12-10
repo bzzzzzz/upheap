@@ -846,9 +846,8 @@ impl Services {
     ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
-        run.check_review_open()?;
+        let started_at = run.open_review()?.started_at;
         let now = self.now();
-        let started_at = run.review.as_ref().map_or(now, |review| review.started_at);
         let review = RunReview {
             started_at,
             ended_at: Some(now),

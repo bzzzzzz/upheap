@@ -453,7 +453,11 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::Run(RunError::Forbidden(RunForbidden::NeedAboveRunItem { highest })) => Classified {
             highest: Some(highest.code().to_owned()),
             field: Some("need"),
-            ..simple(StatusCode::FORBIDDEN, "run_forbidden", Category::Permission)
+            ..simple(
+                StatusCode::FORBIDDEN,
+                "review_need_above_run_item",
+                Category::Permission,
+            )
         },
         ServiceError::Run(RunError::Forbidden(RunForbidden::BlockerNotMade)) => Classified {
             field: Some("blocked_by"),

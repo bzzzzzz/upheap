@@ -855,7 +855,9 @@ async fn a_script_reviews_a_run_that_ended_and_adds_an_item_in_the_review() -> R
     expect_that!(inside.exited(2), eq(true));
     expect_that!(
         inside.stderr,
-        contains_substring("work review-start is for a run that ended; unset UPHEAP_RUN first")
+        contains_substring(
+            "work review-start is the loop's, for a run that ended; unset UPHEAP_RUN and UPHEAP_REVIEW first"
+        )
     );
     Ok(())
 }

@@ -210,13 +210,13 @@ pub(super) fn current_run<'a>(app: &'a App, verb: &'static str) -> Result<&'a st
     app.env.run.as_deref().ok_or(UsageError::NeedsRun { verb })
 }
 
-/// Fails for the commands that belong to a review, which `UPHEAP_RUN` would make the server refuse: the review is the
-/// loop's, after the run ended.
+/// Fails for the commands that start and finish a review, which `UPHEAP_RUN` or `UPHEAP_REVIEW` would make the server
+/// refuse: they are the loop's, after the run ended.
 pub(super) fn in_run_refused(app: &App, verb: &'static str) -> Result<(), UsageError> {
-    match app.env.run {
-        Some(_) => Err(UsageError::ReviewInRun { verb }),
-        None => Ok(()),
+    if app.env.run.is_some() || app.env.review.is_some() {
+        return Err(UsageError::ReviewInRun { verb });
     }
+    Ok(())
 }
 
 /// A `404` from a `/work` route means an older server without the `/work` routes (or, for a run's own routes,

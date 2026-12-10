@@ -352,10 +352,10 @@ impl Run {
         }
     }
 
-    /// Checks that the run has a review that isn't finished; otherwise [`RunError::ReviewOver`].
-    pub fn check_review_open(&self) -> Result<(), RunError> {
+    /// The run's review, when it has one that isn't finished; otherwise [`RunError::ReviewOver`].
+    pub fn open_review(&self) -> Result<&RunReview, RunError> {
         match &self.review {
-            Some(review) if review.ended_at.is_none() => Ok(()),
+            Some(review) if review.ended_at.is_none() => Ok(review),
             _ => Err(RunError::ReviewOver),
         }
     }
