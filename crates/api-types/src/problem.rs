@@ -26,7 +26,8 @@ pub struct Problem {
     /// for `run_wrong_item`; the held item, for `item_held`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_key: Option<String>,
-    /// The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits.
+    /// The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review, for
+    /// `run_forbidden`: the need of the run's item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highest: Option<String>,
     /// The heap tags a team tag write would merge, for `tag_merge_unconfirmed`: repeat the write with `token` as

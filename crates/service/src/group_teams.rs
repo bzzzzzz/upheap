@@ -143,7 +143,11 @@ impl Services {
         let Groups::Known(groups) = groups else {
             return Ok(());
         };
-        let principal = Principal { user_id, run: None };
+        let principal = Principal {
+            user_id,
+            run: None,
+            review: None,
+        };
         for (team_id, mapped) in self.settings.group_teams.iter() {
             if teams.is_some_and(|teams| !teams.contains(&team_id)) {
                 continue;
@@ -329,6 +333,7 @@ mod tests {
                 Principal {
                     user_id: sam.user.id,
                     run: None,
+                    review: None,
                 },
                 domain::text::Name::parse("Ops")?,
                 Some(Handle::parse("ops", Field::Slug)?),
@@ -398,6 +403,7 @@ mod tests {
             people.push(Principal {
                 user_id: grant.user.id,
                 run: None,
+                review: None,
             });
         }
         let (sam, alex) = (people[0], people[1]);

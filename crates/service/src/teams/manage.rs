@@ -456,6 +456,7 @@ impl Services {
             Principal {
                 user_id: user.id,
                 run: None,
+                review: None,
             },
             team.id,
             AuditAction::MemberRoleChanged,

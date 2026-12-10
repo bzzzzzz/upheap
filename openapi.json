@@ -5334,7 +5334,7 @@
             }
           },
           "403": {
-            "description": "From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`",
+            "description": "From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`; from inside a review (`Upheap-Review`): `run_forbidden` for what a run is refused too, and for a need above the run's item's (`highest` names it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5354,7 +5354,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13683,6 +13683,186 @@
         ]
       }
     },
+    "/api/v1/work/runs/{run}/review": {
+      "post": {
+        "tags": [
+          "work"
+        ],
+        "summary": "Starts the review of a run that has ended: a short second pass that may add items linked to the run, which a run\nthat ended may no longer do. Allowed once per run, within an hour of its end, for any end (`reached`, `asked`,\n`failed`, `limited`, `taken_back`, `handed_back`, `watching`). Items are then added with the `Upheap-Review` header\nnaming the run, for 30 minutes or until the review finishes: only `POST` of an item, with a context, no reminder, no\nsend, and a need up to the run's item's. Only the run's own user, while they may still edit items in its heap, may\nstart it, and not from inside a run or a review.",
+        "operationId": "start_review",
+        "parameters": [
+          {
+            "name": "run",
+            "in": "path",
+            "description": "The run's ID, from the claim.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_header`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`run_forbidden`: sent with `Upheap-Run` or `Upheap-Review`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run, or not the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`run_not_ended`: the run hasn't ended; `review_too_late`: it ended more than an hour ago; `review_started`: it already has a review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/work/runs/{run}/review/finish": {
+      "post": {
+        "tags": [
+          "work"
+        ],
+        "summary": "Finishes the review of a run, and records what it cost, the model, why it failed and the links it left. Allowed after\nthe 30 minutes: it only records. Called by the loop without the `Upheap-Review` header, which would refuse it.\n`model` and `failure` are cut as `finish` cuts them, and are never refused. Each link must be an `https` address.",
+        "operationId": "finish_review",
+        "parameters": [
+          {
+            "name": "run",
+            "in": "path",
+            "description": "The run's ID, from the claim.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_body`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`run_forbidden`: sent with `Upheap-Run` or `Upheap-Review`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run, or not the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`review_over`: the run has no review, or its review is finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields` (`field` `cost_usd`): not a number from 0 to 1,000,000; (`field` `links`) more than 3, or one that isn't an `https` address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/work/runs/{run}/watch": {
       "post": {
         "tags": [
@@ -19977,7 +20157,7 @@
               "string",
               "null"
             ],
-            "description": "The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits."
+            "description": "The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review, for\n`run_forbidden`: the need of the run's item."
           },
           "hint": {
             "type": [
@@ -20977,6 +21157,42 @@
           }
         }
       },
+      "ReviewFinishRequest": {
+        "type": "object",
+        "description": "Finishes the review of a run, and records what it cost and left.",
+        "properties": {
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "What the review cost in US dollars: from 0 to 1,000,000."
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the review failed: plain text, cut to 2,000 characters; blank is the same as left out."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 3 `https` addresses the review left, each of up to 2,000 characters."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model it used. Trimmed and cut to 100 characters; blank is the same as left out."
+          }
+        },
+        "additionalProperties": false
+      },
       "RevokeReason": {
         "type": "string",
         "description": "Why a sign-in or personal token was revoked, when the server records it. More can join.",
@@ -21067,6 +21283,17 @@
             ],
             "description": "What the run said it reached, or why it handed the turn back; `null` unless it ended as `reached` or\n`handed_back`."
           },
+          "review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RunReview",
+                "description": "The run's review; `null` until one starts. A run ended, and a short second pass may then add items linked to\nit: within an hour of the run's end, once."
+              }
+            ]
+          },
           "started_at": {
             "type": "integer",
             "format": "int64",
@@ -21118,6 +21345,58 @@
           "defined",
           "became"
         ]
+      },
+      "RunReview": {
+        "type": "object",
+        "description": "A review of a run that ended.",
+        "required": [
+          "started_at",
+          "links"
+        ],
+        "properties": {
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "What the review cost in US dollars; `null` when none was recorded."
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "UTC milliseconds; `null` until the review finishes."
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the review failed; `null` when it didn't."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 3 `https` addresses the review left."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model it used; `null` when none was recorded."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds. Items may be added in the run's name for 30 minutes after this, until the review finishes."
+          }
+        }
       },
       "SavedView": {
         "type": "object",

@@ -197,6 +197,7 @@ impl Services {
         Ok(Principal {
             user_id: token.user_id,
             run: None,
+            review: None,
         })
     }
 }

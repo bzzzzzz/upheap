@@ -71,6 +71,9 @@ pub struct Principal {
     /// The run the request is made in, when an agent makes it (the `Upheap-Run` header). Only the API sets it; a
     /// write made in a run is held to what a run may do (architecture.md, Data model, Runs).
     pub run: Option<RunId>,
+    /// The run whose review the request is made in (the `Upheap-Review` header). Only the API sets it; the run stays
+    /// `None`, so nothing that reads `run` changes meaning (architecture.md, Data model, Runs).
+    pub review: Option<RunId>,
 }
 
 /// Deployment settings the use cases depend on. All of them are about accounts.
