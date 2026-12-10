@@ -203,6 +203,18 @@ before it has seen your comment. A
 comment you add after the run ended waits for the item's next turn. Only your own comments reach the run this way.
 `upheap comment add` tells you when an agent is working on the item.
 
+## When the agent hits its usage limit
+
+When Claude Code stops a run at its usage limit, the run ends as "hit the limit", not as a failure, and the item goes
+first once the limit resets. The loop holds every worker until a minute after the reset Claude gave, or for 30 minutes
+when it gave none, then carries on. A Copilot run that stops at a limit fails instead (see below).
+
+The web app's Agents page shows it on the agent: while the reset Claude gave is still ahead, an amber line under its
+name says "Held by the 5-hour usage limit until 17:40" and names the item it stopped on, even when the section is
+folded. Afterwards, or when Claude gave no reset time, a muted "hit the limit yesterday" stays beside "claimed today",
+and the unfolded section says when and on which item. If the agent claims work again before the reset (you restarted
+the loop, say), the amber line goes too. The item's own Runs list shows each such run too.
+
 ## What a run may do
 
 1. **A run writes its own item and what it makes from it.** The loop starts the tool with `UPHEAP_RUN` set to the

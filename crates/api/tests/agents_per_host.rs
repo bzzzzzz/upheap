@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
 use domain::Duration;
+use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -127,6 +128,30 @@ impl World {
         self.app
             .send(Method::POST, "/api/v1/work/runs", Some(&self.session), Some(body))
             .await
+    }
+
+    /// Claims as `agent` and ends the run as limited with `limit` fields added to the finish body. Returns the run's
+    /// item key.
+    async fn limited_run(&self, agent: &str, limit: Value) -> Result<String> {
+        let claimed = self.claim(json!({ "agent": agent })).await?;
+        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+        let run = claimed.body["run"]["id"].as_str().context("no run")?;
+        let mut body = limit;
+        body["limited"] = json!(true);
+        let finished = self
+            .app
+            .send(
+                Method::POST,
+                &format!("/api/v1/work/runs/{run}/finish"),
+                Some(&self.session),
+                Some(body),
+            )
+            .await?;
+        anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        Ok(claimed.body["run"]["item"]["key"]
+            .as_str()
+            .context("no key")?
+            .to_owned())
     }
 
     async fn agents(&self) -> Result<Value> {
@@ -712,5 +737,198 @@ async fn a_person_has_at_most_fifty_live_agents_and_naming_an_existing_one_still
     expect_that!(removed.status, eq(StatusCode::OK));
     expect_that!(after_removing.status.is_success(), eq(true));
     expect_that!(revived.status, eq(StatusCode::CONFLICT));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_agent_with_no_limited_run_has_no_last_limit() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    w.claim(json!({ "agent": "laptop" })).await?;
+
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_limit"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_later_limited_run_of_an_agent_is_shown_and_another_agents_is_not() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": 1_000, "limit_window": "five_hour" }),
+    )
+    .await?;
+    w.app.clock.advance(Duration::from_minutes(5));
+    let second_at = w.app.services.now().as_millis();
+    let key = w
+        .limited_run(
+            "laptop",
+            json!({ "limit_resets_at": 2_000, "limit_window": " weekly " }),
+        )
+        .await?;
+    w.app.clock.advance(Duration::from_minutes(5));
+    w.limited_run("desk", json!({ "limit_resets_at": 3_000, "limit_window": "five_hour" }))
+        .await?;
+
+    let agents = w.agents().await?;
+
+    // Agents come by name: desk, then laptop.
+    expect_that!(agents[1]["name"], eq(&json!("laptop")));
+    expect_that!(agents[1]["last_limit"]["at"], eq(&json!(second_at)));
+    expect_that!(agents[1]["last_limit"]["resets_at"], eq(&json!(2_000)));
+    expect_that!(agents[1]["last_limit"]["window"], eq(&json!("weekly")));
+    expect_that!(agents[1]["last_limit"]["item"]["key"], eq(&json!(key)));
+    expect_that!(agents[1]["last_limit"]["item"]["title"], eq(&json!("First")));
+    expect_that!(agents[0]["last_limit"]["resets_at"], eq(&json!(3_000)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_limited_run_that_said_nothing_about_the_limit_shows_with_nulls() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    w.limited_run("laptop", json!({})).await?;
+
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_limit"]["resets_at"], eq(&Value::Null));
+    expect_that!(agents[0]["last_limit"]["window"], eq(&Value::Null));
+    expect_that!(agents[0]["last_limit"]["item"]["title"], eq(&json!("First")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_limit_fields_are_ignored_for_a_run_that_does_not_end_as_limited() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    let claimed = w.claim(json!({ "agent": "laptop" })).await?;
+    let run = claimed.body["run"]["id"].as_str().context("no run")?;
+
+    let finished = w
+        .app
+        .send(
+            Method::POST,
+            &format!("/api/v1/work/runs/{run}/finish"),
+            Some(&w.session),
+            Some(json!({ "failure": "crashed", "limit_resets_at": 1_000, "limit_window": "five_hour" })),
+        )
+        .await?;
+
+    expect_that!(finished.status, eq(StatusCode::OK));
+    expect_that!(w.agents().await?[0]["last_limit"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_limited_run_shows_its_item_with_its_heap_and_no_item_once_the_caller_left_the_team() -> Result<()> {
+    // Arrange: a member of another person's team whose agent hit the limit on an item there.
+    let w = world().await?;
+    let (grace, _) = w.app.register("grace@example.test").await?;
+    let (team, shared) = w.app.shared_heap(&grace).await?;
+    let me = w.app.send(Method::GET, "/api/v1/me", Some(&w.session), None).await?;
+    let ada_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    w.app.add_member(&team, &ada_id, Role::Member).await?;
+    w.app.accept_heap(&w.session, &shared).await?;
+    let key = w.send_in(&shared, "Shared work").await?;
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": 1_000, "limit_window": "five_hour" }),
+    )
+    .await?;
+    let before = w.agents().await?;
+
+    // Act
+    let left = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/leave", w.app.team_url(&team).await?),
+            Some(&w.session),
+            None,
+        )
+        .await?;
+    let after = w.agents().await?;
+
+    // Assert
+    expect_that!(before[0]["last_limit"]["item"]["key"], eq(&json!(key)));
+    expect_that!(before[0]["last_limit"]["heap"]["id"], eq(&json!(shared)));
+    expect_that!(left.status, eq(StatusCode::NO_CONTENT));
+    let limit = &after[0]["last_limit"];
+    expect_that!(limit["item"], eq(&Value::Null));
+    expect_that!(limit["heap"], eq(&Value::Null));
+    expect_that!(limit["at"], eq(&before[0]["last_limit"]["at"]));
+    expect_that!(limit["resets_at"], eq(&json!(1_000)));
+    expect_that!(limit["window"], eq(&json!("five_hour")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_limit_whose_reset_is_ahead_holds_the_agent_and_says_until_when() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    // The clock starts at 13:00 in Berlin, the tests' timezone; the limit resets at 16:00.
+    let resets_at = common::START + Duration::from_hours(3).as_millis();
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": resets_at, "limit_window": "five_hour" }),
+    )
+    .await?;
+
+    let held = w.agents().await?;
+    w.app.clock.advance(Duration::from_hours(4));
+    let after = w.agents().await?;
+
+    expect_that!(held[0]["last_limit"]["held"], eq(&json!(true)));
+    expect_that!(held[0]["last_limit"]["resets_label"], eq(&json!("16:00")));
+    expect_that!(held[0]["last_limit"]["window_label"], eq(&json!("5-hour usage limit")));
+    expect_that!(held[0]["last_limit"]["ago_label"], eq(&json!("today")));
+    expect_that!(held[0]["last_limit"]["at_label"], eq(&json!("today at 13:00")));
+    expect_that!(after[0]["last_limit"]["held"], eq(&json!(false)));
+    expect_that!(after[0]["last_limit"]["resets_label"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_limit_with_no_reset_time_does_not_hold_the_agent() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    w.limited_run("laptop", json!({})).await?;
+
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_limit"]["held"], eq(&json!(false)));
+    expect_that!(agents[0]["last_limit"]["resets_label"], eq(&Value::Null));
+    expect_that!(agents[0]["last_limit"]["window_label"], eq(&json!("usage limit")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_claim_after_the_limited_run_ends_the_hold_before_the_reset() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    let resets_at = common::START + Duration::from_hours(3).as_millis();
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": resets_at, "limit_window": "five_hour" }),
+    )
+    .await?;
+    w.app.clock.advance(Duration::from_minutes(5));
+
+    w.claimed_key(Some("laptop")).await?;
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_limit"]["held"], eq(&json!(false)));
+    expect_that!(agents[0]["last_limit"]["resets_label"], eq(&Value::Null));
     Ok(())
 }

@@ -489,6 +489,8 @@ async fn fire_watch(
 /// its end, and only the cost is recorded. The cost is set once: sending it for a run that has one is `run_cost_recorded`.
 /// The tool's start and exit times are each set once too, but sending them again changes nothing and is no error.
 /// The tool and the model, each trimmed and cut to 100 characters, replace what was recorded and are never refused.
+/// `limit_resets_at` and `limit_window` are kept only for a run this request ends as `limited`, and ignored otherwise;
+/// the window is trimmed and cut like the tool.
 #[utoipa::path(post, path = "/work/runs/{run}/finish", tag = "work", security(("session" = [])),
     params(RunParams), request_body = FinishRequestDto,
     responses(
@@ -514,6 +516,8 @@ async fn finish_run(
     let failure = body.failure.as_deref().and_then(cut_failure);
     let tool = body.tool.as_deref().and_then(cut_tool_text);
     let model = body.model.as_deref().and_then(cut_tool_text);
+    let limit_resets_at = body.limit_resets_at.map(parse_tool_time).transpose()?;
+    let limit_window = body.limit_window.as_deref().and_then(cut_tool_text);
     let view = state
         .services
         .finish_run(
@@ -526,6 +530,8 @@ async fn finish_run(
             model,
             failure,
             body.limited,
+            limit_resets_at,
+            limit_window,
         )
         .await?;
     Ok(Json(run_dto(&view)))

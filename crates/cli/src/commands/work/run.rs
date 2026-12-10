@@ -902,6 +902,8 @@ impl Shared<'_> {
                     limited: limit.is_some(),
                     failure: report.failure,
                     model: report.model,
+                    limit_resets_at: limit.as_ref().and_then(|l| l.resets_at).map(|at| at.as_millisecond()),
+                    limit_window: limit.as_ref().and_then(|l| l.window.clone()),
                     ..Default::default()
                 });
                 (request, None)

@@ -13303,7 +13303,7 @@
         "tags": [
           "work"
         ],
-        "summary": "Ends the run if it hasn't ended, and records what it cost; a loop calls it when the agent tool exits. A run that\nasked questions ends as `asked`; one sent with `limited` (the agent tool hit the account's usage limit) ends as\n`limited` and is no failure; any other ends as `failed`, with `failure` or a default text, and counts toward a\nstuck turn. A run nobody heard from for 30 minutes ends as `failed` whatever is sent. A run that has ended keeps\nits end, and only the cost is recorded. The cost is set once: sending it for a run that has one is `run_cost_recorded`.\nThe tool's start and exit times are each set once too, but sending them again changes nothing and is no error.\nThe tool and the model, each trimmed and cut to 100 characters, replace what was recorded and are never refused.",
+        "summary": "Ends the run if it hasn't ended, and records what it cost; a loop calls it when the agent tool exits. A run that\nasked questions ends as `asked`; one sent with `limited` (the agent tool hit the account's usage limit) ends as\n`limited` and is no failure; any other ends as `failed`, with `failure` or a default text, and counts toward a\nstuck turn. A run nobody heard from for 30 minutes ends as `failed` whatever is sent. A run that has ended keeps\nits end, and only the cost is recorded. The cost is set once: sending it for a run that has one is `run_cost_recorded`.\nThe tool's start and exit times are each set once too, but sending them again changes nothing and is no error.\nThe tool and the model, each trimmed and cut to 100 characters, replace what was recorded and are never refused.\n`limit_resets_at` and `limit_window` are kept only for a run this request ends as `limited`, and ignored otherwise;\nthe window is trimmed and cut like the tool.",
         "operationId": "finish_run",
         "parameters": [
           {
@@ -14606,6 +14606,17 @@
             ],
             "description": "How long ago a claim last named the agent, counted in calendar days in the request's timezone: \"today\",\n\"2 days ago\", \"3 weeks ago\".\n`null` if none has."
           },
+          "last_limit": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentLimit",
+                "description": "The agent's last run that ended at the agent tool's usage limit; `null` if none has. It is when the agent last\nhit the limit, not whether it is held now: compare `resets_at` with the time."
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "The host name the loop sends when it claims."
@@ -14682,6 +14693,84 @@
               "$ref": "#/components/schemas/AgentHeap"
             },
             "description": "Heaps of the teams the person is in now, archived ones included, by team slug then heap slug."
+          }
+        }
+      },
+      "AgentLimit": {
+        "type": "object",
+        "description": "A run of an agent that ended at the agent tool's usage limit.",
+        "required": [
+          "at",
+          "held",
+          "window_label",
+          "ago_label",
+          "at_label"
+        ],
+        "properties": {
+          "ago_label": {
+            "type": "string",
+            "description": "How long ago the run ended, in the caller's timezone: \"today\", \"yesterday\", \"4 days ago\"."
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the run ended, in UTC milliseconds."
+          },
+          "at_label": {
+            "type": "string",
+            "description": "When the run ended, to the minute, in the caller's timezone: \"yesterday at 09:12\"."
+          },
+          "heap": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ItemHeap",
+                "description": "The heap that item is in, archived or not; `null` exactly when `item` is."
+              }
+            ]
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Whether the agent is held by this limit now: its reset time is still ahead and the agent hasn't claimed since.\n`false` when no reset time is known."
+          },
+          "item": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ItemRef",
+                "description": "The item the run held; `null` when you are no longer a member of its heap's team."
+              }
+            ]
+          },
+          "resets_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept."
+          },
+          "resets_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the limit resets, in the caller's timezone: \"17:40\" today, \"Thu 09:00\" this week, \"12 Mar 09:00\" later;\nset exactly when `held` is."
+          },
+          "window": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which window the limit is, such as `five_hour`; `null` if the tool didn't say."
+          },
+          "window_label": {
+            "type": "string",
+            "description": "The limit with its window, in words: \"5-hour usage limit\", \"weekly usage limit\", or just \"usage limit\"."
           }
         }
       },
@@ -16559,6 +16648,21 @@
               "null"
             ],
             "description": "Why the run failed, for a run that ends without reaching the goal or asking: plain text, cut to 2,000\ncharacters. Ignored for a run that ended another way."
+          },
+          "limit_resets_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the usage limit the run stopped at resets, in UTC milliseconds. Kept only for a run this request ends as\n`limited`, and ignored otherwise."
+          },
+          "limit_window": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which window that limit is, such as `five_hour`. Trimmed and cut to 100 characters; blank is the same as left\nout. Kept only for a run this request ends as `limited`, and ignored otherwise."
           },
           "limited": {
             "type": "boolean",

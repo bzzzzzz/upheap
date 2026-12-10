@@ -63,6 +63,28 @@ pub fn describe_since(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String 
     }
 }
 
+/// When something past happened, to the minute: "today at 09:12", "yesterday at 09:12", "3 Nov at 09:12", with the
+/// date as [`describe_date`] says it.
+pub fn describe_at(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
+    let time = at.to_jiff().to_zoned(tz.clone()).strftime("%H:%M").to_string();
+    format!("{} at {time}", describe_date(at, as_of, tz))
+}
+
+/// When something ahead will happen, to the minute: the time ("17:40") if `at` is today in `tz`, the weekday and time
+/// ("Thu 09:00") within the next six days, else the date and time ("12 Mar 09:00", "12 Mar 2028 09:00").
+pub fn describe_until(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
+    let zoned = at.to_jiff().to_zoned(tz.clone());
+    let time = zoned.strftime("%H:%M").to_string();
+    let days = local_date(as_of, tz)
+        .until(zoned.date())
+        .map_or(0, |span| span.get_days());
+    match days {
+        ..1 => time,
+        1..7 => format!("{} {time}", zoned.strftime("%a")),
+        _ => format!("{} {time}", describe_date(at, as_of, tz)),
+    }
+}
+
 /// `due` as a fixed calendar date in `tz`, for records that are read long after they were written, such as the audit
 /// log: "12 Mar 2027" for an exact deadline, "around 12 Mar 2027" for a loose due time. Fuzzy and relative labels
 /// would be wrong by the time anyone reads them.
@@ -202,6 +224,35 @@ mod tests {
         expect_that!(describe_since(day(0), day(0), &utc()), eq("12:00"));
         expect_that!(describe_since(day(-1), day(0), &utc()), eq("yesterday"));
         expect_that!(describe_since(day(-5), day(0), &utc()), eq("27 Dec 2026"));
+    }
+
+    #[gtest]
+    fn at_names_the_date_and_the_minute() {
+        expect_that!(describe_at(day(0), day(0), &utc()), eq("today at 12:00"));
+        expect_that!(describe_at(day(-1), day(0), &utc()), eq("yesterday at 12:00"));
+        expect_that!(describe_at(day(-5), day(0), &utc()), eq("27 Dec 2026 at 12:00"));
+    }
+
+    #[gtest]
+    fn until_is_the_time_today_the_weekday_this_week_and_the_date_after() {
+        // `day(0)` is Friday 1 Jan 2027, 12:00 UTC.
+        expect_that!(describe_until(day(0), day(0), &utc()), eq("12:00"));
+        expect_that!(describe_until(day(1), day(0), &utc()), eq("Sat 12:00"));
+        expect_that!(describe_until(day(6), day(0), &utc()), eq("Thu 12:00"));
+        expect_that!(describe_until(day(7), day(0), &utc()), eq("8 Jan 12:00"));
+    }
+
+    #[gtest]
+    fn until_counts_days_in_the_persons_timezone() {
+        let berlin = TimeZone::get("Europe/Berlin").expect("bundled");
+        let later = |minutes: i64| {
+            Timestamp::from_millis(day(0).as_millis() + Duration::from_minutes(minutes).as_millis()).expect("in range")
+        };
+        // Fri 1 Jan, 22:50 UTC is 23:50 in Berlin; 23:30 UTC is still Friday in UTC but 00:30 on Saturday there.
+        let as_of = later(10 * 60 + 50);
+        expect_that!(describe_until(later(11 * 60), as_of, &berlin), eq("Sat 00:00"));
+        expect_that!(describe_until(later(10 * 60 + 55), as_of, &berlin), eq("23:55"));
+        expect_that!(describe_until(day(365), day(0), &utc()), eq("1 Jan 2028 12:00"));
     }
 
     #[gtest]

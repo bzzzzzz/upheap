@@ -4,7 +4,7 @@ import { useRef, useState, type RefObject } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
 import { requestIdOf, type HeapRef } from "../api/client";
-import type { Agent, AgentHeap, AgentHeapChange, Me, ResultRow } from "../api/schema";
+import type { Agent, AgentHeap, AgentHeapChange, AgentLimit, Me, ResultRow } from "../api/schema";
 import {
   useAddAgentHeap,
   useAgentHeaps,
@@ -30,7 +30,11 @@ const heapOf = (row: { heap: { team_slug: string; slug: string } }): HeapRef => 
 });
 
 /** "Rotate the certs" link: opens the item over the page, and closing it comes back here. */
-function ItemLink({ row }: { row: ResultRow }) {
+function ItemLink({
+  row,
+}: {
+  row: { heap: { team_slug: string; slug: string }; item: { key: string; title: string } };
+}) {
   return (
     <Link
       to="/teams/$team/heaps/$heap/items/$item"
@@ -351,15 +355,22 @@ function HeapSetSection({
             taken by agents without heaps of their own
           </span>
         )}
-        {agent?.last_claim_label && (
+        {agent && (agent.last_claim_label || (agent.last_limit && !agent.last_limit.held)) && (
           <span className="text-[13px] font-normal text-muted max-sm:-mt-2 max-sm:basis-full">
-            claimed {agent.last_claim_label}
+            {[
+              agent.last_claim_label && `claimed ${agent.last_claim_label}`,
+              agent.last_limit && !agent.last_limit.held && `hit the limit ${agent.last_limit.ago_label}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         )}
       </Heading>
+      {agent?.last_limit?.held && <HeldLine limit={agent.last_limit} />}
       {!folded &&
         (agent ? (
           <>
+            {agent.last_limit && !agent.last_limit.held && <LastLimitLine limit={agent.last_limit} />}
             {rows || <p>No heaps of its own: it takes from Default heaps.</p>}
             <div className="flex flex-wrap items-start justify-between gap-2 max-sm:flex-col">
               <AddHeapMenu
@@ -402,6 +413,51 @@ function HeapSetSection({
           </>
         ))}
     </section>
+  );
+}
+
+/** The item a limited run stopped on, as a link, when the person can still see it. */
+function limitItem(limit: AgentLimit) {
+  return limit.item && limit.heap ? { item: limit.item, heap: limit.heap } : undefined;
+}
+
+/**
+ * While the usage limit holds the agent (ux.md, Agents): "Held by the 5-hour usage limit until 17:40 · stopped on Rotate
+ * the certs", in amber under the heading, folded or not, since it is why the agent looks idle.
+ */
+function HeldLine({ limit }: { limit: AgentLimit }) {
+  const row = limitItem(limit);
+  return (
+    <p className="flex w-fit items-baseline gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-2.5 py-1.5 text-[13px] text-accent-ink sm:ml-[22px] max-sm:w-full max-sm:text-sm">
+      <span aria-hidden="true" className="size-[7px] flex-none -translate-y-px rounded-full bg-accent" />
+      <span className="min-w-0 break-words">
+        Held by the {limit.window_label} until {limit.resets_label}
+        {row && (
+          <>
+            {" · stopped on "}
+            <ItemLink row={row} />
+          </>
+        )}
+      </span>
+    </p>
+  );
+}
+
+/** When the agent last hit the usage limit, once the hold is over: "Last hit the 5-hour usage limit yesterday at 09:12, on Rotate the certs." */
+function LastLimitLine({ limit }: { limit: AgentLimit }) {
+  const row = limitItem(limit);
+  return (
+    <p className="break-words text-[13px] text-ink-soft max-sm:text-sm">
+      Last hit the {limit.window_label} {limit.at_label}
+      {row ? (
+        <>
+          {", on "}
+          <ItemLink row={row} />.
+        </>
+      ) : (
+        "."
+      )}
+    </p>
   );
 }
 

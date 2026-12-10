@@ -242,6 +242,11 @@ pub struct RunEnded {
     pub reached: Option<RunReached>,
     /// Why it failed. Set exactly when it ended as [`RunEnd::Failed`].
     pub failure: Option<String>,
+    /// When the usage limit the run stopped at resets, as the loop reported. Set only for a run that ended as
+    /// [`RunEnd::Limited`]; `None` when not said, and for runs before it was kept.
+    pub limit_resets_at: Option<Timestamp>,
+    /// Which window that limit is (such as `five_hour`), as the loop reported. Same cases as `limit_resets_at`.
+    pub limit_window: Option<String>,
 }
 
 /// A review of a run that ended: a short second pass that may add items linked to the run (architecture.md, Data
@@ -378,9 +383,28 @@ impl Run {
                 links,
                 reached: None,
                 failure,
+                limit_resets_at: None,
+                limit_window: None,
             }),
             ..self.clone()
         }
+    }
+
+    /// This run ended as [`RunEnd::Limited`] at `at`, with when the usage limit resets and which window it is, as the loop
+    /// reported. Only a limited run keeps them.
+    #[must_use]
+    pub fn ended_limited(
+        &self,
+        at: Timestamp,
+        limit_resets_at: Option<Timestamp>,
+        limit_window: Option<String>,
+    ) -> Self {
+        let mut limited = self.ended_as(RunEnd::Limited, at, None, Vec::new(), None);
+        if let Some(ended) = limited.ended.as_mut() {
+            ended.limit_resets_at = limit_resets_at;
+            ended.limit_window = limit_window;
+        }
+        limited
     }
 
     /// This run, which has ended as reached, recording what it `reached`.
@@ -671,6 +695,29 @@ pub fn check_tool_times(started: Option<Timestamp>, ended: Option<Timestamp>) ->
     }
 }
 
+/// A usage limit's window as words, with the limit: `five_hour` reads "5-hour usage limit", `seven_day` and its
+/// per-model forms (`seven_day_opus`) read "weekly usage limit", and any other or none just "usage limit".
+pub fn describe_limit_window(window: Option<&str>) -> &'static str {
+    match window {
+        Some("five_hour") => "5-hour usage limit",
+        Some(window) if window.starts_with("seven_day") => "weekly usage limit",
+        _ => "usage limit",
+    }
+}
+
+/// Until when a usage limit holds the agent whose run it stopped at `at`: its reset time, while that is still ahead
+/// of `as_of` and the agent hasn't claimed since. The hold lives only in the running loop, so a restarted loop, or a
+/// second one on the same host, may claim before the reset; that claim, after the limited run's own, ends it here.
+/// `None` when no reset time is known.
+pub fn limit_held_until(
+    at: Timestamp,
+    resets_at: Option<Timestamp>,
+    last_claim_at: Option<Timestamp>,
+    as_of: Timestamp,
+) -> Option<Timestamp> {
+    resets_at.filter(|resets_at| *resets_at > as_of && last_claim_at.is_none_or(|claim| claim <= at))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -686,6 +733,27 @@ mod tests {
 
     fn at(minutes: i64) -> Timestamp {
         Timestamp::from_millis(Duration::from_minutes(minutes).as_millis()).expect("in range")
+    }
+
+    #[gtest]
+    fn a_limit_window_reads_as_words() {
+        expect_that!(describe_limit_window(Some("five_hour")), eq("5-hour usage limit"));
+        expect_that!(describe_limit_window(Some("seven_day")), eq("weekly usage limit"));
+        expect_that!(describe_limit_window(Some("seven_day_opus")), eq("weekly usage limit"));
+        expect_that!(describe_limit_window(Some("overage")), eq("usage limit"));
+        expect_that!(describe_limit_window(None), eq("usage limit"));
+    }
+
+    #[gtest]
+    fn a_limit_holds_until_its_reset_unless_the_agent_claimed_since() {
+        // Stopped at minute 10, resets at minute 60.
+        expect_that!(
+            limit_held_until(at(10), Some(at(60)), Some(at(5)), at(30)),
+            some(eq(at(60)))
+        );
+        expect_that!(limit_held_until(at(10), Some(at(60)), Some(at(5)), at(60)), none());
+        expect_that!(limit_held_until(at(10), Some(at(60)), Some(at(20)), at(30)), none());
+        expect_that!(limit_held_until(at(10), None, Some(at(5)), at(30)), none());
     }
 
     fn item() -> Item {

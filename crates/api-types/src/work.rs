@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::comments::CommentDto;
-use crate::common::{KindDto, StageDto, StateDto};
+use crate::common::{ItemRefDto, KindDto, StageDto, StateDto};
 use crate::turns::{GoalDto, ReachDto};
 use crate::waiting::ItemHeapDto;
 
@@ -357,6 +357,14 @@ pub struct FinishRequestDto {
     /// recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// When the usage limit the run stopped at resets, in UTC milliseconds. Kept only for a run this request ends as
+    /// `limited`, and ignored otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_at: Option<i64>,
+    /// Which window that limit is, such as `five_hour`. Trimmed and cut to 100 characters; blank is the same as left
+    /// out. Kept only for a run this request ends as `limited`, and ignored otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_window: Option<String>,
 }
 
 /// Finishes the review of a run, and records what it cost and left.
@@ -414,6 +422,37 @@ pub struct AgentDto {
     /// The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of
     /// teams you are a member of now, archived ones included, ordered by team slug then heap slug.
     pub heaps: Vec<AgentHeapDto>,
+    /// The agent's last run that ended at the agent tool's usage limit; `null` if none has. It is when the agent last
+    /// hit the limit, not whether it is held now: compare `resets_at` with the time.
+    pub last_limit: Option<AgentLimitDto>,
+}
+
+/// A run of an agent that ended at the agent tool's usage limit.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentLimit)]
+pub struct AgentLimitDto {
+    /// When the run ended, in UTC milliseconds.
+    pub at: i64,
+    /// When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept.
+    pub resets_at: Option<i64>,
+    /// Which window the limit is, such as `five_hour`; `null` if the tool didn't say.
+    pub window: Option<String>,
+    /// The item the run held; `null` when you are no longer a member of its heap's team.
+    pub item: Option<ItemRefDto>,
+    /// The heap that item is in, archived or not; `null` exactly when `item` is.
+    pub heap: Option<ItemHeapDto>,
+    /// Whether the agent is held by this limit now: its reset time is still ahead and the agent hasn't claimed since.
+    /// `false` when no reset time is known.
+    pub held: bool,
+    /// The limit with its window, in words: "5-hour usage limit", "weekly usage limit", or just "usage limit".
+    pub window_label: String,
+    /// How long ago the run ended, in the caller's timezone: "today", "yesterday", "4 days ago".
+    pub ago_label: String,
+    /// When the run ended, to the minute, in the caller's timezone: "yesterday at 09:12".
+    pub at_label: String,
+    /// When the limit resets, in the caller's timezone: "17:40" today, "Thu 09:00" this week, "12 Mar 09:00" later;
+    /// set exactly when `held` is.
+    pub resets_label: Option<String>,
 }
 
 /// A person's agents.
