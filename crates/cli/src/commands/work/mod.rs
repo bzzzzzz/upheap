@@ -23,6 +23,7 @@ pub mod review_start;
 pub mod run;
 pub mod watch;
 mod watches;
+mod worktrees;
 
 use api_types::common::{KindDto, StageDto};
 use api_types::me::MeDto;

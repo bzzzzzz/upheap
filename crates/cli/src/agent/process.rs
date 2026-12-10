@@ -293,8 +293,10 @@ pub(super) async fn run(
     command.args(arguments);
     if let Some(dir) = start.dir {
         let made = dir.clone();
-        // A review's directory is nobody's own, so it holds no instructions.
-        let instructions_file = (start.access != Access::Review).then_some(instructions_file);
+        // A review's directory is not the item's, so it holds no instructions: "carry on from that work" would be wrong
+        // there.
+        let instructions_file =
+            (!matches!(start.access, Access::Review | Access::ReviewWithPullRequests)).then_some(instructions_file);
         let set_up = tokio::task::spawn_blocking(move || set_up_directory(&made, instructions_file)).await;
         if let Err(source) = set_up.unwrap_or_else(|panicked| Err(std::io::Error::other(panicked))) {
             return Err(ToolError::NoDirectory { dir, source });

@@ -8,6 +8,7 @@
 use api_types::heaps::HeapLinkDto;
 use api_types::turns::GoalDto;
 
+use super::worktrees::review_branch;
 use crate::agent::Access;
 
 const COMMON: &str = include_str!("instructions/common.md");
@@ -129,6 +130,8 @@ pub(super) struct ReviewBriefParts<'a> {
     pub end: &'a str,
     /// Why the run failed, when it did.
     pub failure: Option<&'a str>,
+    /// The directory names of the worktrees the review may open pull requests from; empty when it has none.
+    pub worktrees: &'a [String],
 }
 
 /// The runner's instructions as the part of a brief that holds them, under `intro`, ending in a blank line; empty when
@@ -195,9 +198,19 @@ pub(super) fn build_review_brief(parts: &ReviewBriefParts<'_>) -> String {
             )
         })
         .unwrap_or_default();
+    let worktrees = if parts.worktrees.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<String> = parts.worktrees.iter().map(|name| format!("{name}/")).collect();
+        format!(
+            "\nWorktrees: {}\nBranch for a pull request: {}",
+            names.join(", "),
+            review_branch(parts.run_id)
+        )
+    };
     format!(
         "{review}\n\n{runner}{shared}# The run's log\n\n{intro}\n\n<<<log {marker}>>>\n{log}\n<<<end {marker}>>>\n\n\
-         # This review\n\nRun: {run}\nItem: {key} in {heap}\nGoal of the run: {phrase}\nHow it ended: {end}{failure}\n",
+         # This review\n\nRun: {run}\nItem: {key} in {heap}\nGoal of the run: {phrase}\nHow it ended: {end}{failure}{worktrees}\n",
         review = REVIEW.trim_end(),
         shared = shared_text(&parts.shared),
         intro = LOG_INTRO.replace("{M}", marker),
@@ -820,6 +833,7 @@ mod tests {
             goal: KnownGoal::Done,
             end: "failed",
             failure,
+            worktrees: &[],
         }
     }
 
@@ -862,6 +876,26 @@ mod tests {
             )
         );
         expect_that!(without, not(contains_substring("# The runner's instructions")));
+    }
+
+    #[gtest]
+    fn the_review_brief_names_its_worktrees_and_the_branch_only_when_it_has_some() {
+        let names = ["repo".to_owned(), "other".to_owned()];
+
+        let with = build_review_brief(&ReviewBriefParts {
+            worktrees: &names,
+            ..review_parts(&[], None)
+        });
+        let without = build_review_brief(&review_parts(&[], None));
+
+        expect_that!(
+            with,
+            ends_with(
+                "How it ended: failed\nWorktrees: repo/, other/\nBranch for a pull request: upheap-review/run-1\n"
+            )
+        );
+        expect_that!(without, not(contains_substring("Worktrees:")));
+        expect_that!(without, not(contains_substring("Branch for a pull request")));
     }
 
     #[gtest]
