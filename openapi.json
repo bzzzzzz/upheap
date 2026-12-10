@@ -14520,13 +14520,25 @@
         "type": "object",
         "description": "A run of an agent that ended at the agent tool's usage limit.",
         "required": [
-          "at"
+          "at",
+          "held",
+          "window_label",
+          "ago_label",
+          "at_label"
         ],
         "properties": {
+          "ago_label": {
+            "type": "string",
+            "description": "How long ago the run ended, in the caller's timezone: \"today\", \"yesterday\", \"4 days ago\"."
+          },
           "at": {
             "type": "integer",
             "format": "int64",
             "description": "When the run ended, in UTC milliseconds."
+          },
+          "at_label": {
+            "type": "string",
+            "description": "When the run ended, to the minute, in the caller's timezone: \"yesterday at 09:12\"."
           },
           "heap": {
             "oneOf": [
@@ -14538,6 +14550,10 @@
                 "description": "The heap that item is in, archived or not; `null` exactly when `item` is."
               }
             ]
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Whether the agent is held by this limit now: its reset time is still ahead. `false` when no reset time is known."
           },
           "item": {
             "oneOf": [
@@ -14558,12 +14574,23 @@
             "format": "int64",
             "description": "When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept."
           },
+          "resets_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the limit resets, in the caller's timezone: \"17:40\" today, \"Thu 09:00\" this week, \"12 Mar 09:00\" later;\nset exactly when `held` is."
+          },
           "window": {
             "type": [
               "string",
               "null"
             ],
             "description": "Which window the limit is, such as `five_hour`; `null` if the tool didn't say."
+          },
+          "window_label": {
+            "type": "string",
+            "description": "The limit with its window, in words: \"5-hour usage limit\", \"weekly usage limit\", or just \"usage limit\"."
           }
         }
       },

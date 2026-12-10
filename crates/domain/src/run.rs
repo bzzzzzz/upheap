@@ -613,6 +613,16 @@ pub fn check_tool_times(started: Option<Timestamp>, ended: Option<Timestamp>) ->
     }
 }
 
+/// A usage limit's window as words, with the limit: `five_hour` reads "5-hour usage limit", `seven_day` and its
+/// per-model forms (`seven_day_opus`) read "weekly usage limit", and any other or none just "usage limit".
+pub fn describe_limit_window(window: Option<&str>) -> &'static str {
+    match window {
+        Some("five_hour") => "5-hour usage limit",
+        Some(window) if window.starts_with("seven_day") => "weekly usage limit",
+        _ => "usage limit",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -628,6 +638,15 @@ mod tests {
 
     fn at(minutes: i64) -> Timestamp {
         Timestamp::from_millis(Duration::from_minutes(minutes).as_millis()).expect("in range")
+    }
+
+    #[gtest]
+    fn a_limit_window_reads_as_words() {
+        expect_that!(describe_limit_window(Some("five_hour")), eq("5-hour usage limit"));
+        expect_that!(describe_limit_window(Some("seven_day")), eq("weekly usage limit"));
+        expect_that!(describe_limit_window(Some("seven_day_opus")), eq("weekly usage limit"));
+        expect_that!(describe_limit_window(Some("overage")), eq("usage limit"));
+        expect_that!(describe_limit_window(None), eq("usage limit"));
     }
 
     fn item() -> Item {

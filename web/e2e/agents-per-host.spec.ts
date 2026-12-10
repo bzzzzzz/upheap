@@ -122,3 +122,54 @@ test("removing an agent that holds items names them after the first try, then re
   await expect(laptop).toHaveCount(0);
   await expect(defaults(page).getByRole("button", { name: /^Default heaps/ })).toBeFocused();
 });
+
+/** Sends a note to `laptop`, whose own heap is the test's, and ends its run at the usage limit with `limit`. */
+async function hitLimit(page: Page, heapPath: string, limit: Record<string, unknown>) {
+  expect((await page.request.delete(`/api/v1${heapPath}/agent`, { headers })).status()).toBe(200);
+  expect((await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers })).status()).toBe(200);
+  await seed(page, heapPath, "Rotate the certs", true);
+  const claimed = await page.request.post("/api/v1/work/runs", {
+    headers,
+    data: { heaps: [refOf(heapPath)], agent: "laptop" },
+  });
+  expect(claimed.status()).toBe(201);
+  const { run } = await claimed.json();
+  const finished = await page.request.post(`/api/v1/work/runs/${run.id}/finish`, {
+    headers,
+    data: { limited: true, ...limit },
+  });
+  expect(finished.status()).toBe(200);
+}
+
+test("an agent held by the usage limit says until when and on which item, folded", async ({ page, heapPath }) => {
+  await hitLimit(page, heapPath, { limit_resets_at: Date.now() + 2 * 60 * 60 * 1000, limit_window: "five_hour" });
+  await openAgents(page);
+  const laptop = agentSection(page, "laptop");
+
+  await expect(laptop.getByRole("button", { name: "laptop · 1 heap of its own" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(laptop.getByText(/^Held by the 5-hour usage limit until \S+/)).toBeVisible();
+  await expect(laptop.getByText("hit the limit", { exact: false })).toHaveCount(0);
+
+  await laptop.getByRole("link", { name: "Rotate the certs" }).click();
+  await expect(page).toHaveURL(/\/items\//);
+});
+
+test("once the hold is over, the agent notes when it last hit the limit, and the item unfolded", async ({
+  page,
+  heapPath,
+}) => {
+  await hitLimit(page, heapPath, { limit_resets_at: Date.now() - 60 * 1000, limit_window: "seven_day" });
+  await openAgents(page);
+  const laptop = agentSection(page, "laptop");
+
+  await expect(laptop.getByText("claimed today · hit the limit today")).toBeVisible();
+  await expect(laptop.getByText(/^Held by/)).toHaveCount(0);
+
+  await laptop.getByRole("button", { name: "laptop · 1 heap of its own" }).click();
+  await expect(
+    laptop.getByText(/^Last hit the weekly usage limit today at \d\d:\d\d, on Rotate the certs\.$/),
+  ).toBeVisible();
+});

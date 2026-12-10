@@ -401,6 +401,17 @@ pub struct AgentLimitDto {
     pub item: Option<ItemRefDto>,
     /// The heap that item is in, archived or not; `null` exactly when `item` is.
     pub heap: Option<ItemHeapDto>,
+    /// Whether the agent is held by this limit now: its reset time is still ahead. `false` when no reset time is known.
+    pub held: bool,
+    /// The limit with its window, in words: "5-hour usage limit", "weekly usage limit", or just "usage limit".
+    pub window_label: String,
+    /// How long ago the run ended, in the caller's timezone: "today", "yesterday", "4 days ago".
+    pub ago_label: String,
+    /// When the run ended, to the minute, in the caller's timezone: "yesterday at 09:12".
+    pub at_label: String,
+    /// When the limit resets, in the caller's timezone: "17:40" today, "Thu 09:00" this week, "12 Mar 09:00" later;
+    /// set exactly when `held` is.
+    pub resets_label: Option<String>,
 }
 
 /// A person's agents.

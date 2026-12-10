@@ -3167,20 +3167,33 @@ export interface components {
         };
         /** @description A run of an agent that ended at the agent tool's usage limit. */
         AgentLimit: {
+            /** @description How long ago the run ended, in the caller's timezone: "today", "yesterday", "4 days ago". */
+            ago_label: string;
             /**
              * Format: int64
              * @description When the run ended, in UTC milliseconds.
              */
             at: number;
+            /** @description When the run ended, to the minute, in the caller's timezone: "yesterday at 09:12". */
+            at_label: string;
             heap?: null | components["schemas"]["ItemHeap"];
+            /** @description Whether the agent is held by this limit now: its reset time is still ahead. `false` when no reset time is known. */
+            held: boolean;
             item?: null | components["schemas"]["ItemRef"];
             /**
              * Format: int64
              * @description When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept.
              */
             resets_at?: number | null;
+            /**
+             * @description When the limit resets, in the caller's timezone: "17:40" today, "Thu 09:00" this week, "12 Mar 09:00" later;
+             *     set exactly when `held` is.
+             */
+            resets_label?: string | null;
             /** @description Which window the limit is, such as `five_hour`; `null` if the tool didn't say. */
             window?: string | null;
+            /** @description The limit with its window, in words: "5-hour usage limit", "weekly usage limit", or just "usage limit". */
+            window_label: string;
         };
         /**
          * @description Where an item stands with the agents, for the list's `agent` filter.

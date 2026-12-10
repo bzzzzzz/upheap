@@ -869,3 +869,45 @@ async fn the_limited_run_shows_its_item_with_its_heap_and_no_item_once_the_calle
     expect_that!(limit["window"], eq(&json!("five_hour")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_limit_whose_reset_is_ahead_holds_the_agent_and_says_until_when() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    // The clock starts at 13:00 in Berlin, the tests' timezone; the limit resets at 16:00.
+    let resets_at = common::START + Duration::from_hours(3).as_millis();
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": resets_at, "limit_window": "five_hour" }),
+    )
+    .await?;
+
+    let held = w.agents().await?;
+    w.app.clock.advance(Duration::from_hours(4));
+    let after = w.agents().await?;
+
+    expect_that!(held[0]["last_limit"]["held"], eq(&json!(true)));
+    expect_that!(held[0]["last_limit"]["resets_label"], eq(&json!("16:00")));
+    expect_that!(held[0]["last_limit"]["window_label"], eq(&json!("5-hour usage limit")));
+    expect_that!(held[0]["last_limit"]["ago_label"], eq(&json!("today")));
+    expect_that!(held[0]["last_limit"]["at_label"], eq(&json!("today at 13:00")));
+    expect_that!(after[0]["last_limit"]["held"], eq(&json!(false)));
+    expect_that!(after[0]["last_limit"]["resets_label"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_limit_with_no_reset_time_does_not_hold_the_agent() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    w.limited_run("laptop", json!({})).await?;
+
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_limit"]["held"], eq(&json!(false)));
+    expect_that!(agents[0]["last_limit"]["resets_label"], eq(&Value::Null));
+    expect_that!(agents[0]["last_limit"]["window_label"], eq(&json!("usage limit")));
+    Ok(())
+}
