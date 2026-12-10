@@ -911,3 +911,24 @@ async fn a_limit_with_no_reset_time_does_not_hold_the_agent() -> Result<()> {
     expect_that!(agents[0]["last_limit"]["window_label"], eq(&json!("usage limit")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_claim_after_the_limited_run_ends_the_hold_before_the_reset() -> Result<()> {
+    let w = world().await?;
+    w.send_note("First").await?;
+    let resets_at = common::START + Duration::from_hours(3).as_millis();
+    w.limited_run(
+        "laptop",
+        json!({ "limit_resets_at": resets_at, "limit_window": "five_hour" }),
+    )
+    .await?;
+    w.app.clock.advance(Duration::from_minutes(5));
+
+    w.claimed_key(Some("laptop")).await?;
+    let agents = w.agents().await?;
+
+    expect_that!(agents[0]["last_limit"]["held"], eq(&json!(false)));
+    expect_that!(agents[0]["last_limit"]["resets_label"], eq(&Value::Null));
+    Ok(())
+}

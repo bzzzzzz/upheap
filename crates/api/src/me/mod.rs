@@ -29,7 +29,7 @@ use axum::http::StatusCode;
 use domain::due::{describe_ago, describe_at, describe_date, describe_until};
 use domain::item::Item;
 use domain::run::RunReached;
-use domain::run::describe_limit_window;
+use domain::run::{describe_limit_window, limit_held_until};
 use domain::turn::Goal;
 use domain::user::DisplayName;
 use domain::{RunId, TeamId, Timestamp, ValidationError};
@@ -271,7 +271,7 @@ async fn get_agents(
                 last_claim_label: view.agent.last_claim_at.map(|at| describe_ago(at, as_of, &tz)),
                 heaps: to_agent_heap_dtos(&view.heaps),
                 last_limit: view.last_limit.as_ref().map(|limit| {
-                    let held_until = limit.resets_at.filter(|at| *at > as_of);
+                    let held_until = limit_held_until(limit.at, limit.resets_at, view.agent.last_claim_at, as_of);
                     AgentLimitDto {
                         at: limit.at.as_millis(),
                         resets_at: limit.resets_at.map(|at| at.as_millis()),

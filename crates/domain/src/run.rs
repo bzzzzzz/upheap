@@ -623,6 +623,19 @@ pub fn describe_limit_window(window: Option<&str>) -> &'static str {
     }
 }
 
+/// Until when a usage limit holds the agent whose run it stopped at `at`: its reset time, while that is still ahead
+/// of `as_of` and the agent hasn't claimed since. The hold lives only in the running loop, so a restarted loop, or a
+/// second one on the same host, may claim before the reset; that claim, after the limited run's own, ends it here.
+/// `None` when no reset time is known.
+pub fn limit_held_until(
+    at: Timestamp,
+    resets_at: Option<Timestamp>,
+    last_claim_at: Option<Timestamp>,
+    as_of: Timestamp,
+) -> Option<Timestamp> {
+    resets_at.filter(|resets_at| *resets_at > as_of && last_claim_at.is_none_or(|claim| claim <= at))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -647,6 +660,18 @@ mod tests {
         expect_that!(describe_limit_window(Some("seven_day_opus")), eq("weekly usage limit"));
         expect_that!(describe_limit_window(Some("overage")), eq("usage limit"));
         expect_that!(describe_limit_window(None), eq("usage limit"));
+    }
+
+    #[gtest]
+    fn a_limit_holds_until_its_reset_unless_the_agent_claimed_since() {
+        // Stopped at minute 10, resets at minute 60.
+        expect_that!(
+            limit_held_until(at(10), Some(at(60)), Some(at(5)), at(30)),
+            some(eq(at(60)))
+        );
+        expect_that!(limit_held_until(at(10), Some(at(60)), Some(at(5)), at(60)), none());
+        expect_that!(limit_held_until(at(10), Some(at(60)), Some(at(20)), at(30)), none());
+        expect_that!(limit_held_until(at(10), None, Some(at(5)), at(30)), none());
     }
 
     fn item() -> Item {

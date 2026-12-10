@@ -243,6 +243,19 @@ mod tests {
     }
 
     #[gtest]
+    fn until_counts_days_in_the_persons_timezone() {
+        let berlin = TimeZone::get("Europe/Berlin").expect("bundled");
+        let later = |minutes: i64| {
+            Timestamp::from_millis(day(0).as_millis() + Duration::from_minutes(minutes).as_millis()).expect("in range")
+        };
+        // Fri 1 Jan, 22:50 UTC is 23:50 in Berlin; 23:30 UTC is still Friday in UTC but 00:30 on Saturday there.
+        let as_of = later(10 * 60 + 50);
+        expect_that!(describe_until(later(11 * 60), as_of, &berlin), eq("Sat 00:00"));
+        expect_that!(describe_until(later(10 * 60 + 55), as_of, &berlin), eq("23:55"));
+        expect_that!(describe_until(day(365), day(0), &utc()), eq("1 Jan 2028 12:00"));
+    }
+
+    #[gtest]
     fn loose_due_times_are_fuzzy_and_never_overdue() {
         let past = Due {
             at: day(-10),

@@ -1071,16 +1071,17 @@ reached. An agent is one per host name, made by a loop's claim. A teammate's age
      has). Unfolded, its own heaps are rows as above, or a line saying it takes from Default heaps; then Add a heap
      and **Remove agent**, which wrap on a phone. With no heap of its own yet, the Add a heap menu starts with a line
      that can't be picked: the agent will take only from the heaps added here, not from Default heaps.
-   - **The usage limit.** An agent whose last limited run (a run cut off by the agent tool's usage limit) resets
-     later than now is held: an amber line under its heading, folded or not, says "Held by the 5-hour usage limit
-     until 17:40 · stopped on Rotate the certs", since the hold is why the agent looks idle. Once the reset time has
-     passed, or when the tool gave none, the muted note beside the heading adds "· hit the limit yesterday", and
-     unfolded the first line says "Last hit the 5-hour usage limit yesterday at 09:12, on Rotate the certs." The item
-     is a link that opens it over the page, and is left out when the person can't see its heap any more. The server
-     gives every label in the person's time zone: the reset as "17:40" today, "Thu 09:00" this week, a date after; the
-     window as "5-hour", "weekly", or no word for one it doesn't know. "Held" ends at the reset time, though the
-     loop waits about a minute longer; the page doesn't tick, and the next refresh shows the change. The note stays
-     however old the limit is. Agents that never hit the limit show nothing new.
+   - **The usage limit.** An agent whose last limited run (a run cut off by the agent tool's usage limit) resets later
+     than now, with no claim by the agent since (a restarted loop doesn't keep the hold), is held: an amber line under
+     its heading, folded or not, says "Held by the 5-hour usage limit until 17:40 · stopped on Rotate the certs", since
+     the hold is why the agent looks idle. Once the reset time has passed, or when the tool gave none, the muted note
+     beside the heading adds "· hit the limit yesterday", and unfolded the first line says "Last hit the 5-hour usage
+     limit yesterday at 09:12, on Rotate the certs." The item is a link that opens it over the page, and is left out
+     when the person can't see its heap any more. The server gives every label in the person's time zone: the reset as
+     "17:40" today, "Thu 09:00" this week, a date after; the window as "5-hour", "weekly", or no word for one it doesn't
+     know. "Held" ends at the reset time, though the loop waits about a minute longer; the page doesn't tick, and the
+     next refresh shows the change. The note stays however old the limit is. Agents that never hit the limit show
+     nothing new.
    - This is the one place in the web app to see and change the sets; the queue itself stays in the terminal. An
      agent appears only after a claim names it; the web app makes none.
    - Remove asks the server first. With nothing held there it acts at once, and the toast offers Undo, which puts the

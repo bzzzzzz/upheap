@@ -209,10 +209,11 @@ When Claude Code stops a run at its usage limit, the run ends as "hit the limit"
 first once the limit resets. The loop holds every worker until a minute after the reset Claude gave, or for 30 minutes
 when it gave none, then carries on. A Copilot run that stops at a limit fails instead (see below).
 
-The web app's Agents page shows it on the agent: while the hold is on, an amber line under its name says "Held by the
-5-hour usage limit until 17:40" and names the item it stopped on, even when the section is folded. Afterwards a muted
-"hit the limit yesterday" stays beside "claimed today", and the unfolded section says when and on which item. The
-item's own Runs list shows each such run too.
+The web app's Agents page shows it on the agent: while the reset Claude gave is still ahead, an amber line under its
+name says "Held by the 5-hour usage limit until 17:40" and names the item it stopped on, even when the section is
+folded. Afterwards, or when Claude gave no reset time, a muted "hit the limit yesterday" stays beside "claimed today",
+and the unfolded section says when and on which item. If the agent claims work again before the reset (you restarted
+the loop, say), the amber line goes too. The item's own Runs list shows each such run too.
 
 ## What a run may do
 

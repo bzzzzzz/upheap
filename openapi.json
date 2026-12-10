@@ -14553,7 +14553,7 @@
           },
           "held": {
             "type": "boolean",
-            "description": "Whether the agent is held by this limit now: its reset time is still ahead. `false` when no reset time is known."
+            "description": "Whether the agent is held by this limit now: its reset time is still ahead and the agent hasn't claimed since.\n`false` when no reset time is known."
           },
           "item": {
             "oneOf": [

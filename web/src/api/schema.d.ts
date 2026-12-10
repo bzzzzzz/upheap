@@ -3177,7 +3177,10 @@ export interface components {
             /** @description When the run ended, to the minute, in the caller's timezone: "yesterday at 09:12". */
             at_label: string;
             heap?: null | components["schemas"]["ItemHeap"];
-            /** @description Whether the agent is held by this limit now: its reset time is still ahead. `false` when no reset time is known. */
+            /**
+             * @description Whether the agent is held by this limit now: its reset time is still ahead and the agent hasn't claimed since.
+             *     `false` when no reset time is known.
+             */
             held: boolean;
             item?: null | components["schemas"]["ItemRef"];
             /**
