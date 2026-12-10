@@ -5,8 +5,8 @@
 
 use api_types::work::{
     ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, HandBackRequestDto, NewCommentsDto,
-    QueuedItemDto, ReachedRequestDto, ReviewFinishRequestDto, RunDto, RunReviewDto, WaitingInHeapDto, WatchDto,
-    WatchRequestDto, WatchesDto, WorkItemDto, WorkNextDto, WorkQueueDto,
+    QueuedItemDto, ReachedRequestDto, ReviewFinishRequestDto, RunDto, WaitingInHeapDto, WatchDto, WatchRequestDto,
+    WatchesDto, WorkItemDto, WorkNextDto, WorkQueueDto,
 };
 use axum::Json;
 use axum::extract::{FromRequestParts, State};
@@ -135,14 +135,7 @@ fn run_dto(view: &RunView) -> RunDto {
             .unwrap_or_default(),
         failure: ended.and_then(|ended| ended.failure.clone()),
         cost_usd: run.cost_micro_usd.map(crate::dto::micro_usd_to_usd),
-        review: run.review.as_ref().map(|review| RunReviewDto {
-            started_at: review.started_at.as_millis(),
-            ended_at: review.ended_at.map(Timestamp::as_millis),
-            cost_usd: review.cost_micro_usd.map(crate::dto::micro_usd_to_usd),
-            model: review.model.clone(),
-            failure: review.failure.clone(),
-            links: review.links.iter().map(|link| link.as_str().to_owned()).collect(),
-        }),
+        review: run.review.as_ref().map(crate::dto::to_run_review_dto),
     }
 }
 

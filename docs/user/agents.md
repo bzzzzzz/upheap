@@ -277,7 +277,9 @@ After each run ends, the loop starts a short second pass of the same tool, the r
    `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09`, or `review: done` when the tool doesn't report its last
    message (Copilot). The review's own log is `<config dir>/runs/<run id>.review.jsonl`,
    kept 7 days like the run's. A review that can't start or finish is a warning on stderr, and the loop goes on. A
-   server that doesn't know reviews gives that warning after every run: `--no-review` silences it.
+   server that doesn't know reviews gives that warning after every run: `--no-review` silences it. The review's
+   cost, model and pull requests also show under its run in the item's Runs, in the web app and in `item show`, and
+   its cost counts in the item's total and in the Data page's spend.
 
 ## Flags
 

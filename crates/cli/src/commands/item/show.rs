@@ -5,7 +5,7 @@ use api_types::common::{
     BlockerGoneHowDto, ItemDto, MadeItemDto, MadeStepDto, QuestionDto, QuestionKindDto, QuestionStateDto, StepStateDto,
 };
 use api_types::turns::{AgentStateDto, GoalDto, ItemTurnDto, ReachDto, TurnDto, TurnEndDto, TurnSourceDto};
-use api_types::work::ItemRunDto;
+use api_types::work::{ItemRunDto, RunReviewDto};
 use clap::Args;
 
 use super::common::locate_item;
@@ -234,7 +234,7 @@ fn agent_text(item: &ItemDto) -> Option<String> {
 
 /// The item's runs, newest first, when it has any: a heading with their count and cost, and a line for each with when
 /// it started, how long the tool ran, from stage to goal, how it ended and what it cost, then the result or failure
-/// and the links under it.
+/// and the links under it, and under those its review, when it has one, with its links.
 fn render_runs(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
     // `null` (a list row) reads as no runs; `item show` reads a single item, which always has the array.
     let runs = item.runs.as_deref().unwrap_or_default();
@@ -268,8 +268,31 @@ fn render_runs(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
         for link in &run.links {
             out.line(&format!("    {link}"))?;
         }
+        if let Some(review) = &run.review {
+            out.line(&format!("    {}", review_text(review)))?;
+            for link in &review.links {
+                out.line(&format!("      {link}"))?;
+            }
+        }
     }
     Ok(())
+}
+
+/// A run's review as one line: `review`, then why it failed or that it is still running, its model and its cost, as far
+/// as they are known.
+fn review_text(review: &RunReviewDto) -> String {
+    let mut parts = vec!["review".to_owned()];
+    if let Some(failure) = &review.failure {
+        parts.push(format!(
+            "failed: {}",
+            failure.split_whitespace().collect::<Vec<_>>().join(" ")
+        ));
+    } else if review.ended_at.is_none() {
+        parts.push("running".to_owned());
+    }
+    parts.extend(review.model.clone());
+    parts.extend(review.cost_usd.map(|cost| format!("${cost:.2}")));
+    parts.join("  ")
 }
 
 /// How long the run's tool ran, from the tool's own start and exit when both were recorded, else from the run's own.

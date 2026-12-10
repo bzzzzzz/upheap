@@ -817,3 +817,17 @@ check must pass; and a pull request that changes the root `Cargo.toml` or `Cargo
 suites too, so a database driver bump can't merge on SQLite alone (narrowing decision 12). Serving the plugin from a
 release instead of `main` would take plugin users out of this path. Revisit this when a second person works on the
 repository, or when agents run with less supervision than they do now.
+
+## 61. A run's knowledge is reviewed on the person's machine, after the run
+
+**Context.** What a run learned, and the wrong turns it took, are worth keeping as tasks. Upheap runs no model, and
+a run's transcript never leaves the person's machine, so the server can't read it.
+
+**Decision.** The review is a second pass of the person's own tool, started by `work run` after the run ends. It
+writes through a grant tied to the ended run: once, within an hour of the run's end, items only, for 30 minutes.
+
+**Instead of.** The server reading logs, which it doesn't have; a review run as its own turn on the server; or only
+the working agent noting what it learned, which is lost when a run fails and admits no wrong turns.
+
+**Consequences.** Reviews happen only where `work run` runs. A review's cost is the person's, recorded on the run.
+Heap contexts stay admin-only, so the review proposes changes as tasks.

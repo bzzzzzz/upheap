@@ -13,11 +13,12 @@ use api_types::common::{
 };
 use api_types::turns::{GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
-use api_types::work::{AgentHeapDto, ItemRunDto};
+use api_types::work::{AgentHeapDto, ItemRunDto, RunReviewDto};
 use domain::Timestamp;
 use domain::due::{describe_ago, describe_date, describe_due, describe_since, group_closed};
 use domain::heap::Heap;
 use domain::item::Kind;
+use domain::run::RunReview;
 use domain::team::Team;
 use domain::turn::goal_choices;
 use jiff::tz::TimeZone;
@@ -298,10 +299,28 @@ pub(crate) fn micro_usd_to_usd(micro: i64) -> f64 {
     micro as f64 / 1_000_000.0
 }
 
-/// The sum of the known costs of `runs` in US dollars, or `None` when none has one.
+/// A run's review as the API shows it.
+pub(crate) fn to_run_review_dto(review: &RunReview) -> RunReviewDto {
+    RunReviewDto {
+        started_at: review.started_at.as_millis(),
+        ended_at: review.ended_at.map(Timestamp::as_millis),
+        cost_usd: review.cost_micro_usd.map(micro_usd_to_usd),
+        model: review.model.clone(),
+        failure: review.failure.clone(),
+        links: review.links.iter().map(|link| link.as_str().to_owned()).collect(),
+    }
+}
+
+/// The sum of the known costs of `runs` and of their reviews in US dollars, or `None` when none has one.
 fn runs_cost_usd(runs: &[ItemRunView]) -> Option<f64> {
     runs.iter()
-        .filter_map(|view| view.run.cost_micro_usd)
+        .flat_map(|view| {
+            [
+                view.run.cost_micro_usd,
+                view.run.review.as_ref().and_then(|review| review.cost_micro_usd),
+            ]
+        })
+        .flatten()
         .reduce(|total, micro| total + micro)
         .map(micro_usd_to_usd)
 }
@@ -327,6 +346,7 @@ fn to_item_run_dto(view: ItemRunView, as_of: Timestamp, tz: &TimeZone) -> ItemRu
             .unwrap_or_default(),
         failure: ended.and_then(|ended| ended.failure.clone()),
         cost_usd: run.cost_micro_usd.map(micro_usd_to_usd),
+        review: run.review.as_ref().map(to_run_review_dto),
     }
 }
 

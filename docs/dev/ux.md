@@ -792,7 +792,9 @@ Closed, Activity and Data pages and the lists across heaps don't have it. The pi
 20. **Runs** is a folded section after Questions and before History, shown only when the item has runs, its heading
     with their count and total cost, when any run reported one. Opened, a row for each run, newest first: when it
     started, from which stage to which goal, how it ended, the tool and model that ran it when recorded, and its cost.
-    Under it the result or the failure, and the links. It only reads, for every role, so it has no controls. Each run
+    Under it the result or the failure, and the links. The total includes the reviews' costs. Under a run that was
+    reviewed, a line for its review: the model, the cost, why it failed or that it is running, then the pull requests
+    it opened. It only reads, for every role, so it has no controls. Each run
     can be linked to (point 21). Who took a turn back, and when, is the take back's entry in History, so a person
     whose agent stopped can see why; the web app has no list of turns of its own (`item show` has one).
 21. **History** marks a change an agent made in a run: a robot and whose agent it is in place of the name, linking to
@@ -1188,7 +1190,7 @@ The days are the person's own, from their time zone: one bar per day for 7 and 3
 per week, from Monday, for 90 days (13 weeks). The last bar is the day or week so far, and says so. Days without
 anything keep their place with no bar. When nothing happened in the whole period each chart says so.
 
-What each figure counts: spend is the cost of the runs that started in the bucket (a run with no cost adds nothing);
+What each figure counts: spend is the cost of the runs that started in the bucket, with their reviews (a run with no cost adds nothing);
 added is items created in it; closed is items whose latest close is in it, by how they closed (a reopened item stops
 counting until it closes again); runs are by how they ended, "other" being taken back, handed back, stopped by the
 usage limit and still running. An item counts in the heap it is in now, for all its past.

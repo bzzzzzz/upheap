@@ -281,17 +281,29 @@ test("the item's Runs section shows a run with its cost, how it ended and why", 
     data: { failure: "The tool crashed", cost_usd: 0.31 },
   });
   expect(finished.status()).toBe(200);
+  const reviewStarted = await page.request.post(`/api/v1/work/runs/${run.id}/review`, { headers });
+  expect(reviewStarted.status()).toBe(200);
+  const reviewed = await page.request.post(`/api/v1/work/runs/${run.id}/review/finish`, {
+    headers,
+    data: { cost_usd: 0.09, model: "claude-sonnet-4-5", links: ["https://example.test/pull/7"] },
+  });
+  expect(reviewed.status()).toBe(200);
 
   await page.goto(`${heapPath}/items/${certs.key}`);
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Rotate the certs");
 
   const runs = itemPane(page).getByRole("region", { name: "Runs", exact: true });
-  await runs.locator("summary", { hasText: "Runs 1 · $0.31" }).click();
+  await runs.locator("summary", { hasText: "Runs 1 · $0.40" }).click();
   const row = runs.getByRole("listitem");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("failed");
   await expect(row).toContainText("$0.31");
   await expect(row).toContainText("The tool crashed");
+  // The review's line, with its model and cost, and the pull request it opened.
+  await expect(row).toContainText("Review");
+  await expect(row).toContainText("claude-sonnet-4-5");
+  await expect(row).toContainText("$0.09");
+  await expect(row.getByRole("link", { name: /example\.test\/pull\/7/ })).toBeVisible();
 });
 
 test("History marks an agent's change with its run, and the link opens Runs at that run", async ({

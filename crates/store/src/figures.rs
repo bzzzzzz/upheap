@@ -18,7 +18,7 @@ use crate::StoreError;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
 use crate::entities::{item_runs, items};
 
-/// The runs that started in `[from, to)` on the items now in `heap_ids`, with how they ended and what they cost.
+/// The runs that started in `[from, to)` on the items now in `heap_ids`, with how they ended and what they and their reviews cost.
 pub async fn list_runs_started(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
@@ -41,13 +41,14 @@ pub async fn list_runs_started(
             .column(item_runs::Column::StartedAt)
             .column(item_runs::Column::EndKind)
             .column(item_runs::Column::CostMicroUsd)
+            .column(item_runs::Column::ReviewCostMicroUsd)
             .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
             .filter(item_runs::Column::StartedAt.gte(from.as_millis()))
             .filter(item_runs::Column::StartedAt.lt(to.as_millis()))
-            .into_tuple::<(String, i64, Option<String>, Option<i64>)>()
+            .into_tuple::<(String, i64, Option<String>, Option<i64>, Option<i64>)>()
             .all(db)
             .await?;
-        for (id, started_at, end_kind, cost_micro_usd) in rows {
+        for (id, started_at, end_kind, run_cost, review_cost) in rows {
             let read = RowReader {
                 table: "item_runs",
                 id: &id,
@@ -59,7 +60,11 @@ pub async fn list_runs_started(
             runs.push(RunRow {
                 started_at: read.timestamp(started_at)?,
                 end,
-                cost_micro_usd,
+                // What the run and its review cost together; unknown only when neither reported a cost.
+                cost_micro_usd: match (run_cost, review_cost) {
+                    (None, None) => None,
+                    (run, review) => Some(run.unwrap_or(0) + review.unwrap_or(0)),
+                },
             });
         }
     }

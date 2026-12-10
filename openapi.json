@@ -17816,7 +17816,7 @@
               "null"
             ],
             "format": "double",
-            "description": "What the runs cost in US dollars: the sum of those that reported a cost. `null` in the ranked list and the\nclosed list, and when no run has a cost."
+            "description": "What the runs and their reviews cost in US dollars: the sum of those that reported a cost. `null` in the\nranked list and the closed list, and when no run or review has a cost."
           },
           "stage": {
             "oneOf": [
@@ -18341,6 +18341,17 @@
               "null"
             ],
             "description": "What the run said it reached, or why it handed the turn back; `null` unless it ended as `reached` or\n`handed_back`."
+          },
+          "review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RunReview",
+                "description": "The run's review; `null` when it has none."
+              }
+            ]
           },
           "started_at": {
             "type": "integer",

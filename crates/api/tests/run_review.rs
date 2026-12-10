@@ -150,6 +150,49 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
 
 #[gtest]
 #[tokio::test]
+async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<()> {
+    // Arrange: a run that cost 0.5 and ended, and a review of it that cost 0.09 and left a link.
+    let s = scene().await?;
+    let ended = s
+        .post(
+            &s.run_path("finish"),
+            Some(json!({ "failure": "Gave up", "cost_usd": 0.5 })),
+            &[],
+        )
+        .await?;
+    anyhow::ensure!(ended.status == StatusCode::OK, "finish failed: {}", ended.body);
+    let started = s.start_review().await?;
+    anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
+    let url = format!("{}/items/{}", s.app.heap_url(&s.heap).await?, s.held);
+    let running = s.app.send(Method::GET, &url, Some(&s.session), None).await?;
+    s.finish_review(json!({
+        "cost_usd": 0.09,
+        "model": "sonnet",
+        "links": ["https://example.test/pull/2"],
+    }))
+    .await?;
+
+    // Act
+    let item = s.app.send(Method::GET, &url, Some(&s.session), None).await?;
+
+    // Assert
+    expect_that!(item.status, eq(StatusCode::OK));
+    let review = &item.body["runs"][0]["review"];
+    expect_that!(review["cost_usd"], eq(&json!(0.09)));
+    expect_that!(review["model"], eq(&json!("sonnet")));
+    expect_that!(review["links"], eq(&json!(["https://example.test/pull/2"])));
+    expect_that!(review["ended_at"].is_i64(), eq(true));
+    expect_that!(
+        item.body["runs_cost_usd"].as_f64().map(|cost| (cost * 100.0).round()),
+        some(eq(59.0))
+    );
+    expect_that!(running.body["runs"][0]["review"]["ended_at"], eq(&Value::Null));
+    expect_that!(running.body["runs_cost_usd"], eq(&json!(0.5)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_review_starts_only_on_a_run_that_ended_within_the_hour_once_and_for_its_user() -> Result<()> {
     // Arrange
     let live = scene().await?;

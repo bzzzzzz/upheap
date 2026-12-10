@@ -1038,8 +1038,8 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub runs: Option<Vec<ItemRunDto>>,
-    /// What the runs cost in US dollars: the sum of those that reported a cost. `null` in the ranked list and the
-    /// closed list, and when no run has a cost.
+    /// What the runs and their reviews cost in US dollars: the sum of those that reported a cost. `null` in the
+    /// ranked list and the closed list, and when no run or review has a cost.
     #[serde(default)]
     #[schema(required = true)]
     pub runs_cost_usd: Option<f64>,
