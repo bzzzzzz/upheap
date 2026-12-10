@@ -266,10 +266,9 @@ After each run ends, the loop starts a short second pass of the same tool, the r
    `--allow` and `--allow-prepare` apply to it too.
    Under `--root`, with a clone in the item's directory, it works instead in a directory of its own with a fresh
    worktree of each clone from the latest default branch, and has the access of a doing run: `--allow` and
-   `--allow-do` apply to it. It may open one `Docs:` pull request per repository,
-   changing only instruction and docs files, and the pull requests count toward the same 3. The directory and the
-   worktrees go after, and the item's own clone is left as it was. Without `--root` or a clone, or when it can't
-   push, it files a `Docs:` task.
+   `--allow-do` apply to it. It may open one `Docs:` pull request per repository, changing only instruction and docs
+   files, and the pull requests count toward the same 3. The directory and the worktrees go after, and the item's own
+   clone is left as it was. Without `--root` or a clone, or when it can't push, it files a `Docs:` task.
    Copilot reports no last message, so its pull requests aren't recorded on the run.
 4. **When there is none.** After a run that hit the usage limit, one you stopped with a second Ctrl-C, or once you
    pressed Ctrl-C to stop the loop, and with `--no-review`. A run whose end couldn't be recorded, or that left no log

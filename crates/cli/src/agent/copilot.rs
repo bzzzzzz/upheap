@@ -26,9 +26,9 @@ const USD_PER_NANO_AIU: f64 = 1e-11;
 /// every other command follows the person's own saved Copilot approvals. In a directory made for the run
 /// (`own_directory`), both may use any tool and the web. `Review` may only run `upheap`: no web, since the log it
 /// reads may hold injected text or a printed secret. `ReviewWithPullRequests` is `Do` in the directory of its own that
-/// a review under `--root` has, with worktrees of the item's clones, so it gets the wide rules too. The person's own `allow` rules come right after, each as one
-/// `--allow-tool=<rule>` argument, so a rule that starts with `-` or holds a space isn't split, and the flag's
-/// several values can't swallow what follows.
+/// a review under `--root` has, with worktrees of the item's clones, so it gets the wide rules too. The person's own
+/// `allow` rules come right after, each as one `--allow-tool=<rule>` argument, so a rule that starts with `-` or holds
+/// a space isn't split, and the flag's several values can't swallow what follows.
 ///
 /// A `model` goes in as `--model <model>`, as given, after the four leading flags.
 pub(super) fn arguments(access: Access, own_directory: bool, allow: &[String], model: Option<&str>) -> Vec<String> {
