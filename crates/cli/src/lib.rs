@@ -194,6 +194,9 @@ enum Command {
     /// Teams you belong to: leaving one, and the teams you blocked from adding you
     #[command(subcommand)]
     Team(TeamCommand),
+    /// Your notifications, such as an admin adding you to a team
+    #[command(subcommand)]
+    Notification(NotificationCommand),
     /// Signing in and out
     #[command(subcommand)]
     Auth(AuthCommand),
@@ -390,6 +393,14 @@ enum TeamCommand {
 }
 
 #[derive(Subcommand)]
+enum NotificationCommand {
+    /// Your notifications, unseen first
+    List(commands::notification::list::ListArgs),
+    /// Mark a notification seen, or all of them
+    Seen(commands::notification::seen::SeenArgs),
+}
+
+#[derive(Subcommand)]
 enum HeapCommand {
     /// Add a heap to a team
     Add(commands::heap::add::AddArgs),
@@ -533,6 +544,8 @@ impl Command {
             Self::Team(TeamCommand::Leave(args)) => &args.shared,
             Self::Team(TeamCommand::Blocks(args)) => &args.shared,
             Self::Team(TeamCommand::Unblock(args)) => &args.shared,
+            Self::Notification(NotificationCommand::List(args)) => &args.shared,
+            Self::Notification(NotificationCommand::Seen(args)) => &args.shared,
             Self::Auth(AuthCommand::Login(args)) => &args.shared,
             Self::Auth(AuthCommand::Logout(args)) => &args.shared,
             Self::Guide(GuideCommand::Show(_)) => return None,
@@ -807,6 +820,12 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Team(TeamCommand::Leave(args)) => commands::team::leave::run(args, app, out).await,
         Command::Team(TeamCommand::Blocks(args)) => commands::team::blocks::run(args, app, out).await,
         Command::Team(TeamCommand::Unblock(args)) => commands::team::unblock::run(args, app, out).await,
+        Command::Notification(NotificationCommand::List(args)) => {
+            commands::notification::list::run(args, app, out).await
+        }
+        Command::Notification(NotificationCommand::Seen(args)) => {
+            commands::notification::seen::run(args, app, out).await
+        }
         Command::Auth(AuthCommand::Login(args)) => commands::auth::login::run(args, app, out).await,
         Command::Auth(AuthCommand::Logout(args)) => commands::auth::logout::run(args, app, out).await,
         Command::Guide(GuideCommand::Show(_)) => Ok(commands::guide::show::run(&Cli::command(), out)?),

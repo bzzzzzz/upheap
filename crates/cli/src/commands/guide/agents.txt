@@ -61,6 +61,11 @@ Held items
 - `upheap item take-back <item>` ends the turn: it withdraws the agent's questions and stops its run. Taking an
   item back is the person's call: run it only when they ask you to.
 
+Notifications
+- `upheap notification list` lists the person's notifications, such as an admin adding them to a team, and
+  `upheap question list` ends with how many are new. They are the person's: tell the person about new ones, and
+  don't mark them seen with `upheap notification seen`. Inside a run that is refused anyway.
+
 Long text
 - Anything longer than a line goes in from a file: write the file, then pass it with --context-file (an item's,
   a step's or a heap's context), --details-file (a question's long version), --comment-file (a reply's comment) or
