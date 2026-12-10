@@ -46,12 +46,15 @@ impl std::fmt::Display for Tool {
 /// What the tool may do in a run: `Prepare` for a turn that goes to `with_context` or `defined` (run `upheap`, read
 /// files, use the web), `Do` for one that goes to `done` (edit files, and whatever the person's own settings allow).
 /// `Review` is a review of a run that ended: it may only run `upheap` (no web, no reads), in a directory that is
-/// nobody's own, so the tool gets no wide rules and no instructions file there.
+/// nobody's own, so the tool gets no wide rules and no instructions file there. `ReviewWithPullRequests` is a review
+/// under `--root` with worktrees of the item's clones: the rules of `Do` plus the wide rules of its own directory,
+/// and no instructions file, since the directory is not the item's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     Prepare,
     Do,
     Review,
+    ReviewWithPullRequests,
 }
 
 /// What one run hands the tool.
@@ -65,7 +68,8 @@ pub struct ToolStart {
     pub env: Vec<(String, String)>,
     /// A directory for the tool to set up for itself and run in, made if it is missing. It may hold an earlier run's
     /// work, which is kept. `None` to run in the directory `work run` was started in, as it is. With
-    /// [`Access::Review`] it is only the directory to run in: nothing is set up in it.
+    /// [`Access::Review`] and [`Access::ReviewWithPullRequests`] it is only the directory to run in: nothing is set up in
+    /// it.
     pub dir: Option<PathBuf>,
     /// Allow rules the person added for this run's access (`--allow` and the turn's own flag), in the tool's syntax,
     /// on top of the tool's own. Already checked to be one rule each.

@@ -25,7 +25,8 @@ const USD_PER_NANO_AIU: f64 = 1e-11;
 /// `Prepare` may use the web; reads under the directory it runs in need no rule. `Do` has file edits accepted, and
 /// every other command follows the person's own saved Copilot approvals. In a directory made for the run
 /// (`own_directory`), both may use any tool and the web. `Review` may only run `upheap`: no web, since the log it
-/// reads may hold injected text or a printed secret. The person's own `allow` rules come right after, each as one
+/// reads may hold injected text or a printed secret. `ReviewWithPullRequests` is `Do` in the directory of its own that
+/// a review under `--root` has, with worktrees of the item's clones, so it gets the wide rules too. The person's own `allow` rules come right after, each as one
 /// `--allow-tool=<rule>` argument, so a rule that starts with `-` or holds a space isn't split, and the flag's
 /// several values can't swallow what follows.
 ///
@@ -41,7 +42,7 @@ pub(super) fn arguments(access: Access, own_directory: bool, allow: &[String], m
     arguments.push("--allow-tool=shell(upheap:*)".to_owned());
     match access {
         Access::Prepare => arguments.push("--allow-all-urls".to_owned()),
-        Access::Do => arguments.push("--allow-tool=write".to_owned()),
+        Access::Do | Access::ReviewWithPullRequests => arguments.push("--allow-tool=write".to_owned()),
         Access::Review => {}
     }
     if own_directory && access != Access::Review {
@@ -202,6 +203,16 @@ mod tests {
             expected.extend(denies);
 
             expect_that!(arguments(access, true, &[], None), eq(&expected));
+        }
+    }
+
+    #[gtest]
+    fn a_review_with_pull_requests_gets_the_arguments_of_doing() {
+        for own_directory in [false, true] {
+            expect_that!(
+                arguments(Access::ReviewWithPullRequests, own_directory, &[], None),
+                eq(&arguments(Access::Do, own_directory, &[], None))
+            );
         }
     }
 

@@ -21,6 +21,8 @@ use crate::output::shorten;
 ///
 /// In a directory made for the run (`own_directory`), both get [`IN_OWN_DIRECTORY`] too: any command, edit and read.
 /// `Review` may only run `upheap`, and never gets the wide rules: its directory is empty and belongs to no item.
+/// `ReviewWithPullRequests` is `Do` in the directory of its own that a review under `--root` has, with worktrees of the
+/// item's clones, so it gets the wide rules too.
 /// The rules go on the command line because Claude ignores the allow rules of a settings file in a directory nobody
 /// has trusted, which a new directory never is.
 ///
@@ -59,7 +61,7 @@ pub(super) fn arguments<'a>(
             arguments.extend(["dontAsk", "--allowedTools"]);
             arguments.extend(UPHEAP_COMMANDS);
         }
-        Access::Do => {
+        Access::Do | Access::ReviewWithPullRequests => {
             arguments.extend(["acceptEdits", "--allowedTools"]);
             arguments.extend(UPHEAP_COMMANDS);
         }
@@ -388,6 +390,16 @@ mod tests {
 
             // The wide rules follow the narrow ones, so they are still values of `--allowedTools`.
             expect_that!(arguments(access, true, &[], None), eq(&expected));
+        }
+    }
+
+    #[gtest]
+    fn a_review_with_pull_requests_gets_the_arguments_of_doing() {
+        for own_directory in [false, true] {
+            expect_that!(
+                arguments(Access::ReviewWithPullRequests, own_directory, &[], None),
+                eq(&arguments(Access::Do, own_directory, &[], None))
+            );
         }
     }
 

@@ -4431,8 +4431,8 @@ fn reviewed_once_in_a_root() -> Result<(tempfile::TempDir, std::path::PathBuf, V
     Ok((parent, root, args))
 }
 
-/// After the loop: the item's clone is as the run left it, and nothing of the review is in it or beside it.
-fn expect_review_gone(item_dir: &std::path::Path, run_id: &str) -> Result<()> {
+/// After the loop: the item's clone is as the run left it, and the review's directory is gone.
+fn expect_review_gone(item_dir: &std::path::Path, review_dir: &std::path::Path, run_id: &str) -> Result<()> {
     let repo = item_dir.join("repo");
     expect_that!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])?, eq("work"));
     expect_that!(std::fs::read_to_string(repo.join("notes.txt"))?, eq("not committed"));
@@ -4442,7 +4442,7 @@ fn expect_review_gone(item_dir: &std::path::Path, run_id: &str) -> Result<()> {
         git(&repo, &["branch", "--list", &format!("upheap-review/{run_id}")])?,
         eq("")
     );
-    expect_that!(item_dir.join(format!(".upheap-review-{run_id}")).exists(), eq(false));
+    expect_that!(review_dir.exists(), eq(false));
     Ok(())
 }
 
@@ -4472,11 +4472,10 @@ async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_
     let (run, review) = (&starts[0], &starts[1]);
     let run_id = env_of(run, "UPHEAP_RUN").unwrap_or_default().to_owned();
     let item_dir = root.join("ada").join("personal").join(&note);
-    expect_that!(review.access, eq(Access::Do));
-    expect_that!(
-        review.dir.as_deref(),
-        some(eq(item_dir.join(format!(".upheap-review-{run_id}")).as_path()))
-    );
+    expect_that!(review.access, eq(Access::ReviewWithPullRequests));
+    let review_dir = review.dir.clone().unwrap_or_default();
+    expect_that!(review_dir.starts_with(&item_dir), eq(false));
+    expect_that!(review_dir.starts_with(&root), eq(false));
     expect_that!(
         review.brief,
         contains_substring("Worktrees: repo/\nBranch for a pull request: upheap-review/")
@@ -4489,7 +4488,7 @@ async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_
         .unwrap_or_default();
     expect_that!(seen.has_worktree, eq(true));
     expect_that!(seen.head, eq(&latest));
-    expect_review_gone(&item_dir, &run_id)?;
+    expect_review_gone(&item_dir, &review_dir, &run_id)?;
     // The server shows no review yet, so that it accepted the link is seen in the loop saying nothing of it.
     expect_that!(outcome.stderr, not(contains_substring("couldn't record the review")));
     expect_that!(
@@ -4531,8 +4530,35 @@ async fn under_a_root_a_failed_review_still_leaves_no_worktree_behind() -> Resul
 
     // Assert
     expect_that!(outcome.exited(0), eq(true));
-    let run_id = env_of(&tool.starts()[0], "UPHEAP_RUN").unwrap_or_default().to_owned();
-    expect_review_gone(&root.join("ada").join("personal").join(&note), &run_id)?;
+    let starts = tool.starts();
+    let run_id = env_of(&starts[0], "UPHEAP_RUN").unwrap_or_default().to_owned();
+    let review_dir = starts[1].dir.clone().unwrap_or_default();
+    expect_review_gone(&root.join("ada").join("personal").join(&note), &review_dir, &run_id)?;
     expect_that!(lines_with(&outcome.stdout, "review failed:").len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn under_a_root_with_no_clone_the_review_is_as_without_a_root() -> Result<()> {
+    // Arrange: the run makes no clone.
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let (_parent, root, args) = reviewed_once_in_a_root()?;
+    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+
+    // Act
+    let outcome = cli
+        .run_work(&args.iter().map(String::as_str).collect::<Vec<_>>(), &tool)
+        .await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let starts = tool.starts();
+    assert_that!(starts.len(), eq(2));
+    let review = &starts[1];
+    expect_that!(review.access, eq(Access::Review));
+    expect_that!(review.brief, not(contains_substring("Worktrees:")));
+    let review_dir = review.dir.clone().unwrap_or_default();
+    expect_that!(review_dir.starts_with(&root), eq(false));
     Ok(())
 }
