@@ -34,7 +34,7 @@ use uuid::Uuid;
 use super::brief::{
     AboveHeap, BriefParts, KnownGoal, ReviewBriefParts, SharedParts, build_brief, build_review_brief, random_marker,
 };
-use super::condense::condense;
+use super::condense::{EMPTY, condense};
 use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
@@ -195,15 +195,17 @@ impl AllowRules {
 /// With `--model`, every run's tool is started with `--model <model>`, the value as given. Each run records the tool
 /// and the model: the one the tool's own output names, else the one given, else none.
 ///
-/// After each run that ended on its own, the loop reviews it: a short second pass of the tool, over the run's log, that
-/// may add tasks for what the run had to find out, and prints `14:05  k3x9a  review: added m2c9d  $0.09`. `--no-review`
-/// turns it off, and `--review-model` picks its model. A review never fails the loop: its errors are said on stderr.
+/// After each run that ends, unless it hit the usage limit or was stopped, the loop reviews it: a short second pass of
+/// the tool, over the run's log, that may add tasks for what the run had to find out, and prints
+/// `14:05  k3x9a  review: added m2c9d  $0.09`. A run that left no log, or one with nothing in it, isn't reviewed.
+/// `--no-review` turns it off, and `--review-model` picks its model. A review never fails the loop: its errors are
+/// said on stderr.
 ///
 /// A run whose tool stopped at the account's usage limit ends as `limited`, not failed. The loop then claims nothing
 /// until the limit resets and a minute more (30 minutes when the tool gave no time), by the wall clock, and says so;
 /// live runs end as usual. With `--once` it says when to run again and exits at once.
 pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> Result<(), CliError> {
-    if app.env.run.is_some() {
+    if app.env.run.is_some() || app.env.review.is_some() {
         return Err(UsageError::RunInRun.into());
     }
     if args.workers > 1 && args.root.is_none() {
@@ -970,16 +972,41 @@ impl Shared<'_> {
         Ok(limit.map_or(Next::Again, Next::Hold))
     }
 
-    /// Reviews the run that ended: starts the review on the server, runs the tool over the run's log in an empty
-    /// directory, records how it ended and says how it went. Never fails: every error is said and logged, and the
-    /// loop goes on.
+    /// Reviews the run that ended: reads its log, starts the review on the server, runs the tool over the log in an
+    /// empty directory, records how it ended and says how it went. Never fails: every error is said and logged, and
+    /// the loop goes on.
+    ///
+    /// The log is read before the review starts, since the server allows one review a run: a run that left no log
+    /// (its tool never wrote one) or one that holds nothing (a tool that failed at once) has nothing to learn from,
+    /// and isn't reviewed at all.
     async fn review_run(&self, run: &RunDto, goal: KnownGoal, config_dir: &Path) {
         let id = run.id.to_string();
+        let log = {
+            let (path, tool) = (logs::log_path(config_dir, &id), self.tool);
+            // Lossy: a tool stopped mid-line can leave half a character at the end of its log.
+            tokio::task::spawn_blocking(move || {
+                std::fs::read(path).map(|log| condense(&String::from_utf8_lossy(&log), tool))
+            })
+            .await
+            .unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
+        };
+        let log = match log {
+            Ok(log) if log != EMPTY => log,
+            Ok(_) => {
+                return tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run's log holds nothing");
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run left no log");
+            }
+            Err(err) => {
+                return self.warn_review(run, "couldn't read the run's log", &err);
+            }
+        };
         if let Err(err) = self.start_review(&id).await {
             return self.warn_review(run, "couldn't start the review", &err);
         }
         let review_log = logs::review_log_path(config_dir, &id);
-        let report = match self.run_review_tool(run, goal, config_dir, &review_log).await {
+        let report = match self.run_review_tool(run, goal, &log, &review_log).await {
             Ok(report) => report,
             Err(failure) => ToolReport {
                 failure: Some(failure),
@@ -1027,12 +1054,13 @@ impl Shared<'_> {
     }
 
     /// Runs the tool of the review of `run` to its end. The failure text when the review couldn't be made or run: the
-    /// item or the log couldn't be read, no directory, the tool wouldn't start, or the person stopped it.
+    /// item couldn't be read, no directory, the tool wouldn't start, or the person stopped it. `log` is the run's log,
+    /// condensed.
     async fn run_review_tool(
         &self,
         run: &RunDto,
         goal: KnownGoal,
-        config_dir: &Path,
+        log: &str,
         review_log: &Path,
     ) -> Result<ToolReport, String> {
         let handle = HeapHandle {
@@ -1050,13 +1078,6 @@ impl Shared<'_> {
             .as_ref()
             .and_then(|turn| turn.opened_by.as_ref())
             .map(|user| user.id);
-        let log = {
-            let (path, tool) = (logs::log_path(config_dir, &run.id.to_string()), self.tool);
-            tokio::task::spawn_blocking(move || std::fs::read_to_string(path).map(|log| condense(&log, tool))).await
-        };
-        let log = log
-            .unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
-            .map_err(|err| format!("Couldn't read the run's log: {err}"))?;
         let marker =
             random_marker().map_err(|err| format!("Couldn't start the review: {}", CliError::NoMarker(err)))?;
         let brief = build_review_brief(&ReviewBriefParts {
@@ -1070,7 +1091,7 @@ impl Shared<'_> {
                 item_text: &item_text(&item, self.app.now(), AuthorMarks::RelativeTo(holder)),
                 marker: &marker,
             },
-            log: &log,
+            log,
             run_id: &run.id.to_string(),
             item_key: &run.item.key,
             goal,
@@ -1140,7 +1161,7 @@ impl Shared<'_> {
     }
 
     /// `14:05  k3x9a  warning: couldn't start the review: <why>`, on stderr in every mode, and logged.
-    fn warn_review(&self, run: &RunDto, what: &str, err: &CliError) {
+    fn warn_review(&self, run: &RunDto, what: &str, err: &dyn std::fmt::Display) {
         tracing::warn!(run_id = %run.id, item = %run.item.key, error = %err, "{what}");
         self.note(&format!(
             "{}  {}  warning: {what}: {}",

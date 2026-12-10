@@ -4027,6 +4027,37 @@ async fn a_run_that_hit_the_usage_limit_is_not_reviewed() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_run_that_left_no_log_or_an_empty_one_is_not_reviewed() -> Result<()> {
+    for log in [None, Some("")] {
+        // Arrange
+        let (_server, _ada, cli, _note) = with_prepared_note().await?;
+        let reach = Arc::new(reaching_run(&cli.agent()));
+        let tool = StandIn::new(move |start: ToolStart| {
+            let reach = reach.clone();
+            async move {
+                if let (Some(path), Some(text)) = (&start.log, log) {
+                    // A tool that can't write its log still runs; the test then fails on what it checks.
+                    let _ = path.parent().map(std::fs::create_dir_all);
+                    let _ = std::fs::write(path, text);
+                }
+                reach(start).await
+            }
+        });
+
+        // Act
+        let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+        // Assert: the review never started, so nothing was spent on it and nothing said.
+        expect_that!(outcome.exited(0), eq(true));
+        expect_that!(tool.starts().len(), eq(1));
+        expect_that!(outcome.stdout, not(contains_substring("review")));
+        expect_that!(outcome.stderr, not(contains_substring("review")));
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn with_no_review_a_run_is_not_reviewed() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;

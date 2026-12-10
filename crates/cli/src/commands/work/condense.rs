@@ -27,7 +27,7 @@ const RESULT_START_LINES: usize = 20;
 const RESULT_END_LINES: usize = 10;
 
 /// What a log with nothing to keep condenses to.
-const EMPTY: &str = "The log holds no messages or commands.";
+pub(super) const EMPTY: &str = "The log holds no messages or commands.";
 
 /// The text of `log`, the contents of a log file written by `tool`: agent text whole, each command as `> <tool>:
 /// <command>`, each result cut to its first and last lines, over the cap cut in the middle. Lines that aren't JSON or

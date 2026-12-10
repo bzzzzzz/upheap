@@ -36,8 +36,8 @@ pub(super) fn last_line(text: &str) -> Option<&str> {
 pub(super) const WORKSPACE_INSTRUCTIONS: &str = include_str!("workspace.md");
 
 /// Makes `dir` if it isn't there, and the directories above it, and writes what the tool reads from the directory it
-/// starts in: `instructions_file`, over any an earlier run left, when there is one. Whatever else is in `dir` is left as
-/// it is.
+/// starts in: `instructions_file`, over any an earlier run left, when there is one. Whatever else is in `dir` is left
+/// as it is.
 fn set_up_directory(dir: &Path, instructions_file: Option<&str>) -> std::io::Result<()> {
     // `create_dir_all` succeeds on a directory that is there, which is the point: it is an item's, kept between runs.
     // It fails on a file in the way, which is a `NoDirectory` error to the caller.

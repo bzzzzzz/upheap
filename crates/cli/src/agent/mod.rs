@@ -45,8 +45,8 @@ impl std::fmt::Display for Tool {
 
 /// What the tool may do in a run: `Prepare` for a turn that goes to `with_context` or `defined` (run `upheap`, read
 /// files, use the web), `Do` for one that goes to `done` (edit files, and whatever the person's own settings allow).
-/// `Review` is a review of a run that ended: what `Prepare` may do, in a directory that is nobody's own, so the tool
-/// gets no wide rules and no instructions file there.
+/// `Review` is a review of a run that ended: it may only run `upheap` (no web, no reads), in a directory that is
+/// nobody's own, so the tool gets no wide rules and no instructions file there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     Prepare,

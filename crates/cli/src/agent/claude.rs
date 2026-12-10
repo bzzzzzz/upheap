@@ -20,7 +20,7 @@ use crate::output::shorten;
 /// other command follows the allow rules in the person's own and the project's Claude settings.
 ///
 /// In a directory made for the run (`own_directory`), both get [`IN_OWN_DIRECTORY`] too: any command, edit and read.
-/// `Review` gets what `Prepare` does and never the wide rules: its directory is empty and belongs to no item.
+/// `Review` may only run `upheap`, and never gets the wide rules: its directory is empty and belongs to no item.
 /// The rules go on the command line because Claude ignores the allow rules of a settings file in a directory nobody
 /// has trusted, which a new directory never is.
 ///
@@ -48,10 +48,16 @@ pub(super) fn arguments<'a>(
     }
     arguments.push("--permission-mode");
     match access {
-        Access::Prepare | Access::Review => {
+        Access::Prepare => {
             arguments.extend(["dontAsk", "--allowedTools"]);
             arguments.extend(UPHEAP_COMMANDS);
             arguments.extend(["Read(./**)", "Grep(./**)", "Glob(./**)", "WebFetch", "WebSearch"]);
+        }
+        // A review's whole input comes on stdin, and it reads a log that may hold a page with injected text or a
+        // secret a command printed: without the web, the only way out is the items it adds.
+        Access::Review => {
+            arguments.extend(["dontAsk", "--allowedTools"]);
+            arguments.extend(UPHEAP_COMMANDS);
         }
         Access::Do => {
             arguments.extend(["acceptEdits", "--allowedTools"]);
@@ -386,12 +392,20 @@ mod tests {
     }
 
     #[gtest]
-    fn a_review_gets_the_arguments_for_preparing_and_never_the_wide_rules_in_a_directory() {
+    fn a_review_may_only_run_upheap_with_no_web_and_never_the_wide_rules_in_a_directory() {
+        let mut expected = vec![
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--no-session-persistence",
+        ];
+        expected.extend(["--permission-mode", "dontAsk", "--allowedTools"]);
+        expected.extend(UPHEAP_COMMANDS);
+        expected.push("--disallowedTools");
+        expected.extend(DENY);
         for own_directory in [false, true] {
-            expect_that!(
-                arguments(Access::Review, own_directory, &[], None),
-                eq(&arguments(Access::Prepare, false, &[], None))
-            );
+            expect_that!(arguments(Access::Review, own_directory, &[], None), eq(&expected));
         }
     }
 
