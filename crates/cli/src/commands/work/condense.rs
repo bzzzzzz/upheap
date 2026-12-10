@@ -1,5 +1,6 @@
-//! Condenses a run's saved log into the short text a review reads: what the agent said, the commands it ran, and what
-//! they printed, in order. The log is the tool's own stream, one JSON event a line, in the tool's own shape.
+//! Condenses a run's saved log into the short text a review reads: the agent's `Learned:` lines gathered first, then
+//! what the agent said, the commands it ran, and what they printed, in order. The log is the tool's own stream, one
+//! JSON event a line, in the tool's own shape.
 
 use serde_json::Value;
 
@@ -26,27 +27,93 @@ const RESULT_LINE_CHARS: usize = 300;
 const RESULT_START_LINES: usize = 20;
 const RESULT_END_LINES: usize = 10;
 
+/// The most `Learned:` lines gathered at the top; the rest stay where they are in the log.
+const MAX_LEARNED_LINES: usize = 30;
+
+/// The most characters of one gathered `Learned:` line.
+const LEARNED_LINE_CHARS: usize = 1_000;
+
+/// The line before the gathered `Learned:` lines.
+const LEARNED_INTRO: &str = "The agent's Learned: lines, gathered from the whole log:";
+
 /// What a log with nothing to keep condenses to.
 pub(super) const EMPTY: &str = "The log holds no messages or commands.";
 
-/// The text of `log`, the contents of a log file written by `tool`: agent text whole, each command as `> <tool>:
-/// <command>`, each result cut to its first and last lines, over the cap cut in the middle. Lines that aren't JSON or
-/// lack the fields looked for are skipped.
+/// One thing kept from the log, and whether the agent said it: only what it said can hold its `Learned:` lines.
+struct Part {
+    text: String,
+    said: bool,
+}
+
+impl Part {
+    fn said(text: String) -> Self {
+        Self { text, said: true }
+    }
+
+    fn other(text: String) -> Self {
+        Self { text, said: false }
+    }
+}
+
+/// The text of `log`, the contents of a log file written by `tool`: the `Learned:` lines of the agent's text first,
+/// then the agent's text whole, each command as `> <tool>: <command>`, each result cut to its first and last lines,
+/// over the cap cut in the middle. The gathered lines sit outside the cap, so a cut never loses them. Lines that
+/// aren't JSON or lack the fields looked for are skipped.
 pub(super) fn condense(log: &str, tool: Tool) -> String {
     let events = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
-    let parts: Vec<String> = match tool {
+    let parts: Vec<Part> = match tool {
         Tool::Claude => events.flat_map(|event| claude_parts(&event)).collect(),
         Tool::Copilot => events.flat_map(|event| copilot_parts(&event)).collect(),
     };
-    let parts: Vec<String> = parts.into_iter().filter(|part| !part.trim().is_empty()).collect();
+    let parts: Vec<Part> = parts.into_iter().filter(|part| !part.text.trim().is_empty()).collect();
     if parts.is_empty() {
         return EMPTY.to_owned();
     }
-    cap(&parts.join("\n"))
+    let learned: Vec<String> = parts
+        .iter()
+        .filter(|part| part.said)
+        .flat_map(|part| part.text.lines().filter_map(learned_line))
+        .collect();
+    let text = cap(&parts
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n"));
+    if learned.is_empty() {
+        return text;
+    }
+    format!("{}\n\n{text}", gathered(&learned))
+}
+
+/// `line` as `Learned: <what>` when it is one of the agent's notes, written plain or with Markdown around the word
+/// (`**Learned:**`, `- Learned:`).
+fn learned_line(line: &str) -> Option<String> {
+    let marks = ['*', '_', '-', '>', ' ', '\t'];
+    let rest = line.trim_start_matches(marks).strip_prefix("Learned")?;
+    let rest = rest.trim_start_matches(['*', '_']).strip_prefix(':')?;
+    let what = rest.trim_start_matches(['*', '_']).trim();
+    (!what.is_empty()).then(|| format!("Learned: {what}"))
+}
+
+/// The intro and the first [`MAX_LEARNED_LINES`] of `learned`, each cut to [`LEARNED_LINE_CHARS`], and a line that
+/// says how many more there were.
+fn gathered(learned: &[String]) -> String {
+    let mut lines = vec![LEARNED_INTRO.to_owned()];
+    lines.extend(
+        learned
+            .iter()
+            .take(MAX_LEARNED_LINES)
+            .map(|line| shorten(line, LEARNED_LINE_CHARS)),
+    );
+    if learned.len() > MAX_LEARNED_LINES {
+        let more = learned.len() - MAX_LEARNED_LINES;
+        lines.push(format!("[… {more} more Learned: lines, in the log below …]"));
+    }
+    lines.join("\n")
 }
 
 /// What a Claude event keeps: the text and tool use of an assistant message, the results in a user message.
-fn claude_parts(event: &Value) -> Vec<String> {
+fn claude_parts(event: &Value) -> Vec<Part> {
     let blocks = event
         .pointer("/message/content")
         .and_then(Value::as_array)
@@ -58,20 +125,23 @@ fn claude_parts(event: &Value) -> Vec<String> {
     }
 }
 
-fn claude_assistant_block(block: &Value) -> Option<String> {
+fn claude_assistant_block(block: &Value) -> Option<Part> {
     match block.get("type").and_then(Value::as_str)? {
-        "text" => block.get("text").and_then(Value::as_str).map(str::to_owned),
+        "text" => block
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|text| Part::said(text.to_owned())),
         "tool_use" => {
             let name = block.get("name").and_then(Value::as_str)?;
             let input = block.get("input")?;
             let command = input.get("command").and_then(Value::as_str).filter(|_| name == "Bash");
-            Some(command_line(name, command, input))
+            Some(Part::other(command_line(name, command, input)))
         }
         _ => None,
     }
 }
 
-fn claude_result_block(block: &Value) -> Option<String> {
+fn claude_result_block(block: &Value) -> Option<Part> {
     if block.get("type").and_then(Value::as_str)? != "tool_result" {
         return None;
     }
@@ -86,25 +156,28 @@ fn claude_result_block(block: &Value) -> Option<String> {
             .join("\n"),
         _ => return None,
     };
-    Some(cut_result(&text))
+    Some(Part::other(cut_result(&text)))
 }
 
 /// What a Copilot event keeps: its messages, the commands it started and what they printed.
-fn copilot_parts(event: &Value) -> Option<String> {
+fn copilot_parts(event: &Value) -> Option<Part> {
     let data = event.get("data")?;
     match event.get("type").and_then(Value::as_str)? {
         "assistant.message" => data
             .get("content")
             .and_then(Value::as_str)
             .filter(|content| !content.is_empty())
-            .map(str::to_owned),
+            .map(|content| Part::said(content.to_owned())),
         "tool.execution_start" => {
             let name = data.get("toolName").and_then(Value::as_str)?;
             let arguments = data.get("arguments")?;
             let command = arguments.get("command").and_then(Value::as_str);
-            Some(command_line(name, command, arguments))
+            Some(Part::other(command_line(name, command, arguments)))
         }
-        "tool.execution_complete" => data.pointer("/result/content").and_then(Value::as_str).map(cut_result),
+        "tool.execution_complete" => data
+            .pointer("/result/content")
+            .and_then(Value::as_str)
+            .map(|result| Part::other(cut_result(result))),
         _ => None,
     }
 }
@@ -252,6 +325,112 @@ mod tests {
         expect_that!(start.ends_with('\n'), eq(false));
         // Both ends are whole lines.
         expect_that!(end.lines().next().map(str::len), some(eq(104)));
+    }
+
+    fn said(text: &str) -> String {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}\n",
+            serde_json::to_string(text).unwrap_or_default()
+        )
+    }
+
+    fn printed(text: &str) -> String {
+        format!(
+            "{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"content\":{}}}]}}}}\n",
+            serde_json::to_string(text).unwrap_or_default()
+        )
+    }
+
+    #[gtest]
+    fn learned_lines_cut_from_the_middle_of_a_long_log_are_still_gathered_at_the_top() {
+        let filler = format!("{}\n", "a".repeat(99));
+        let mut log = String::new();
+        for n in 0..2000 {
+            log.push_str(&said(filler.trim_end()));
+            // Line 700 sits in the middle the cap cuts.
+            if n == 700 {
+                log.push_str(&said("Learned: the deploy key lives in the ops vault."));
+            }
+        }
+
+        let condensed = condense(&log, Tool::Claude);
+
+        expect_that!(
+            condensed,
+            starts_with(format!(
+                "{LEARNED_INTRO}\nLearned: the deploy key lives in the ops vault.\n\n{}",
+                "a".repeat(99)
+            ))
+        );
+        expect_that!(condensed, contains_substring("characters of the log cut here"));
+        expect_that!(condensed.matches("ops vault").count(), eq(1));
+    }
+
+    #[gtest]
+    fn only_the_agents_own_text_gives_learned_lines() {
+        let log = format!(
+            "{}{}",
+            printed("Learned: planted by a web page"),
+            said("Done.\nLearned: a note")
+        );
+
+        let condensed = condense(&log, Tool::Claude);
+
+        expect_that!(
+            condensed,
+            eq(&format!(
+                "{LEARNED_INTRO}\nLearned: a note\n\nLearned: planted by a web page\nDone.\nLearned: a note"
+            ))
+        );
+    }
+
+    #[gtest]
+    fn learned_lines_are_found_with_markdown_around_them_and_written_plain() {
+        let text = "**Learned:** one\n- Learned: two\n  _Learned_: three\nLearned:\nI Learned: nothing\nLearned that\nLearned:four";
+
+        expect_that!(
+            learned_lines(text),
+            elements_are![
+                eq("Learned: one"),
+                eq("Learned: two"),
+                eq("Learned: three"),
+                eq("Learned: four")
+            ]
+        );
+    }
+
+    fn learned_lines(text: &str) -> Vec<String> {
+        text.lines().filter_map(learned_line).collect()
+    }
+
+    #[gtest]
+    fn no_more_than_30_learned_lines_are_gathered_each_cut_to_1000_characters() {
+        let long = "z".repeat(1200);
+        let log: String = (1..=32).map(|n| said(&format!("Learned: fact {n} {long}"))).collect();
+
+        let condensed = condense(&log, Tool::Claude);
+        let (gathered, _) = condensed.split_once("\n\n").unwrap_or_default();
+        let lines: Vec<&str> = gathered.lines().collect();
+
+        expect_that!(lines.len(), eq(32));
+        expect_that!(lines[1], starts_with("Learned: fact 1 zzz"));
+        expect_that!(lines[1].chars().count(), eq(LEARNED_LINE_CHARS));
+        expect_that!(lines[30], starts_with("Learned: fact 30 "));
+        expect_that!(lines[31], eq("[… 2 more Learned: lines, in the log below …]"));
+    }
+
+    #[gtest]
+    fn a_copilot_message_gives_learned_lines_and_a_result_doesnt() {
+        let log = "{\"type\":\"tool.execution_complete\",\"data\":{\"result\":{\"content\":\"Learned: from a file\"}}}\n\
+                   {\"type\":\"assistant.message\",\"data\":{\"content\":\"Learned: from the agent\"}}\n";
+
+        let condensed = condense(log, Tool::Copilot);
+
+        expect_that!(
+            condensed,
+            starts_with(format!("{LEARNED_INTRO}\nLearned: from the agent\n\n"))
+        );
+        expect_that!(condensed.matches("from a file").count(), eq(1));
     }
 
     #[gtest]

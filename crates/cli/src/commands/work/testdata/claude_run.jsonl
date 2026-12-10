@@ -10,7 +10,7 @@ this line is not json
 {"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"cd infra && make rotate"}}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":"error: no rule to make target 'rotate'\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}]}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The target is called rotate-certs here."}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The target is called rotate-certs here.\n**Learned:** the make target is `rotate-certs`, not `rotate` as docs/ops.md says."}]}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"cd infra && make rotate-certs"}}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t4","content":"rotated 3 certificates"}]}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"upheap work reached --result \"Rotated the certs\""}}]}}

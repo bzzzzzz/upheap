@@ -10,4 +10,4 @@ not json
 {"type":"session.usage_checkpoint","data":{"nano_aiu":1000}}
 {"type":"tool.execution_start","data":{"toolCallId":"c3","toolName":"bash","arguments":{"command":"cd infra && make rotate-certs"}}}
 {"type":"tool.execution_complete","data":{"toolCallId":"c3","success":true,"result":{"content":"rotated 3 certificates"}}}
-{"type":"assistant.message","data":{"content":"The certificates are rotated."}}
+{"type":"assistant.message","data":{"content":"Learned: certificates are rotated with `make rotate-certs` in infra.\nThe certificates are rotated."}}

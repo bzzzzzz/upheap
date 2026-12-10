@@ -18,6 +18,11 @@ Not a gap:
 - anything only true for this item;
 - a one-off failure of a tool or the network.
 
+The run was asked to write a `Learned:` line when it had to search for a fact, dropped an approach or was corrected;
+they are gathered at the top of the log. Read each as a lead, not as a gap: the agent's own claim, which may be
+wrong, already in the brief, or only true for this item. Check it against what the log shows. A gap the log shows
+counts without a `Learned:` line too.
+
 Weigh noise against misses. A missed gap comes back and can be caught next time; a wrong item costs the person time.
 When unsure, add nothing.
 

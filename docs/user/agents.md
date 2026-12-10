@@ -253,6 +253,9 @@ After each run ends, the loop starts a short second pass of the same tool, the r
 1. **What it reads.** The run's saved log on this machine, condensed, and the item and the heaps above it as they are
    now, so what you corrected since the run started is in. The log isn't sent to the Upheap server: only what the
    review writes into the items it adds is. Like the run itself, it goes to your tool's model provider.
+   Every run is asked to write a one-line `Learned: ...` message as it goes, when it had to search for a fact, dropped
+   a first approach or was corrected. The review reads those lines first, even from a long log it cuts, and weighs
+   each against what the log shows: a lead, not a gap by itself. They are only in the log; nothing on the item.
 2. **What it adds.** A task for each gap the run hit, at most 3: a fact it had to dig for, a first approach it dropped
    because of something it didn't know, a correction of yours that holds beyond this item. `Add to the context: ...`
    goes in the heap whose context should carry the fact, for a team admin to apply. `Docs: ...` goes in the heap whose

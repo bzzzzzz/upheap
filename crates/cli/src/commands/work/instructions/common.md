@@ -39,6 +39,11 @@ Rules
   what done looks like turned out different from what is written. Writing the context replaces all of it, so keep
   what the person wrote: build on their words, never drop them. Then say in a comment what you changed and why.
 - Mark what you inferred as an assumption.
+- When you had to search for a fact the heaps' contexts, their links and the repository's instructions didn't give
+  you, dropped a first approach because of something you didn't know, or were corrected by the person, say so as it
+  happens: one line in your message that starts with `Learned:`, with the fact and where you found it. A review of
+  this run reads those lines after it ends and proposes putting the fact where the next run will find it. Nothing
+  else reads them, so they don't replace a comment. When nothing was missing, write none.
 - Write for someone reading on a phone, later, without this run: the main point first, short, plain, no filler.
 - A refusal (exit 3) says what to do next in its hint. If it says the run is over, stop at once.
 - Never set or change this item's need, tags or due dates, and never close it: closing is refused (a task you are doing is closed by proposing it, see below). The only exception is `upheap item became`, after a split, and `upheap item to-step`. A heap is made only from this item, with `upheap heap add --from`, with its context.
