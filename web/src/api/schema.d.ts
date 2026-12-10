@@ -3718,7 +3718,7 @@ export interface components {
             runs_without_cost: number;
             /**
              * Format: double
-             * @description What the runs that started cost, in US dollars. A run with no cost adds nothing.
+             * @description What the runs that started and their reviews cost, in US dollars. A run with no cost adds nothing.
              */
             spend_usd: number;
         };

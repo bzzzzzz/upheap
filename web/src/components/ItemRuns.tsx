@@ -46,8 +46,8 @@ function RunLink({ href }: { href: string }) {
  * a row for each run, newest first: when it started, from where to where, how it ended, the tool and model that ran
  * it when recorded, and what it cost, and under it the result or the failure and the links, then, when the run was
  * reviewed, a line for the review (its model, whether it failed or is running, its cost) and its links. The heading's
- * total includes the reviews. Read-only for every role, so it has no actions. Nothing is fetched
- * here: `item` is a single-item response, the only kind that carries the runs.
+ * total includes the reviews. Read-only for every role, so it has no actions. Nothing is fetched here: `item` is a
+ * single-item response, the only kind that carries the runs.
  */
 export function ItemRuns({ item }: { item: Item }) {
   const runs = item.runs ?? [];

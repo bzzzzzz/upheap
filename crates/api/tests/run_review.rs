@@ -186,6 +186,7 @@ async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<
         item.body["runs_cost_usd"].as_f64().map(|cost| (cost * 100.0).round()),
         some(eq(59.0))
     );
+    expect_that!(running.status, eq(StatusCode::OK));
     expect_that!(running.body["runs"][0]["review"]["ended_at"], eq(&Value::Null));
     expect_that!(running.body["runs_cost_usd"], eq(&json!(0.5)));
     Ok(())

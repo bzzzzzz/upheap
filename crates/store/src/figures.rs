@@ -18,7 +18,8 @@ use crate::StoreError;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
 use crate::entities::{item_runs, items};
 
-/// The runs that started in `[from, to)` on the items now in `heap_ids`, with how they ended and what they and their reviews cost.
+/// The runs that started in `[from, to)` on the items now in `heap_ids`, with how they ended and what they and their
+/// reviews cost.
 pub async fn list_runs_started(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
@@ -60,11 +61,8 @@ pub async fn list_runs_started(
             runs.push(RunRow {
                 started_at: read.timestamp(started_at)?,
                 end,
-                // What the run and its review cost together; unknown only when neither reported a cost.
-                cost_micro_usd: match (run_cost, review_cost) {
-                    (None, None) => None,
-                    (run, review) => Some(run.unwrap_or(0) + review.unwrap_or(0)),
-                },
+                cost_micro_usd: run_cost,
+                review_cost_micro_usd: review_cost,
             });
         }
     }

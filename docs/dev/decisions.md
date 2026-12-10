@@ -830,4 +830,6 @@ writes through a grant tied to the ended run: once, within an hour of the run's 
 the working agent noting what it learned, which is lost when a run fails and admits no wrong turns.
 
 **Consequences.** Reviews happen only where `work run` runs. A review's cost is the person's, recorded on the run.
-Heap contexts stay admin-only, so the review proposes changes as tasks.
+Heap contexts stay admin-only, so the review proposes changes to them as tasks; repository knowledge becomes a docs
+pull request only under `--root`, where the loop gives the review worktrees of the item's clones, and a task
+otherwise.

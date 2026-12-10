@@ -278,10 +278,11 @@ fn render_runs(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A run's review as one line: `review`, then why it failed or that it is still running, its model and its cost, as far
+/// A run's review as one line: `review`, then its model, why it failed or that it is still running, and its cost, as far
 /// as they are known.
 fn review_text(review: &RunReviewDto) -> String {
     let mut parts = vec!["review".to_owned()];
+    parts.extend(review.model.clone());
     if let Some(failure) = &review.failure {
         parts.push(format!(
             "failed: {}",
@@ -290,7 +291,6 @@ fn review_text(review: &RunReviewDto) -> String {
     } else if review.ended_at.is_none() {
         parts.push("running".to_owned());
     }
-    parts.extend(review.model.clone());
     parts.extend(review.cost_usd.map(|cost| format!("${cost:.2}")));
     parts.join("  ")
 }

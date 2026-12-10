@@ -85,7 +85,7 @@ impl From<RunCounts> for DataRunsDto {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[schema(as = DataFigures)]
 pub struct DataFiguresDto {
-    /// What the runs that started cost, in US dollars. A run with no cost adds nothing.
+    /// What the runs that started and their reviews cost, in US dollars. A run with no cost adds nothing.
     pub spend_usd: f64,
     /// Runs that ended and reported no cost.
     pub runs_without_cost: u32,

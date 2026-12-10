@@ -184,7 +184,8 @@ fn as_numbers(values: Vec<Value>) -> Vec<f64> {
 #[tokio::test]
 async fn a_team_reads_what_happened_by_day_for_all_heaps_and_for_one() -> Result<()> {
     // Arrange: one item in each heap on the first day; on the second, one more in the first, a run that reached with
-    // a cost and a reviewed cost, and closed its item done, a won't do, and a failed run in the second heap that reported no cost.
+    // a cost and a review with a cost, and closed its item done, a won't do, and a failed run in the second heap that
+    // reported no cost.
     let t = team().await?;
     let reached = t.add(0, "Rotate keys").await?;
     t.add(1, "Water plants").await?;
