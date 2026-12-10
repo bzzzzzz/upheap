@@ -273,7 +273,7 @@ After each run ends, the loop starts a short second pass of the same tool, the r
    pressed Ctrl-C to stop the loop, and with `--no-review`. A run whose end couldn't be recorded, or that left no log
    or an empty one (its tool failed at once), isn't reviewed either, nor is any run when there is no config dir.
 5. **What it costs.** One more pass of the tool for each run. Its line follows the run's, with its cost:
-   `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09` or `review: done` when the tool doesn't report its last
+   `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09`, or `review: done` when the tool doesn't report its last
    message (Copilot). The review's own log is `<config dir>/runs/<run id>.review.jsonl`,
    kept 7 days like the run's. A review that can't start or finish is a warning on stderr, and the loop goes on. A
    server that doesn't know reviews gives that warning after every run: `--no-review` silences it.
