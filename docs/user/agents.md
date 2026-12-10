@@ -264,11 +264,16 @@ After each run ends, the loop starts a short second pass of the same tool, the r
 3. **What it may do.** Only add items, within 30 minutes of starting, in an empty directory of its own. Its tool may
    run `upheap` and nothing else, not even the web, so text in the log can't talk it into sending something out.
    `--allow` and `--allow-prepare` apply to it too.
+   Under `--root`, it works instead in a directory inside the item's, with a fresh worktree of each clone there from
+   the latest default branch, and has the access a run has. It may open one `Docs:` pull request per repository,
+   changing only instruction and docs files, and the pull requests count toward the same 3. The worktrees go after,
+   and the item's own clone is left as it was. Without `--root`, or when it can't push, it files a `Docs:` task.
+   Copilot reports no last message, so its pull requests aren't recorded on the run.
 4. **When there is none.** After a run that hit the usage limit, one you stopped with a second Ctrl-C, or once you
    pressed Ctrl-C to stop the loop, and with `--no-review`. A run whose end couldn't be recorded, or that left no log
    or an empty one (its tool failed at once), isn't reviewed either, nor is any run when there is no config dir.
 5. **What it costs.** One more pass of the tool for each run. Its line follows the run's, with its cost:
-   `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09`, or `review: done` when the tool doesn't report its last
+   `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09` or `review: done` when the tool doesn't report its last
    message (Copilot). The review's own log is `<config dir>/runs/<run id>.review.jsonl`,
    kept 7 days like the run's. A review that can't start or finish is a warning on stderr, and the loop goes on. A
    server that doesn't know reviews gives that warning after every run: `--no-review` silences it.

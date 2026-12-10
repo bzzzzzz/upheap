@@ -39,6 +39,7 @@ use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
 use super::watches::what_came;
+use super::worktrees;
 use super::{
     HeapsArgs, NamedHeap, add_to_agent_heaps, agent_name, end_word, ended_journey, journey, missing_agents,
     named_heaps, own_agent, resolve_named_heaps, waiting_by_heap_text, waiting_text,
@@ -859,6 +860,10 @@ impl Shared<'_> {
                     source,
                 })
         });
+        let item_dir = dir
+            .as_ref()
+            .and_then(|dir| dir.as_ref().ok())
+            .map(|(_, dir)| dir.clone());
         let _live = dir
             .as_ref()
             .and_then(|dir| dir.as_ref().ok())
@@ -967,21 +972,20 @@ impl Shared<'_> {
         if let Some(recorded) = recorded.filter(|_| reviewed)
             && let Some(config_dir) = self.app.env.config_dir.as_deref()
         {
-            // The run's directory is released: the review works in one of its own.
-            drop(_live);
-            self.review_run(&recorded, goal, config_dir).await;
+            self.review_run(&recorded, goal, config_dir, item_dir.as_deref()).await;
         }
         Ok(limit.map_or(Next::Again, Next::Hold))
     }
 
     /// Reviews the run that ended: reads its log, starts the review on the server, runs the tool over the log in an
-    /// empty directory, records how it ended and says how it went. Never fails: every error is said and logged, and
+    /// empty directory (under `--root`, one with worktrees of the item's clones; see [`Self::run_review_tool`]),
+    /// records how it ended and says how it went. Never fails: every error is said and logged, and
     /// the loop goes on.
     ///
     /// The log is read before the review starts, since the server allows one review a run: a run that left no log
     /// (its tool never wrote one) or one that holds nothing (a tool that failed at once) has nothing to learn from,
     /// and isn't reviewed at all.
-    async fn review_run(&self, run: &RunDto, goal: KnownGoal, config_dir: &Path) {
+    async fn review_run(&self, run: &RunDto, goal: KnownGoal, config_dir: &Path, item_dir: Option<&Path>) {
         let id = run.id.to_string();
         let log = {
             let (path, tool) = (logs::log_path(config_dir, &id), self.tool);
@@ -1008,7 +1012,7 @@ impl Shared<'_> {
             return self.warn_review(run, "couldn't start the review", &err);
         }
         let review_log = logs::review_log_path(config_dir, &id);
-        let report = match self.run_review_tool(run, goal, &log, &review_log).await {
+        let report = match self.run_review_tool(run, goal, &log, &review_log, item_dir).await {
             Ok(report) => report,
             Err(failure) => ToolReport {
                 failure: Some(failure),
@@ -1019,7 +1023,7 @@ impl Shared<'_> {
             cost_usd: report.cost_usd,
             model: report.model.clone().or_else(|| self.review_tool_model()),
             failure: report.failure.clone(),
-            links: Vec::new(),
+            links: review_links(report.last_message.as_deref()),
         };
         if let Err(err) = self.finish_review(&id, &request).await {
             return self.warn_review(run, "couldn't record the review", &err);
@@ -1058,12 +1062,18 @@ impl Shared<'_> {
     /// Runs the tool of the review of `run` to its end. The failure text when the review couldn't be made or run: the
     /// item couldn't be read, no directory, the tool wouldn't start, or the person stopped it. `log` is the run's log,
     /// condensed.
+    ///
+    /// Under `--root`, `item_dir` is the item's directory. The review then works in `.upheap-review-<run id>` there,
+    /// with the access of a run and a fresh worktree of each clone, so it may open docs pull requests without touching
+    /// the clone. The directory and the worktrees go once the tool is gone, whatever became of it. Without `--root`
+    /// the review has an empty temporary directory and may only add items.
     async fn run_review_tool(
         &self,
         run: &RunDto,
         goal: KnownGoal,
         log: &str,
         review_log: &Path,
+        item_dir: Option<&Path>,
     ) -> Result<ToolReport, String> {
         let handle = HeapHandle {
             team: run.item.heap.team_slug.clone(),
@@ -1082,6 +1092,28 @@ impl Shared<'_> {
             .map(|user| user.id);
         let marker =
             random_marker().map_err(|err| format!("Couldn't start the review: {}", CliError::NoMarker(err)))?;
+        let run_id = run.id.to_string();
+        // `_temp` keeps the empty directory until the review is over.
+        let (_temp, made, dir, access) = match item_dir {
+            Some(item_dir) => {
+                let (item_dir, id) = (item_dir.to_owned(), run_id.clone());
+                let (review_dir, worktrees) = tokio::task::spawn_blocking(move || worktrees::make(&item_dir, &id))
+                    .await
+                    .unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
+                    .map_err(|err| format!("Couldn't make a directory for the review: {err}"))?;
+                (None, Some((review_dir.clone(), worktrees)), review_dir, Access::Do)
+            }
+            None => {
+                let temp =
+                    tempfile::tempdir().map_err(|err| format!("Couldn't make a directory for the review: {err}"))?;
+                let dir = temp.path().to_owned();
+                (Some(temp), None, dir, Access::Review)
+            }
+        };
+        let names: Vec<String> = made
+            .iter()
+            .flat_map(|(_, worktrees)| worktrees.iter().map(|worktree| worktree.name.clone()))
+            .collect();
         let brief = build_review_brief(&ReviewBriefParts {
             runner_instructions: &self.instructions,
             shared: SharedParts {
@@ -1094,28 +1126,43 @@ impl Shared<'_> {
                 marker: &marker,
             },
             log,
-            run_id: &run.id.to_string(),
+            run_id: &run_id,
             item_key: &run.item.key,
             goal,
             end: end_word(run.end).unwrap_or("ended"),
             failure: run.failure.as_deref().filter(|_| run.end == Some(RunEndDto::Failed)),
+            worktrees: &names,
         });
-        let dir = tempfile::tempdir().map_err(|err| format!("Couldn't make a directory for the review: {err}"))?;
         let start = ToolStart {
             tool: self.tool,
-            access: Access::Review,
+            access,
             brief,
             env: vec![
-                ("UPHEAP_REVIEW".to_owned(), run.id.to_string()),
+                ("UPHEAP_REVIEW".to_owned(), run_id.clone()),
                 ("UPHEAP_SERVER".to_owned(), self.server.to_string()),
                 ("UPHEAP_HEAP".to_owned(), handle.to_string()),
             ],
-            dir: Some(dir.path().to_owned()),
-            allow: self.allow.for_access(Access::Prepare),
+            dir: Some(dir),
+            allow: self.allow.for_access(match access {
+                Access::Do => Access::Do,
+                Access::Prepare | Access::Review => Access::Prepare,
+            }),
             log: Some(review_log.to_owned()),
             model: self.review_tool_model(),
         };
         tracing::info!(run_id = %run.id, item = %run.item.key, "starting the review");
+        let result = self.drive_review_tool(start).await;
+        if let Some((review_dir, worktrees)) = made
+            && let Err(err) =
+                tokio::task::spawn_blocking(move || worktrees::remove(&review_dir, &worktrees, &run_id)).await
+        {
+            tracing::warn!(run_id = %run.id, error = %err, "removing the review's worktrees failed");
+        }
+        result
+    }
+
+    /// Runs the review's tool until it ends or the person stops it; the tool is gone when this returns.
+    async fn drive_review_tool(&self, start: ToolStart) -> Result<ToolReport, String> {
         let mut tool = self.tools.run(start);
         let ended = tokio::select! {
             result = &mut tool => Some(result),
@@ -2001,6 +2048,21 @@ fn what_was_added(last_message: Option<&str>) -> String {
     }
 }
 
+/// The `https://` entries of the first line of a review's last message, `Added: m2c9d, https://github.com/o/r/pull/9`:
+/// the pull requests it opened. The keys of the items it added are not links.
+fn review_links(last_message: Option<&str>) -> Vec<String> {
+    let first = last_message.and_then(|message| message.trim_start().lines().next());
+    let Some(entries) = first.and_then(|line| line.strip_prefix("Added:")) else {
+        return Vec::new();
+    };
+    entries
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| entry.starts_with("https://"))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `text` on one line, so it can't forge another row.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -2046,6 +2108,28 @@ mod tests {
         ];
         for (message, expected) in cases {
             expect_that!(what_was_added(message), eq(&expected), "{message:?}");
+        }
+    }
+
+    #[gtest]
+    fn a_reviews_links_are_the_https_entries_of_the_first_added_line() {
+        let cases = [
+            (
+                Some("Added: m2c9d, https://github.com/o/r/pull/9"),
+                vec!["https://github.com/o/r/pull/9"],
+            ),
+            (
+                Some("\nAdded: https://a.test/1 ,m2c9d,  https://a.test/2\nAdded: https://a.test/3"),
+                vec!["https://a.test/1", "https://a.test/2"],
+            ),
+            (Some("Added: m2c9d, http://a.test/1"), vec![]),
+            (Some("Nothing to add."), vec![]),
+            (Some("See https://a.test/1"), vec![]),
+            (Some(""), vec![]),
+            (None, vec![]),
+        ];
+        for (message, expected) in cases {
+            expect_that!(review_links(message), eq(&expected), "{message:?}");
         }
     }
 

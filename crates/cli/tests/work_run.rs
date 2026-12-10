@@ -3810,7 +3810,7 @@ where
     StandIn::new(move |start: ToolStart| {
         let (run, review) = (run.clone(), review.clone());
         async move {
-            if start.access == Access::Review {
+            if env_of(&start, "UPHEAP_REVIEW").is_some() {
                 // A tool that can't write its log still runs; the test then fails on what it checks.
                 let _ = write_review_log(&start);
                 review(start).await
@@ -4295,5 +4295,244 @@ async fn without_a_review_model_the_review_uses_the_runs_model() -> Result<()> {
     // Assert
     expect_that!(outcome.exited(0), eq(true));
     expect_that!(tool.starts()[1].model.as_deref(), some(eq("opus")));
+    Ok(())
+}
+
+/// Runs `git -C <dir> <args>` and returns its trimmed output, failing the test when git does.
+fn git(dir: &std::path::Path, args: &[&str]) -> Result<String> {
+    let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// A bare repository with one commit on `main`, and a clone of it to push more commits from.
+fn make_origin(parent: &std::path::Path) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let (origin, seed) = (parent.join("origin.git"), parent.join("seed"));
+    std::fs::create_dir_all(&origin)?;
+    git(&origin, &["init", "--bare", "--quiet"])?;
+    git(&origin, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
+    git(parent, &["clone", "--quiet", &origin.to_string_lossy(), "seed"])?;
+    git(&seed, &["checkout", "--quiet", "-B", "main"])?;
+    push_commit(&seed, "first")?;
+    Ok((origin, seed))
+}
+
+/// Commits a new file in `seed` and pushes it to `main`; the new commit's id.
+fn push_commit(seed: &std::path::Path, name: &str) -> Result<String> {
+    std::fs::write(seed.join(name), name)?;
+    git(seed, &["add", "."])?;
+    git(seed, &["commit", "--quiet", "-m", name])?;
+    git(seed, &["push", "--quiet", "origin", "main"])?;
+    git(seed, &["rev-parse", "HEAD"])
+}
+
+/// What the review of the run that cloned `origin` found in its own directory, and the commit `main` had by then.
+#[derive(Clone, Debug, Default)]
+struct SeenWorktree {
+    head: String,
+    has_worktree: bool,
+}
+
+/// A run that clones `origin` into its directory as `repo/`, works on a branch `work` with a file left uncommitted, and
+/// then `origin`'s `main` gets a new commit, which it returns.
+fn cloning_run(
+    agent: &Agent,
+    origin: std::path::PathBuf,
+    seed: std::path::PathBuf,
+    latest: Arc<std::sync::Mutex<String>>,
+) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
++ Send
++ Sync
++ 'static {
+    let reach = reaching_run(agent);
+    move |start: ToolStart| {
+        let dir = start.dir.clone().unwrap_or_default();
+        let setup = || -> Result<String> {
+            git(&dir, &["clone", "--quiet", &origin.to_string_lossy(), "repo"])?;
+            git(&dir.join("repo"), &["checkout", "--quiet", "-b", "work"])?;
+            std::fs::write(dir.join("repo/notes.txt"), "not committed")?;
+            push_commit(&seed, "second")
+        };
+        if let Ok(mut latest) = latest.lock() {
+            *latest = setup().unwrap_or_default();
+        }
+        reach(start)
+    }
+}
+
+/// A review that records what it found, then makes the review branch in `repo/` and commits a docs change there.
+fn pull_request_review(
+    seen: Arc<std::sync::Mutex<Option<SeenWorktree>>>,
+) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
++ Send
++ Sync
++ 'static {
+    move |start: ToolStart| {
+        let seen = seen.clone();
+        Box::pin(async move {
+            let dir = start.dir.clone().unwrap_or_default();
+            let worktree = dir.join("repo");
+            let id = env_of(&start, "UPHEAP_REVIEW").unwrap_or_default().to_owned();
+            if let Ok(mut seen) = seen.lock() {
+                *seen = Some(SeenWorktree {
+                    head: git(&worktree, &["rev-parse", "HEAD"]).unwrap_or_default(),
+                    has_worktree: worktree.join(".git").exists(),
+                });
+            }
+            let made = git(
+                &worktree,
+                &["checkout", "--quiet", "-b", &format!("upheap-review/{id}")],
+            )
+            .and_then(|_| {
+                std::fs::write(worktree.join("CLAUDE.md"), "A fact.\n")?;
+                git(&worktree, &["add", "."])?;
+                git(&worktree, &["commit", "--quiet", "-m", "Docs: a fact"])
+            });
+            if let Err(err) = made {
+                return Err(ToolError::WouldNotStart {
+                    tool: Tool::Claude,
+                    source: std::io::Error::other(err.to_string()),
+                });
+            }
+            Ok(ToolReport {
+                cost_usd: Some(0.09),
+                last_message: Some("Added: https://github.com/o/r/pull/9".to_owned()),
+                ..ToolReport::default()
+            })
+        })
+    }
+}
+
+/// `REVIEWED_ONCE` with `--root` in a new directory: the directory's parent, and the arguments.
+fn reviewed_once_in_a_root() -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<String>)> {
+    let parent = tempfile::tempdir()?;
+    let root = parent.path().join("runs");
+    let args = [REVIEWED_ONCE, &["--root", &root.to_string_lossy()]]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    Ok((parent, root, args))
+}
+
+/// After the loop: the item's clone is as the run left it, and nothing of the review is in it or beside it.
+fn expect_review_gone(item_dir: &std::path::Path, run_id: &str) -> Result<()> {
+    let repo = item_dir.join("repo");
+    expect_that!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])?, eq("work"));
+    expect_that!(std::fs::read_to_string(repo.join("notes.txt"))?, eq("not committed"));
+    expect_that!(git(&repo, &["status", "--porcelain"])?, eq("?? notes.txt"));
+    expect_that!(git(&repo, &["worktree", "list"])?.lines().count(), eq(1));
+    expect_that!(
+        git(&repo, &["branch", "--list", &format!("upheap-review/{run_id}")])?,
+        eq("")
+    );
+    expect_that!(item_dir.join(format!(".upheap-review-{run_id}")).exists(), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_request_is_recorded() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let (parent, root, args) = reviewed_once_in_a_root()?;
+    let (origin, seed) = make_origin(parent.path())?;
+    let latest = Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let tool = run_and_review(
+        cloning_run(&cli.agent(), origin, seed, latest.clone()),
+        pull_request_review(seen.clone()),
+    );
+
+    // Act
+    let outcome = cli
+        .run_work(&args.iter().map(String::as_str).collect::<Vec<_>>(), &tool)
+        .await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let starts = tool.starts();
+    assert_that!(starts.len(), eq(2));
+    let (run, review) = (&starts[0], &starts[1]);
+    let run_id = env_of(run, "UPHEAP_RUN").unwrap_or_default().to_owned();
+    let item_dir = root.join("ada").join("personal").join(&note);
+    expect_that!(review.access, eq(Access::Do));
+    expect_that!(
+        review.dir.as_deref(),
+        some(eq(item_dir.join(format!(".upheap-review-{run_id}")).as_path()))
+    );
+    expect_that!(
+        review.brief,
+        contains_substring("Worktrees: repo/\nBranch for a pull request: upheap-review/")
+    );
+    let latest = latest.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
+    let seen = seen
+        .lock()
+        .map_err(|_| anyhow::anyhow!("poisoned"))?
+        .clone()
+        .unwrap_or_default();
+    expect_that!(seen.has_worktree, eq(true));
+    expect_that!(seen.head, eq(&latest));
+    expect_review_gone(&item_dir, &run_id)?;
+    // The server shows no review yet, so that it accepted the link is seen in the loop saying nothing of it.
+    expect_that!(outcome.stderr, not(contains_substring("couldn't record the review")));
+    expect_that!(
+        lines_with(&outcome.stdout, "review:"),
+        elements_are![matches_regex(format!(
+            r"^\d\d:\d\d  {note}  review: added https://github.com/o/r/pull/9  \$0\.09$"
+        ))]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn under_a_root_a_failed_review_still_leaves_no_worktree_behind() -> Result<()> {
+    // Arrange: a review that makes its branch and then fails.
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let (parent, root, args) = reviewed_once_in_a_root()?;
+    let (origin, seed) = make_origin(parent.path())?;
+    let tool = run_and_review(
+        cloning_run(&cli.agent(), origin, seed, Arc::default()),
+        |start: ToolStart| async move {
+            let worktree = start.dir.clone().unwrap_or_default().join("repo");
+            let id = env_of(&start, "UPHEAP_REVIEW").unwrap_or_default().to_owned();
+            let _ = git(
+                &worktree,
+                &["checkout", "--quiet", "-b", &format!("upheap-review/{id}")],
+            );
+            Err(ToolError::WouldNotStart {
+                tool: Tool::Claude,
+                source: std::io::Error::other("no such luck"),
+            })
+        },
+    );
+
+    // Act
+    let outcome = cli
+        .run_work(&args.iter().map(String::as_str).collect::<Vec<_>>(), &tool)
+        .await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let run_id = env_of(&tool.starts()[0], "UPHEAP_RUN").unwrap_or_default().to_owned();
+    expect_review_gone(&root.join("ada").join("personal").join(&note), &run_id)?;
+    expect_that!(lines_with(&outcome.stdout, "review failed:").len(), eq(1));
     Ok(())
 }
