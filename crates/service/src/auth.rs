@@ -551,7 +551,11 @@ impl Services {
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
         self.ensure_not_local_user_while_passwords_off(user_id).await?;
-        Ok(Principal { user_id, run: None })
+        Ok(Principal {
+            user_id,
+            run: None,
+            review: None,
+        })
     }
 
     /// While passwords are off, ends every sign-in of every local user (not a [provider
@@ -583,7 +587,11 @@ impl Services {
         let mut ended = 0;
         for user_id in store::identities::list_users_without_identity_at(&txn, issuer).await? {
             // The server has no account of its own, so the person is the actor, as for the server's shell.
-            let actor = Principal { user_id, run: None };
+            let actor = Principal {
+                user_id,
+                run: None,
+                review: None,
+            };
             let ended_sign_ins = self.end_sign_ins(&txn, user_id, None, None, now).await?;
             // Also with nothing live: an account that can't sign in keeps no item held by its agent.
             self.take_back_open_turns(&txn, user_id, None, actor, now).await?;

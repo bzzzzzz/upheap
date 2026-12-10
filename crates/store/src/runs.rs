@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::item::Stage;
-use domain::run::{Run, RunEnd, RunEnded, RunLink, RunReached, RunResult};
+use domain::run::{Run, RunEnd, RunEnded, RunLink, RunReached, RunResult, RunReview};
 use domain::turn::Goal;
 use domain::validation::Field;
 use domain::{AgentId, HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
@@ -156,6 +156,39 @@ pub async fn end_run(db: &impl ConnectionTrait, run: &Run) -> Result<bool, Store
         .exec(db)
         .await?;
     Ok(result.rows_affected == 1)
+}
+
+/// Writes that the review of the run `id` started at `at`. The caller holds the lock of the run's heap and has checked
+/// that the run has no review, so racing starts are serialized and the second sees the first.
+pub async fn start_review(db: &impl ConnectionTrait, id: RunId, at: Timestamp) -> Result<(), StoreError> {
+    item_runs::Entity::update_many()
+        .set(item_runs::ActiveModel {
+            review_started_at: Set(Some(at.as_millis())),
+            ..Default::default()
+        })
+        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Writes how the review of the run `id` finished: `review` has its end, cost, model, failure and links. The caller
+/// holds the lock of the run's heap and has checked that the review isn't finished.
+pub async fn finish_review(db: &impl ConnectionTrait, id: RunId, review: &RunReview) -> Result<(), StoreError> {
+    let links = (!review.links.is_empty()).then(|| links_to_db(&review.links));
+    item_runs::Entity::update_many()
+        .set(item_runs::ActiveModel {
+            review_ended_at: Set(review.ended_at.map(Timestamp::as_millis)),
+            review_cost_micro_usd: Set(review.cost_micro_usd),
+            review_model: Set(review.model.clone()),
+            review_failure: Set(review.failure.clone()),
+            review_links: Set(links),
+            ..Default::default()
+        })
+        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 /// Sets the cost of the run `id`, if it has none. Returns whether it set it: `false` means the cost was already set.
@@ -543,6 +576,19 @@ fn links_to_db(links: &[RunLink]) -> String {
     serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_owned())
 }
 
+fn links_from_db(read: &RowReader<'_>, raw: Option<&str>) -> Result<Vec<RunLink>, StoreError> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let links: Vec<String> =
+        serde_json::from_str(raw).map_err(|e| read.corrupt(format!("links are not a list: {e}")))?;
+    links
+        .iter()
+        .map(|link| RunLink::from_stored(link, Field::Links))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| read.corrupt(e.to_string()))
+}
+
 fn to_row(run: &Run) -> item_runs::ActiveModel {
     let ended = run.ended.as_ref();
     item_runs::ActiveModel {
@@ -579,6 +625,13 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
         } else {
             Set(i32::try_from(run.comments_shown).unwrap_or(i32::MAX))
         },
+        // A review starts on a run that is stored, so an insert has none.
+        review_started_at: NotSet,
+        review_ended_at: NotSet,
+        review_cost_micro_usd: NotSet,
+        review_model: NotSet,
+        review_failure: NotSet,
+        review_links: NotSet,
     }
 }
 
@@ -596,18 +649,7 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
                 Some(raw) => Some(RunResult::parse(raw).map_err(|e| read.corrupt(e.to_string()))?),
                 None => None,
             };
-            let links = match row.links.as_deref() {
-                Some(raw) => {
-                    let links: Vec<String> =
-                        serde_json::from_str(raw).map_err(|e| read.corrupt(format!("links are not a list: {e}")))?;
-                    links
-                        .iter()
-                        .map(|link| RunLink::from_stored(link, Field::Links))
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|e| read.corrupt(e.to_string()))?
-                }
-                None => Vec::new(),
-            };
+            let links = links_from_db(&read, row.links.as_deref())?;
             let reached = row
                 .reached
                 .as_deref()
@@ -628,6 +670,19 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
         }
         _ => return Err(read.corrupt("ended_at and end_kind disagree".to_owned())),
     };
+    let review = row
+        .review_started_at
+        .map(|started_at| {
+            Ok::<_, StoreError>(RunReview {
+                started_at: read.timestamp(started_at)?,
+                ended_at: row.review_ended_at.map(|at| read.timestamp(at)).transpose()?,
+                cost_micro_usd: row.review_cost_micro_usd,
+                model: row.review_model.clone(),
+                failure: row.review_failure.clone(),
+                links: links_from_db(&read, row.review_links.as_deref())?,
+            })
+        })
+        .transpose()?;
     Ok(Run {
         id: RunId::from_uuid(read.uuid(&row.id)?),
         item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
@@ -649,5 +704,6 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
             .transpose()?,
         comments_shown: u32::try_from(row.comments_shown)
             .map_err(|_| read.corrupt(format!("comments_shown {} is negative", row.comments_shown)))?,
+        review,
     })
 }

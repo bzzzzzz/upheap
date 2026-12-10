@@ -212,6 +212,8 @@ pub struct ApiClient {
     time_zone: Option<String>,
     /// The run to write in, sent as `Upheap-Run` with every request.
     run: Option<String>,
+    /// The run whose review to write in, sent as `Upheap-Review` with every request.
+    review: Option<String>,
 }
 
 /// A value read from a response, with the body it was read from.
@@ -324,6 +326,7 @@ impl ApiClient {
             server,
             time_zone,
             run: None,
+            review: None,
         })
     }
 
@@ -332,6 +335,14 @@ impl ApiClient {
     #[must_use]
     pub fn in_run(mut self, run: Option<String>) -> Self {
         self.run = run;
+        self
+    }
+
+    /// This client writing in the review of `run`, a run ID, when there is one: every request then says so, and the
+    /// server holds it to what a review may do.
+    #[must_use]
+    pub fn in_review(mut self, run: Option<String>) -> Self {
+        self.review = run;
         self
     }
 
@@ -644,6 +655,10 @@ impl ApiClient {
         };
         let request = match &self.run {
             Some(run) => request.header("Upheap-Run", run),
+            None => request,
+        };
+        let request = match &self.review {
+            Some(run) => request.header("Upheap-Review", run),
             None => request,
         };
         let response = request.send().await.map_err(|source| ClientError::Unreachable {

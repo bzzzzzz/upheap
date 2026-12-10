@@ -148,6 +148,8 @@ pub enum UsageError {
     ServerNotRuns { server: String },
     #[error("work claim starts a run; unset UPHEAP_RUN first")]
     ClaimInRun,
+    #[error("work {verb} is the loop's, for a run that ended; unset UPHEAP_RUN and UPHEAP_REVIEW first")]
+    ReviewInRun { verb: &'static str },
     #[error("work run starts runs; unset UPHEAP_RUN first")]
     RunInRun,
     #[error("--workers {workers} runs several agents at once, and each needs a directory of its own: add --root <DIR>")]

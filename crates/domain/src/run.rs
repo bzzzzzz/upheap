@@ -19,6 +19,15 @@ use crate::{AgentId, Duration, ItemId, RunId, Timestamp, TurnId, UserId, Validat
 /// How long a run may go without being heard from, by a heartbeat or a write, before it lapses.
 pub const CLAIM_LAPSE: Duration = Duration::from_minutes(30);
 
+/// How long after a run ended its review may start.
+pub const REVIEW_START_WINDOW: Duration = Duration::from_hours(1);
+
+/// How long after a review started it may still add items.
+pub const REVIEW_GRANT: Duration = Duration::from_minutes(30);
+
+/// Most links a review carries.
+pub const REVIEW_MAX_LINKS: usize = 3;
+
 /// How many runs in a row a turn may fail before it is stuck.
 pub const STUCK_AFTER: u32 = 3;
 
@@ -240,6 +249,27 @@ pub struct RunEnded {
     pub limit_window: Option<String>,
 }
 
+/// A review of a run that ended: a short second pass that may add items linked to the run (architecture.md, Data
+/// model, Runs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunReview {
+    pub started_at: Timestamp,
+    /// `None` until the review is finished.
+    pub ended_at: Option<Timestamp>,
+    /// What the review cost, in millionths of a US dollar.
+    pub cost_micro_usd: Option<i64>,
+    pub model: Option<String>,
+    pub failure: Option<String>,
+    pub links: Vec<RunLink>,
+}
+
+impl RunReview {
+    /// Whether the review may still add items at `now`: not finished, and started less than [`REVIEW_GRANT`] ago.
+    pub fn grants_at(&self, now: Timestamp) -> bool {
+        self.ended_at.is_none() && now.since(self.started_at) < REVIEW_GRANT
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub id: RunId,
@@ -268,6 +298,8 @@ pub struct Run {
     /// The highest number among its item's comments the run has been shown: those there at claim, and those the
     /// run was given since (architecture.md, Data model, Runs).
     pub comments_shown: u32,
+    /// The run's review, once one started. `None` before.
+    pub review: Option<RunReview>,
 }
 
 impl Run {
@@ -289,6 +321,7 @@ impl Run {
             model: None,
             agent_id: None,
             comments_shown: 0,
+            review: None,
         }
     }
 
@@ -300,6 +333,36 @@ impl Run {
     /// Whether the run has not ended but has gone quiet for [`CLAIM_LAPSE`]. It counts as ended, failed.
     pub fn is_lapsed(&self, now: Timestamp) -> bool {
         self.ended.is_none() && !self.is_live(now)
+    }
+
+    /// Checks that a review may start at `now`: the run ended, no more than [`REVIEW_START_WINDOW`] ago, and has no
+    /// review yet.
+    pub fn check_review_start(&self, now: Timestamp) -> Result<(), RunError> {
+        let ended = self.ended.as_ref().ok_or(RunError::NotEnded)?;
+        if now.since(ended.at) > REVIEW_START_WINDOW {
+            return Err(RunError::ReviewTooLate);
+        }
+        if self.review.is_some() {
+            return Err(RunError::ReviewStarted);
+        }
+        Ok(())
+    }
+
+    /// Checks that the run's review may still add items at `now`; a run with no review, or a finished one, or one
+    /// past its [`REVIEW_GRANT`], is [`RunError::ReviewOver`].
+    pub fn check_review_grant(&self, now: Timestamp) -> Result<(), RunError> {
+        match &self.review {
+            Some(review) if review.grants_at(now) => Ok(()),
+            _ => Err(RunError::ReviewOver),
+        }
+    }
+
+    /// The run's review, when it has one that isn't finished; otherwise [`RunError::ReviewOver`].
+    pub fn open_review(&self) -> Result<&RunReview, RunError> {
+        match &self.review {
+            Some(review) if review.ended_at.is_none() => Ok(review),
+            _ => Err(RunError::ReviewOver),
+        }
     }
 
     /// This run ended as `end` at `at`.
@@ -363,6 +426,18 @@ pub enum RunError {
     /// The run has ended or lapsed, or its turn is no longer open.
     #[error("This run is over.")]
     Over,
+    /// A review started on a run that hasn't ended.
+    #[error("This run hasn't ended: a review starts after it.")]
+    NotEnded,
+    /// A review started more than [`REVIEW_START_WINDOW`] after the run ended.
+    #[error("A run is reviewed within an hour of its end.")]
+    ReviewTooLate,
+    /// A review started on a run that has one.
+    #[error("This run already has a review.")]
+    ReviewStarted,
+    /// A write in a review that hasn't started, has finished, or ran past its grant.
+    #[error("This review is over.")]
+    ReviewOver,
     /// A write in a run names an item other than the run's.
     #[error("This run is for item {key}.")]
     WrongItem { key: ItemKey },
@@ -420,6 +495,8 @@ pub enum RunForbidden {
     AddSent,
     /// A task made in a split with a need above the note's.
     NeedAboveOrigin { highest: Need },
+    /// An item a review adds with a need above its run's item's.
+    NeedAboveRunItem { highest: Need },
     /// A block on an item that no run of this turn made from the run's item.
     BlockerNotMade,
 }
@@ -437,6 +514,11 @@ impl fmt::Display for RunForbidden {
             Self::NeedAboveOrigin { highest } => write!(
                 f,
                 "An agent never gives a need above the note's, which is {}.",
+                highest.code()
+            ),
+            Self::NeedAboveRunItem { highest } => write!(
+                f,
+                "A review never gives a need above its run's item's, which is {}.",
                 highest.code()
             ),
             Self::BlockerNotMade => f.write_str("An agent sets blocks only among the items it made in this turn."),

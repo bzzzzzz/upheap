@@ -170,6 +170,10 @@ enum Target {
     /// A run the caller claimed on an item that has a context, in `{run}`. A caller who can't claim gets a run ID
     /// nobody has.
     OwnRun,
+    /// A run of the caller's that has ended, in `{run}`.
+    EndedRun,
+    /// A run of the caller's that has ended and has a review, in `{run}`.
+    ReviewedRun,
 }
 
 /// The body a request carries.
@@ -1312,6 +1316,22 @@ fn endpoints() -> Vec<Endpoint> {
         ),
         row(
             Method::POST,
+            "/work/runs/{run}/review",
+            Access::OwnRun,
+            Target::EndedRun,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/work/runs/{run}/review/finish",
+            Access::OwnRun,
+            Target::ReviewedRun,
+            RequestBody::Finish,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
             "/teams/{team}/heaps/{heap}/items/{item}/reopen",
             edit,
             Target::ClosedItem,
@@ -1964,6 +1984,28 @@ impl World {
         Ok(key)
     }
 
+    async fn end_run(&self, session: &str, run: &str) -> Result<()> {
+        let path = format!("/api/v1/work/runs/{run}/finish");
+        let finished = self
+            .app
+            .send(
+                Method::POST,
+                &path,
+                Some(session),
+                Some(json!({ "failure": "crashed" })),
+            )
+            .await?;
+        anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        Ok(())
+    }
+
+    async fn start_review(&self, session: &str, run: &str) -> Result<()> {
+        let path = format!("/api/v1/work/runs/{run}/review");
+        let started = self.app.send(Method::POST, &path, Some(session), None).await?;
+        anyhow::ensure!(started.status == StatusCode::OK, "review failed: {}", started.body);
+        Ok(())
+    }
+
     /// Claims as `session` until the run holds `key`; the runs of other items it claims on the way stay live.
     /// Returns the run's ID.
     async fn claim_item(&self, session: &str, key: &str) -> Result<String> {
@@ -2577,13 +2619,20 @@ impl World {
                 }
                 path = path.replace("{agent}", "laptop");
             }
-            Target::OwnRun => {
+            Target::OwnRun | Target::EndedRun | Target::ReviewedRun => {
                 let run = match session.as_deref() {
                     // Only a member of the team can claim in its heap.
                     Some(_) if matches!(caller, Caller::Outsider) => "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned(),
                     Some(session) => {
                         let key = self.create_item_with_turn(session, "critical").await?;
-                        self.claim_item(session, &key).await?
+                        let run = self.claim_item(session, &key).await?;
+                        if !matches!(endpoint.target, Target::OwnRun) {
+                            self.end_run(session, &run).await?;
+                        }
+                        if matches!(endpoint.target, Target::ReviewedRun) {
+                            self.start_review(session, &run).await?;
+                        }
+                        run
                     }
                     None => "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned(),
                 };

@@ -27,6 +27,12 @@ pub struct Model {
     pub limit_resets_at: Option<i64>,
     pub limit_window: Option<String>,
     pub comments_shown: i32,
+    pub review_started_at: Option<i64>,
+    pub review_ended_at: Option<i64>,
+    pub review_cost_micro_usd: Option<i64>,
+    pub review_model: Option<String>,
+    pub review_failure: Option<String>,
+    pub review_links: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -1042,6 +1042,11 @@ impl Services {
             Some(run) => item.added_in_run(run.item_id, run.id),
             None => item,
         };
+        // What the add records as made in a run: the run a review is of as well as the run the request is made in.
+        let recorded = Principal {
+            run: run.as_ref().map(|run| run.id),
+            ..principal
+        };
         let mut steps: Vec<Step> = Vec::with_capacity(new_steps.len());
         for fields in new_steps {
             let placement = place_step(&item, &steps, None)?;
@@ -1051,7 +1056,7 @@ impl Services {
                 placement,
                 fields,
                 principal.user_id,
-                principal.run,
+                recorded.run,
                 now,
             ));
         }
@@ -1060,7 +1065,7 @@ impl Services {
         store::items::insert_item(&txn, &item).await?;
         let entry = self.item_audit_entry(
             &access.heap,
-            principal,
+            recorded,
             AuditAction::ItemCreated,
             &item,
             describe_new_item(&item),
@@ -1071,7 +1076,7 @@ impl Services {
             store::steps::insert_step(&txn, step).await?;
             let entry = self.item_audit_entry(
                 &access.heap,
-                principal,
+                recorded,
                 AuditAction::StepAdded,
                 &item,
                 describe_new_step(step),

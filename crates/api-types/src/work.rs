@@ -167,6 +167,27 @@ pub struct RunDto {
     pub failure: Option<String>,
     /// What the run cost in US dollars; `null` until `finish` sets it.
     pub cost_usd: Option<f64>,
+    /// The run's review; `null` until one starts. A run ended, and a short second pass may then add items linked to
+    /// it: within an hour of the run's end, once.
+    pub review: Option<RunReviewDto>,
+}
+
+/// A review of a run that ended.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = RunReview)]
+pub struct RunReviewDto {
+    /// UTC milliseconds. Items may be added in the run's name for 30 minutes after this, until the review finishes.
+    pub started_at: i64,
+    /// UTC milliseconds; `null` until the review finishes.
+    pub ended_at: Option<i64>,
+    /// What the review cost in US dollars; `null` when none was recorded.
+    pub cost_usd: Option<f64>,
+    /// The model it used; `null` when none was recorded.
+    pub model: Option<String>,
+    /// Why the review failed; `null` when it didn't.
+    pub failure: Option<String>,
+    /// Up to 3 `https` addresses the review left.
+    pub links: Vec<String>,
 }
 
 /// A run as an item's page lists it: when it ran, how it ended and what it cost.
@@ -344,6 +365,25 @@ pub struct FinishRequestDto {
     /// out. Kept only for a run this request ends as `limited`, and ignored otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_window: Option<String>,
+}
+
+/// Finishes the review of a run, and records what it cost and left.
+#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = ReviewFinishRequest)]
+pub struct ReviewFinishRequestDto {
+    /// What the review cost in US dollars: from 0 to 1,000,000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    /// The model it used. Trimmed and cut to 100 characters; blank is the same as left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Why the review failed: plain text, cut to 2,000 characters; blank is the same as left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// Up to 3 `https` addresses the review left, each of up to 2,000 characters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
 }
 
 /// A heap the agent takes work from, with how many open turns the caller opened in it.

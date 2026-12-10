@@ -226,6 +226,11 @@ The tables and columns are in the migrations. These are the conventions they fol
   that the run is the caller's, live, with its turn open, and that the item is its own or one it made. Ending a run
   is one transaction with what it reports (the item's stage, a note closing as became, the next turn of a send), so
   a run that dies half-way leaves nothing half-done.
+  **A run that ended may be reviewed once,** by the loop, within an hour of its end: the agent ends its own run, so
+  from then nothing may write in that run's name, and a short second pass that files what the run found needs a grant
+  of its own. Its writes carry `Upheap-Review`, and `REVIEW_ALLOWED_WRITES` lists them: adding an item linked to the
+  run, as a run does it, with a need no higher than the run's item's. The grant lapses 30 minutes after the review
+  started, or when the loop finishes it, which is outside the list so the pass can't end its own review.
   **The person's comments reach a run through its own `upheap` calls.** A run keeps `comments_shown`, the highest
   comment number of its item it has been shown: those there at its claim, and those `new-comments` returned. The CLI
   calls that endpoint before each command made in a run and prints what comes on stderr. The person's comment is the

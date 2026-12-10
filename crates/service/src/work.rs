@@ -20,7 +20,7 @@ use domain::permission::Permission;
 use domain::question::QuestionState;
 use domain::run::{
     LAPSE_FAILURE, MAX_QUEUE_HEAPS, PullRequestLink, Run, RunEnd, RunError, RunForbidden, RunLink, RunReached,
-    RunResult, STARTED_BOOST, UnshownComments, default_failure, reached_check, reported_goal,
+    RunResult, RunReview, STARTED_BOOST, UnshownComments, default_failure, reached_check, reported_goal,
 };
 use domain::step::StepState;
 use domain::team::Team;
@@ -809,6 +809,72 @@ impl Services {
         Ok(view)
     }
 
+    /// Starts the review of the run `run_id`, which has ended: from now on, for [`domain::run::REVIEW_GRANT`], a request carrying
+    /// `Upheap-Review` may add items in the run's name (architecture.md, Data model, Runs). Fails with
+    /// [`ServiceError::NotFound`] unless the run is the caller's, and with [`RunError::NotEnded`],
+    /// [`RunError::ReviewTooLate`] or [`RunError::ReviewStarted`] (see [`Run::check_review_start`]).
+    pub async fn start_review(&self, principal: Principal, run_id: RunId) -> Result<RunView, ServiceError> {
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let now = self.now();
+        run.check_review_start(now)?;
+        store::runs::start_review(&txn, run.id, now).await?;
+        run.review = Some(RunReview {
+            started_at: now,
+            ended_at: None,
+            cost_micro_usd: None,
+            model: None,
+            failure: None,
+            links: Vec::new(),
+        });
+        let view = self.run_view(&txn, run).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(run_id = %run_id, user_id = %principal.user_id, "run review started");
+        Ok(view)
+    }
+
+    /// Finishes the review of the run `run_id`, recording what it cost (in millionths of a US dollar), the model, why
+    /// it failed and the links it left. Allowed after the grant lapsed: it only records. Fails with
+    /// [`ServiceError::NotFound`] unless the run is the caller's, and with [`RunError::ReviewOver`] when the run has
+    /// no review or its review is finished.
+    pub async fn finish_review(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        cost_micro_usd: Option<i64>,
+        model: Option<String>,
+        failure: Option<String>,
+        links: Vec<RunLink>,
+    ) -> Result<RunView, ServiceError> {
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let started_at = run.open_review()?.started_at;
+        let now = self.now();
+        let review = RunReview {
+            started_at,
+            ended_at: Some(now),
+            cost_micro_usd,
+            model,
+            failure,
+            links,
+        };
+        store::runs::finish_review(&txn, run.id, &review).await?;
+        let link_count = review.links.len();
+        run.review = Some(review);
+        let view = self.run_view(&txn, run).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(
+            run_id = %run_id,
+            user_id = %principal.user_id,
+            links = link_count,
+            cost_micro_usd = cost_micro_usd,
+            "run review finished"
+        );
+        Ok(view)
+    }
+
     /// The person's comments on the run `run_id`'s item that it has not been shown, in number order, marked shown:
     /// the run's `comments_shown` becomes the item's highest comment number. A run that has ended or lapsed, or whose
     /// turn isn't open, gets none and nothing changes. Fails with [`ServiceError::NotFound`] unless the run is the
@@ -957,8 +1023,8 @@ impl Services {
         Ok(Some(RunScope { run, turn }))
     }
 
-    /// Checks that the run `principal` carries may add `fields` to the heap `target`, and tells the run it was heard
-    /// from. Does nothing outside a run.
+    /// Checks that the run `principal` carries, or the run whose review it carries, may add `fields` to the heap
+    /// `target`, and tells a run it was heard from. Does nothing outside a run and a review.
     ///
     /// Locks the heap of the run's item and `target` in heap ID order, as `claim_run` and `move_item` do (the same
     /// heap once), then reads the run under its lock (see [`Self::lock_run_and`]). The caller checks access to
@@ -967,8 +1033,9 @@ impl Services {
     /// Fails with [`ServiceError::NotFound`] for a run that doesn't exist or is another user's, with
     /// [`ServiceError::VersionConflict`] when the run's item moved to another heap while this waited for the lock (the
     /// run goes on: trying again works), with [`RunError::Over`] for one that has ended or lapsed or whose turn isn't
-    /// open, and with
-    /// [`RunForbidden::AddReminder`] or [`RunForbidden::AddNeedsContext`] for an item a run doesn't add.
+    /// open, with [`RunError::ReviewOver`] for a review that isn't started, is finished or is past its grant, with
+    /// [`RunForbidden::AddReminder`] or [`RunForbidden::AddNeedsContext`] for an item a run doesn't add, and with
+    /// [`RunForbidden::NeedAboveRunItem`] for a review's item with a need above the run's item's.
     pub(crate) async fn check_run_add(
         &self,
         txn: &impl ConnectionTrait,
@@ -977,18 +1044,31 @@ impl Services {
         fields: &NewItem,
         now: Timestamp,
     ) -> Result<Option<Run>, ServiceError> {
-        let Some(run_id) = principal.run else {
+        let Some(run_id) = principal.run.or(principal.review) else {
             return Ok(None);
         };
         let (run, _) = self.lock_run_and(txn, principal, run_id, Some(target)).await?;
-        self.ensure_live(txn, &run, now).await?;
+        if principal.run.is_some() {
+            self.ensure_live(txn, &run, now).await?;
+        } else {
+            run.check_review_grant(now)?;
+        }
         if fields.kind == Kind::Reminder {
             return Err(RunError::Forbidden(RunForbidden::AddReminder).into());
         }
         if fields.description.is_none() {
             return Err(RunError::Forbidden(RunForbidden::AddNeedsContext).into());
         }
-        store::runs::touch_run(txn, run.id, now).await?;
+        if principal.run.is_some() {
+            store::runs::touch_run(txn, run.id, now).await?;
+        } else {
+            let held = store::items::find_item(txn, run.item_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+            if fields.need > held.need {
+                return Err(RunError::Forbidden(RunForbidden::NeedAboveRunItem { highest: held.need }).into());
+            }
+        }
         Ok(Some(run))
     }
 

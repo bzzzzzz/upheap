@@ -576,6 +576,10 @@ fn run_hint(problem: &api_types::problem::Problem) -> Option<String> {
             Some(highest) => format!("Give --need {highest} or lower."),
             None => "Give --need at or below the note's.".to_owned(),
         }),
+        "review_need_above_run_item" => problem
+            .highest
+            .as_ref()
+            .map(|highest| format!("Give --need {highest} or lower.")),
         "run_blocker_not_made" => Some("Block only on a task you made from this item in this turn.".to_owned()),
         "nothing_made" => Some(
             "Make the tasks first: upheap item add \"<title>\" --task --from <key> --need <need> --age keep|new"
@@ -635,6 +639,7 @@ fn client_exit_code(err: &ClientError) -> u8 {
                     | "run_add_needs_context"
                     | "run_add_sent"
                     | "run_need_above_origin"
+                    | "review_need_above_run_item"
                     | "run_blocker_not_made"
             ) =>
         {

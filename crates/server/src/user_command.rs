@@ -765,6 +765,7 @@ mod tests {
         let principal = service::Principal {
             user_id: sam.id,
             run: None,
+            review: None,
         };
         let tz = jiff::tz::TimeZone::UTC;
 

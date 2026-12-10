@@ -82,7 +82,8 @@ mod m20270116_000076_team_add_blocks;
 mod m20270117_000077_oauth_signed_in_at;
 mod m20270118_000078_revoke_links_older_than_removals;
 mod m20270119_000079_notifications;
-mod m20270120_000080_run_limits;
+mod m20270120_000080_run_review;
+mod m20270121_000081_run_limits;
 
 pub struct Migrator;
 
@@ -169,7 +170,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20270117_000077_oauth_signed_in_at::Migration),
             Box::new(m20270118_000078_revoke_links_older_than_removals::Migration),
             Box::new(m20270119_000079_notifications::Migration),
-            Box::new(m20270120_000080_run_limits::Migration),
+            Box::new(m20270120_000080_run_review::Migration),
+            Box::new(m20270121_000081_run_limits::Migration),
         ]
     }
 }

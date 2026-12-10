@@ -366,6 +366,7 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
         };
         let waiting = self.services.list_waiting_capped(principal, max_rows).await?;
         Ok((waiting.count, waiting.rows.len()))
@@ -377,6 +378,7 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
         };
         let list = self
             .services
@@ -391,6 +393,7 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
         };
         let found = self.services.search_items_capped(principal, text, max_rows).await?;
         Ok((found.rows.len(), found.truncated))
@@ -401,6 +404,7 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
         };
         let mut pages = Vec::new();
         let mut after = None;
