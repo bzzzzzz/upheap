@@ -398,6 +398,7 @@ impl Services {
         Ok(Principal {
             user_id: family.user_id,
             run: None,
+            review: None,
         })
     }
 }

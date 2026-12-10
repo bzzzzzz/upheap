@@ -5,8 +5,8 @@
 
 use api_types::work::{
     ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, HandBackRequestDto, NewCommentsDto,
-    QueuedItemDto, ReachedRequestDto, RunDto, WaitingInHeapDto, WatchDto, WatchRequestDto, WatchesDto, WorkItemDto,
-    WorkNextDto, WorkQueueDto,
+    QueuedItemDto, ReachedRequestDto, ReviewFinishRequestDto, RunDto, RunReviewDto, WaitingInHeapDto, WatchDto,
+    WatchRequestDto, WatchesDto, WorkItemDto, WorkNextDto, WorkQueueDto,
 };
 use axum::Json;
 use axum::extract::{FromRequestParts, State};
@@ -14,7 +14,10 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use domain::item::Stage;
 use domain::oauth::DeviceName;
-use domain::run::{PullRequestLink, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd};
+use domain::run::{
+    PullRequestLink, REVIEW_MAX_LINKS, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd,
+};
+use domain::validation::Field;
 use domain::{RunId, Timestamp, TurnId, ValidationError};
 use serde::Deserialize;
 use service::ServiceError;
@@ -42,6 +45,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_watches))
         .routes(routes!(fire_watch))
         .routes(routes!(finish_run))
+        .routes(routes!(start_review))
+        .routes(routes!(finish_review))
 }
 
 /// The heaps to look for work in.
@@ -130,6 +135,14 @@ fn run_dto(view: &RunView) -> RunDto {
             .unwrap_or_default(),
         failure: ended.and_then(|ended| ended.failure.clone()),
         cost_usd: run.cost_micro_usd.map(crate::dto::micro_usd_to_usd),
+        review: run.review.as_ref().map(|review| RunReviewDto {
+            started_at: review.started_at.as_millis(),
+            ended_at: review.ended_at.map(Timestamp::as_millis),
+            cost_usd: review.cost_micro_usd.map(crate::dto::micro_usd_to_usd),
+            model: review.model.clone(),
+            failure: review.failure.clone(),
+            links: review.links.iter().map(|link| link.as_str().to_owned()).collect(),
+        }),
     }
 }
 
@@ -516,4 +529,75 @@ async fn finish_run(
         )
         .await?;
     Ok(Json(run_dto(&view)))
+}
+
+/// Starts the review of a run that has ended: a short second pass that may add items linked to the run, which a run
+/// that ended may no longer do. Allowed once per run, within an hour of its end, for any end (`reached`, `asked`,
+/// `failed`, `limited`, `taken_back`, `handed_back`, `watching`). Items are then added with the `Upheap-Review` header
+/// naming the run, for 30 minutes or until the review finishes: only `POST` of an item, with a context, no reminder, no
+/// send, and a need up to the run's item's. Only the run's own user, while they may still edit items in its heap, may
+/// start it, and not from inside a run or a review.
+#[utoipa::path(post, path = "/work/runs/{run}/review", tag = "work", security(("session" = [])),
+    params(RunParams),
+    responses(
+        (status = 200, body = RunDto),
+        (status = 400, description = "`invalid_header`", body = Problem),
+        (status = 403, description = "`run_forbidden`: sent with `Upheap-Run` or `Upheap-Review`", body = Problem),
+        (status = 404, description = "No such run, or not the caller's", body = Problem),
+        (status = 409, description = "`run_not_ended`: the run hasn't ended; `review_too_late`: it ended more than an hour ago; `review_started`: it already has a review", body = Problem),
+    ))]
+async fn start_review(State(state): State<AppState>, path: RunPath) -> Result<Json<RunDto>, ApiError> {
+    let view = state.services.start_review(path.principal, path.run_id).await?;
+    Ok(Json(run_dto(&view)))
+}
+
+/// Finishes the review of a run, and records what it cost, the model, why it failed and the links it left. Allowed after
+/// the 30 minutes: it only records. Called by the loop without the `Upheap-Review` header, which would refuse it.
+/// `model` and `failure` are cut as `finish` cuts them, and are never refused. Each link must be an `https` address.
+#[utoipa::path(post, path = "/work/runs/{run}/review/finish", tag = "work", security(("session" = [])),
+    params(RunParams), request_body = ReviewFinishRequestDto,
+    responses(
+        (status = 200, body = RunDto),
+        (status = 400, description = "`invalid_body`", body = Problem),
+        (status = 403, description = "`run_forbidden`: sent with `Upheap-Run` or `Upheap-Review`", body = Problem),
+        (status = 404, description = "No such run, or not the caller's", body = Problem),
+        (status = 409, description = "`review_over`: the run has no review, or its review is finished", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `cost_usd`): not a number from 0 to 1,000,000; (`field` `links`) more than 3, or one that isn't an `https` address", body = Problem),
+    ))]
+async fn finish_review(
+    State(state): State<AppState>,
+    path: RunPath,
+    ApiJson(body): ApiJson<ReviewFinishRequestDto>,
+) -> Result<Json<RunDto>, ApiError> {
+    let cost = body
+        .cost_usd
+        .map(parse_cost_usd)
+        .transpose()
+        .map_err(ServiceError::from)?;
+    let links = parse_review_links(&body.links)?;
+    let model = body.model.as_deref().and_then(cut_tool_text);
+    let failure = body.failure.as_deref().and_then(cut_failure);
+    let view = state
+        .services
+        .finish_review(path.principal, path.run_id, cost, model, failure, links)
+        .await?;
+    Ok(Json(run_dto(&view)))
+}
+
+/// A review's links: at most [`REVIEW_MAX_LINKS`], each a [`RunLink`] with the `https` scheme, which a link of a run
+/// that reached need not have.
+fn parse_review_links(raw: &[String]) -> Result<Vec<RunLink>, ServiceError> {
+    let invalid = || ServiceError::from(ValidationError::FieldInvalid { field: Field::Links });
+    if raw.len() > REVIEW_MAX_LINKS {
+        return Err(invalid());
+    }
+    raw.iter()
+        .map(|link| {
+            let link = RunLink::parse(link).map_err(ServiceError::from)?;
+            match link.as_str().get(..8) {
+                Some(scheme) if scheme.eq_ignore_ascii_case("https://") => Ok(link),
+                _ => Err(invalid()),
+            }
+        })
+        .collect()
 }

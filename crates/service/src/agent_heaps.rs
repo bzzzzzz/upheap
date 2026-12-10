@@ -84,7 +84,11 @@ pub(crate) async fn effective_agent_heaps(
     user_id: UserId,
     stored: &[HeapId],
 ) -> Result<Vec<Heap>, ServiceError> {
-    let person = Principal { user_id, run: None };
+    let person = Principal {
+        user_id,
+        run: None,
+        review: None,
+    };
     let mut counted = Vec::new();
     for &heap_id in stored {
         match authorize_heap(db, person, heap_id, Permission::EditItems).await {
@@ -773,6 +777,7 @@ impl Services {
         let holder = Principal {
             user_id: holder,
             run: None,
+            review: None,
         };
         self.take_back_turn(txn, heap, holder, turn, TakeBackWhy::AgentHeapRemoved, now)
             .await

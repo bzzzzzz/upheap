@@ -33,6 +33,8 @@ pub(crate) const CSRF_HEADER: &str = "x-csrf-protection";
 pub(crate) const TIME_ZONE_HEADER: &str = "time-zone";
 /// The run an agent writes in, set by the CLI when `UPHEAP_RUN` is.
 pub(crate) const RUN_HEADER: &str = "upheap-run";
+/// The run whose review an agent writes in, set by the CLI when `UPHEAP_REVIEW` is.
+pub(crate) const REVIEW_HEADER: &str = "upheap-review";
 
 /// The agent a request names, with the rules of a device name: trimmed, and blank is none. One that no claim would
 /// accept is `422 invalid_fields` on `agent`.
@@ -87,40 +89,60 @@ const RUN_ALLOWED_WRITES: &[(Method, &str)] = &[
     (Method::POST, "/work/runs/{run}/finish"),
 ];
 
-/// `principal` made in the run `Upheap-Run` names, when the request has the header. A header that isn't a run ID is
-/// `400`, on a read as on a write. A read in a run is just a read; a write must be one a run may make
-/// ([`RUN_ALLOWED_WRITES`]).
-fn in_run(parts: &Parts, principal: Principal) -> Result<Principal, ApiError> {
-    let Some(value) = parts.headers.get(RUN_HEADER) else {
-        return Ok(principal);
+/// What a request made in a review (with the `Upheap-Review` header) may do besides read. The list is the one write:
+/// a review exists to add items linked to the run that ended, and finishing it is the loop's own call, made without
+/// the header. Anything more would let a pass that runs after the agent's run ended act in that run's name beyond
+/// what it needs (architecture.md, Data model, Runs). The service checks the run and the grant.
+const REVIEW_ALLOWED_WRITES: &[(Method, &str)] = &[(Method::POST, "/teams/{team}/heaps/{heap}/items")];
+
+/// The run ID the header `name` holds, when the request has it. One that isn't a run ID is `400`.
+fn run_id_header(parts: &Parts, header: &str, name: &str) -> Result<Option<RunId>, ApiError> {
+    let Some(value) = parts.headers.get(header) else {
+        return Ok(None);
     };
-    let run = value
+    value
         .to_str()
         .ok()
         .and_then(|raw| uuid::Uuid::parse_str(raw.trim()).ok())
-        .map(RunId::from_uuid)
+        .map(|id| Some(RunId::from_uuid(id)))
         .ok_or_else(|| ApiError::BadRequest {
             code: "invalid_header",
-            detail: "Upheap-Run must be a run ID".to_owned(),
-        })?;
-    if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        return Ok(principal);
-    }
+            detail: format!("{name} must be a run ID"),
+        })
+}
+
+/// Whether the request's method and route template are in `allowed`.
+fn is_listed(parts: &Parts, allowed: &[(Method, &str)]) -> bool {
     let route = parts
         .extensions
         .get::<MatchedPath>()
         .map(|matched| matched.as_str())
         .map(|path| path.strip_prefix("/api/v1").unwrap_or(path));
-    let allowed = route.is_some_and(|route| {
-        RUN_ALLOWED_WRITES
+    route.is_some_and(|route| {
+        allowed
             .iter()
             .any(|(method, template)| *method == parts.method && *template == route)
-    });
-    if !allowed {
+    })
+}
+
+/// `principal` made in the run `Upheap-Run` names or the review `Upheap-Review` names, when the request has the
+/// header. A header that isn't a run ID is `400`, on a read as on a write. A read in a run or a review is just a
+/// read; a write must be one the header allows ([`RUN_ALLOWED_WRITES`], [`REVIEW_ALLOWED_WRITES`]), and with both
+/// headers one both allow.
+fn in_run(parts: &Parts, principal: Principal) -> Result<Principal, ApiError> {
+    let run = run_id_header(parts, RUN_HEADER, "Upheap-Run")?;
+    let review = run_id_header(parts, REVIEW_HEADER, "Upheap-Review")?;
+    if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Ok(principal);
+    }
+    let refused = (run.is_some() && !is_listed(parts, RUN_ALLOWED_WRITES))
+        || (review.is_some() && !is_listed(parts, REVIEW_ALLOWED_WRITES));
+    if refused {
         return Err(ApiError::Service(RunError::Forbidden(RunForbidden::Person).into()));
     }
     Ok(Principal {
-        run: Some(run),
+        run,
+        review,
         ..principal
     })
 }

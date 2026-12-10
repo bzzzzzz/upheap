@@ -406,6 +406,14 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::CONFLICT, "nothing_to_redo", Category::Conflict)
         }
         ServiceError::Run(RunError::Over) => simple(StatusCode::CONFLICT, "run_over", Category::Conflict),
+        ServiceError::Run(RunError::NotEnded) => simple(StatusCode::CONFLICT, "run_not_ended", Category::Conflict),
+        ServiceError::Run(RunError::ReviewTooLate) => {
+            simple(StatusCode::CONFLICT, "review_too_late", Category::Conflict)
+        }
+        ServiceError::Run(RunError::ReviewStarted) => {
+            simple(StatusCode::CONFLICT, "review_started", Category::Conflict)
+        }
+        ServiceError::Run(RunError::ReviewOver) => simple(StatusCode::CONFLICT, "review_over", Category::Conflict),
         ServiceError::Run(RunError::WatchWhileAsking) => {
             simple(StatusCode::CONFLICT, "watch_while_asking", Category::Conflict)
         }
@@ -441,6 +449,15 @@ fn classify_service(err: &ServiceError) -> Classified {
             highest: Some(highest.code().to_owned()),
             field: Some("need"),
             ..simple(StatusCode::FORBIDDEN, "run_need_above_origin", Category::Permission)
+        },
+        ServiceError::Run(RunError::Forbidden(RunForbidden::NeedAboveRunItem { highest })) => Classified {
+            highest: Some(highest.code().to_owned()),
+            field: Some("need"),
+            ..simple(
+                StatusCode::FORBIDDEN,
+                "review_need_above_run_item",
+                Category::Permission,
+            )
         },
         ServiceError::Run(RunError::Forbidden(RunForbidden::BlockerNotMade)) => Classified {
             field: Some("blocked_by"),

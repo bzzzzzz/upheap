@@ -217,7 +217,11 @@ impl Services {
         let (user, _, _) = self.insert_account(&txn, account, now).await?;
         let user_id = user.id;
         let access = self.open_new_account(&txn, user, now).await?;
-        let principal = Principal { user_id, run: None };
+        let principal = Principal {
+            user_id,
+            run: None,
+            review: None,
+        };
         self.admit_through_link(&txn, principal, &link, now).await?;
         let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
         txn.commit().await.map_err(StoreError::from)?;

@@ -150,6 +150,7 @@ impl Services {
             Principal {
                 user_id: actor,
                 run: None,
+                review: None,
             },
             personal_team,
             AuditAction::PasswordResetLinkMade,
@@ -244,6 +245,7 @@ impl Services {
             Principal {
                 user_id: user.id,
                 run: None,
+                review: None,
             },
             personal_team,
             AuditAction::PasswordReset,

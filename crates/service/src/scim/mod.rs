@@ -660,12 +660,26 @@ impl Services {
                     crate::email_change::cancel_address_links(txn, user_id, now).await?;
                     tracing::info!(%user_id, ended_sign_ins, "ended the sign-ins of a person the provider deactivated");
                     if !off_before {
-                        self.release_lost_access(txn, user_id, None, Principal { user_id, run: None }, now)
-                            .await?;
+                        self.release_lost_access(
+                            txn,
+                            user_id,
+                            None,
+                            Principal {
+                                user_id,
+                                run: None,
+                                review: None,
+                            },
+                            now,
+                        )
+                        .await?;
                         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins });
                         self.record_account_change(
                             txn,
-                            Principal { user_id, run: None },
+                            Principal {
+                                user_id,
+                                run: None,
+                                review: None,
+                            },
                             user_id,
                             personal_team,
                             AuditAction::AccountDeactivated,
@@ -677,7 +691,11 @@ impl Services {
                 } else if off_before {
                     self.record_account_change(
                         txn,
-                        Principal { user_id, run: None },
+                        Principal {
+                            user_id,
+                            run: None,
+                            review: None,
+                        },
                         user_id,
                         personal_team,
                         AuditAction::AccountReactivated,

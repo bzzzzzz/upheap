@@ -539,7 +539,11 @@ impl Services {
             self.sync_proxy_sign_in(proxy, user_id, moved_from, &claims).await?;
             proxy.mark_synced(token);
         }
-        Ok(Principal { user_id, run: None })
+        Ok(Principal {
+            user_id,
+            run: None,
+            review: None,
+        })
     }
 
     /// What the username step shows of the person the ID token `token` names, which came in the header of `audience`,

@@ -17,6 +17,8 @@ pub mod news;
 pub mod next;
 pub mod queue;
 pub mod reached;
+pub mod review_finish;
+pub mod review_start;
 pub mod run;
 pub mod watch;
 mod watches;
@@ -206,6 +208,15 @@ pub(super) async fn add_to_agent_heaps<'a>(
 /// The run `UPHEAP_RUN` names, for the commands that belong to one.
 pub(super) fn current_run<'a>(app: &'a App, verb: &'static str) -> Result<&'a str, UsageError> {
     app.env.run.as_deref().ok_or(UsageError::NeedsRun { verb })
+}
+
+/// Fails for the commands that start and finish a review, which `UPHEAP_RUN` or `UPHEAP_REVIEW` would make the server
+/// refuse: they are the loop's, after the run ended.
+pub(super) fn in_run_refused(app: &App, verb: &'static str) -> Result<(), UsageError> {
+    if app.env.run.is_some() || app.env.review.is_some() {
+        return Err(UsageError::ReviewInRun { verb });
+    }
+    Ok(())
 }
 
 /// A `404` from a `/work` route means an older server without the `/work` routes (or, for a run's own routes,

@@ -70,6 +70,8 @@ pub struct Environment {
     pub heap: Option<String>,
     /// `UPHEAP_RUN`: the run an agent writes in. Sent as `Upheap-Run` with every request.
     pub run: Option<String>,
+    /// `UPHEAP_REVIEW`: the run whose review an agent writes in. Sent as `Upheap-Review` with every request.
+    pub review: Option<String>,
     /// `UPHEAP_TOKEN`, trimmed: a personal token, which every command but `auth login` and `auth logout` then uses
     /// instead of the keychain sign-in.
     pub token: Option<String>,
@@ -113,6 +115,7 @@ impl Environment {
             server: var("UPHEAP_SERVER"),
             heap: var("UPHEAP_HEAP"),
             run: var("UPHEAP_RUN"),
+            review: var("UPHEAP_REVIEW"),
             token: var("UPHEAP_TOKEN")
                 .map(|token| token.trim().to_owned())
                 .filter(|token| !token.is_empty()),
@@ -154,6 +157,7 @@ impl Deps {
         UPHEAP_SERVER  The server's address\n  \
         UPHEAP_HEAP    The heap to work in\n  \
         UPHEAP_RUN     The run an agent writes in\n  \
+        UPHEAP_REVIEW  The run whose review an agent writes in\n  \
         UPHEAP_TOKEN   A personal token made on the web app's Account page; when set, every command but\n                 \
         `auth login` and `auth logout` uses it instead of the keychain sign-in, and never opens a browser"
 )]
@@ -380,6 +384,10 @@ enum WorkCommand {
     Watch(commands::work::watch::WatchArgs),
     /// End the run and record what it cost (needs UPHEAP_RUN)
     Finish(commands::work::finish::FinishArgs),
+    /// Start the review of a run that ended: a short second pass that may add items linked to it
+    ReviewStart(commands::work::review_start::ReviewStartArgs),
+    /// Finish the review of a run, and record what it cost and left
+    ReviewFinish(commands::work::review_finish::ReviewFinishArgs),
 }
 
 #[derive(Subcommand)]
@@ -448,6 +456,8 @@ impl Command {
                     WorkCommand::Claim(_)
                         | WorkCommand::Run(_)
                         | WorkCommand::Finish(_)
+                        | WorkCommand::ReviewStart(_)
+                        | WorkCommand::ReviewFinish(_)
                         | WorkCommand::Reached(_)
                         | WorkCommand::HandBack(_)
                         | WorkCommand::Watch(_)
@@ -533,6 +543,8 @@ impl Command {
             Self::Work(WorkCommand::HandBack(args)) => &args.shared,
             Self::Work(WorkCommand::Watch(args)) => &args.shared,
             Self::Work(WorkCommand::Finish(args)) => &args.shared,
+            Self::Work(WorkCommand::ReviewStart(args)) => &args.shared,
+            Self::Work(WorkCommand::ReviewFinish(args)) => &args.shared,
             Self::Heap(HeapCommand::List(args)) => &args.shared,
             Self::Heap(HeapCommand::Use(args)) => &args.shared,
             Self::Heap(HeapCommand::Show(args)) => &args.shared,
@@ -809,6 +821,8 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Work(WorkCommand::HandBack(args)) => commands::work::hand_back::run(args, app, out).await,
         Command::Work(WorkCommand::Watch(args)) => commands::work::watch::run(args, app, out).await,
         Command::Work(WorkCommand::Finish(args)) => commands::work::finish::run(args, app, out).await,
+        Command::Work(WorkCommand::ReviewStart(args)) => commands::work::review_start::run(args, app, out).await,
+        Command::Work(WorkCommand::ReviewFinish(args)) => commands::work::review_finish::run(args, app, out).await,
         Command::Heap(HeapCommand::List(args)) => commands::heap::list::run(args, app, out).await,
         Command::Heap(HeapCommand::Use(args)) => commands::heap::use_heap::run(args, app, out).await,
         Command::Heap(HeapCommand::Show(args)) => commands::heap::show::run(args, app, out).await,
@@ -912,7 +926,7 @@ impl App {
     /// A client of `server` presenting `identity`, for a sign-in that knows it before the server has a table.
     pub fn client_with(&self, server: Url, identity: Option<&ClientIdentity>) -> Result<ApiClient, ClientError> {
         ApiClient::new(&self.http, server, self.env.time_zone.clone(), identity)
-            .map(|client| client.in_run(self.env.run.clone()))
+            .map(|client| client.in_run(self.env.run.clone()).in_review(self.env.review.clone()))
     }
 
     /// A client of `url`, which isn't an Upheap server: the identity provider `settings` name. It sends neither a

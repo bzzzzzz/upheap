@@ -810,3 +810,54 @@ async fn comment_add_says_the_agent_sees_it_only_while_a_run_is_live() -> Result
     expect_that!(by_the_run.stdout, not(contains_substring("sees this")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_script_reviews_a_run_that_ended_and_adds_an_item_in_the_review() -> Result<()> {
+    // Arrange: a run that has ended.
+    let (_server, _ada, mut cli, note) = with_prepared_note().await?;
+    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
+    let run = claimed.stdout.trim().to_owned();
+    cli.env.run = Some(run.clone());
+    cli.run(&["work", "finish", "--failure", "The tool crashed"]).await;
+    cli.env.run = None;
+
+    // Act
+    let started = cli.run(&["work", "review-start", &run]).await;
+    cli.env.review = Some(run.clone());
+    let added = cli
+        .run(&["item", "add", "Rotate the root", "--description", "Found while working"])
+        .await;
+    cli.env.review = None;
+    let finished = cli
+        .run(&[
+            "work",
+            "review-finish",
+            &run,
+            "--cost-usd",
+            "0.10",
+            "--link",
+            "https://example.test/pull/1",
+        ])
+        .await;
+    cli.env.run = Some(run.clone());
+    let inside = cli.run(&["work", "review-start", &run]).await;
+
+    // Assert
+    expect_that!(started.exited(0), eq(true));
+    expect_that!(started.stdout, eq(&format!("Review started on run {run} ({note}).\n")));
+    expect_that!(added.exited(0), eq(true));
+    expect_that!(finished.exited(0), eq(true));
+    expect_that!(
+        finished.stdout,
+        eq(&format!("Review finished on run {run} (1 link).\n"))
+    );
+    expect_that!(inside.exited(2), eq(true));
+    expect_that!(
+        inside.stderr,
+        contains_substring(
+            "work review-start is the loop's, for a run that ended; unset UPHEAP_RUN and UPHEAP_REVIEW first"
+        )
+    );
+    Ok(())
+}

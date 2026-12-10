@@ -2838,6 +2838,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/work/runs/{run}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts the review of a run that has ended: a short second pass that may add items linked to the run, which a run
+         *     that ended may no longer do. Allowed once per run, within an hour of its end, for any end (`reached`, `asked`,
+         *     `failed`, `limited`, `taken_back`, `handed_back`, `watching`). Items are then added with the `Upheap-Review` header
+         *     naming the run, for 30 minutes or until the review finishes: only `POST` of an item, with a context, no reminder, no
+         *     send, and a need up to the run's item's. Only the run's own user, while they may still edit items in its heap, may
+         *     start it, and not from inside a run or a review.
+         */
+        post: operations["start_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work/runs/{run}/review/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes the review of a run, and records what it cost, the model, why it failed and the links it left. Allowed after
+         *     the 30 minutes: it only records. Called by the loop without the `Upheap-Review` header, which would refuse it.
+         *     `model` and `failure` are cut as `finish` cuts them, and are never refused. Each link must be an `https` address.
+         */
+        post: operations["finish_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/work/runs/{run}/watch": {
         parameters: {
             query?: never;
@@ -5405,7 +5450,10 @@ export interface components {
             descendants?: components["schemas"]["HeapSummary"][] | null;
             /** @description The input field the error is about, when there is one. */
             field?: string | null;
-            /** @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits. */
+            /**
+             * @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review
+             *     may give, for `review_need_above_run_item`: the need of the run's item.
+             */
             highest?: string | null;
             /**
              * @description A value of `field` that would be accepted, when the server can make one: the handle `invalid_handle` hints
@@ -5850,6 +5898,20 @@ export interface components {
              */
             round: number;
         };
+        /** @description Finishes the review of a run, and records what it cost and left. */
+        ReviewFinishRequest: {
+            /**
+             * Format: double
+             * @description What the review cost in US dollars: from 0 to 1,000,000.
+             */
+            cost_usd?: number | null;
+            /** @description Why the review failed: plain text, cut to 2,000 characters; blank is the same as left out. */
+            failure?: string | null;
+            /** @description Up to 3 `https` addresses the review left, each of up to 2,000 characters. */
+            links?: string[];
+            /** @description The model it used. Trimmed and cut to 100 characters; blank is the same as left out. */
+            model?: string | null;
+        };
         /**
          * @description Why a sign-in or personal token was revoked, when the server records it. More can join.
          * @enum {string}
@@ -5890,6 +5952,7 @@ export interface components {
              *     `handed_back`.
              */
             result?: string | null;
+            review?: null | components["schemas"]["RunReview"];
             /**
              * Format: int64
              * @description UTC milliseconds.
@@ -5924,6 +5987,30 @@ export interface components {
          * @enum {string}
          */
         RunReached: "with_context" | "defined" | "became";
+        /** @description A review of a run that ended. */
+        RunReview: {
+            /**
+             * Format: double
+             * @description What the review cost in US dollars; `null` when none was recorded.
+             */
+            cost_usd?: number | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds; `null` until the review finishes.
+             */
+            ended_at?: number | null;
+            /** @description Why the review failed; `null` when it didn't. */
+            failure?: string | null;
+            /** @description Up to 3 `https` addresses the review left. */
+            links: string[];
+            /** @description The model it used; `null` when none was recorded. */
+            model?: string | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds. Items may be added in the run's name for 30 minutes after this, until the review finishes.
+             */
+            started_at: number;
+        };
         SavedView: {
             allowed_actions: components["schemas"]["SavedViewAction"][];
             /**
@@ -6905,12 +6992,14 @@ export type RequestPasswordReset = components['schemas']['RequestPasswordReset']
 export type ResultRow = components['schemas']['ResultRow'];
 export type Results = components['schemas']['Results'];
 export type Review = components['schemas']['Review'];
+export type ReviewFinishRequest = components['schemas']['ReviewFinishRequest'];
 export type RevokeReason = components['schemas']['RevokeReason'];
 export type Role = components['schemas']['Role'];
 export type Run = components['schemas']['Run'];
 export type RunEnd = components['schemas']['RunEnd'];
 export type RunLink = components['schemas']['RunLink'];
 export type RunReached = components['schemas']['RunReached'];
+export type RunReview = components['schemas']['RunReview'];
 export type SavedView = components['schemas']['SavedView'];
 export type SavedViewAction = components['schemas']['SavedViewAction'];
 export type SavedViewList = components['schemas']['SavedViewList'];
@@ -10471,7 +10560,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made` */
+            /** @description From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`; from inside a review (`Upheap-Review`): the same codes for what a run is refused too, and `review_need_above_run_item` for a need above the run's item's (`highest` names it) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10488,7 +10577,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15787,6 +15876,135 @@ export interface operations {
                 };
             };
             /** @description `not_reached`, or invalid fields: a `result` that is empty or over 2,000 characters, more than 10 `links`, a link that isn't an absolute `http` or `https` address, or a `stage` that is below the turn's goal or given for a turn to `done` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run's ID, from the claim. */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description `invalid_header` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run_forbidden`: sent with `Upheap-Run` or `Upheap-Review` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such run, or not the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run_not_ended`: the run hasn't ended; `review_too_late`: it ended more than an hour ago; `review_started`: it already has a review */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finish_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run's ID, from the claim. */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewFinishRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description `invalid_body` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run_forbidden`: sent with `Upheap-Run` or `Upheap-Review` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such run, or not the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `review_over`: the run has no review, or its review is finished */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_fields` (`field` `cost_usd`): not a number from 0 to 1,000,000; (`field` `links`) more than 3, or one that isn't an `https` address */
             422: {
                 headers: {
                     [name: string]: unknown;
