@@ -18,7 +18,8 @@ use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
 use api_types::me::MeDto;
 use api_types::work::{
-    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, RunDto, RunEndDto, WatchDto, WatchesDto,
+    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, ReviewFinishRequestDto, RunDto, RunEndDto,
+    WatchDto, WatchesDto,
 };
 use clap::Args;
 use domain::comment::CommentBody;
@@ -30,7 +31,10 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
-use super::brief::{AboveHeap, BriefParts, KnownGoal, build_brief, random_marker};
+use super::brief::{
+    AboveHeap, BriefParts, KnownGoal, ReviewBriefParts, SharedParts, build_brief, build_review_brief, random_marker,
+};
+use super::condense::condense;
 use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
@@ -105,6 +109,13 @@ pub struct RunArgs {
     /// one for this machine: they are joined in the order given. Read once, when the loop starts
     #[arg(long, value_name = "FILE")]
     pub instructions: Vec<PathBuf>,
+    /// Don't review each run after it ends. A review is a short second pass of the tool that files tasks for what the
+    /// run had to find out; see docs/user/agents.md
+    #[arg(long)]
+    pub no_review: bool,
+    /// The model each review uses. Left out, --model, else the tool's default
+    #[arg(long, value_name = "MODEL", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub review_model: Option<String>,
     /// An extra allow rule for the agent tool in every run, in the tool's own syntax, such as
     /// mcp__claude_ai_Claude_Docs or Bash(npm:*) for claude, shell(npm:*) for copilot. Repeat it for several
     #[arg(long, value_name = "RULE")]
@@ -158,7 +169,7 @@ impl AllowRules {
     /// The rules for a run with `access`: those for every run, then those for its access, each in the order given.
     fn for_access(&self, access: Access) -> Vec<String> {
         let own = match access {
-            Access::Prepare => &self.prepare,
+            Access::Prepare | Access::Review => &self.prepare,
             Access::Do => &self.doing,
         };
         self.every.iter().chain(own).cloned().collect()
@@ -183,6 +194,10 @@ impl AllowRules {
 ///
 /// With `--model`, every run's tool is started with `--model <model>`, the value as given. Each run records the tool
 /// and the model: the one the tool's own output names, else the one given, else none.
+///
+/// After each run that ended on its own, the loop reviews it: a short second pass of the tool, over the run's log, that
+/// may add tasks for what the run had to find out, and prints `14:05  k3x9a  review: added m2c9d  $0.09`. `--no-review`
+/// turns it off, and `--review-model` picks its model. A review never fails the loop: its errors are said on stderr.
 ///
 /// A run whose tool stopped at the account's usage limit ends as `limited`, not failed. The loop then claims nothing
 /// until the limit resets and a minute more (30 minutes when the tool gave no time), by the wall clock, and says so;
@@ -275,6 +290,8 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
         server,
         tool: args.tool,
         model: args.model,
+        review: !args.no_review,
+        review_model: args.review_model,
         requested,
         agent,
         heaps: heaps.into_iter().map(|heap| heap.handle).collect(),
@@ -475,6 +492,10 @@ struct Shared<'a> {
     tool: Tool,
     /// The `--model` the tool is started with; `None` for the tool's own default.
     model: Option<String>,
+    /// Whether each run is reviewed after it ends.
+    review: bool,
+    /// The `--review-model` a review's tool is started with; `None` for `model`.
+    review_model: Option<String>,
     /// The heaps the queue is over, each as `team/heap`.
     heaps: Vec<String>,
     /// The heaps its requests name: those given with `--heap` or `UPHEAP_HEAP`, or none, which the server takes as this
@@ -868,6 +889,7 @@ impl Shared<'_> {
         if matches!(driven, Driven::Over | Driven::Stopped) {
             self.tools.settled().await;
         }
+        let stopped = matches!(driven, Driven::Stopped);
         // The tool is gone: its own exit time, which a tool that never started doesn't have.
         let tool_ended = self.app.now();
         // What the tool started and left running would keep its CPU and ports and go on writing into the directory, so
@@ -925,7 +947,7 @@ impl Shared<'_> {
         };
         // Held before the end is sent, so no other worker claims while it is on its way, and said after the run's line.
         let held = limit.as_ref().and_then(|limit| self.hold_for(limit));
-        self.finish_and_print(&run, &request, log.as_deref()).await?;
+        let recorded = self.finish_and_print(&run, &request, log.as_deref()).await?;
         // With `--once` the loop doesn't wait: it says when to run again instead.
         if let (Some(limit), Some(until)) = (&limit, held)
             && !self.once
@@ -936,7 +958,196 @@ impl Shared<'_> {
         if let Some(err) = not_started {
             return Err(err.into());
         }
+        // A person who pressed Ctrl-C asked to stop after the run, so a review would only make them wait.
+        let reviewed = self.review && tool_started.is_some() && limit.is_none() && !stopped && !self.is_stopping();
+        if let Some(recorded) = recorded.filter(|_| reviewed)
+            && let Some(config_dir) = self.app.env.config_dir.as_deref()
+        {
+            // The run's directory is released: the review works in one of its own.
+            drop(_live);
+            self.review_run(&recorded, goal, config_dir).await;
+        }
         Ok(limit.map_or(Next::Again, Next::Hold))
+    }
+
+    /// Reviews the run that ended: starts the review on the server, runs the tool over the run's log in an empty
+    /// directory, records how it ended and says how it went. Never fails: every error is said and logged, and the
+    /// loop goes on.
+    async fn review_run(&self, run: &RunDto, goal: KnownGoal, config_dir: &Path) {
+        let id = run.id.to_string();
+        if let Err(err) = self.start_review(&id).await {
+            return self.warn_review(run, "couldn't start the review", &err);
+        }
+        let review_log = logs::review_log_path(config_dir, &id);
+        let report = match self.run_review_tool(run, goal, config_dir, &review_log).await {
+            Ok(report) => report,
+            Err(failure) => ToolReport {
+                failure: Some(failure),
+                ..ToolReport::default()
+            },
+        };
+        let request = ReviewFinishRequestDto {
+            cost_usd: report.cost_usd,
+            model: report.model.clone().or_else(|| self.review_tool_model()),
+            failure: report.failure.clone(),
+            links: Vec::new(),
+        };
+        if let Err(err) = self.finish_review(&id, &request).await {
+            return self.warn_review(run, "couldn't record the review", &err);
+        }
+        tracing::info!(run_id = %run.id, item = %run.item.key, failure = ?report.failure, "run reviewed");
+        self.print_review(run, &report, &review_log);
+    }
+
+    /// The model a review's tool is started with: `--review-model`, else `--model`, else none.
+    fn review_tool_model(&self) -> Option<String> {
+        self.review_model.clone().or_else(|| self.model.clone())
+    }
+
+    /// Starts the review on the server, as `work review-start` does: a plain client, not in the run.
+    async fn start_review(&self, id: &str) -> Result<(), CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        client
+            .post::<RunDto>(&["work", "runs", id, "review"], &serde_json::json!({}), &token)
+            .await
+            .map_err(|err| missing_agents(err, Some(id)))?;
+        Ok(())
+    }
+
+    /// Records the review's end on the server, as `work review-finish` does. One try.
+    async fn finish_review(&self, id: &str, request: &ReviewFinishRequestDto) -> Result<(), CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        client
+            .post::<RunDto>(&["work", "runs", id, "review", "finish"], request, &token)
+            .await
+            .map_err(|err| missing_agents(err, Some(id)))?;
+        Ok(())
+    }
+
+    /// Runs the tool of the review of `run` to its end. The failure text when the review couldn't be made or run: the
+    /// item or the log couldn't be read, no directory, the tool wouldn't start, or the person stopped it.
+    async fn run_review_tool(
+        &self,
+        run: &RunDto,
+        goal: KnownGoal,
+        config_dir: &Path,
+        review_log: &Path,
+    ) -> Result<ToolReport, String> {
+        let handle = HeapHandle {
+            team: run.item.heap.team_slug.clone(),
+            heap: run.item.heap.slug.clone(),
+        };
+        // Read again, so what the person corrected since the run started is in.
+        let (heap, item) = self
+            .read_heap_and_item(run, &handle)
+            .await
+            .map_err(|err| format!("Couldn't read the item for the review: {err}"))?;
+        let above = self.read_above(run, &handle.team, heap.parent_id).await;
+        let holder = item
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.opened_by.as_ref())
+            .map(|user| user.id);
+        let log = {
+            let (path, tool) = (logs::log_path(config_dir, &run.id.to_string()), self.tool);
+            tokio::task::spawn_blocking(move || std::fs::read_to_string(path).map(|log| condense(&log, tool))).await
+        };
+        let log = log
+            .unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
+            .map_err(|err| format!("Couldn't read the run's log: {err}"))?;
+        let marker =
+            random_marker().map_err(|err| format!("Couldn't start the review: {}", CliError::NoMarker(err)))?;
+        let brief = build_review_brief(&ReviewBriefParts {
+            runner_instructions: &self.instructions,
+            shared: SharedParts {
+                heap_name: &run.item.heap.name,
+                heap_handle: &handle.to_string(),
+                heap_context: heap.context.as_deref(),
+                heap_links: &heap.links,
+                above: &above,
+                item_text: &item_text(&item, self.app.now(), AuthorMarks::RelativeTo(holder)),
+                marker: &marker,
+            },
+            log: &log,
+            run_id: &run.id.to_string(),
+            item_key: &run.item.key,
+            goal,
+            end: end_word(run.end).unwrap_or("ended"),
+            failure: run.failure.as_deref().filter(|_| run.end == Some(RunEndDto::Failed)),
+        });
+        let dir = tempfile::tempdir().map_err(|err| format!("Couldn't make a directory for the review: {err}"))?;
+        let start = ToolStart {
+            tool: self.tool,
+            access: Access::Review,
+            brief,
+            env: vec![
+                ("UPHEAP_REVIEW".to_owned(), run.id.to_string()),
+                ("UPHEAP_SERVER".to_owned(), self.server.to_string()),
+                ("UPHEAP_HEAP".to_owned(), handle.to_string()),
+            ],
+            dir: Some(dir.path().to_owned()),
+            allow: self.allow.for_access(Access::Prepare),
+            log: Some(review_log.to_owned()),
+            model: self.review_tool_model(),
+        };
+        tracing::info!(run_id = %run.id, item = %run.item.key, "starting the review");
+        let mut tool = self.tools.run(start);
+        let ended = tokio::select! {
+            result = &mut tool => Some(result),
+            () = self.stop_reaches(Stop::Now) => None,
+        };
+        // Dropping the tool stops it; the directory goes only once it is gone.
+        drop(tool);
+        let Some(result) = ended else {
+            self.tools.settled().await;
+            return Err("Stopped by the person.".to_owned());
+        };
+        result.map_err(|err| err.failure_text())
+    }
+
+    /// Says how the review went on stdout, in human mode only: `14:05  k3x9a  review: added m2c9d  $0.09`, and for a
+    /// failed one `review failed: <why>` with its log under it when the file is there.
+    fn print_review(&self, run: &RunDto, report: &ToolReport, review_log: &Path) {
+        if self.mode != Mode::Human {
+            return;
+        }
+        let (what, failed) = match report.failure.as_deref() {
+            Some(failure) => (format!("review failed: {}", one_line(failure)), true),
+            None => (
+                format!("review: {}", what_was_added(report.last_message.as_deref())),
+                false,
+            ),
+        };
+        let cost = report.cost_usd.map(|cost| format!("  ${cost:.2}")).unwrap_or_default();
+        let at = self.local_time(self.app.now().as_millisecond());
+        let tone = if failed { Tone::Alert } else { Tone::Plain };
+        // Nowhere left to say it if stdout is gone.
+        let _ = self.write(|out| {
+            out.line_parts(&[
+                (at.as_str(), Tone::Dim),
+                ("  ", Tone::Plain),
+                (run.item.key.as_str(), Tone::Strong),
+                ("  ", Tone::Plain),
+                (format!("{what}{cost}").as_str(), tone),
+            ])?;
+            if failed && review_log.exists() {
+                out.line(&format!("               Log: {}", review_log.display()))?;
+            }
+            Ok::<_, std::io::Error>(())
+        });
+    }
+
+    /// `14:05  k3x9a  warning: couldn't start the review: <why>`, on stderr in every mode, and logged.
+    fn warn_review(&self, run: &RunDto, what: &str, err: &CliError) {
+        tracing::warn!(run_id = %run.id, item = %run.item.key, error = %err, "{what}");
+        self.note(&format!(
+            "{}  {}  warning: {what}: {}",
+            self.local_time(self.app.now().as_millisecond()),
+            run.item.key,
+            one_line(&err.to_string()),
+        ));
     }
 
     /// Makes `dir` if it isn't there and writes the marker that says a run started in it now. Returns the marker, which
@@ -1425,24 +1636,26 @@ impl Shared<'_> {
         }
     }
 
-    /// Records the end of `run` and prints its line. When the end can't be recorded: with `--once` and the server out
-    /// of reach, the error ends the worker; otherwise a warning says so, and the run lapses on the server. `log` is the
-    /// run's log, which a failed run's line points to when the file is there.
+    /// Records the end of `run` and prints its line, and returns the run as the server recorded it. When the end can't
+    /// be recorded: with `--once` and the server out of reach, the error ends the worker; otherwise a warning says so,
+    /// the run lapses on the server, and there is no run to return. `log` is the run's log, which a failed run's line
+    /// points to when the file is there.
     async fn finish_and_print(
         &self,
         run: &RunDto,
         request: &FinishRequestDto,
         log: Option<&Path>,
-    ) -> Result<(), CliError> {
+    ) -> Result<Option<RunDto>, CliError> {
         match self.finish_with_retry(run, request).await {
             Ok(finished) => {
                 tracing::info!(run_id = %run.id, end = ?finished.value.end, "run ended");
-                self.print_run(&finished, log).map_err(CliError::from)
+                self.print_run(&finished, log)?;
+                Ok(Some(finished.value))
             }
             Err(err) if self.once && is_unreachable(&err) => Err(err),
             Err(err) => {
                 self.note(&format!("warning: couldn't record the end of run {}: {err}", run.id));
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -1751,6 +1964,20 @@ pub(crate) fn format_duration(ms: i64) -> String {
     }
 }
 
+/// What a review added, from its last message: `added m2c9d, p7k1x` for `Added: m2c9d, p7k1x`, on one line and at most
+/// 60 characters; `nothing to add`; anything else, or no message, is `done`.
+fn what_was_added(last_message: Option<&str>) -> String {
+    let first = last_message.and_then(|message| message.trim_start().lines().next());
+    match first {
+        Some(line) if line.starts_with("Nothing to add") => "nothing to add".to_owned(),
+        Some(line) => line.strip_prefix("Added:").map_or_else(
+            || "done".to_owned(),
+            |keys| format!("added {}", shorten(&one_line(keys), 60)),
+        ),
+        None => "done".to_owned(),
+    }
+}
+
 /// `text` on one line, so it can't forge another row.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1780,6 +2007,23 @@ mod tests {
             }),
             body: String::new(),
         })
+    }
+
+    #[gtest]
+    fn what_a_review_added_is_read_from_the_first_line_of_its_last_message() {
+        let long = format!("Added: {}", ["k3x9a"; 20].join(", "));
+        let cases = [
+            (Some("Added: m2c9d, p7k1x"), "added m2c9d, p7k1x".to_owned()),
+            (Some("\nAdded: m2c9d\nand more"), "added m2c9d".to_owned()),
+            (Some("Nothing to add."), "nothing to add".to_owned()),
+            (Some("I added two items."), "done".to_owned()),
+            (Some(""), "done".to_owned()),
+            (None, "done".to_owned()),
+            (Some(long.as_str()), format!("added {}…", &long[7..7 + 59])),
+        ];
+        for (message, expected) in cases {
+            expect_that!(what_was_added(message), eq(&expected), "{message:?}");
+        }
     }
 
     #[gtest]

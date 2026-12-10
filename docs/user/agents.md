@@ -234,6 +234,27 @@ comment you add after the run ended waits for the item's next turn. Only your ow
    nothing while a single tool call runs, so a tool call longer than 30 minutes (a raised Bash timeout, a slow MCP
    tool) counts as silence.
 
+## What a run leaves for the next ones
+
+After each run ends, the loop starts a short second pass of the same tool, the review. It is on by default.
+
+1. **What it reads.** The run's saved log on this machine, condensed, and the item and the heaps above it as they are
+   now, so what you corrected since the run started is in. The log never leaves your machine: only what the review
+   writes into the items it adds does.
+2. **What it adds.** A task for each gap the run hit, at most 3: a fact it had to dig for, a first approach it dropped
+   because of something it didn't know, a correction of yours that holds beyond this item. `Add to the context: ...`
+   goes in the heap whose context should carry the fact, for a team admin to apply. `Docs: ...` goes in the heap whose
+   context names the repository, for a line in its CLAUDE.md or a doc that is wrong or missing. When it finds nothing,
+   it adds nothing. Each task is linked to the item the run worked on.
+3. **What it may do.** Only add items, within 30 minutes of starting, with the same access as a run that prepares an
+   item, in an empty directory of its own. `--allow` and `--allow-prepare` apply to it too.
+4. **When there is none.** After a run that hit the usage limit, one you stopped with a second Ctrl-C, or once you
+   pressed Ctrl-C to stop the loop, and with `--no-review`. A run whose end couldn't be recorded isn't reviewed either.
+5. **What it costs.** One more pass of the tool for each run. Its line follows the run's, with its cost:
+   `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09`. The review's own log is `<config dir>/runs/<run id>.review.jsonl`,
+   kept 7 days like the run's. A review that can't start or finish is a warning on stderr, and the loop goes on. A
+   server that doesn't know reviews gives that warning after every run: `--no-review` silences it.
+
 ## Flags
 
 ```sh
@@ -242,6 +263,8 @@ upheap work run --tool claude --root ~/agent-runs --workers 3  # up to 3 runs at
 upheap work run --tool claude --instructions ~/how-i-work.md   # tell every run how you want work done on this machine
 upheap work run --tool claude --allow mcp__claude_ai_Claude_Docs --allow-do 'Bash(npm:*)'
 upheap work run --tool claude --model opus                     # start every run's claude with --model opus
+upheap work run --tool claude --review-model haiku             # review each run with a cheaper model
+upheap work run --tool claude --no-review                      # don't review runs
 ```
 
 1. **`--instructions <file>`** tells every run what the file says: your own way of working on this machine (which
@@ -254,6 +277,8 @@ upheap work run --tool claude --model opus                     # start every run
    with a comma or a space, or one starting with `-`, is refused.
 3. **`--model <model>`** is passed to the tool as it is. Each run records the tool and the model (the one the
    tool's own output names, else the one given), and the item's Runs list shows them.
+4. **`--no-review`** turns the review of each run off. **`--review-model <model>`** is the model each review uses; left
+   out, it is `--model`, else the tool's default.
 
 ## GitHub Copilot CLI
 

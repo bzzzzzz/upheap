@@ -19,8 +19,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Barrier, Notify, Semaphore};
 
-const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--once"];
-const LOOP: &[&str] = &["work", "run", "--tool", "claude"];
+const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
+const LOOP: &[&str] = &["work", "run", "--tool", "claude", "--no-review"];
+
+/// [`ONCE`] and [`LOOP`] with the review on, for the tests of the review.
+const REVIEWED_ONCE: &[&str] = &["work", "run", "--tool", "claude", "--once"];
+const REVIEWED_LOOP: &[&str] = &["work", "run", "--tool", "claude"];
 
 /// A server with Ada and a heap that prepares every new note.
 async fn with_preparing_heap() -> Result<(TestServer, TestUser)> {
@@ -2034,7 +2038,15 @@ async fn the_sweep_says_nothing_in_quiet_mode_when_it_removes() -> Result<()> {
     let outcome = cli
         .run_work(
             &[
-                "work", "run", "--tool", "claude", "--once", "--quiet", "--root", &root_arg,
+                "work",
+                "run",
+                "--tool",
+                "claude",
+                "--no-review",
+                "--once",
+                "--quiet",
+                "--root",
+                &root_arg,
             ],
             &idle_agent(None),
         )
@@ -2358,7 +2370,16 @@ async fn copilot_rules_may_hold_spaces_and_dashes_but_claudes_may_not() -> Resul
     // Act
     let accepted = cli
         .run_work(
-            &["work", "run", "--tool", "copilot", "--once", "--allow", "shell(gh pr)"],
+            &[
+                "work",
+                "run",
+                "--tool",
+                "copilot",
+                "--no-review",
+                "--once",
+                "--allow",
+                "shell(gh pr)",
+            ],
             &copilot,
         )
         .await;
@@ -2392,7 +2413,7 @@ async fn the_brief_of_a_claude_run_and_of_a_copilot_run_both_tell_it_to_act_on_n
     // Act
     cli.run_work(ONCE, &claude).await;
     other
-        .run_work(&["work", "run", "--tool", "copilot", "--once"], &copilot)
+        .run_work(&["work", "run", "--tool", "copilot", "--no-review", "--once"], &copilot)
         .await;
 
     // Assert
@@ -2584,10 +2605,16 @@ async fn quiet_prints_the_key_of_each_run_and_json_the_run_as_the_server_has_it(
 
     // Act
     let quiet = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--quiet"], &tool)
+        .run_work(
+            &["work", "run", "--tool", "claude", "--no-review", "--once", "--quiet"],
+            &tool,
+        )
         .await;
     let json = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--json"], &tool)
+        .run_work(
+            &["work", "run", "--tool", "claude", "--no-review", "--once", "--json"],
+            &tool,
+        )
         .await;
 
     // Assert
@@ -2691,6 +2718,7 @@ async fn quiet_with_several_heaps_prints_team_heap_and_key() -> Result<()> {
                 "run",
                 "--tool",
                 "claude",
+                "--no-review",
                 "--once",
                 "--quiet",
                 "--heap",
@@ -2880,7 +2908,19 @@ async fn a_server_that_cannot_be_reached_is_exit_5_with_once() -> Result<()> {
 
     // Act
     let outcome: Outcome = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--heap", HEAP], &tool)
+        .run_work(
+            &[
+                "work",
+                "run",
+                "--tool",
+                "claude",
+                "--no-review",
+                "--once",
+                "--heap",
+                HEAP,
+            ],
+            &tool,
+        )
         .await;
 
     // Assert
@@ -3212,7 +3252,19 @@ async fn a_run_with_a_model_hands_it_to_the_tool_and_records_the_tool_and_the_mo
 
     // Act
     let outcome = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--model", "opus"], &tool)
+        .run_work(
+            &[
+                "work",
+                "run",
+                "--tool",
+                "claude",
+                "--no-review",
+                "--once",
+                "--model",
+                "opus",
+            ],
+            &tool,
+        )
         .await;
 
     // Assert
@@ -3238,7 +3290,19 @@ async fn the_model_the_tool_reports_wins_over_the_one_given() -> Result<()> {
 
     // Act
     let outcome = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--model", "opus"], &tool)
+        .run_work(
+            &[
+                "work",
+                "run",
+                "--tool",
+                "claude",
+                "--no-review",
+                "--once",
+                "--model",
+                "opus",
+            ],
+            &tool,
+        )
         .await;
 
     // Assert
@@ -3277,7 +3341,19 @@ async fn an_empty_model_is_refused_before_any_request() -> Result<()> {
 
     // Act
     let outcome = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--model", ""], &tool)
+        .run_work(
+            &[
+                "work",
+                "run",
+                "--tool",
+                "claude",
+                "--no-review",
+                "--once",
+                "--model",
+                "",
+            ],
+            &tool,
+        )
         .await;
 
     // Assert
@@ -3676,5 +3752,508 @@ async fn a_pull_request_gh_cannot_read_leaves_the_watch_and_the_loop_goes_on() -
     expect_that!(tool.starts().len(), eq(0));
     expect_that!(item["agent_state"], eq("watching"));
     expect_that!(item["comments"], eq(&json!([])));
+    Ok(())
+}
+
+/// Writes what a Claude run leaves in its log: a message, a command and what it printed.
+fn write_run_log(start: &ToolStart) -> std::io::Result<()> {
+    let Some(log) = &start.log else {
+        return Ok(());
+    };
+    let lines = [
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Looking for how the certs are rotated."}]}}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"grep -rn rotate-certs ."}}]}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"infra/Makefile:3: rotate-certs:"}]}}"#,
+    ];
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(log, lines.join("\n") + "\n")
+}
+
+/// Writes what a review's log holds: its result line.
+fn write_review_log(start: &ToolStart) -> std::io::Result<()> {
+    let Some(log) = &start.log else {
+        return Ok(());
+    };
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(log, "{\"type\":\"result\"}\n")
+}
+
+/// What a stand-in saw of a review's start.
+#[derive(Clone, Debug, Default)]
+struct SeenReview {
+    dir_was_empty: bool,
+    dir_was_there: bool,
+}
+
+/// A tool that plays `run` for a run, with its log written first, and `review` for a review.
+fn run_and_review<R, RFut, V, VFut>(run: R, review: V) -> StandIn
+where
+    R: Fn(ToolStart) -> RFut + Send + Sync + 'static,
+    RFut: std::future::Future<Output = Result<ToolReport, ToolError>> + Send + 'static,
+    V: Fn(ToolStart) -> VFut + Send + Sync + 'static,
+    VFut: std::future::Future<Output = Result<ToolReport, ToolError>> + Send + 'static,
+{
+    let (run, review) = (Arc::new(run), Arc::new(review));
+    StandIn::new(move |start: ToolStart| {
+        let (run, review) = (run.clone(), review.clone());
+        async move {
+            if start.access == Access::Review {
+                // A tool that can't write its log still runs; the test then fails on what it checks.
+                let _ = write_review_log(&start);
+                review(start).await
+            } else {
+                let _ = write_run_log(&start);
+                run(start).await
+            }
+        }
+    })
+}
+
+/// A run that writes the context and says reached.
+fn reaching_run(
+    agent: &Agent,
+) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
++ Send
++ Sync
++ 'static {
+    let agent = agent.clone();
+    move |start: ToolStart| {
+        let agent = agent.clone();
+        Box::pin(async move {
+            let item = item_key_of(&start);
+            agent
+                .upheap_with_stdin(
+                    &start,
+                    &["item", "edit", &item, "--context-file", "-", "-q"],
+                    "Context.\n",
+                )
+                .await;
+            agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+            Ok(ToolReport {
+                cost_usd: Some(0.31),
+                ..ToolReport::default()
+            })
+        })
+    }
+}
+
+/// A review that adds one task to the heap and says so, noting what it found in its directory.
+fn adding_review(
+    agent: &Agent,
+    seen: &Arc<std::sync::Mutex<Vec<SeenReview>>>,
+    added: &Arc<std::sync::Mutex<Vec<String>>>,
+) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
++ Send
++ Sync
++ 'static {
+    let (agent, seen, added) = (agent.clone(), seen.clone(), added.clone());
+    move |start: ToolStart| {
+        let (agent, seen, added) = (agent.clone(), seen.clone(), added.clone());
+        Box::pin(async move {
+            let dir = start.dir.clone().unwrap_or_default();
+            if let Ok(mut all) = seen.lock() {
+                all.push(SeenReview {
+                    dir_was_there: dir.is_dir(),
+                    dir_was_empty: std::fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_none()),
+                });
+            }
+            let made = agent
+                .upheap_with_stdin(
+                    &start,
+                    &[
+                        "item",
+                        "add",
+                        "--heap",
+                        HEAP,
+                        "--task",
+                        "--context-file",
+                        "-",
+                        "-q",
+                        "Add to the context: certs rotate with make rotate-certs",
+                    ],
+                    "The run searched for ten minutes.\n",
+                )
+                .await;
+            let key = made.stdout.trim().to_owned();
+            if let Ok(mut all) = added.lock() {
+                all.push(key.clone());
+            }
+            Ok(ToolReport {
+                cost_usd: Some(0.05),
+                last_message: Some(format!("Added: {key}")),
+                ..ToolReport::default()
+            })
+        })
+    }
+}
+
+fn env_of<'a>(start: &'a ToolStart, name: &str) -> Option<&'a str> {
+    start
+        .env
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+#[gtest]
+#[tokio::test]
+async fn after_a_reached_run_a_review_starts_in_an_empty_directory_and_files_a_task_for_the_item() -> Result<()> {
+    // Arrange
+    let (server, ada, cli, note) = with_prepared_note().await?;
+    let (seen, added) = (Arc::default(), Arc::default());
+    let tool = run_and_review(reaching_run(&cli.agent()), adding_review(&cli.agent(), &seen, &added));
+
+    // Act
+    let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let starts = tool.starts();
+    expect_that!(starts.len(), eq(2));
+    let (run, review) = (&starts[0], &starts[1]);
+    expect_that!(review.access, eq(Access::Review));
+    expect_that!(env_of(review, "UPHEAP_REVIEW"), eq(env_of(run, "UPHEAP_RUN")));
+    expect_that!(env_of(review, "UPHEAP_RUN"), none());
+    expect_that!(env_of(review, "UPHEAP_HEAP"), some(eq(HEAP)));
+    expect_that!(review.brief, starts_with("You are reviewing one agent run in Upheap"));
+    expect_that!(
+        review.brief,
+        contains_substring(
+            "Looking for how the certs are rotated.\n> Bash: grep -rn rotate-certs .\ninfra/Makefile:3: rotate-certs:\n"
+        )
+    );
+    expect_that!(review.brief, contains_substring(format!("Item: {note} in {HEAP}")));
+    expect_that!(review.brief, contains_substring("How it ended: reached"));
+    expect_that!(
+        review
+            .log
+            .as_ref()
+            .and_then(|log| log.file_name())
+            .and_then(|name| name.to_str())
+            .map(str::to_owned),
+        some(eq(&format!(
+            "{}.review.jsonl",
+            env_of(run, "UPHEAP_RUN").unwrap_or_default()
+        )))
+    );
+    let seen = seen.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
+    expect_that!(seen.len(), eq(1));
+    expect_that!(seen[0].dir_was_there, eq(true));
+    expect_that!(seen[0].dir_was_empty, eq(true));
+    let added: Vec<String> = added.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
+    let task = server.read_item(&ada, HEAP, &added[0]).await?;
+    expect_that!(task["kind"], eq("task"));
+    expect_that!(task["origin"]["key"], eq(note.as_str()));
+    expect_that!(
+        lines_with(&outcome.stdout, "review:"),
+        elements_are![matches_regex(format!(
+            r"^\d\d:\d\d  {note}  review: added {}  \$0\.05$",
+            added[0]
+        ))]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_failed_run_is_reviewed_too() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let tool = run_and_review(
+        |_| async {
+            Ok(ToolReport {
+                failure: Some("claude exited with code 1.".to_owned()),
+                ..ToolReport::default()
+            })
+        },
+        |_| async {
+            Ok(ToolReport {
+                cost_usd: Some(0.03),
+                last_message: Some("Nothing to add.".to_owned()),
+                ..ToolReport::default()
+            })
+        },
+    );
+
+    // Act
+    let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(2));
+    expect_that!(
+        tool.starts()[1].brief,
+        contains_substring("Failure: claude exited with code 1.")
+    );
+    expect_that!(
+        lines_with(&outcome.stdout, "review:"),
+        elements_are![matches_regex(format!(
+            r"^\d\d:\d\d  {note}  review: nothing to add  \$0\.03$"
+        ))]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_that_hit_the_usage_limit_is_not_reviewed() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let tool = run_and_review(
+        |_| async {
+            Ok(ToolReport {
+                limit: Some(UsageLimit {
+                    resets_at: None,
+                    window: None,
+                }),
+                ..ToolReport::default()
+            })
+        },
+        |_| async { Ok(ToolReport::default()) },
+    );
+
+    // Act
+    let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn with_no_review_a_run_is_not_reviewed() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+
+    // Act
+    let outcome = cli
+        .run_work(&["work", "run", "--tool", "claude", "--once", "--no-review"], &tool)
+        .await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_the_person_stopped_with_a_second_ctrl_c_is_not_reviewed() -> Result<()> {
+    // Arrange: a run that never ends on its own.
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let entered = Arc::new(Notify::new());
+    let tool = {
+        let entered = entered.clone();
+        run_and_review(
+            move |_| {
+                let entered = entered.clone();
+                async move {
+                    entered.notify_one();
+                    std::future::pending::<Result<ToolReport, ToolError>>().await
+                }
+            },
+            |_| async { Ok(ToolReport::default()) },
+        )
+    };
+    let (interrupt, interrupts) = unbounded_channel();
+    let (stdout, stderr) = (Buffer::default(), Buffer::default());
+
+    // Act
+    let looping = cli.run_work_watched(REVIEWED_LOOP, &tool, interrupts, &stdout, &stderr);
+    let pressing = async {
+        entered.notified().await;
+        interrupt.send(Interrupt::CtrlC)?;
+        wait_until("the stopping note", || {
+            stderr.contents().contains("Stopping after this run.")
+        })
+        .await?;
+        interrupt.send(Interrupt::CtrlC)?;
+        anyhow::Ok(())
+    };
+    let (outcome, pressed) = tokio::join!(looping, pressing);
+
+    // Assert
+    pressed?;
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn after_one_ctrl_c_the_run_that_ends_is_not_reviewed() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let tool = {
+        let (agent, entered, release) = (cli.agent(), entered.clone(), release.clone());
+        run_and_review(
+            move |start| {
+                let (agent, entered, release) = (agent.clone(), entered.clone(), release.clone());
+                async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                    Ok(ToolReport::default())
+                }
+            },
+            |_| async { Ok(ToolReport::default()) },
+        )
+    };
+    let (interrupt, interrupts) = unbounded_channel();
+    let (stdout, stderr) = (Buffer::default(), Buffer::default());
+
+    // Act
+    let looping = cli.run_work_watched(REVIEWED_LOOP, &tool, interrupts, &stdout, &stderr);
+    let pressing = async {
+        entered.notified().await;
+        interrupt.send(Interrupt::CtrlC)?;
+        wait_until("the stopping note", || {
+            stderr.contents().contains("Stopping after this run.")
+        })
+        .await?;
+        release.notify_one();
+        anyhow::Ok(())
+    };
+    let (outcome, pressed) = tokio::join!(looping, pressing);
+
+    // Assert
+    pressed?;
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_review_that_fails_says_so_with_its_log_and_the_loop_exits_cleanly() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let tool = run_and_review(reaching_run(&cli.agent()), |_| async {
+        Ok(ToolReport {
+            cost_usd: Some(0.41),
+            failure: Some("claude exited with code 1: boom".to_owned()),
+            ..ToolReport::default()
+        })
+    });
+
+    // Act
+    let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    let run_id = env_of(&tool.starts()[0], "UPHEAP_RUN").unwrap_or_default().to_owned();
+    expect_that!(
+        lines_with(&outcome.stdout, "review failed:"),
+        elements_are![matches_regex(format!(
+            r"^\d\d:\d\d  {note}  review failed: claude exited with code 1: boom  \$0\.41$"
+        ))]
+    );
+    expect_that!(
+        lines_with(&outcome.stdout, "Log: "),
+        elements_are![ends_with(format!("runs/{run_id}.review.jsonl"))]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly() -> Result<()> {
+    // Arrange: the run starts its own review by hand once it has said reached, so the loop's start finds one.
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let tool = {
+        let agent = cli.agent();
+        run_and_review(
+            move |start| {
+                let agent = agent.clone();
+                async move {
+                    let item = item_key_of(&start);
+                    agent
+                        .upheap_with_stdin(
+                            &start,
+                            &["item", "edit", &item, "--context-file", "-", "-q"],
+                            "Context.\n",
+                        )
+                        .await;
+                    agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                    let run = env_of(&start, "UPHEAP_RUN").unwrap_or_default().to_owned();
+                    agent.upheap_outside(&start, &["work", "review-start", &run]).await;
+                    Ok(ToolReport::default())
+                }
+            },
+            |_| async { Ok(ToolReport::default()) },
+        )
+    };
+
+    // Act
+    let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(1));
+    expect_that!(
+        lines_with(&outcome.stderr, "couldn't start the review"),
+        elements_are![matches_regex(format!(
+            r"^\d\d:\d\d  {note}  warning: couldn't start the review: This run already has a review\..*$"
+        ))]
+    );
+    expect_that!(lines_with(&outcome.stdout, "review"), is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_review_model_reaches_the_review_and_the_run_keeps_the_model() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+
+    // Act
+    let outcome = cli
+        .run_work(
+            &[
+                "work",
+                "run",
+                "--tool",
+                "claude",
+                "--once",
+                "--model",
+                "opus",
+                "--review-model",
+                "haiku",
+            ],
+            &tool,
+        )
+        .await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts()[0].model.as_deref(), some(eq("opus")));
+    expect_that!(tool.starts()[1].model.as_deref(), some(eq("haiku")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn without_a_review_model_the_review_uses_the_runs_model() -> Result<()> {
+    // Arrange
+    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+
+    // Act
+    let outcome = cli
+        .run_work(&["work", "run", "--tool", "claude", "--once", "--model", "opus"], &tool)
+        .await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts()[1].model.as_deref(), some(eq("opus")));
     Ok(())
 }

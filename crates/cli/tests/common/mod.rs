@@ -1039,6 +1039,16 @@ impl Agent {
 
     /// [`Agent::upheap`], with `stdin` for a `-` file.
     pub async fn upheap_with_stdin(&self, start: &ToolStart, args: &[&str], stdin: &str) -> Outcome {
+        self.upheap_as(start, args, stdin, true).await
+    }
+
+    /// Runs `upheap <args>` as the person at the same machine would, outside the run `start` belongs to: the server and
+    /// heap are the run's, but neither `UPHEAP_RUN` nor `UPHEAP_REVIEW` is set.
+    pub async fn upheap_outside(&self, start: &ToolStart, args: &[&str]) -> Outcome {
+        self.upheap_as(start, args, "", false).await
+    }
+
+    async fn upheap_as(&self, start: &ToolStart, args: &[&str], stdin: &str, in_run: bool) -> Outcome {
         let var = |name: &str| {
             start
                 .env
@@ -1047,7 +1057,8 @@ impl Agent {
                 .map(|(_, value)| value.clone())
         };
         let mut env = self.env.clone();
-        env.run = var("UPHEAP_RUN");
+        env.run = var("UPHEAP_RUN").filter(|_| in_run);
+        env.review = var("UPHEAP_REVIEW").filter(|_| in_run);
         env.server = var("UPHEAP_SERVER");
         env.heap = var("UPHEAP_HEAP");
         let (stdout, stderr) = (Buffer::default(), Buffer::default());

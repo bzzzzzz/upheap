@@ -7,6 +7,7 @@
 
 mod brief;
 pub mod claim;
+mod condense;
 pub mod finish;
 pub mod hand_back;
 pub mod heaps;

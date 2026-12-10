@@ -741,6 +741,28 @@ async fn a_re_login_that_fails_leaves_the_earlier_sign_in_working() -> Result<()
 
 #[gtest]
 #[tokio::test]
+async fn inside_a_review_a_flag_naming_another_server_is_refused_before_any_request() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    cli.env.review = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
+    let other = OtherServer::listen()?;
+
+    // Act
+    let listed = cli
+        .run(&["item", "list", "--heap", "ada/personal", "--server", &other.url])
+        .await;
+
+    // Assert
+    expect_that!(listed.exited(2), eq(true));
+    expect_that!(listed.stderr, contains_substring("isn't this run's server"));
+    expect_that!(other.was_reached(), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn inside_a_run_a_flag_naming_another_server_is_refused_before_any_request() -> Result<()> {
     // Arrange
     let server = TestServer::start().await?;

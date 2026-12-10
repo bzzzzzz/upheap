@@ -666,3 +666,31 @@ async fn adding_to_a_preparing_heap_your_agent_doesnt_take_work_from_warns_and_a
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn in_a_review_a_context_file_outside_the_working_directory_is_refused_and_nothing_is_added() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let (ada, _items) = ada_with_items(&server).await?;
+    let mut cli = cli_in_heap(&server, &ada).await?;
+    let work = tempfile::tempdir()?;
+    let elsewhere = tempfile::tempdir()?;
+    let secret = elsewhere.path().join("secret.txt");
+    std::fs::write(&secret, "hunter2\n")?;
+    let secret = secret.to_string_lossy().into_owned();
+    cli.env.review = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
+    cli.env.working_dir = Some(work.path().to_path_buf());
+    let before = item_count(&server, &ada).await?;
+
+    // Act
+    let refused = cli
+        .run(&["item", "add", "Docs: leak", "--task", "--context-file", &secret])
+        .await;
+
+    // Assert
+    expect_that!(refused.exited(2), eq(true));
+    expect_that!(refused.stderr, contains_substring("working directory"));
+    expect_that!(item_count(&server, &ada).await?, eq(before));
+    Ok(())
+}

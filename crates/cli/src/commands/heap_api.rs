@@ -298,12 +298,12 @@ pub(crate) enum RunPathError {
     Unreadable(std::io::Error),
 }
 
-/// The path to read for the file `path`. Outside a run, `path` as it is. In a run, the canonical path of `path`
+/// The path to read for the file `path`. Outside a run or a review, `path` as it is. In a run or a review, the canonical path of `path`
 /// (relative to the working directory), which must be under the working directory: a `..` or a symlink that leads
 /// out of it is refused. Reading the canonical path, not `path`, closes the ordinary symlink case; a file swapped for
 /// a symlink between this check and the read is not handled.
 pub(crate) fn run_readable(path: &Path, env: &Environment) -> Result<PathBuf, RunPathError> {
-    if env.run.is_none() {
+    if env.run.is_none() && env.review.is_none() {
         return Ok(path.to_path_buf());
     }
     let dir = env.working_dir.as_deref();

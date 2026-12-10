@@ -24,8 +24,8 @@ const USD_PER_NANO_AIU: f64 = 1e-11;
 ///
 /// `Prepare` may use the web; reads under the directory it runs in need no rule. `Do` has file edits accepted, and
 /// every other command follows the person's own saved Copilot approvals. In a directory made for the run
-/// (`own_directory`), both may use any tool and the web. The person's own `allow` rules come right after, each as one
-/// `--allow-tool=<rule>` argument, so a rule that starts with `-` or holds a space isn't split, and the flag's
+/// (`own_directory`), both may use any tool and the web; `Review` gets what `Prepare` does and never that. The
+/// person's own `allow` rules come right after, each as one `--allow-tool=<rule>` argument, so a rule that starts with `-` or holds a space isn't split, and the flag's
 /// several values can't swallow what follows.
 ///
 /// A `model` goes in as `--model <model>`, as given, after the four leading flags.
@@ -40,12 +40,12 @@ pub(super) fn arguments(access: Access, own_directory: bool, allow: &[String], m
     arguments.push("--allow-tool=shell(upheap:*)".to_owned());
     arguments.push(
         match access {
-            Access::Prepare => "--allow-all-urls",
+            Access::Prepare | Access::Review => "--allow-all-urls",
             Access::Do => "--allow-tool=write",
         }
         .to_owned(),
     );
-    if own_directory {
+    if own_directory && access != Access::Review {
         arguments.extend(["--allow-all-tools", "--allow-all-urls"].map(str::to_owned));
     }
     arguments.extend(allow.iter().map(|rule| format!("--allow-tool={rule}")));
@@ -203,6 +203,16 @@ mod tests {
             expected.extend(denies);
 
             expect_that!(arguments(access, true, &[], None), eq(&expected));
+        }
+    }
+
+    #[gtest]
+    fn a_review_gets_the_arguments_for_preparing_and_never_the_wide_rules_in_a_directory() {
+        for own_directory in [false, true] {
+            expect_that!(
+                arguments(Access::Review, own_directory, &[], None),
+                eq(&arguments(Access::Prepare, false, &[], None))
+            );
         }
     }
 

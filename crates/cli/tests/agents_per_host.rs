@@ -9,7 +9,7 @@ use common::{HEAP, StandIn, TestCli, TestServer, TestUser, cli_in_heap, key, lin
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--once"];
+const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
 const HOUSE: &str = "ada/house";
 
 fn idle_agent() -> StandIn {

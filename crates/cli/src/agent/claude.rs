@@ -20,6 +20,7 @@ use crate::output::shorten;
 /// other command follows the allow rules in the person's own and the project's Claude settings.
 ///
 /// In a directory made for the run (`own_directory`), both get [`IN_OWN_DIRECTORY`] too: any command, edit and read.
+/// `Review` gets what `Prepare` does and never the wide rules: its directory is empty and belongs to no item.
 /// The rules go on the command line because Claude ignores the allow rules of a settings file in a directory nobody
 /// has trusted, which a new directory never is.
 ///
@@ -47,7 +48,7 @@ pub(super) fn arguments<'a>(
     }
     arguments.push("--permission-mode");
     match access {
-        Access::Prepare => {
+        Access::Prepare | Access::Review => {
             arguments.extend(["dontAsk", "--allowedTools"]);
             arguments.extend(UPHEAP_COMMANDS);
             arguments.extend(["Read(./**)", "Grep(./**)", "Glob(./**)", "WebFetch", "WebSearch"]);
@@ -57,7 +58,7 @@ pub(super) fn arguments<'a>(
             arguments.extend(UPHEAP_COMMANDS);
         }
     }
-    if own_directory {
+    if own_directory && access != Access::Review {
         arguments.extend(IN_OWN_DIRECTORY);
     }
     arguments.extend(allow.iter().map(String::as_str));
@@ -381,6 +382,16 @@ mod tests {
 
             // The wide rules follow the narrow ones, so they are still values of `--allowedTools`.
             expect_that!(arguments(access, true, &[], None), eq(&expected));
+        }
+    }
+
+    #[gtest]
+    fn a_review_gets_the_arguments_for_preparing_and_never_the_wide_rules_in_a_directory() {
+        for own_directory in [false, true] {
+            expect_that!(
+                arguments(Access::Review, own_directory, &[], None),
+                eq(&arguments(Access::Prepare, false, &[], None))
+            );
         }
     }
 

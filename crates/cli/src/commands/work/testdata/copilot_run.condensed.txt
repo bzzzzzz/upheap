@@ -1,0 +1,39 @@
+I'll start by finding where the certificate settings live.
+> bash: grep -rn cert_ttl . | head -100
+src/module_1.rs:3: match found in a helper
+src/module_2.rs:6: match found in a helper
+src/module_3.rs:9: match found in a helper
+src/module_4.rs:12: match found in a helper
+src/module_5.rs:15: match found in a helper
+src/module_6.rs:18: match found in a helper
+src/module_7.rs:21: match found in a helper
+src/module_8.rs:24: match found in a helper
+src/module_9.rs:27: match found in a helper
+src/module_10.rs:30: match found in a helper
+src/module_11.rs:33: match found in a helper
+src/module_12.rs:36: match found in a helper
+src/module_13.rs:39: match found in a helper
+src/module_14.rs:42: match found in a helper
+src/module_15.rs:45: match found in a helper
+src/module_16.rs:48: match found in a helper
+src/module_17.rs:51: match found in a helper
+src/module_18.rs:54: match found in a helper
+src/module_19.rs:57: match found in a helper
+src/module_20.rs:60: match found in a helper
+[… 10 lines cut …]
+src/module_31.rs:93: match found in a helper
+src/module_32.rs:96: match found in a helper
+src/module_33.rs:99: match found in a helper
+src/module_34.rs:102: match found in a helper
+src/module_35.rs:105: match found in a helper
+src/module_36.rs:108: match found in a helper
+src/module_37.rs:111: match found in a helper
+src/module_38.rs:114: match found in a helper
+src/module_39.rs:117: match found in a helper
+src/module_40.rs:120: match found in a helper
+> view: {"path":"docs/ops.md"}
+# Ops
+The certs are rotated with `make rotate-certs`.
+> bash: cd infra && make rotate-certs
+rotated 3 certificates
+The certificates are rotated.
