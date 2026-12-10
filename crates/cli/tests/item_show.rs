@@ -176,6 +176,20 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
     .await;
     cli.run(&["work", "finish", "--cost-usd", "0.31"]).await;
     cli.env.run = None;
+    let run = claimed.stdout.trim().to_owned();
+    cli.run(&["work", "review-start", &run]).await;
+    cli.run(&[
+        "work",
+        "review-finish",
+        &run,
+        "--cost-usd",
+        "0.09",
+        "--model",
+        "claude-sonnet-4-5",
+        "--link",
+        "https://example.test/pull/13",
+    ])
+    .await;
 
     // Act
     let shown = cli.run(&["item", "show", &worked, "--history"]).await;
@@ -185,7 +199,7 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
     expect_that!(shown.exited(0), eq(true));
     let (_, runs) = shown
         .stdout
-        .split_once("\nRuns 1 · $0.31\n")
+        .split_once("\nRuns 1 · $0.40\n")
         .context("a Runs section")?;
     let mut lines = runs.lines();
     expect_that!(
@@ -198,6 +212,8 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
     );
     expect_that!(lines.next(), some(eq("    Wrote the context")));
     expect_that!(lines.next(), some(eq("    https://example.test/pull/12")));
+    expect_that!(lines.next(), some(eq("    review  claude-sonnet-4-5  $0.09")));
+    expect_that!(lines.next(), some(eq("      https://example.test/pull/13")));
     expect_that!(without.stdout, not(contains_substring("Runs")));
     // The agent's edit reads as the agent's; Ada's own send reads as hers.
     let (_, history) = shown.stdout.split_once("\nHistory\n").context("a History section")?;

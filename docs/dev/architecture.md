@@ -877,6 +877,14 @@ principles; the commands and flags are in `upheap --help`. This section is how i
      output for 30 minutes uses the monotonic clock on purpose, since a sleeping tool isn't a silent one.
    - **The tool's stream stays local.** It is read for the cost, the model and the usage limit, kept in the run's
      log, and never sent to the server.
+   - **A review after each run.** The tool's stream stays on the machine, so the review is a second short pass of
+     the same tool, started by the loop, reading the run's log cut down to the agent's own words and the commands'
+     short results, with its `Learned:` lines first. It writes only through the server's review grant (Data model,
+     runs). By default it runs in an empty directory with `upheap` and only what the person allows a preparing run,
+     no web unless allowed, since the log may hold injected text or a secret a command printed. Under `--root`, when
+     the item's directory holds clones, it runs with a doing run's access in a temp directory outside the item's,
+     holding fresh worktrees of those clones, so it can open a docs pull request without touching the item's work;
+     the loop removes the worktrees after and ends what it left running.
    - **Permissions are narrow by default.** The tool gets what its goal needs, the person's own settings decide the
      rest, and the server refuses whatever lies outside the run's item. `upheap auth` and `upheap heap use` are
      denied last, since they write on the person's machine and a deny wins over every allow. In a directory made

@@ -3718,7 +3718,7 @@ export interface components {
             runs_without_cost: number;
             /**
              * Format: double
-             * @description What the runs that started cost, in US dollars. A run with no cost adds nothing.
+             * @description What the runs that started and their reviews cost, in US dollars. A run with no cost adds nothing.
              */
             spend_usd: number;
         };
@@ -4503,8 +4503,8 @@ export interface components {
             runs: components["schemas"]["ItemRun"][] | null;
             /**
              * Format: double
-             * @description What the runs cost in US dollars: the sum of those that reported a cost. `null` in the ranked list and the
-             *     closed list, and when no run has a cost.
+             * @description What the runs and their reviews cost in US dollars: the sum of those that reported a cost. `null` in the
+             *     ranked list and the closed list, and when no run or review has a cost.
              */
             runs_cost_usd: number | null;
             stage?: null | components["schemas"]["Stage"];
@@ -4713,6 +4713,7 @@ export interface components {
              *     `handed_back`.
              */
             result?: string | null;
+            review?: null | components["schemas"]["RunReview"];
             /**
              * Format: int64
              * @description UTC milliseconds: when the run was claimed.

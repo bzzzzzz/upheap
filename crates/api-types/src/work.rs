@@ -225,6 +225,8 @@ pub struct ItemRunDto {
     pub failure: Option<String>,
     /// What the run cost in US dollars; `null` when it wasn't reported.
     pub cost_usd: Option<f64>,
+    /// The run's review; `null` when it has none.
+    pub review: Option<RunReviewDto>,
 }
 
 /// A claim: the run started on the first item of the queue.

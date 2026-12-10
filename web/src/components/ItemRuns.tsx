@@ -27,11 +27,27 @@ const startTitle = (run: ItemRun) =>
     ? `Started ${new Date(run.started_at).toLocaleString()}`
     : `Tool started ${new Date(run.tool_started_at).toLocaleString()}`;
 
+/** A pull request or other link a run or its review left. */
+function RunLink({ href }: { href: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-xs break-all text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+    >
+      ↗ {href.replace(/^https?:\/\//, "")}
+    </a>
+  );
+}
+
 /**
  * An item's runs (ux.md, The item): a folded section after the questions, shown only when the item has runs. Opened,
  * a row for each run, newest first: when it started, from where to where, how it ended, the tool and model that ran
- * it when recorded, and what it cost, and under it the result or the failure and the links. Read-only for every role, so it has no actions. Nothing is fetched
- * here: `item` is a single-item response, the only kind that carries the runs.
+ * it when recorded, and what it cost, and under it the result or the failure and the links, then, when the run was
+ * reviewed, a line for the review (its model, whether it failed or is running, its cost) and its links. The heading's
+ * total includes the reviews. Read-only for every role, so it has no actions. Nothing is fetched here: `item` is a
+ * single-item response, the only kind that carries the runs.
  */
 export function ItemRuns({ item }: { item: Item }) {
   const runs = item.runs ?? [];
@@ -79,16 +95,27 @@ export function ItemRuns({ item }: { item: Item }) {
                   <p className="text-xs break-words text-ink-soft">{run.result ?? run.failure}</p>
                 )}
                 {run.links.map((link) => (
-                  <a
-                    key={link}
-                    href={link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs break-all text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
-                  >
-                    ↗ {link.replace(/^https?:\/\//, "")}
-                  </a>
+                  <RunLink key={link} href={link} />
                 ))}
+                {run.review && (
+                  <>
+                    <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-ink-soft">
+                      <span>Review</span>
+                      {run.review.model && <span className="break-all">{run.review.model}</span>}
+                      {run.review.failure ? (
+                        <span className="break-words">failed: {run.review.failure}</span>
+                      ) : (
+                        run.review.ended_at == null && <span>running</span>
+                      )}
+                      {run.review.cost_usd != null && (
+                        <span className="ml-auto tabular-nums">{usd(run.review.cost_usd)}</span>
+                      )}
+                    </p>
+                    {run.review.links.map((link) => (
+                      <RunLink key={link} href={link} />
+                    ))}
+                  </>
+                )}
               </li>
             );
           })}

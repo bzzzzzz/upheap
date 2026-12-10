@@ -70,7 +70,7 @@ impl Team {
     }
 
     /// Sends the item to an agent, and has a run on it reach its goal or not, then finish with `finish`.
-    async fn run(&self, heap: usize, item: &Value, reached: bool, finish: Value) -> Result<()> {
+    async fn run(&self, heap: usize, item: &Value, reached: bool, finish: Value) -> Result<String> {
         let item_url = self.app.item_url(item["id"].as_str().context("no id")?).await?;
         let sent = self
             .app
@@ -92,7 +92,7 @@ impl Team {
             )
             .await?;
         anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
-        let run = claimed.body["run"]["id"].as_str().context("no run")?;
+        let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
         if reached {
             let said = self
                 .app
@@ -115,6 +115,26 @@ impl Team {
             )
             .await?;
         anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        Ok(run)
+    }
+
+    /// Reviews a run that ended, and records what the review cost.
+    async fn review(&self, run: &str, cost_usd: f64) -> Result<()> {
+        for (verb, body) in [
+            ("review", None),
+            ("review/finish", Some(json!({ "cost_usd": cost_usd }))),
+        ] {
+            let sent = self
+                .app
+                .send(
+                    Method::POST,
+                    &format!("/api/v1/work/runs/{run}/{verb}"),
+                    Some(&self.session),
+                    body,
+                )
+                .await?;
+            anyhow::ensure!(sent.status == StatusCode::OK, "{verb} failed: {}", sent.body);
+        }
         Ok(())
     }
 
@@ -164,13 +184,15 @@ fn as_numbers(values: Vec<Value>) -> Vec<f64> {
 #[tokio::test]
 async fn a_team_reads_what_happened_by_day_for_all_heaps_and_for_one() -> Result<()> {
     // Arrange: one item in each heap on the first day; on the second, one more in the first, a run that reached with
-    // a cost and closed its item done, a won't do, and a failed run in the second heap that reported no cost.
+    // a cost and a review with a cost, and closed its item done, a won't do, and a failed run in the second heap that
+    // reported no cost.
     let t = team().await?;
     let reached = t.add(0, "Rotate keys").await?;
     t.add(1, "Water plants").await?;
     t.app.clock.advance(Duration::from_days(1));
     let wont_do = t.add(0, "Paint the shed").await?;
-    t.run(0, &reached, true, json!({ "cost_usd": 0.5 })).await?;
+    let run = t.run(0, &reached, true, json!({ "cost_usd": 0.5 })).await?;
+    t.review(&run, 0.25).await?;
     let reached = t
         .app
         .send(
@@ -209,16 +231,16 @@ async fn a_team_reads_what_happened_by_day_for_all_heaps_and_for_one() -> Result
     );
     expect_that!(
         as_numbers(figures(&buckets[6])),
-        eq(&[0.5, 1.0, 2.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].to_vec())
+        eq(&[0.75, 1.0, 2.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].to_vec())
     );
     expect_that!(
         as_numbers(figures(&all.body["totals"])),
-        eq(&[0.5, 1.0, 4.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].to_vec())
+        eq(&[0.75, 1.0, 4.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].to_vec())
     );
 
     expect_that!(
         as_numbers(figures(&first.body["totals"])),
-        eq(&[0.5, 0.0, 2.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0].to_vec())
+        eq(&[0.75, 0.0, 2.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0].to_vec())
     );
     expect_that!(
         as_numbers(figures(&second.body["totals"])),
