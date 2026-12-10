@@ -758,7 +758,7 @@ mod tests {
 
             expect_that!(
                 brief,
-                contains_substring("one line in your message that starts with `Learned:`"),
+                contains_substring("message that starts with Learned:, with the fact"),
                 "{goal:?}"
             );
         }

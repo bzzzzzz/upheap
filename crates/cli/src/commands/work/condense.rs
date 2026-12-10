@@ -8,7 +8,8 @@ use crate::agent::Tool;
 use crate::output::shorten;
 
 /// The most characters the condensed log holds. Over it, the start and the end are kept, since a run states what it
-/// is after at the start and ends in what it found.
+/// is after at the start and ends in what it found. The gathered `Learned:` lines come on top of it, up to about
+/// [`MAX_LEARNED_LINES`] × [`LEARNED_LINE_CHARS`] more.
 const MAX_CONDENSED_CHARS: usize = 150_000;
 
 /// How many characters of the start are kept when the log is over [`MAX_CONDENSED_CHARS`].
@@ -27,7 +28,8 @@ const RESULT_LINE_CHARS: usize = 300;
 const RESULT_START_LINES: usize = 20;
 const RESULT_END_LINES: usize = 10;
 
-/// The most `Learned:` lines gathered at the top; the rest stay where they are in the log.
+/// The most `Learned:` lines gathered at the top: the first ones, as a run that writes more is unlikely to be making
+/// each count. The rest stay where they are in the log, unless the cap cut them.
 const MAX_LEARNED_LINES: usize = 30;
 
 /// The most characters of one gathered `Learned:` line.
@@ -85,13 +87,15 @@ pub(super) fn condense(log: &str, tool: Tool) -> String {
     format!("{}\n\n{text}", gathered(&learned))
 }
 
-/// `line` as `Learned: <what>` when it is one of the agent's notes, written plain or with Markdown around the word
-/// (`**Learned:**`, `- Learned:`).
+/// `line` as `Learned: <what>` when it is one of the agent's notes, written plain, in any case, or with Markdown around
+/// the word (`**Learned:**`, `- Learned:`, `1. Learned:`, `### Learned:`, `` `Learned:` ``).
 fn learned_line(line: &str) -> Option<String> {
-    let marks = ['*', '_', '-', '>', ' ', '\t'];
-    let rest = line.trim_start_matches(marks).strip_prefix("Learned")?;
-    let rest = rest.trim_start_matches(['*', '_']).strip_prefix(':')?;
-    let what = rest.trim_start_matches(['*', '_']).trim();
+    let start = line.trim_start_matches(|c: char| c.is_ascii_digit() || "*_-+>#.)` \t".contains(c));
+    let word = start.get(..7).filter(|word| word.eq_ignore_ascii_case("learned"))?;
+    let rest = start[word.len()..]
+        .trim_start_matches(['*', '_', '`'])
+        .strip_prefix(':')?;
+    let what = rest.trim_start_matches(['*', '_', '`']).trim();
     (!what.is_empty()).then(|| format!("Learned: {what}"))
 }
 
@@ -107,19 +111,26 @@ fn gathered(learned: &[String]) -> String {
     );
     if learned.len() > MAX_LEARNED_LINES {
         let more = learned.len() - MAX_LEARNED_LINES;
-        lines.push(format!("[… {more} more Learned: lines, in the log below …]"));
+        lines.push(format!("[… {more} more Learned: lines, not gathered …]"));
     }
     lines.join("\n")
 }
 
-/// What a Claude event keeps: the text and tool use of an assistant message, the results in a user message.
+/// What a Claude event keeps: the text and tool use of an assistant message, the results in a user message. A
+/// subagent's message (one with a `parent_tool_use_id`) is kept, but not as the agent's own text: a subagent never
+/// had the brief, and may repeat what it read.
 fn claude_parts(event: &Value) -> Vec<Part> {
     let blocks = event
         .pointer("/message/content")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
+    let by_subagent = event.get("parent_tool_use_id").is_some_and(|parent| !parent.is_null());
     match event.get("type").and_then(Value::as_str) {
-        Some("assistant") => blocks.iter().filter_map(claude_assistant_block).collect(),
+        Some("assistant") => blocks
+            .iter()
+            .filter_map(claude_assistant_block)
+            .map(|part| if by_subagent { Part::other(part.text) } else { part })
+            .collect(),
         Some("user") => blocks.iter().filter_map(claude_result_block).collect(),
         _ => Vec::new(),
     }
@@ -386,7 +397,8 @@ mod tests {
 
     #[gtest]
     fn learned_lines_are_found_with_markdown_around_them_and_written_plain() {
-        let text = "**Learned:** one\n- Learned: two\n  _Learned_: three\nLearned:\nI Learned: nothing\nLearned that\nLearned:four";
+        let text = "**Learned:** one\n- Learned: two\n  _Learned_: three\nLearned:\nI Learned: nothing\nLearned that\n\
+                    Learned:four\n1. Learned: five\n### Learned: six\n`Learned:` seven\nlearned: eight\nLearn: no\nLearnedness: no";
 
         expect_that!(
             learned_lines(text),
@@ -394,7 +406,11 @@ mod tests {
                 eq("Learned: one"),
                 eq("Learned: two"),
                 eq("Learned: three"),
-                eq("Learned: four")
+                eq("Learned: four"),
+                eq("Learned: five"),
+                eq("Learned: six"),
+                eq("Learned: seven"),
+                eq("Learned: eight"),
             ]
         );
     }
@@ -416,7 +432,31 @@ mod tests {
         expect_that!(lines[1], starts_with("Learned: fact 1 zzz"));
         expect_that!(lines[1].chars().count(), eq(LEARNED_LINE_CHARS));
         expect_that!(lines[30], starts_with("Learned: fact 30 "));
-        expect_that!(lines[31], eq("[… 2 more Learned: lines, in the log below …]"));
+        expect_that!(lines[31], eq("[… 2 more Learned: lines, not gathered …]"));
+    }
+
+    #[gtest]
+    fn a_subagents_text_and_a_commands_input_give_no_learned_lines() {
+        let log = "{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Learned: from a subagent\"}]}}\n\
+                   {\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"echo\\nLearned: in a command\"}}]}}\n\
+                   {\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Learned: mine\"}]}}\n";
+
+        let condensed = condense(log, Tool::Claude);
+
+        expect_that!(condensed, starts_with(format!("{LEARNED_INTRO}\nLearned: mine\n\n")));
+        expect_that!(condensed.matches("from a subagent").count(), eq(1));
+        expect_that!(condensed.matches("in a command").count(), eq(1));
+    }
+
+    #[gtest]
+    fn exactly_30_learned_lines_are_all_gathered_without_a_line_about_more() {
+        let log: String = (1..=30).map(|n| said(&format!("Learned: fact {n}"))).collect();
+
+        let condensed = condense(&log, Tool::Claude);
+        let (gathered, _) = condensed.split_once("\n\n").unwrap_or_default();
+
+        expect_that!(gathered.lines().count(), eq(31));
+        expect_that!(gathered, ends_with("Learned: fact 30"));
     }
 
     #[gtest]
