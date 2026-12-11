@@ -4,7 +4,7 @@ mod common;
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use common::{TestCli, TestServer};
 use domain::Timestamp;
 use googletest::prelude::*;
@@ -38,7 +38,7 @@ async fn server_with_jira() -> Result<TestServer> {
     let settings = JiraSettings::new(Arc::new(client), site);
     TestServer::start_configured(
         Arc::new(SystemRandom),
-        Timestamp::from_millis(1_800_000_000_000).expect("in range"),
+        Timestamp::from_millis(common::START).context("start in range")?,
         move |config| {
             config.tick = Some(TickSettings::new(TICK_TOKEN));
             config.jira = Some(settings);
@@ -102,7 +102,7 @@ async fn status_shows_the_account_after_a_tick() -> Result<()> {
     expect_that!(ticked["jobs"][0]["outcome"].as_str(), some(eq("ran")));
     expect_that!(human.exited(0), eq(true));
     expect_that!(human.stdout, contains_substring("Eugene Jay (557058:abc)"));
-    expect_that!(human.stdout, contains_substring("2027-01-15 08:00 UTC: ok"));
+    expect_that!(human.stdout, contains_substring("2027-01-01 12:00 UTC: ok"));
     expect_that!(json.exited(0), eq(true));
     expect_that!(body["check"]["status"].as_str(), some(eq("ok")));
     expect_that!(body["check"]["account"]["account_id"].as_str(), some(eq("557058:abc")));

@@ -2426,6 +2426,7 @@ dependencies = [
 name = "jira"
 version = "0.16.0"
 dependencies = [
+ "anyhow",
  "axum",
  "base64 0.22.1",
  "googletest",
