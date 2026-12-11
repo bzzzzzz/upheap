@@ -34,6 +34,35 @@ startup probe uses `/readyz`, so no traffic reaches an instance before its migra
 a second, mostly Neon waking; `--min-instances=1` removes them for about $5–10 a month if they turn out to bother
 people.
 
+### Scheduled work
+
+The server's scheduled work, such as checking the Jira account, runs when `POST /internal/tick` is called. Cloud Run
+has no background timers, so Cloud Scheduler calls it every minute. Each job decides itself whether it is due, so the
+schedule only sets how soon a fixed problem shows. The tick needs `UPHEAP_TICK_TOKEN`, and Jira needs its four
+settings ([configuration.md](configuration.md)); both tokens are secrets. One time:
+
+```sh
+openssl rand -hex 32 | gcloud secrets create upheap-tick-token --data-file=-
+printf '%s' "<the Jira API token>" | gcloud secrets create upheap-jira-token --data-file=-
+for SECRET in upheap-tick-token upheap-jira-token; do
+  gcloud secrets add-iam-policy-binding $SECRET \
+    --member=serviceAccount:$RUN_SA --role=roles/secretmanager.secretAccessor
+done
+gcloud run services update upheap --region=us-west1 \
+  --update-secrets=UPHEAP_TICK_TOKEN=upheap-tick-token:latest,UPHEAP_JIRA_API_TOKEN=upheap-jira-token:latest \
+  --update-env-vars=UPHEAP_JIRA_SITE=https://example.atlassian.net,UPHEAP_JIRA_EMAIL=bot@example.com,UPHEAP_JIRA_OWNER=owner@example.com
+
+# The scheduler's own call. The token is in the job's header; to keep it out of the shell history, read it
+# from the secret as below.
+gcloud scheduler jobs create http upheap-tick --location=us-west1 --schedule="* * * * *" \
+  --uri=https://upheap.barbashov.dev/internal/tick --http-method=POST \
+  --headers="Authorization=Bearer $(gcloud secrets versions access latest --secret=upheap-tick-token)"
+```
+
+After a rotation of the tick token, update the scheduler job with `gcloud scheduler jobs update http upheap-tick`.
+`upheap jira status` shows whether the last check passed. A call that answers `401` has the wrong token, and `404`
+means the service has no `UPHEAP_TICK_TOKEN`.
+
 ## Deploying
 
 [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml) deploys `main` after CI passes on it. CI runs on
@@ -393,7 +422,8 @@ gh api -X PUT repos/bzzzzzz/upheap/automated-security-fixes
 - **Several instances start at once.** Migrations run under a transaction-scoped advisory lock, so each is applied
   once ([architecture.md](../dev/architecture.md#configuration-and-deployment)). Nothing else needs coordinating between
   instances today.
-- **No work between requests.** Cloud Run pauses the CPU between requests. The server has no background timers;
-  any added later must be triggered by Cloud Scheduler calling an endpoint instead.
+- **No work between requests.** Cloud Run pauses the CPU between requests, so a timer in the server doesn't run
+  there. Scheduled work runs from the tick, which Cloud Scheduler calls every minute
+  ([Scheduled work](#scheduled-work)); without that job, none of it runs.
 - **Neon plan limits.** The free tier has about 0.5 GB of storage and a short restore window. Decide whether a paid
   plan is needed, and check the restore window, before real data goes in.

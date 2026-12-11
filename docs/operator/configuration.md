@@ -45,6 +45,12 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | `UPHEAP_PROXY_AUTH_CLI_ACCESS_TOKEN_HEADER` | `X-CLI-ACCESS-TOKEN` | The request header the command-line client sends its access token in, for a proxy that wants one. The server never reads it; it only tells the client the name. Blank, the client sends none. Needs `UPHEAP_PROXY_AUTH_CLI_CLIENT_ID`, or the server stops |
 | `UPHEAP_PROXY_AUTH_CLI_SCOPES` | `openid email profile offline_access` | The scopes the command-line client asks the provider for, separated by spaces. Needs `UPHEAP_PROXY_AUTH_CLI_CLIENT_ID`, or the server stops |
 | `UPHEAP_SCIM_TOKEN` | none | The bearer token the provider's SCIM client sends, at least 32 characters; make one with `openssl rand -hex 32`. Needs the provider or the sign-on proxy. Unset, there are no SCIM endpoints. See [Provisioning over SCIM](sign-in.md#provisioning-over-scim) |
+| `UPHEAP_TICK_TOKEN` | none | The bearer token a scheduler sends to `POST /internal/tick`, which runs the server's scheduled work; at least 32 characters, make one with `openssl rand -hex 32`. Unset, the endpoint doesn't exist. See [Scheduled work](operations.md#scheduled-work) |
+| `UPHEAP_TICK_INTERVAL_SECS` | none | Whole seconds, at least 1. Set, the server runs the scheduled work itself on that interval, for a server that isn't paused between requests. Unset, only a call to the endpoint runs it |
+| `UPHEAP_JIRA_SITE` | none | The Jira Cloud address, `https://example.atlassian.net`; must be `https://`. Set it with the next three, or none of the four. Needs `UPHEAP_TICK_TOKEN` or `UPHEAP_TICK_INTERVAL_SECS`, or the server stops: nothing would check the account |
+| `UPHEAP_JIRA_EMAIL` | none | The email of the Jira account the server signs in as |
+| `UPHEAP_JIRA_API_TOKEN` | none | An API token of that account, made at id.atlassian.com. The server checks at every tick that Jira accepts it; `upheap jira status` shows the result |
+| `UPHEAP_JIRA_OWNER` | none | The email of the person Jira work is done for. Only checked to be an email for now |
 | `UPHEAP_OPERATOR_CONTACT` | none | One line of plain text, at most 200 characters, shown on the sign-in, reset and team pages wherever they say to ask whoever runs the server, and in the mail that tells the old address it was changed: who that is and how to reach them, such as `Ask Sam in #it`. Public: anyone who opens the sign-in page sees it |
 
 ## Serving HTTPS
