@@ -7,11 +7,11 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use common::fake_jira::FakeJira;
 use common::{TestApp, TestResponse};
 use domain::permission::Permission;
 use domain::team::Role;
@@ -67,6 +67,8 @@ enum Target {
     HeapVersion,
     /// A heap of its own, so archiving it leaves the shared heap alone.
     FreshHeap,
+    /// The shared heap, linked to the fake Jira's epic.
+    LinkedHeap,
     OpenItem,
     ClosedItem,
     /// An open item in the shared heap, and a second heap of the team to move it to, in the request's body.
@@ -241,6 +243,8 @@ enum RequestBody {
     HeapContext,
     /// A new list of links for the heap.
     HeapLinks,
+    /// The key of the fake Jira's epic, to link the heap to.
+    LinkEpic,
     /// A new need weight for the heap.
     Weights,
     /// A new priority for the heap.
@@ -313,6 +317,12 @@ fn endpoints() -> Vec<Endpoint> {
     let configure = Heap {
         permission: ConfigureHeap,
         writes: true,
+    };
+    // Linking, unlinking and syncing need the owner of the server's Jira account, who is the shared team's admin,
+    // and ConfigureHeap. An archived heap doesn't refuse them.
+    let jira_owner = Heap {
+        permission: ConfigureHeap,
+        writes: false,
     };
     let team = |permission| Team { permission };
     let row = |method, path, access, target, body, success| Endpoint {
@@ -458,6 +468,30 @@ fn endpoints() -> Vec<Endpoint> {
             "/jira",
             SignedIn,
             Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::PUT,
+            "/teams/{team}/heaps/{heap}/jira",
+            jira_owner,
+            Target::Heap,
+            RequestBody::LinkEpic,
+            StatusCode::OK,
+        ),
+        row(
+            Method::DELETE,
+            "/teams/{team}/heaps/{heap}/jira",
+            jira_owner,
+            Target::LinkedHeap,
+            RequestBody::Empty,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/jira/sync",
+            jira_owner,
+            Target::LinkedHeap,
             RequestBody::Empty,
             StatusCode::OK,
         ),
@@ -1757,21 +1791,19 @@ struct World {
     heap_slug: String,
     /// Counter for names that must be unique: emails and tag names.
     unique_names: AtomicU32,
+    /// The fake Jira site, and the key of its epic.
+    _jira: FakeJira,
+    epic_key: String,
 }
 
 impl World {
     async fn build() -> Result<Self> {
-        // Jira is set up, at an address nothing answers on: reading `/jira` never calls it.
-        let site = "https://jira.invalid/";
-        let client = jira::Client::new(
-            url::Url::parse(site)?,
-            "bot@example.test".to_owned(),
-            "token".to_owned(),
-        )?;
-        let app = TestApp::start().await?.with_tick(
-            None,
-            Some(service::jira::JiraSettings::new(Arc::new(client), site.to_owned())),
-        );
+        // Jira is set up, with the shared team's admin as its owner.
+        let jira = FakeJira::start().await?;
+        let epic_key = jira.add_epic("Shared work");
+        let app = TestApp::start()
+            .await?
+            .with_tick(None, Some(jira.settings("admin@example.test")?));
         let (admin_session, _) = app.register_as("admin@example.test", "Ada").await?;
         let (member_session, _) = app.register_as("member@example.test", "Ben").await?;
         let (outsider_session, _) = app.register("outsider@example.test").await?;
@@ -1819,6 +1851,8 @@ impl World {
             team_slug,
             heap_slug,
             unique_names: AtomicU32::new(0),
+            _jira: jira,
+            epic_key,
         })
     }
 
@@ -2419,6 +2453,7 @@ impl World {
             RequestBody::HeapContext => Some(json!({ "context": "Where the work is reviewed" })),
             RequestBody::HeapLinks => Some(json!({ "links": [{ "name": "Repo", "url": "https://example.com" }] })),
             RequestBody::Weights => Some(json!({ "need": 11 })),
+            RequestBody::LinkEpic => Some(json!({ "epic_key": self.epic_key })),
             RequestBody::HeapPriority => Some(json!({ "priority": 3 })),
             RequestBody::RankingPreview => Some(json!({})),
             RequestBody::AddMember => Some(json!({ "user_id": user })),
@@ -2509,6 +2544,18 @@ impl World {
         }
         match endpoint.target {
             Target::Nothing | Target::Heap => {}
+            Target::LinkedHeap => {
+                let linked = self
+                    .app
+                    .send(
+                        Method::PUT,
+                        &format!("{}/jira", self.heap_path()),
+                        Some(&self.admin.session),
+                        Some(json!({ "epic_key": self.epic_key })),
+                    )
+                    .await?;
+                anyhow::ensure!(linked.status == StatusCode::OK, "link failed: {}", linked.body);
+            }
             Target::Search => path.push_str("?q=rotate"),
             Target::HeapVersion => {
                 let heap = self

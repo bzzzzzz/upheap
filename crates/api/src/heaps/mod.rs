@@ -24,6 +24,7 @@ use utoipa_axum::routes;
 
 use crate::dto::{IfMatchHeader, to_agent_heap_dtos, to_item_origin_dto};
 use crate::error::Problem;
+use crate::jira::to_jira_link_dto;
 use crate::extract::{ApiJson, ApiQuery, IfMatch, agent_name};
 use crate::parameters::to_parameter_dto;
 use crate::paths::{HeapParams, HeapPath};
@@ -58,6 +59,7 @@ pub(crate) fn to_heap_dto(view: HeapView) -> HeapDto {
         version: heap.version.get(),
         parent_id: heap.parent_id.map(|id| *id.as_uuid()),
         origin: view.origin.map(to_item_origin_dto),
+        jira_link: view.jira_link.map(to_jira_link_dto),
         allowed_actions: view.allowed_actions.into_iter().map(HeapActionDto::from).collect(),
     }
 }

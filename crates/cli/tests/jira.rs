@@ -7,12 +7,14 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use common::{TestCli, TestServer};
 use domain::Timestamp;
+use domain::user::Email;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::SystemRandom;
 use service::jira::JiraSettings;
 use service::tick::TickSettings;
 
+const OWNER: &str = "owner@example.test";
 const TICK_TOKEN: &str = "tick-test-token-0123456789abcdef-0123456789";
 
 /// A fake Jira site that knows one account, on a free local port. Returns the site as `url::Url` writes it.
@@ -35,7 +37,7 @@ async fn server_with_jira() -> Result<TestServer> {
         "bot@example.test".to_owned(),
         "token".to_owned(),
     )?;
-    let settings = JiraSettings::new(Arc::new(client), site);
+    let settings = JiraSettings::new(Arc::new(client), site, Email::parse(OWNER)?);
     TestServer::start_configured(
         Arc::new(SystemRandom),
         Timestamp::from_millis(common::START).context("start in range")?,
