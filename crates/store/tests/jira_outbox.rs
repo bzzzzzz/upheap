@@ -136,7 +136,7 @@ fn entry(world: &World, heap: &Heap, entity: (EntityType, Uuid), ms: i64) -> Res
 }
 
 async fn pending(world: &World) -> Result<Vec<(ItemId, i64, u32)>> {
-    Ok(store::jira_outbox::list_pending(&world.db, 5, 50)
+    Ok(store::jira_outbox::list_pending(&world.db, 5, 50, &[])
         .await?
         .into_iter()
         .map(|row| (row.item_id, row.changed_at.as_millis(), row.attempts))
@@ -221,5 +221,126 @@ async fn marking_again_resets_the_attempts() -> Result<()> {
 
     // Assert
     expect_that!(pending(&world).await?, eq(&vec![(item.id, 40, 0)]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_unlinked_heap_marks_nothing_and_linking_again_revives_the_row() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let item = insert_item(&world, &world.linked, "a1a1a").await?;
+    let heap_id = world.linked.id;
+
+    // Act
+    let unlinked = store::jira_links::unlink_heap_link(&world.db, heap_id, at(5)?).await?;
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *item.id.as_uuid()), 10)?,
+    )
+    .await?;
+
+    // Assert
+    expect_that!(unlinked, eq(true));
+    expect_that!(store::jira_links::find_heap_link(&world.db, heap_id).await?, none());
+    expect_that!(store::jira_links::list_all_heap_links(&world.db).await?, is_empty());
+    expect_that!(pending(&world).await?, is_empty());
+    expect_that!(
+        store::jira_links::unlink_heap_link(&world.db, heap_id, at(6)?).await?,
+        eq(false)
+    );
+
+    // Act
+    let link = NewHeapLink {
+        heap_id,
+        linked_by: world.user,
+        epic_key: "PROJ-2",
+        epic_id: "10002",
+        project_id: "10000",
+        issue_type: "Bug",
+    };
+    store::jira_links::upsert_heap_link(&world.db, &link, at(20)?).await?;
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *item.id.as_uuid()), 30)?,
+    )
+    .await?;
+
+    // Assert
+    let revived = store::jira_links::find_heap_link(&world.db, heap_id).await?;
+    expect_that!(
+        revived.map(|link| (link.epic_key, link.issue_type)),
+        some(eq(&("PROJ-2".to_owned(), "Bug".to_owned())))
+    );
+    expect_that!(pending(&world).await?, eq(&vec![(item.id, 30, 0)]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn rows_of_held_heaps_are_left_out_of_the_read_and_counted() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let other = insert_heap(&world.db, world.team, "other").await?;
+    let link = NewHeapLink {
+        heap_id: other.id,
+        linked_by: world.user,
+        epic_key: "PROJ-3",
+        epic_id: "10003",
+        project_id: "10000",
+        issue_type: "Task",
+    };
+    store::jira_links::upsert_heap_link(&world.db, &link, at(0)?).await?;
+    let held = insert_item(&world, &world.linked, "a1a1a").await?;
+    let free = insert_item(&world, &other, "b2b2b").await?;
+    for (heap, item, ms) in [(&world.linked, &held, 10), (&other, &free, 20)] {
+        insert_audit_entry(
+            &world.db,
+            &entry(&world, heap, (EntityType::Item, *item.id.as_uuid()), ms)?,
+        )
+        .await?;
+    }
+
+    // Act
+    let read = store::jira_outbox::list_pending(&world.db, 5, 1, &[world.linked.id]).await?;
+    let counted = store::jira_outbox::count_pending_in_heaps(&world.db, 5, &[world.linked.id]).await?;
+
+    // Assert
+    expect_that!(
+        read.iter().map(|row| row.item_id).collect::<Vec<_>>(),
+        eq(&vec![free.id])
+    );
+    expect_that!(counted, eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_row_that_changed_since_it_was_read_is_not_deleted() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let item = insert_item(&world, &world.linked, "a1a1a").await?;
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *item.id.as_uuid()), 10)?,
+    )
+    .await?;
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *item.id.as_uuid()), 20)?,
+    )
+    .await?;
+
+    // Act
+    store::jira_outbox::delete_if_unchanged(&world.db, item.id, at(10)?).await?;
+
+    // Assert
+    expect_that!(pending(&world).await?, eq(&vec![(item.id, 20, 0)]));
+
+    // Act
+    store::jira_outbox::delete_if_unchanged(&world.db, item.id, at(20)?).await?;
+
+    // Assert
+    expect_that!(pending(&world).await?, is_empty());
     Ok(())
 }

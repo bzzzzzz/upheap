@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::fake_jira::FakeJira;
@@ -575,5 +577,254 @@ async fn sync_fails_with_jira_unavailable_when_the_account_is_refused() -> Resul
     expect_that!(failed.status, eq(StatusCode::BAD_GATEWAY));
     expect_that!(failed.body["code"], eq(&json!("jira_unavailable")));
     expect_that!(failed.body["title"], eq(&json!("Jira refused the token")));
+    Ok(())
+}
+
+/// Adds `title` as a bad-weather item to a heap and returns the Jira issue made for it by the first tick.
+async fn bad_item(w: &World, title: &str) -> Result<(String, common::fake_jira::FakeIssue)> {
+    let key = w.add_item(title, None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue = w
+        .children()?
+        .into_iter()
+        .find(|issue| issue.summary == title)
+        .context("no issue")?;
+    Ok((key, issue))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_failing_jira_does_not_burn_attempts_and_the_next_tick_pushes() -> Result<()> {
+    let w = world().await?;
+    w.add_item("Patient", None).await?;
+    w.link().await?;
+    w.jira.answer_issue_calls_with(503);
+
+    let mut errors = Vec::new();
+    for _ in 0..6 {
+        errors.push(w.tick().await?["error"].clone());
+    }
+    let shown = w.heap().await?;
+    w.jira.answer_issue_calls_with(0);
+    w.tick().await?;
+
+    expect_that!(errors[5].as_str().unwrap_or_default(), contains_substring("503"));
+    expect_that!(shown["jira_link"]["last_error"], eq(&Value::Null));
+    expect_that!(w.children()?.len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_forbidden_item_counts_an_attempt_and_the_others_go_on() -> Result<()> {
+    let w = world().await?;
+    let (bad, issue) = bad_item(&w, "Bad").await?;
+    w.add_item("Good", None).await?;
+    w.jira.forbid_writes_to(&issue.key)?;
+    w.edit_item(&bad, json!({ "title": "Worse" })).await?;
+
+    let job = w.tick().await?;
+    let shown = w.heap().await?;
+
+    expect_that!(job["error"], eq(&Value::Null));
+    expect_that!(
+        shown["jira_link"]["last_error"].as_str().unwrap_or_default(),
+        starts_with(format!("{}: ", issue.key))
+    );
+    expect_that!(w.children()?.len(), eq(2));
+    expect_that!(w.jira.issue(&issue.key)?.refused, eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_check_refused_with_403_is_refused() -> Result<()> {
+    let w = world().await?;
+    w.jira.answer_with(403);
+
+    let job = w.tick().await?;
+
+    expect_that!(job["error"], eq(&json!("Jira refused the token")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_whose_owner_lost_access_does_not_starve_another_heap() -> Result<()> {
+    let w = world().await?;
+    let owner_id = me_id(&w).await?;
+    let (other, _) = w.app.register("other@example.test").await?;
+    let other_id = w.app.send(Method::GET, "/api/v1/me", Some(&other), None).await?.body["user"]["id"]
+        .as_str()
+        .context("no id")?
+        .to_owned();
+    w.app.add_member(&w.team_id, &other_id, Role::Admin).await?;
+    // More held rows than a pass reads, all older than the other heap's.
+    for n in 0..51 {
+        w.add_item(&format!("Held {n}"), None).await?;
+    }
+    w.link().await?;
+    w.app.set_member_role(&w.team_id, &owner_id, Role::Member).await?;
+    w.app.clock.advance(domain::Duration::from_minutes(1));
+    let (_, second_heap) = w.app.shared_heap(&w.session).await?;
+    let second_url = w.app.heap_url(&second_heap).await?;
+    w.app
+        .new_item(&w.session, &second_heap, json!({ "title": "Free" }))
+        .await?;
+    let linked = w
+        .app
+        .send(
+            Method::PUT,
+            &format!("{second_url}/jira"),
+            Some(&w.session),
+            Some(json!({ "epic_key": w.epic })),
+        )
+        .await?;
+
+    let synced = w
+        .app
+        .send(Method::POST, &format!("{second_url}/jira/sync"), Some(&w.session), None)
+        .await?;
+
+    expect_that!(linked.status, eq(StatusCode::OK));
+    expect_that!(synced.body, eq(&json!({ "pushed": 1, "failed": 0, "left": 51 })));
+    expect_that!(
+        w.children()?
+            .iter()
+            .map(|issue| issue.summary.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&"Free")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_pass_that_ran_out_of_time_in_the_account_check_pushes_nothing_and_keeps_its_check() -> Result<()> {
+    let w = world().await?;
+    w.add_item("One", None).await?;
+    w.add_item("Two", None).await?;
+    w.link().await?;
+    // The check takes longer than the pass may start Jira calls after the job began, and less than the budget.
+    w.jira.answer_after(Duration::from_secs(9));
+
+    let synced = w.sync().await?;
+    let shown = w.app.send(Method::GET, "/api/v1/jira", Some(&w.session), None).await?;
+
+    expect_that!(synced.status, eq(StatusCode::OK));
+    expect_that!(synced.body, eq(&json!({ "pushed": 0, "failed": 0, "left": 2 })));
+    expect_that!(w.children()?, is_empty());
+    expect_that!(shown.body["check"]["status"], eq(&json!("ok")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_sync_the_client_gave_up_on_still_stores_the_issue_it_made() -> Result<()> {
+    let w = world().await?;
+    w.add_item("Once", None).await?;
+    w.link().await?;
+    w.jira.create_after(Duration::from_millis(600));
+
+    let abandoned = tokio::time::timeout(Duration::from_millis(200), w.sync()).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    w.jira.create_after(Duration::ZERO);
+    w.tick().await?;
+
+    expect_that!(abandoned.is_err(), eq(true));
+    expect_that!(w.jira.issue_count(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_issue_type_is_trimmed_and_checked() -> Result<()> {
+    let w = world().await?;
+
+    let blank = w.link_to(&w.epic, Some("   ")).await?;
+    let long = w.link_to(&w.epic, Some(&"x".repeat(256))).await?;
+    let padded = w.link_to(&w.epic, Some("  Bug  ")).await?;
+    w.add_item("Typed", None).await?;
+    w.link_to(&w.epic, Some("  Bug  ")).await?;
+    w.tick().await?;
+
+    expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(blank.body["field"], eq(&json!("issue_type")));
+    expect_that!(long.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(long.body["field"], eq(&json!("issue_type")));
+    expect_that!(padded.status, eq(StatusCode::OK));
+    expect_that!(
+        w.children()?.first().map(|issue| issue.issue_type.clone()),
+        some(eq("Bug"))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn linking_again_to_the_same_epic_writes_no_entry_and_retries_stopped_items() -> Result<()> {
+    let w = world().await?;
+    let (bad, issue) = bad_item(&w, "Bad").await?;
+    w.jira.refuse_writes_to(&issue.key)?;
+    w.edit_item(&bad, json!({ "title": "Worse" })).await?;
+    for _ in 0..6 {
+        w.tick().await?;
+    }
+    let stopped = w.jira.issue(&issue.key)?.refused;
+
+    let again = w.link().await?;
+    w.tick().await?;
+
+    expect_that!(stopped, eq(5));
+    expect_that!(again.status, eq(StatusCode::OK));
+    expect_that!(w.jira.issue(&issue.key)?.refused, eq(6));
+    let audit = w.app.audit_entries(&w.heap_id).await?;
+    let links = audit.iter().filter(|(action, _)| action == "jira_linked").count();
+    expect_that!(links, eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_pass_that_only_dropped_rows_clears_the_links_stale_error() -> Result<()> {
+    let w = world().await?;
+    let key = w.add_item("Closed before it was made", None).await?;
+    w.link().await?;
+    let owner_id = me_id(&w).await?;
+    let (other, _) = w.app.register("other@example.test").await?;
+    let other_id = w.app.send(Method::GET, "/api/v1/me", Some(&other), None).await?.body["user"]["id"]
+        .as_str()
+        .context("no id")?
+        .to_owned();
+    w.app.add_member(&w.team_id, &other_id, Role::Admin).await?;
+    w.app.set_member_role(&w.team_id, &owner_id, Role::Member).await?;
+    w.tick().await?;
+    let lost = w.heap().await?;
+    w.app.set_member_role(&w.team_id, &owner_id, Role::Admin).await?;
+    w.edit_item(&key, json!({ "state": "wont_do" })).await?;
+
+    w.tick().await?;
+
+    expect_that!(
+        lost["jira_link"]["last_error"],
+        eq(&json!("the owner lost access to the heap"))
+    );
+    expect_that!(w.heap().await?["jira_link"]["last_error"], eq(&Value::Null));
+    expect_that!(w.jira.issue_count(), eq(0));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn unlink_and_sync_on_an_unlinked_heap_say_it_is_not_linked() -> Result<()> {
+    let w = world().await?;
+
+    let unlink = w.unlink().await?;
+    let sync = w.sync().await?;
+
+    expect_that!(unlink.status, eq(StatusCode::NOT_FOUND));
+    expect_that!(unlink.body["code"], eq(&json!("jira_not_linked")));
+    expect_that!(sync.body["code"], eq(&json!("jira_not_linked")));
     Ok(())
 }

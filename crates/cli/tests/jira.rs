@@ -212,7 +212,7 @@ async fn link_sync_show_and_unlink_a_heap() -> Result<()> {
     expect_that!(body, eq(&json!({ "pushed": 0, "failed": 0, "left": 0 })));
     expect_that!(
         unlinked.stdout,
-        eq("Unlinked ada/personal from PROJ-1. The Jira issues stay as they are.\n")
+        eq("Unlinked ada/personal from its Jira epic. The Jira issues stay as they are.\n")
     );
     expect_that!(shown_after.stdout, not(contains_substring("Jira epic")));
     expect_that!(unlinked_again.exited(4), eq(true));

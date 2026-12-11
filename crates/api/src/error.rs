@@ -610,6 +610,7 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::JiraUnavailable { .. } => {
             simple(StatusCode::BAD_GATEWAY, "jira_unavailable", Category::Dependency)
         }
+        ServiceError::JiraNotLinked => simple(StatusCode::NOT_FOUND, "jira_not_linked", Category::Caller),
         ServiceError::JiraSyncRunning => simple(StatusCode::CONFLICT, "jira_sync_running", Category::Conflict),
         ServiceError::PasswordHashing(_) | ServiceError::BlockingTask(_) | ServiceError::RandomSource(_) => {
             unexpected()

@@ -298,6 +298,9 @@ pub enum ServiceError {
     /// Jira can't be asked, or refused. The message is Jira's error with its causes, never the token.
     #[error("{message}")]
     JiraUnavailable { message: String },
+    /// The heap has no Jira epic linked, for an unlink or a sync.
+    #[error("The heap isn't linked to a Jira epic")]
+    JiraNotLinked,
     /// A sync asked for while the Jira job's lease is held.
     #[error("A sync is running already; try again in a minute")]
     JiraSyncRunning,

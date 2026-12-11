@@ -5,7 +5,9 @@
 //! foreign keys, as the other tables do.
 
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, char_len, integer, string_len, text_null};
+use sea_orm_migration::schema::{
+    big_integer, big_integer_null, char_len, integer, string_len, string_len_null, text_null,
+};
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -23,6 +25,7 @@ enum JiraHeapLinks {
     IssueType,
     LastPassAt,
     LastError,
+    UnlinkedAt,
     CreatedAt,
     UpdatedAt,
 }
@@ -79,6 +82,7 @@ impl MigrationTrait for Migration {
                     .col(string_len(JiraHeapLinks::IssueType, 255))
                     .col(big_integer_null(JiraHeapLinks::LastPassAt))
                     .col(text_null(JiraHeapLinks::LastError))
+                    .col(big_integer_null(JiraHeapLinks::UnlinkedAt))
                     .col(big_integer(JiraHeapLinks::CreatedAt))
                     .col(big_integer(JiraHeapLinks::UpdatedAt))
                     .foreign_key(
@@ -107,7 +111,7 @@ impl MigrationTrait for Migration {
                     .col(char_len(JiraIssueLinks::ItemId, ID_LEN).primary_key())
                     .col(string_len(JiraIssueLinks::IssueId, 64))
                     .col(string_len(JiraIssueLinks::IssueKey, 64))
-                    .col(char_len(JiraIssueLinks::DescriptionHash, 64))
+                    .col(string_len_null(JiraIssueLinks::DescriptionHash, 64))
                     .col(big_integer(JiraIssueLinks::CreatedAt))
                     .col(big_integer(JiraIssueLinks::UpdatedAt))
                     .foreign_key(

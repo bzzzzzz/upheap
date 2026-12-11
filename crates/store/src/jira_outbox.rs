@@ -7,14 +7,15 @@ use domain::audit::EntityType;
 use domain::{HeapId, ItemId, Timestamp};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use uuid::Uuid;
 
 use crate::StoreError;
 use crate::audit::NewAuditEntry;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
-use crate::entities::{jira_heap_links, jira_outbox};
+use crate::entities::{items, jira_heap_links, jira_outbox};
 
 const TABLE: &str = "jira_outbox";
 
@@ -97,7 +98,7 @@ async fn upsert_rows(db: &impl ConnectionTrait, rows: Vec<jira_outbox::ActiveMod
     Ok(())
 }
 
-/// Those of `heap_ids` that have a link.
+/// Those of `heap_ids` that have a link that isn't unlinked.
 async fn linked_heaps(db: &impl ConnectionTrait, heap_ids: &[HeapId]) -> Result<Vec<HeapId>, StoreError> {
     let mut linked = Vec::new();
     for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
@@ -105,6 +106,7 @@ async fn linked_heaps(db: &impl ConnectionTrait, heap_ids: &[HeapId]) -> Result<
             .select_only()
             .column(jira_heap_links::Column::HeapId)
             .filter(jira_heap_links::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(jira_heap_links::Column::UnlinkedAt.is_null())
             .into_tuple()
             .all(db)
             .await?;
@@ -119,14 +121,29 @@ async fn linked_heaps(db: &impl ConnectionTrait, heap_ids: &[HeapId]) -> Result<
     Ok(linked)
 }
 
-/// Up to `limit` rows with fewer than `max_attempts` failed attempts, the oldest change first.
+/// The IDs of the items in `heaps`, as a subquery.
+fn in_heaps(heaps: &[HeapId]) -> sea_orm::sea_query::SelectStatement {
+    sea_orm::sea_query::Query::select()
+        .column(items::Column::Id)
+        .from(items::Entity)
+        .and_where(items::Column::HeapId.is_in(heaps.iter().map(|id| id_to_db(id.as_uuid()))))
+        .to_owned()
+}
+
+/// Up to `limit` rows with fewer than `max_attempts` failed attempts, the oldest change first, leaving out the rows
+/// of items in `held_heaps` so that a heap whose rows can't be pushed doesn't take the place of the others'. The list
+/// of held heaps is as long as the links are many, which is few (one owner), so it goes in one `IN` list.
 pub async fn list_pending(
     db: &impl ConnectionTrait,
     max_attempts: u32,
     limit: u64,
+    held_heaps: &[HeapId],
 ) -> Result<Vec<OutboxRow>, StoreError> {
-    let rows = jira_outbox::Entity::find()
-        .filter(jira_outbox::Column::Attempts.lt(i32::try_from(max_attempts).unwrap_or(i32::MAX)))
+    let mut query = jira_outbox::Entity::find().filter(jira_outbox::Column::Attempts.lt(attempts_bound(max_attempts)));
+    if !held_heaps.is_empty() {
+        query = query.filter(jira_outbox::Column::ItemId.not_in_subquery(in_heaps(held_heaps)));
+    }
+    let rows = query
         .order_by_asc(jira_outbox::Column::ChangedAt)
         .order_by_asc(jira_outbox::Column::ItemId)
         .limit(limit)
@@ -145,6 +162,26 @@ pub async fn list_pending(
             })
         })
         .collect()
+}
+
+/// How many rows with fewer than `max_attempts` failed attempts are of items in `heaps`.
+pub async fn count_pending_in_heaps(
+    db: &impl ConnectionTrait,
+    max_attempts: u32,
+    heaps: &[HeapId],
+) -> Result<u64, StoreError> {
+    if heaps.is_empty() {
+        return Ok(0);
+    }
+    Ok(jira_outbox::Entity::find()
+        .filter(jira_outbox::Column::Attempts.lt(attempts_bound(max_attempts)))
+        .filter(jira_outbox::Column::ItemId.in_subquery(in_heaps(heaps)))
+        .count(db)
+        .await?)
+}
+
+fn attempts_bound(max_attempts: u32) -> i32 {
+    i32::try_from(max_attempts).unwrap_or(i32::MAX)
 }
 
 /// Deletes the row of `item_id` only if it still says `changed_at`: a row that changed meanwhile stays.

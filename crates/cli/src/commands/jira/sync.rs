@@ -3,7 +3,7 @@
 use api_types::jira::JiraSyncDto;
 use clap::Args;
 
-use super::{find_heap_of, load_link, no_jira_on_not_found};
+use super::{find_heap_of, jira_route_error};
 use crate::commands::SharedArgs;
 use crate::commands::heap_api::HeapApi;
 use crate::output::{Mode, Output};
@@ -33,12 +33,11 @@ pub async fn run(args: SyncArgs, app: &App, out: &mut Output) -> Result<(), CliE
         token: &token,
         heap: &handle,
     };
-    load_link(&api).await?;
     let done = api
         .post::<JiraSyncDto>(&["jira", "sync"], &serde_json::json!({}))
         .await
         .map_err(|err| match err {
-            CliError::Client(err) => no_jira_on_not_found(err),
+            CliError::Client(err) => jira_route_error(err, &handle),
             other => other,
         })?;
     match out.mode() {

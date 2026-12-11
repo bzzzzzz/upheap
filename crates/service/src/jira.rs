@@ -8,7 +8,8 @@ use domain::item::StateKind;
 use domain::jira::JiraCheckStatus;
 use domain::permission::Permission;
 use domain::user::Email;
-use domain::{Duration, HeapId, Timestamp};
+use domain::validation::Field;
+use domain::{Duration, HeapId, Timestamp, ValidationError};
 use serde_json::json;
 use store::jira_account::JiraAccount;
 use store::jira_links::NewHeapLink;
@@ -22,6 +23,8 @@ use crate::{Principal, ServiceError, Services};
 
 /// The issue type new child issues get when the link names none.
 const DEFAULT_ISSUE_TYPE: &str = "Task";
+/// The longest issue type name, in characters: what the link stores.
+const MAX_ISSUE_TYPE_CHARS: usize = 255;
 /// The hierarchy level of an epic in Jira's issue type hierarchy.
 const EPIC_LEVEL: i32 = 1;
 
@@ -128,7 +131,7 @@ impl Services {
             }
             Err(error) => {
                 let (status, error) = match error {
-                    error @ jira::JiraError::Unauthorized { .. } => {
+                    error @ (jira::JiraError::Unauthorized { .. } | jira::JiraError::Forbidden { .. }) => {
                         (JiraCheckStatus::Refused, CheckError::Refused(error))
                     }
                     error => (JiraCheckStatus::Failed, CheckError::Failed(error)),
@@ -262,6 +265,17 @@ impl Services {
         let (settings, _) = self.authorize_jira_owner(&self.db, principal, heap_id).await?;
         let epic_key = epic_key.trim().to_uppercase();
         let issue_type = issue_type.map_or(DEFAULT_ISSUE_TYPE, str::trim);
+        let field = Field::IssueType;
+        if issue_type.is_empty() {
+            return Err(ValidationError::Empty { field }.into());
+        }
+        if issue_type.chars().count() > MAX_ISSUE_TYPE_CHARS {
+            return Err(ValidationError::TooLong {
+                field,
+                max: MAX_ISSUE_TYPE_CHARS,
+            }
+            .into());
+        }
         let epic = match settings.client.load_issue(&epic_key, "issuetype,project").await {
             Ok(epic) => epic,
             Err(jira::JiraError::NotFound) => return Err(ServiceError::JiraEpicNotFound { key: epic_key }),
@@ -280,11 +294,14 @@ impl Services {
         }
 
         let txn = self.db.begin().await.map_err(StoreError::from)?;
+        // Locked first, as an item write locks it, so an item written at the same time is either marked by its own
+        // entry (the link was seen) or among the open items listed below (it committed before this lock).
+        store::heaps::lock_heap(&txn, heap_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
         let (_, access) = self.authorize_jira_owner(&txn, principal, heap_id).await?;
         let now = self.now();
-        let before = store::jira_links::find_heap_link(&txn, heap_id)
-            .await?
-            .map(|link| link.epic_key);
+        let before = store::jira_links::find_heap_link(&txn, heap_id).await?;
         let link = NewHeapLink {
             heap_id,
             linked_by: principal.user_id,
@@ -294,14 +311,20 @@ impl Services {
             issue_type,
         };
         store::jira_links::upsert_heap_link(&txn, &link, now).await?;
-        let entry = self.heap_audit_entry(
-            principal,
-            &access.heap,
-            AuditAction::JiraLinked,
-            json!({ AuditField::JiraEpic.code(): { "before": before, "after": epic.key } }),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        // Linking again to what the heap is linked to changes nothing to record, but still marks the open items.
+        let unchanged = before
+            .as_ref()
+            .is_some_and(|before| before.epic_key == epic.key && before.issue_type == issue_type);
+        if !unchanged {
+            let entry = self.heap_audit_entry(
+                principal,
+                &access.heap,
+                AuditAction::JiraLinked,
+                json!({ AuditField::JiraEpic.code(): { "before": before.map(|link| link.epic_key), "after": epic.key } }),
+                now,
+            );
+            store::audit::insert_audit_entry(&txn, &entry).await?;
+        }
         let items: Vec<_> = store::items::list_items_in_states(&txn, heap_id, &StateKind::OPEN)
             .await?
             .into_iter()
@@ -322,22 +345,24 @@ impl Services {
         Ok(view)
     }
 
-    /// Unlinks the heap from its Jira epic. The issues stay in Jira, and so do their links to the items, so linking
-    /// again to any epic reuses them. Outbox rows are left: the next push drops them. Writes a `jira_unlinked`
-    /// entry. A heap with no link is [`ServiceError::NotFound`].
+    /// Unlinks the heap from its Jira epic: its link row stays, marked unlinked, and a link again revives it. The
+    /// issues stay in Jira, and so do their links to the items, so linking again to any epic reuses them. Outbox rows
+    /// are left: the next push drops them. Writes a `jira_unlinked` entry. A heap with no link is
+    /// [`ServiceError::JiraNotLinked`].
     pub async fn unlink_heap_from_jira_epic(&self, principal: Principal, heap_id: HeapId) -> Result<(), ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (_, access) = self.authorize_jira_owner(&txn, principal, heap_id).await?;
         let link = store::jira_links::find_heap_link(&txn, heap_id)
             .await?
-            .ok_or(ServiceError::NotFound)?;
-        store::jira_links::delete_heap_link(&txn, heap_id).await?;
+            .ok_or(ServiceError::JiraNotLinked)?;
+        let now = self.now();
+        store::jira_links::unlink_heap_link(&txn, heap_id, now).await?;
         let entry = self.heap_audit_entry(
             principal,
             &access.heap,
             AuditAction::JiraUnlinked,
             json!({ AuditField::JiraEpic.code(): { "before": link.epic_key, "after": null } }),
-            self.now(),
+            now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         txn.commit().await.map_err(StoreError::from)?;
@@ -347,20 +372,23 @@ impl Services {
 
     /// Runs the Jira tick job now, under its lease and budget, and returns what the push did. It pushes every
     /// linked heap's rows, not only this heap's: every link belongs to the same owner. A heap with no link is
-    /// [`ServiceError::NotFound`]; a job another run holds is [`ServiceError::JiraSyncRunning`]; one that failed is
-    /// [`ServiceError::JiraUnavailable`] with its error.
+    /// [`ServiceError::JiraNotLinked`]; a job another run holds is [`ServiceError::JiraSyncRunning`]; one that failed on Jira
+    /// is [`ServiceError::JiraUnavailable`] with its error, and one that failed on the database a storage error.
     pub async fn sync_jira(&self, principal: Principal, heap_id: HeapId) -> Result<PushSummary, ServiceError> {
         self.authorize_jira_owner(&self.db, principal, heap_id).await?;
         store::jira_links::find_heap_link(&self.db, heap_id)
             .await?
-            .ok_or(ServiceError::NotFound)?;
+            .ok_or(ServiceError::JiraNotLinked)?;
         let run = self.run_job(Job::Jira).await;
-        match run.outcome {
-            JobOutcome::Ran => Ok(run.pushed),
-            JobOutcome::Busy => Err(ServiceError::JiraSyncRunning),
-            JobOutcome::Failed => Err(ServiceError::JiraUnavailable {
-                message: run.error.unwrap_or_default(),
-            }),
+        match (run.outcome, run.error) {
+            (JobOutcome::Busy, _) => Err(ServiceError::JiraSyncRunning),
+            (JobOutcome::Failed, Some(error)) => match error.into_storage_error() {
+                Ok(error) => Err(error.into()),
+                Err(error) => Err(ServiceError::JiraUnavailable {
+                    message: error.to_string(),
+                }),
+            },
+            _ => Ok(run.pushed),
         }
     }
 }

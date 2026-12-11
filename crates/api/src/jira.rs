@@ -69,7 +69,7 @@ pub(crate) fn to_jira_link_dto(link: HeapJiraLink) -> JiraLinkDto {
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
         (status = 404, description = "`not_found`: no such heap, or the server has no Jira sync", body = Problem),
-        (status = 422, description = "`jira_epic_not_found`, `jira_not_an_epic`, or invalid fields", body = Problem),
+        (status = 422, description = "`jira_epic_not_found`, `jira_not_an_epic`, or invalid fields (`issue_type` is empty or over 255 characters)", body = Problem),
         (status = 502, description = "`jira_unavailable`: Jira can't be reached or refused the account", body = Problem),
     ))]
 async fn link_heap(
@@ -96,7 +96,7 @@ async fn link_heap(
     responses(
         (status = 204),
         (status = 403, body = Problem),
-        (status = 404, description = "`not_found`: no such heap, no link, or the server has no Jira sync", body = Problem),
+        (status = 404, description = "`not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link", body = Problem),
     ))]
 async fn unlink_heap(State(state): State<AppState>, path: HeapPath) -> Result<StatusCode, ApiError> {
     state
@@ -113,11 +113,18 @@ async fn unlink_heap(State(state): State<AppState>, path: HeapPath) -> Result<St
     responses(
         (status = 200, body = JiraSyncDto),
         (status = 403, body = Problem),
-        (status = 404, description = "`not_found`: no such heap, no link, or the server has no Jira sync", body = Problem),
+        (status = 404, description = "`not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link", body = Problem),
         (status = 409, description = "`jira_sync_running`: a sync is running already", body = Problem),
-        (status = 502, description = "`jira_unavailable`: the job failed, with its error", body = Problem),
+        (status = 502, description = "`jira_unavailable`: the job failed on Jira, with its error", body = Problem),
     ))]
 async fn sync_heap(State(state): State<AppState>, path: HeapPath) -> Result<Json<JiraSyncDto>, ApiError> {
-    let PushSummary { pushed, failed, left } = state.services.sync_jira(path.principal, path.heap.heap_id).await?;
+    // In a task of its own: the client going away mustn't cut a push off between making an issue in Jira and storing
+    // that it was made.
+    let services = state.services.clone();
+    let (principal, heap_id) = (path.principal, path.heap.heap_id);
+    let PushSummary { pushed, failed, left } =
+        tokio::spawn(async move { services.sync_jira(principal, heap_id).await })
+            .await
+            .map_err(|error| service::ServiceError::BlockingTask(error.to_string()))??;
     Ok(Json(JiraSyncDto { pushed, failed, left }))
 }

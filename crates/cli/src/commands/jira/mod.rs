@@ -5,12 +5,10 @@ pub mod status;
 pub mod sync;
 pub mod unlink;
 
-use api_types::heaps::HeapDto;
-use api_types::jira::JiraLinkDto;
 use api_types::me::MeDto;
 
 use crate::client::{ApiClient, Credential, NO_QUERY};
-use crate::commands::heap_api::{HeapApi, is_not_found};
+use crate::commands::heap_api::is_not_found;
 use crate::lookup::{HeapHandle, HeapName, resolve_heap};
 use crate::{CliError, ClientError};
 
@@ -21,19 +19,15 @@ async fn find_heap_of(typed: &str, client: &ApiClient, token: &Credential) -> Re
     Ok(resolve_heap(HeapName::parse(typed)?, &me.value)?)
 }
 
-/// The link of the heap as the server shows it, or [`CliError::NotLinkedToJira`].
-async fn load_link(api: &HeapApi<'_>) -> Result<JiraLinkDto, CliError> {
-    let heap = api.get::<HeapDto>(&[], NO_QUERY).await?;
-    heap.value.jira_link.ok_or_else(|| CliError::NotLinkedToJira {
-        heap: api.heap.to_string(),
-    })
-}
-
-/// `err`, or [`CliError::NoJiraSync`] when it is a `404`.
-fn no_jira_on_not_found(err: ClientError) -> CliError {
-    if is_not_found(&err) {
-        CliError::NoJiraSync
-    } else {
-        err.into()
+/// What a `404` from a heap's Jira route means: `jira_not_linked` says the heap has no epic, and any other `404` that
+/// the server has no Jira sync (the heap is known to be the caller's, from `GET /me`), as `jira status` says. Other
+/// errors pass.
+fn jira_route_error(err: ClientError, heap: &HeapHandle) -> CliError {
+    match &err {
+        ClientError::Problem { problem, .. } if problem.code == "jira_not_linked" => {
+            CliError::NotLinkedToJira { heap: heap.to_string() }
+        }
+        _ if is_not_found(&err) => CliError::NoJiraSync,
+        _ => err.into(),
     }
 }

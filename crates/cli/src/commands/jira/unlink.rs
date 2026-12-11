@@ -2,7 +2,7 @@
 
 use clap::Args;
 
-use super::{find_heap_of, load_link, no_jira_on_not_found};
+use super::{find_heap_of, jira_route_error};
 use crate::commands::SharedArgs;
 use crate::commands::heap_api::HeapApi;
 use crate::output::{Mode, Output};
@@ -32,15 +32,13 @@ pub async fn run(args: UnlinkArgs, app: &App, out: &mut Output) -> Result<(), Cl
         token: &token,
         heap: &handle,
     };
-    let link = load_link(&api).await?;
     client
         .delete_for_no_content(&api.path(&["jira"]), &token)
         .await
-        .map_err(no_jira_on_not_found)?;
+        .map_err(|err| jira_route_error(err, &handle))?;
     if out.mode() == Mode::Human {
         out.line(&format!(
-            "Unlinked {handle} from {}. The Jira issues stay as they are.",
-            link.epic_key
+            "Unlinked {handle} from its Jira epic. The Jira issues stay as they are."
         ))?;
     }
     Ok(())

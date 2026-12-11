@@ -5,7 +5,8 @@
 //! minute more, so a process killed mid-job frees it by itself. A job that wants to run less often than the tick
 //! decides that itself.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use store::StoreError;
 
@@ -58,7 +59,7 @@ pub enum JobOutcome {
 #[derive(Debug)]
 pub(crate) struct JobRun {
     pub outcome: JobOutcome,
-    pub error: Option<String>,
+    pub error: Option<JobError>,
     /// What the Jira push did; zeros when the job didn't run.
     pub pushed: PushSummary,
 }
@@ -100,7 +101,7 @@ impl Job {
 
 /// Why a job didn't finish its work.
 #[derive(Debug, thiserror::Error)]
-enum JobError {
+pub(crate) enum JobError {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -109,6 +110,19 @@ enum JobError {
     Push(#[from] PushError),
     #[error("ran over its budget of {} s", .0.as_secs())]
     OverBudget(Duration),
+}
+
+impl JobError {
+    /// The storage failure under this error, if that is what it is, and the error itself otherwise: a failure of
+    /// the database is ours, where one of Jira is the account's or the site's.
+    pub(crate) fn into_storage_error(self) -> Result<StoreError, Self> {
+        match self {
+            Self::Store(error) | Self::Jira(CheckError::Store(error)) | Self::Push(PushError::Store(error)) => {
+                Ok(error)
+            }
+            other => Err(other),
+        }
+    }
 }
 
 impl Services {
@@ -141,6 +155,7 @@ impl Services {
         let mut jobs = Vec::new();
         for job in self.tick_jobs() {
             let JobRun { outcome, error, .. } = self.run_job(job).await;
+            let error = error.map(|error| error.to_string());
             match &error {
                 None if outcome == JobOutcome::Busy => tracing::info!(job = job.name(), ?outcome, "tick job skipped"),
                 None => tracing::info!(job = job.name(), ?outcome, "tick job finished"),
@@ -155,7 +170,9 @@ impl Services {
         TickReport { jobs }
     }
 
+    /// Runs `job` under its lease and budget.
     pub(crate) async fn run_job(&self, job: Job) -> JobRun {
+        let started = Instant::now();
         let run = |outcome, error| JobRun {
             outcome,
             error,
@@ -167,13 +184,17 @@ impl Services {
         match store::tick_jobs::take_lease(&self.db, job.name(), self.now(), lease).await {
             Ok(true) => {}
             Ok(false) => return run(JobOutcome::Busy, None),
-            Err(error) => return run(JobOutcome::Failed, Some(JobError::from(error).to_string())),
+            Err(error) => return run(JobOutcome::Failed, Some(JobError::from(error))),
         }
-        let result = match tokio::time::timeout(budget, self.do_job(job)).await {
+        let outcome_stored = AtomicBool::new(false);
+        let result = match tokio::time::timeout(budget, self.do_job(job, started, &outcome_stored)).await {
             Ok(result) => result,
             Err(_) => {
                 let error = JobError::OverBudget(budget);
-                self.record_cut_off(job, &error.to_string()).await;
+                // A job that stored its own outcome before the cut-off keeps it: the cut-off is of what came after.
+                if !outcome_stored.load(Ordering::SeqCst) {
+                    self.record_cut_off(job, &error.to_string()).await;
+                }
                 Err(error)
             }
         };
@@ -189,7 +210,7 @@ impl Services {
                 pushed,
                 ..run(JobOutcome::Ran, None)
             },
-            Err(error) => run(JobOutcome::Failed, Some(error.to_string())),
+            Err(error) => run(JobOutcome::Failed, Some(error)),
         }
     }
 
@@ -204,12 +225,38 @@ impl Services {
         }
     }
 
-    async fn do_job(&self, job: Job) -> Result<PushSummary, JobError> {
+    /// Does the work of `job`, which began at `started`. Sets `outcome_stored` once the job's own record of how it
+    /// went is stored, so a cut-off after that isn't stored over it.
+    async fn do_job(&self, job: Job, started: Instant, outcome_stored: &AtomicBool) -> Result<PushSummary, JobError> {
         match job {
             Job::Jira => {
-                self.check_jira_account().await?;
-                Ok(self.push_to_jira().await?)
+                let checked = self.check_jira_account().await;
+                // A refused or failed check stores itself too.
+                outcome_stored.store(true, Ordering::SeqCst);
+                checked?;
+                Ok(self.push_to_jira(started).await?)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_failure_of_the_database_is_a_storage_error() {
+        let store = || StoreError::corrupt("jira_outbox", "1", "a broken row");
+
+        assert!(JobError::Store(store()).into_storage_error().is_ok());
+        assert!(JobError::Jira(CheckError::Store(store())).into_storage_error().is_ok());
+        assert!(JobError::Push(PushError::Store(store())).into_storage_error().is_ok());
+        assert!(
+            JobError::OverBudget(Duration::from_secs(20))
+                .into_storage_error()
+                .is_err()
+        );
+        let refused = CheckError::Failed(jira::JiraError::NotFound);
+        assert!(JobError::Jira(refused).into_storage_error().is_err());
     }
 }

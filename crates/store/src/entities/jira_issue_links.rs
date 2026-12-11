@@ -8,7 +8,7 @@ pub struct Model {
     pub item_id: String,
     pub issue_id: String,
     pub issue_key: String,
-    pub description_hash: String,
+    pub description_hash: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

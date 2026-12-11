@@ -1,6 +1,8 @@
 //! A fake Jira Cloud site: an axum server on a free local port that keeps issues in memory. It answers
 //! `GET /rest/api/3/myself` with the status and delay the test sets, and the issue calls the server makes: get,
-//! create, edit, and the transitions to To Do, In Progress and Done (whose screen has a resolution field).
+//! create, edit, and the transitions to To Do, In Progress and Done (whose screen has a resolution field). A test can
+//! make every issue call answer one status, take its time over creating, or refuse one issue's writes with `400`
+//! or `403`.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
@@ -45,6 +47,8 @@ pub struct FakeIssue {
     pub edits: Vec<Vec<String>>,
     /// Whether its writes answer `400`.
     pub refuses_writes: bool,
+    /// Whether its writes answer `403`.
+    pub forbids_writes: bool,
     /// How many writes it answered `400`.
     pub refused: u32,
 }
@@ -65,6 +69,9 @@ struct Shared {
     /// `0` answers `200`.
     status: AtomicU16,
     delay_ms: AtomicU64,
+    /// `0` lets the issue calls through.
+    issue_status: AtomicU16,
+    create_delay_ms: AtomicU64,
     issues: Mutex<Issues>,
 }
 
@@ -101,6 +108,7 @@ impl Issues {
             writes: 0,
             edits: Vec::new(),
             refuses_writes: false,
+            forbids_writes: false,
             refused: 0,
         };
         self.by_id.insert(id, issue.clone());
@@ -140,6 +148,18 @@ async fn myself(State(shared): Fake) -> impl IntoResponse {
     }
 }
 
+/// The answer of every issue call while the test has set a status for them.
+fn issue_calls_refused(shared: &Shared) -> Option<Response> {
+    match shared.issue_status.load(Ordering::SeqCst) {
+        0 => None,
+        status => Some(
+            StatusCode::from_u16(status)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                .into_response(),
+        ),
+    }
+}
+
 fn issue_json(issue: &FakeIssue) -> Value {
     let hierarchy_level = i32::from(issue.issue_type == "Epic");
     let mut fields = json!({
@@ -164,6 +184,9 @@ fn bad_request(message: &str) -> Response {
 }
 
 async fn get_issue(State(shared): Fake, Path(key): Path<String>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
     match shared.issues().find(&key) {
         Some(issue) => axum::Json(issue_json(issue)).into_response(),
         None => (
@@ -175,6 +198,13 @@ async fn get_issue(State(shared): Fake, Path(key): Path<String>) -> Response {
 }
 
 async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let delay = shared.create_delay_ms.load(Ordering::SeqCst);
+    if delay > 0 {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
     let fields = &body["fields"];
     let issue_type = fields["issuetype"]["name"].as_str().unwrap_or_default();
     if !ISSUE_TYPES.contains(&issue_type) {
@@ -201,10 +231,17 @@ async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) 
 }
 
 async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
     let mut issues = shared.issues();
     let Some(issue) = issues.find_mut(&id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if issue.forbids_writes {
+        issue.refused += 1;
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if issue.refuses_writes {
         issue.refused += 1;
         return bad_request("The fake refuses this issue's writes");
@@ -224,6 +261,9 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
 }
 
 async fn list_transitions(State(shared): Fake, Path(id): Path<String>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
     let issues = shared.issues();
     let Some(issue) = issues.find(&id) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -258,6 +298,9 @@ async fn transition_issue(
     Path(id): Path<String>,
     axum::Json(body): axum::Json<Value>,
 ) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
     let mut issues = shared.issues();
     let Some(issue) = issues.find_mut(&id) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -331,6 +374,18 @@ impl FakeJira {
             .store(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
     }
 
+    /// Answers every issue call with `status` from now on; `0` lets them through again.
+    pub fn answer_issue_calls_with(&self, status: u16) {
+        self.shared.issue_status.store(status, Ordering::SeqCst);
+    }
+
+    /// Takes `delay` to create an issue from now on.
+    pub fn create_after(&self, delay: Duration) {
+        self.shared
+            .create_delay_ms
+            .store(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
+    }
+
     /// Adds an epic and returns its key.
     pub fn add_epic(&self, summary: &str) -> String {
         self.shared.issues().add("Epic", summary, None).key
@@ -391,6 +446,16 @@ impl FakeJira {
             .find_mut(key)
             .with_context(|| format!("the fake has no issue {key}"))?
             .refuses_writes = true;
+        Ok(())
+    }
+
+    /// Makes the writes to the issue with `key` answer `403` from now on.
+    pub fn forbid_writes_to(&self, key: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .forbids_writes = true;
         Ok(())
     }
 

@@ -5,8 +5,15 @@
 //! The job's lease is the only lock: no two pushes run at once, on any number of instances, so a row needs none of
 //! its own. A row is deleted only if its `changed_at` is still the value the pass read, so a change made while the
 //! item was being pushed stays for the next tick.
+//!
+//! What ends a pass: a Jira call is never started after the pass's deadline, which counts from the start of the job
+//! and leaves a clear margin in its budget for the call in flight (it ends within the client's timeout). A pass that
+//! meets what would be met again by the next item (the account refused, rate limiting, a network failure, a `5xx`)
+//! stops without counting an attempt on anything: those say nothing about the item. Only a refusal about the item
+//! itself (a `4xx`) counts an attempt and is stored on its link.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::HeapId;
@@ -26,8 +33,9 @@ use crate::jira::{JiraSettings, with_causes};
 const BATCH: u64 = 50;
 /// How many pushes of an item may fail before it is left alone until it changes again.
 const MAX_ATTEMPTS: u32 = 5;
-/// How long into the job's budget a pass starts new items; the rest wait for the next tick.
-const START_NEW_ITEMS_FOR: Duration = Duration::from_secs(15);
+/// How long into the job's budget a pass starts a Jira call; the rest waits for the next tick. A call takes at most
+/// the client's 10 s timeout, so the pass ends inside the 20 s budget, with the account check's time counted.
+const CALLS_FOR: Duration = Duration::from_secs(8);
 /// The longest summary Jira takes, in characters.
 const MAX_SUMMARY_CHARS: usize = 255;
 
@@ -38,14 +46,16 @@ pub struct PushSummary {
     pub pushed: u32,
     /// Items whose push failed, to be tried again.
     pub failed: u32,
-    /// Items read and not reached in the time, or held back because their link's owner lost access.
+    /// Items read and not reached in the time, or held back because their link's owner lost access, or whose
+    /// push stopped for lack of time or a transient failure of Jira.
     pub left: u32,
 }
 
 /// Why a pass stopped before its end. A failure of one item doesn't: it is stored on its link.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PushError {
-    /// Jira refused the account or is rate limiting it: the rest would meet the same answer.
+    /// Jira refused the account, is rate limiting it, or couldn't be reached or answered with a `5xx`: the rest would
+    /// meet the same answer.
     #[error("{}", with_causes(.0))]
     Jira(jira::JiraError),
     #[error(transparent)]
@@ -59,8 +69,20 @@ enum ItemError {
     Jira(#[from] jira::JiraError),
     #[error("no transition to a {target} status from {from}")]
     NoTransition { target: &'static str, from: String },
+    /// The pass's deadline came before this call.
+    #[error("the pass ran out of time")]
+    OutOfTime,
+    #[error("the task making an issue ended early: {0}")]
+    Task(String),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// Whether a pass goes on after a row.
+enum Flow {
+    Continue,
+    /// The row stays, nothing counted: no time for it.
+    Stop,
 }
 
 /// What became of a row.
@@ -112,6 +134,8 @@ struct PassLink {
     /// Whether the owner still has access to the heap.
     usable: bool,
     pushed: u32,
+    /// Rows deleted: pushed, or nothing to push.
+    handled: u32,
     errored: bool,
 }
 
@@ -119,36 +143,60 @@ struct PassLink {
 struct Pass<'a> {
     services: &'a Services,
     settings: &'a JiraSettings,
+    /// When the pass starts no more Jira calls.
+    deadline: Instant,
     /// By heap; `None` for a heap with no link.
     links: HashMap<HeapId, Option<PassLink>>,
     summary: PushSummary,
 }
 
 impl Services {
-    /// Pushes up to 50 items of the outbox to Jira, the oldest change first, until 15 s of the job's budget have
-    /// passed. Does nothing when Jira isn't set up.
+    /// Pushes up to 50 items of the outbox to Jira, the oldest change first, until 8 s after `started`, the start of
+    /// the job. Does nothing when Jira isn't set up.
     ///
-    /// A failure on one item is stored on its link (`last_error`) and counted on its row, and the pass goes on. A
-    /// Jira refusal of the account or a rate limit stops it, storing nothing, since the rest would meet the same
-    /// answer: the account check catches a revoked token, and the next tick tries again after a rate limit.
-    pub(crate) async fn push_to_jira(&self) -> Result<PushSummary, PushError> {
+    /// A refusal about one item is stored on its link (`last_error`) and counted on its row, and the pass goes on. A
+    /// refusal of the account, a rate limit, a network failure or a `5xx` stops it, storing nothing, since the rest
+    /// would meet the same answer and none of it is the item's fault. The rows of a link whose owner lost access
+    /// aren't read, so they can't take the place of other heaps' rows; they count as left.
+    pub(crate) async fn push_to_jira(&self, started: Instant) -> Result<PushSummary, PushError> {
         let Some(settings) = &self.settings.jira else {
             return Ok(PushSummary::default());
         };
-        let started = Instant::now();
-        let rows = store::jira_outbox::list_pending(&self.db, MAX_ATTEMPTS, BATCH).await?;
         let mut pass = Pass {
             services: self,
             settings,
+            deadline: started + CALLS_FOR,
             links: HashMap::new(),
             summary: PushSummary::default(),
         };
+        // One link a linked heap, and one owner: the links are few.
+        for link in store::jira_links::list_all_heap_links(&self.db).await? {
+            pass.meet(link).await?;
+        }
+        let held = pass.held_heaps();
+        pass.summary.left +=
+            u32::try_from(store::jira_outbox::count_pending_in_heaps(&self.db, MAX_ATTEMPTS, &held).await?)
+                .unwrap_or(u32::MAX);
+        let rows = store::jira_outbox::list_pending(&self.db, MAX_ATTEMPTS, BATCH, &held).await?;
+        let mut stopped = Ok(());
         for (reached, row) in rows.iter().enumerate() {
-            if started.elapsed() >= START_NEW_ITEMS_FOR {
-                pass.summary.left += count(rows.len() - reached);
-                break;
+            let flow = if Instant::now() >= pass.deadline {
+                Ok(Flow::Stop)
+            } else {
+                pass.push_row(row).await
+            };
+            match flow {
+                Ok(Flow::Continue) => {}
+                Ok(Flow::Stop) => {
+                    pass.summary.left += count(rows.len() - reached);
+                    break;
+                }
+                Err(error) => {
+                    pass.summary.left += count(rows.len() - reached);
+                    stopped = Err(error);
+                    break;
+                }
             }
-            pass.push_row(row).await?;
         }
         pass.finish().await?;
         tracing::info!(
@@ -157,7 +205,7 @@ impl Services {
             left = pass.summary.left,
             "jira push finished"
         );
-        Ok(pass.summary)
+        stopped.map(|()| pass.summary)
     }
 }
 
@@ -166,35 +214,47 @@ fn count(n: usize) -> u32 {
 }
 
 impl Pass<'_> {
-    /// Pushes the item of `row`. An item's own failure is stored; one that is the account's ends the pass.
-    async fn push_row(&mut self, row: &OutboxRow) -> Result<(), PushError> {
+    /// Pushes the item of `row`. An item's own failure is stored; one that is the account's or Jira's ends the pass.
+    async fn push_row(&mut self, row: &OutboxRow) -> Result<Flow, PushError> {
         let item = store::items::find_item(&self.services.db, row.item_id)
             .await?
             .ok_or_else(|| StoreError::corrupt("jira_outbox", &row.item_id.to_string(), "the row has no item"))?;
         let Some(link) = self.link_of(item.heap_id).await? else {
             // The heap was unlinked, or the item moved to one that isn't.
             store::jira_outbox::delete_if_unchanged(&self.services.db, item.id, row.changed_at).await?;
-            return Ok(());
+            return Ok(Flow::Continue);
         };
         if !link.usable {
             self.summary.left += 1;
-            return Ok(());
+            return Ok(Flow::Continue);
         }
         let link = link.link.clone();
         match self.push_item(&item, &link, row).await {
             Ok(Handled::Pushed) => {
                 self.summary.pushed += 1;
-                if let Some(Some(met)) = self.links.get_mut(&item.heap_id) {
+                self.met(item.heap_id, |met| {
                     met.pushed += 1;
-                }
-                Ok(())
+                    met.handled += 1;
+                });
+                Ok(Flow::Continue)
             }
-            Ok(Handled::Dropped) => Ok(()),
+            Ok(Handled::Dropped) => {
+                self.met(item.heap_id, |met| met.handled += 1);
+                Ok(Flow::Continue)
+            }
+            Err(ItemError::OutOfTime) => Ok(Flow::Stop),
             Err(ItemError::Store(error)) => Err(error.into()),
-            Err(ItemError::Jira(
-                error @ (jira::JiraError::Unauthorized { .. } | jira::JiraError::RateLimited { .. }),
-            )) => Err(PushError::Jira(error)),
-            Err(error) => self.record_failure(&item, &link, &error).await,
+            Err(ItemError::Jira(error)) if stops_the_pass(&error) => Err(PushError::Jira(error)),
+            Err(error) => {
+                self.record_failure(&item, &link, &error).await?;
+                Ok(Flow::Continue)
+            }
+        }
+    }
+
+    fn met(&mut self, heap_id: HeapId, change: impl FnOnce(&mut PassLink)) {
+        if let Some(Some(met)) = self.links.get_mut(&heap_id) {
+            change(met);
         }
     }
 
@@ -209,9 +269,7 @@ impl Pass<'_> {
         store::jira_outbox::record_attempt(db, item.id).await?;
         store::jira_links::record_link_error(db, link.heap_id, &message).await?;
         self.summary.failed += 1;
-        if let Some(Some(met)) = self.links.get_mut(&item.heap_id) {
-            met.errored = true;
-        }
+        self.met(item.heap_id, |met| met.errored = true);
         Ok(())
     }
 
@@ -219,25 +277,44 @@ impl Pass<'_> {
     /// the owner lost access, the link's `last_error` says so, and its rows stay for a later tick.
     async fn link_of(&mut self, heap_id: HeapId) -> Result<Option<&PassLink>, StoreError> {
         if !self.links.contains_key(&heap_id) {
-            let db = &self.services.db;
-            let met = match store::jira_links::find_heap_link(db, heap_id).await? {
-                Some(link) => {
-                    let usable = self.owner_has_access(&link).await?;
-                    if !usable {
-                        store::jira_links::record_link_error(db, heap_id, "the owner lost access to the heap").await?;
-                    }
-                    Some(PassLink {
-                        link,
-                        usable,
-                        pushed: 0,
-                        errored: !usable,
-                    })
+            match store::jira_links::find_heap_link(&self.services.db, heap_id).await? {
+                Some(link) => self.meet(link).await?,
+                None => {
+                    self.links.insert(heap_id, None);
                 }
-                None => None,
-            };
-            self.links.insert(heap_id, met);
+            }
         }
         Ok(self.links.get(&heap_id).and_then(Option::as_ref))
+    }
+
+    /// Checks `link`'s owner and remembers the link for the pass. When the owner lost access, says so on the link.
+    async fn meet(&mut self, link: HeapLink) -> Result<(), StoreError> {
+        let heap_id = link.heap_id;
+        let usable = self.owner_has_access(&link).await?;
+        if !usable {
+            store::jira_links::record_link_error(&self.services.db, heap_id, "the owner lost access to the heap")
+                .await?;
+        }
+        self.links.insert(
+            heap_id,
+            Some(PassLink {
+                link,
+                usable,
+                pushed: 0,
+                handled: 0,
+                errored: !usable,
+            }),
+        );
+        Ok(())
+    }
+
+    /// The heaps met whose link can't be used this pass.
+    fn held_heaps(&self) -> Vec<HeapId> {
+        self.links
+            .iter()
+            .filter(|(_, met)| met.as_ref().is_some_and(|met| !met.usable))
+            .map(|(heap_id, _)| *heap_id)
+            .collect()
     }
 
     /// Whether `link` was made by the owner of the sync, who still may configure the heap.
@@ -256,6 +333,14 @@ impl Pass<'_> {
             .is_some_and(|membership| Permission::ConfigureHeap.is_granted_to(membership.role)))
     }
 
+    /// Fails with [`ItemError::OutOfTime`] when the deadline has passed: called before every Jira call.
+    fn in_time(&self) -> Result<(), ItemError> {
+        if Instant::now() >= self.deadline {
+            return Err(ItemError::OutOfTime);
+        }
+        Ok(())
+    }
+
     /// Brings the item's issue up to date, making it first if it has none, and deletes the row.
     async fn push_item(&self, item: &Item, link: &HeapLink, row: &OutboxRow) -> Result<Handled, ItemError> {
         let db = &self.services.db;
@@ -268,25 +353,14 @@ impl Pass<'_> {
                 return Ok(Handled::Dropped);
             }
             None => {
-                let created = client
-                    .create_issue(&jira::NewIssue {
-                        project_id: &link.project_id,
-                        issue_type: &link.issue_type,
-                        parent_id: &link.epic_id,
-                        summary,
-                        description: context.map(jira::markdown_to_adf),
-                    })
-                    .await?;
-                let issue_link = IssueLink {
-                    issue_id: created.id.clone(),
-                    issue_key: created.key,
-                    description_hash: description_hash(context),
-                };
-                store::jira_links::insert_issue_link(db, item.id, &issue_link, self.services.now()).await?;
-                let issue = client.load_issue(&created.id, "status").await?;
-                (created.id, issue.fields.status)
+                self.in_time()?;
+                let created = self.create_issue(item, link, summary, context).await?;
+                self.in_time()?;
+                let issue = client.load_issue(&created, "status").await?;
+                (created, issue.fields.status)
             }
             Some(issue_link) => {
+                self.in_time()?;
                 let issue = match client.load_issue(&issue_link.issue_id, "summary,status,parent").await {
                     Ok(issue) => issue,
                     Err(jira::JiraError::NotFound) => {
@@ -304,6 +378,52 @@ impl Pass<'_> {
         self.move_status(item, &issue_id, current).await?;
         store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
         Ok(Handled::Pushed)
+    }
+
+    /// Makes the item's issue and stores that it became it; returns the issue's ID.
+    ///
+    /// The two steps run in a task of their own that this future only awaits. If the future is dropped between them
+    /// (the job's timeout, or a caller that went away), the task still stores the link, so the next pass finds the
+    /// issue and edits it instead of making a second one. The pass's deadline keeps new calls from starting late, so
+    /// the timeout seldom meets a task at all. A failure of the store itself, with the issue made, is the one case
+    /// left that makes a duplicate; the database being down at that moment is what it takes.
+    async fn create_issue(
+        &self,
+        item: &Item,
+        link: &HeapLink,
+        summary: &str,
+        context: Option<&str>,
+    ) -> Result<String, ItemError> {
+        let client = Arc::clone(&self.settings.client);
+        let db = self.services.db.clone();
+        let now = self.services.now();
+        let (item_id, project_id, issue_type, epic_id) = (
+            item.id,
+            link.project_id.clone(),
+            link.issue_type.clone(),
+            link.epic_id.clone(),
+        );
+        let (summary, context) = (summary.to_owned(), context.map(str::to_owned));
+        tokio::spawn(async move {
+            let created = client
+                .create_issue(&jira::NewIssue {
+                    project_id: &project_id,
+                    issue_type: &issue_type,
+                    parent_id: &epic_id,
+                    summary: &summary,
+                    description: context.as_deref().map(jira::markdown_to_adf),
+                })
+                .await?;
+            let issue_link = IssueLink {
+                issue_id: created.id.clone(),
+                issue_key: created.key,
+                description_hash: description_hash(context.as_deref()),
+            };
+            store::jira_links::insert_issue_link(&db, item_id, &issue_link, now).await?;
+            Ok::<_, ItemError>(created.id)
+        })
+        .await
+        .map_err(|error| ItemError::Task(error.to_string()))?
     }
 
     /// Writes what differs between the item and `issue`: the summary, the description (by the hash of the context
@@ -328,9 +448,11 @@ impl Pass<'_> {
         if edit.is_empty() {
             return Ok(());
         }
+        self.in_time()?;
         self.settings.client.edit_issue(&issue.id, &edit).await?;
         if description_changed {
-            store::jira_links::set_description_hash(&self.services.db, item.id, &hash, self.services.now()).await?;
+            store::jira_links::set_description_hash(&self.services.db, item.id, hash.as_deref(), self.services.now())
+                .await?;
         }
         Ok(())
     }
@@ -347,6 +469,7 @@ impl Pass<'_> {
             return Ok(());
         }
         let client = &self.settings.client;
+        self.in_time()?;
         let transitions = client.list_transitions(issue_id).await?;
         let Some(transition) = transitions
             .iter()
@@ -364,21 +487,32 @@ impl Pass<'_> {
                 let wanted = if kind == StateKind::WontDo { "Won't Do" } else { "Done" };
                 field.allowed_values.iter().find(|value| value.name == wanted)
             });
+        self.in_time()?;
         client
             .transition_issue(issue_id, &transition.id, resolution.map(|value| value.id.as_str()))
             .await?;
         Ok(())
     }
 
-    /// For each link with an item pushed and no error in this pass, records the pass.
+    /// For each link that fared well in this pass: records the pass when an item was pushed, and otherwise clears a
+    /// stale error when rows were dropped.
     async fn finish(&self) -> Result<(), StoreError> {
-        for met in self.links.values().flatten() {
-            if met.pushed > 0 && !met.errored {
-                store::jira_links::record_link_pass(&self.services.db, met.link.heap_id, self.services.now()).await?;
+        let db = &self.services.db;
+        for met in self.links.values().flatten().filter(|met| !met.errored) {
+            if met.pushed > 0 {
+                store::jira_links::record_link_pass(db, met.link.heap_id, self.services.now()).await?;
+            } else if met.handled > 0 {
+                store::jira_links::clear_link_error(db, met.link.heap_id).await?;
             }
         }
         Ok(())
     }
+}
+
+/// Whether `error` would be met again by the next item: the account is refused, or Jira is rate limiting, can't be
+/// reached or is failing. Any other failure is about the item.
+fn stops_the_pass(error: &jira::JiraError) -> bool {
+    matches!(error, jira::JiraError::Unauthorized { .. }) || error.is_transient()
 }
 
 /// `title` cut to the summary's longest length, on a character boundary.
@@ -389,9 +523,9 @@ fn cut_summary(title: &str) -> &str {
     }
 }
 
-/// The SHA-256 in lowercase hex of the context Markdown written as the description; empty for none.
-fn description_hash(context: Option<&str>) -> String {
-    context.map(sha256_hex).unwrap_or_default()
+/// The SHA-256 in lowercase hex of the context Markdown written as the description; `None` for none.
+fn description_hash(context: Option<&str>) -> Option<String> {
+    context.map(sha256_hex)
 }
 
 #[cfg(test)]
