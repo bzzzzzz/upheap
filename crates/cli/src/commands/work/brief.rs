@@ -774,6 +774,16 @@ mod tests {
                 contains_substring("message that starts with Learned:, with the fact"),
                 "{goal:?}"
             );
+            expect_that!(
+                brief,
+                contains_substring("tell it to end\n  its final report with a Learned: line for each such fact"),
+                "{goal:?}"
+            );
+            expect_that!(
+                brief,
+                contains_substring("repeat the ones you agree with as your own Learned: lines"),
+                "{goal:?}"
+            );
         }
         let review = build_review_brief(&review_parts(&[], None));
         expect_that!(review, contains_substring("Read each as a lead, not as a gap"));
