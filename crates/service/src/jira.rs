@@ -253,7 +253,8 @@ impl Services {
     /// issues of type `issue_type` (`Task` when `None`), and marks every item of the heap that isn't closed to be
     /// pushed. The epic must exist for the server's account ([`ServiceError::JiraEpicNotFound`]) and be an epic
     /// ([`ServiceError::JiraNotAnEpic`]); any other Jira failure is [`ServiceError::JiraUnavailable`]. The issue type
-    /// isn't checked here: a wrong one shows as the first push's error. Writes a `jira_linked` entry. The view is the
+    /// is checked for empty and too long ([`ValidationError`]); whether Jira knows it isn't checked here: an unknown
+    /// one shows as the first push's error. Writes a `jira_linked` entry. The view is the
     /// heap as `load_heap` shows it.
     pub async fn link_heap_to_jira_epic(
         &self,
@@ -388,7 +389,10 @@ impl Services {
                     message: error.to_string(),
                 }),
             },
-            _ => Ok(run.pushed),
+            (JobOutcome::Failed, None) => Err(ServiceError::JiraUnavailable {
+                message: "the sync failed without saying why".to_owned(),
+            }),
+            (JobOutcome::Ran, _) => Ok(run.pushed),
         }
     }
 }
