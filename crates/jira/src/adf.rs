@@ -140,7 +140,10 @@ impl Converter {
             Tag::Emphasis => return self.marks.push(json!({ "type": "em" })),
             Tag::Strong => return self.marks.push(json!({ "type": "strong" })),
             Tag::Strikethrough => return self.marks.push(json!({ "type": "strike" })),
-            // An image is its alt text, linked to the picture.
+            // An image is its alt text, linked to the picture, unless it is in a link already: that link, the page, stays.
+            Tag::Image { .. } if self.marks.iter().any(|mark| mark["type"] == "link") => {
+                return self.marks.push(json!({ "type": "skip" }));
+            }
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 return self
                     .marks
@@ -203,6 +206,7 @@ impl Converter {
             return;
         }
         self.open_paragraph_if_bare();
+        let marks: Vec<Value> = marks.into_iter().filter(|mark| mark["type"] != "skip").collect();
         let marks = if marks.iter().any(|mark| mark["type"] == "code") {
             vec![json!({ "type": "code" })]
         } else {
@@ -256,6 +260,13 @@ impl Converter {
                 });
                 top.content.push(json!({ "type": "paragraph", "content": text }));
             }
+            Some("bulletList" | "orderedList") => {
+                // A list item starts with a paragraph, so a list that opens one has an empty one before it.
+                if matches!(top.kind, Kind::ListItem) && top.content.is_empty() {
+                    top.content.push(json!({ "type": "paragraph", "content": [] }));
+                }
+                top.content.push(block);
+            }
             _ => top.content.push(block),
         }
     }
@@ -279,7 +290,7 @@ fn strongly(mut node: Value) -> Value {
 }
 
 /// `marks` with one mark of each type, the innermost (the last): ADF refuses two of a type on one text node, as a
-/// link inside a link, which Markdown allows through an image in a link.
+/// two links, which the nesting of a link in a link would give.
 fn one_of_each(marks: Vec<Value>) -> Vec<Value> {
     let mut kept: Vec<Value> = Vec::new();
     for mark in marks.into_iter().rev() {

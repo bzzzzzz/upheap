@@ -48,14 +48,22 @@ pub enum JiraError {
 
 impl JiraError {
     /// Whether the failure says nothing about what was asked and a later try may go well: rate limiting, a network
-    /// failure or timeout, an answer that can't be read off the wire, and any `5xx`.
+    /// failure or timeout, an answer that can't be read off the wire, `408` and any `5xx`.
     pub fn is_transient(&self) -> bool {
         match self {
             Self::RateLimited { .. } | Self::Transport(_) => true,
-            Self::Status { status, .. } => *status >= 500,
+            Self::Status { status, .. } => *status >= 500 || *status == 408,
             Self::Body(error) => !error.is_decode(),
             Self::Unauthorized { .. } | Self::Forbidden { .. } | Self::NotFound => false,
         }
+    }
+}
+
+impl JiraError {
+    /// Whether Jira answered with a `5xx`: a failure on its side, which a write may or may not have been done
+    /// before.
+    pub fn is_server_error(&self) -> bool {
+        matches!(self, Self::Status { status, .. } if *status >= 500)
     }
 }
 
@@ -134,7 +142,8 @@ impl Client {
         response.json().await.map_err(JiraError::Body)
     }
 
-    /// `POST /rest/api/3/issue`: makes an issue under `issue.parent_id`.
+    /// `POST /rest/api/3/issue`: makes an issue under `issue.parent_id`. A create whose answer is lost (a timeout, a
+    /// dropped connection) may have been made, and trying again makes a duplicate: inherent to `POST`.
     pub async fn create_issue(&self, issue: &NewIssue<'_>) -> Result<CreatedIssue, JiraError> {
         let mut fields = json!({
             "project": { "id": issue.project_id },

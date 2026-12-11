@@ -105,12 +105,17 @@ async fn only_server_errors_and_rate_limits_are_transient() -> Result<()> {
         (503, None, String::new()),
         (400, None, String::new()),
         (429, Some("60"), String::new()),
+        (408, None, String::new()),
     ])
     .await?;
     let unavailable = client.load_myself().await.err().context("expected an error")?;
     let refused = client.load_myself().await.err().context("expected an error")?;
     let limited = client.load_myself().await.err().context("expected an error")?;
+    let timed_out = client.load_myself().await.err().context("expected an error")?;
     expect_that!(unavailable.is_transient(), eq(true));
+    expect_that!(unavailable.is_server_error(), eq(true));
+    expect_that!(timed_out.is_transient(), eq(true));
+    expect_that!(timed_out.is_server_error(), eq(false));
     expect_that!(refused.is_transient(), eq(false));
     expect_that!(limited.is_transient(), eq(true));
     Ok(())

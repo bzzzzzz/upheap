@@ -58,6 +58,28 @@ fn converts_each_supported_construct() {
             ]))])),
         ),
         (
+            "an image in a link keeps the link, the page",
+            "[![alt](https://example.com/i.png)](https://example.com/page)",
+            doc(json!([paragraph(json!([marked(
+                "alt",
+                json!([{ "type": "link", "attrs": { "href": "https://example.com/page" } }])
+            )]))])),
+        ),
+        (
+            "a list item that opens with a list starts with an empty paragraph",
+            "- - a",
+            doc(json!([{ "type": "bulletList", "content": [{
+                "type": "listItem",
+                "content": [
+                    paragraph(json!([])),
+                    { "type": "bulletList", "content": [{
+                        "type": "listItem",
+                        "content": [paragraph(json!([text("a")]))],
+                    }] },
+                ],
+            }] }])),
+        ),
+        (
             "an image is its alt text, linked",
             "![the chart](https://example.com/c.png)",
             doc(json!([paragraph(json!([marked(
@@ -212,7 +234,7 @@ fn a_text_node_never_has_two_marks_of_a_type() {
         adf,
         eq(&doc(json!([paragraph(json!([marked(
             "alt",
-            json!([{ "type": "link", "attrs": { "href": "https://example.com/i.png" } }])
+            json!([{ "type": "link", "attrs": { "href": "https://example.com/page" } }])
         )]))])))
     );
 }
