@@ -18,7 +18,8 @@ Who each folder is for, what each doc holds, and when to update it. The rules th
 | [ux.md](dev/ux.md) | The web app's agreed design: principles, core flows, toolkit, layout at each width, each screen's behaviour, the rules that settle questions, and why. Not the copy, sizes, routes or keys the code holds | A principle, a layout or a behaviour changes |
 | [../web/e2e/CLAUDE.md](../web/e2e/CLAUDE.md) | The rules the Playwright tests follow so they don't race the app: what to wait for after a save, what not to assert, how to reproduce a flake | A flake teaches a rule, or the tests' setup changes |
 
-`dev/work/` holds the designs of unbuilt work, each deleted once it's built; there is none right now. Plans,
+`dev/work/` holds the designs of unbuilt work, each deleted once it's built: [jira-sync.md](dev/work/jira-sync.md),
+mirroring a heap into a Jira Cloud epic. Plans,
 progress and ideas are in Upheap. Everything beside it is permanent.
 
 The web app's mockups live outside the repository, as Upheap documents on the items they belong to, and are approved

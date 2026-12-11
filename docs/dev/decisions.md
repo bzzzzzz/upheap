@@ -833,3 +833,20 @@ the working agent noting what it learned, which is lost when a run fails and adm
 Heap contexts stay admin-only, so the review proposes changes to them as tasks; repository knowledge becomes a docs
 pull request only under `--root`, where the loop gives the review worktrees of the item's clones, and a task
 otherwise.
+
+## 62. Scheduled work runs from one tick a scheduler calls
+
+**Context.** Syncing with Jira needs work between requests, and Cloud Run pauses the CPU between them (decision 20), so
+the only trigger there is Cloud Scheduler calling an endpoint. The server has to run on a plain host too, where a
+timer is the natural trigger.
+
+**Decision.** One endpoint, `POST /internal/tick`, runs every job of a list the server owns, and an optional timer in
+the server calls the same function. Each job is taken with a lease on its row in `tick_jobs`, so two ticks never run
+a job twice, and a job that wants to run less often than the tick decides that itself.
+
+**Instead of.** A scheduler job and an endpoint for each task, which puts the list of tasks and their cadence in the
+operator's cloud project, where adding a task needs a deploy and a gcloud command; or doing the work during requests,
+which makes a person's request pay for it and runs nothing when nobody is using the server.
+
+**Consequences.** The operator sets up one scheduler job, and without it no scheduled work runs. The cadence of every
+job is at most the tick's. A job killed midway is taken again once its lease, its time budget and a minute, ends.

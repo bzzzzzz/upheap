@@ -143,6 +143,7 @@ crates/api-types  request and response types, shared by the API and the CLI
 crates/api        axum routes, OpenAPI, sessions, problem+json
 crates/cli        the upheap command-line client
 crates/mail       sending plain-text mail over SMTP, or to files or the log
+crates/jira       a small Jira Cloud REST client
 crates/server     the binary: config, startup, embedded web app
 web/              React app (TypeScript), generated API types only
 plugins/upheap    the Claude Code plugin: skills that add items, report status and do the next one, through the CLI

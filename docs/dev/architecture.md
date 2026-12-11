@@ -47,7 +47,8 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 ## Workspace
 
 Dependencies point one way: `server → api → service → store, domain`, with `api → api-types → domain` and
-`server → mail` beside it, and `service → mail` for the mail it sends. `domain` depends on nothing in the
+`server → mail` beside it, `service → mail` for the mail it sends and `service → jira` for the Jira calls. `mail` and
+`jira` depend on nothing in the workspace, and `domain` depends on nothing in the
 workspace, so ranking and the state rules are unit- and property-tested in isolation, and `store` and `api` never
 depend on each other. `api-types` holds the request and response types with no IO, so a Rust client such as `cli`
 shares them without linking the server. It copies each domain enum as a type of its own on purpose: the API
@@ -836,6 +837,20 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
    with a clear message before it listens. A database that scales to zero (Neon) can take longer to wake than one
    try's timeout, so the connect is retried with backoff until a deadline set under the startup probe's limit. On
    SIGTERM it stops accepting connections and drains in-flight requests.
+
+## The tick
+
+Scheduled work runs from one function, `Services::run_tick`, which the server calls from two places: `POST
+/internal/tick` with the operator's bearer token (mounted only when the token is set, outside `/api/v1` and
+`openapi.json`, like SCIM), and a loop in the server binary when `UPHEAP_TICK_INTERVAL_SECS` is set. A closed enum in
+`service::tick` lists the jobs, and a job whose settings are absent isn't in the list. Every job runs on every tick, in
+order, and a failing job doesn't stop the next; a job that wants a slower cadence decides that itself.
+
+A job is taken with one conditional update of its row in `tick_jobs`: `leased_until` moves to now plus the job's time
+budget and a minute, if it is in the past. One affected row means it runs; none means another tick has it and the
+outcome is `busy`. The lease ends when the job does, and ends by itself if the process dies. The rows are inserted by
+the migration that adds the job, and the table keeps nothing else: outcomes go to the response and the log. The
+update is plain SQL, so it behaves the same on SQLite, MySQL and Postgres.
 
 ## CLI
 

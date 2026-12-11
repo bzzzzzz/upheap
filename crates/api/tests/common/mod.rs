@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+pub mod fake_jira;
 pub mod oidc;
 
 use anyhow::{Context, Result};
@@ -327,6 +328,16 @@ impl TestApp {
             services,
             clock: self.clock.clone(),
             db: self.db.clone(),
+        })
+    }
+
+    /// The same server with the scheduled tick: its endpoint when `token` is given, and the Jira account check when
+    /// `jira` is.
+    pub fn with_tick(&self, token: Option<&str>, jira: Option<service::jira::JiraSettings>) -> TestApp {
+        self.with_settings(Settings {
+            tick: token.map(service::tick::TickSettings::new),
+            jira,
+            ..test_settings(true)
         })
     }
 

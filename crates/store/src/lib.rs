@@ -20,6 +20,7 @@ pub mod heaps;
 pub mod identities;
 pub mod invite_links;
 pub mod items;
+pub mod jira_account;
 mod migration;
 pub mod notifications;
 pub mod oauth;
@@ -39,6 +40,7 @@ pub mod team_add_blocks;
 pub mod teams;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod tick_jobs;
 pub mod turns;
 pub mod unconfirmed_accounts;
 pub mod users;

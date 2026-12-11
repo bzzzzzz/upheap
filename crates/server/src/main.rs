@@ -89,6 +89,8 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
             proxy_auth: config.proxy_auth.clone(),
             group_teams,
             scim: config.scim.clone(),
+            tick: config.tick.clone(),
+            jira: config.jira.as_ref().map(|jira| jira.settings.clone()),
             operator_contact: config.operator_contact.clone(),
             base_url: config.base_url.clone(),
             documents: service::DocumentLimits {
@@ -138,6 +140,9 @@ async fn run(config: Config) -> anyhow::Result<()> {
         secure: config.https(),
         max_age: StdDuration::from_secs(u64::from(config.session_ttl_days) * 24 * 60 * 60),
     };
+    if let Some(interval) = config.tick_interval {
+        spawn_tick(services.clone(), interval);
+    }
     let app = assets::app(api::router(AppState { services, cookies }), config.https());
 
     let listener = TcpListener::bind(config.bind_addr)
@@ -174,6 +179,17 @@ async fn run(config: Config) -> anyhow::Result<()> {
     .context("server failed")?;
     tracing::info!("shut down cleanly");
     Ok(())
+}
+
+/// Runs the tick every `interval`, the first one an interval after startup, until the process ends. The tick logs
+/// what each job did. A tick the endpoint is also serving doesn't double the work: each job's lease lets one run.
+fn spawn_tick(services: Services, interval: StdDuration) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(interval).await;
+            services.run_tick().await;
+        }
+    });
 }
 
 /// Starts logging to `writer` at `RUST_LOG`, or at `default_level` when it isn't set.

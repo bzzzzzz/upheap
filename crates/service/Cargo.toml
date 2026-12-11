@@ -15,6 +15,7 @@ domain.workspace = true
 # Item keys.
 getrandom.workspace = true
 jiff.workspace = true
+jira.workspace = true
 mail.workspace = true
 openidconnect.workspace = true
 rand.workspace = true

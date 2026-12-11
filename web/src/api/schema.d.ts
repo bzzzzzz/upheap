@@ -368,6 +368,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jira": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Jira site the server is set up with and how its account was last checked. */
+        get: operations["get_jira"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -4818,6 +4835,34 @@ export interface components {
              */
             unchanged: components["schemas"]["Item"][];
         };
+        /** @description The Jira site the server is set up with and how its account was last checked. */
+        Jira: {
+            check: null | components["schemas"]["JiraCheck"];
+            /** @description The site's address, such as `https://example.atlassian.net/`. */
+            site: string;
+        };
+        /** @description A Jira account. */
+        JiraAccount: {
+            account_id: string;
+            display_name: string;
+        };
+        /** @description One check of the account. */
+        JiraCheck: {
+            account: null | components["schemas"]["JiraAccount"];
+            /**
+             * Format: int64
+             * @description When it was made, in UTC milliseconds.
+             */
+            at: number;
+            /** @description What went wrong; `null` when `status` is `ok`. */
+            message: string | null;
+            status: components["schemas"]["JiraCheckStatus"];
+        };
+        /**
+         * @description How a check went.
+         * @enum {string}
+         */
+        JiraCheckStatus: "ok" | "refused" | "failed";
         /**
          * @description What an item is. A note or a reminder becomes a task in place; a task never goes back, and a note and a reminder
          *     never become each other.
@@ -6947,6 +6992,10 @@ export type ItemTurn = components['schemas']['ItemTurn'];
 export type ItemVersion = components['schemas']['ItemVersion'];
 export type ItemsMoveRequest = components['schemas']['ItemsMoveRequest'];
 export type ItemsMoveResponse = components['schemas']['ItemsMoveResponse'];
+export type Jira = components['schemas']['Jira'];
+export type JiraAccount = components['schemas']['JiraAccount'];
+export type JiraCheck = components['schemas']['JiraCheck'];
+export type JiraCheckStatus = components['schemas']['JiraCheckStatus'];
 export type Kind = components['schemas']['Kind'];
 export type LeaveTeamRequest = components['schemas']['LeaveTeamRequest'];
 export type LinkTagsRequest = components['schemas']['LinkTagsRequest'];
@@ -7863,6 +7912,43 @@ export interface operations {
             };
             /** @description Invalid email, name or password, or `invalid_handle` with a `hint` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_jira: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Jira"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the server has no Jira sync */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

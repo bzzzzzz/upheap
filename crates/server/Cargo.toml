@@ -24,6 +24,7 @@ axum.workspace = true
 axum-server.workspace = true
 base64.workspace = true
 domain.workspace = true
+jira.workspace = true
 mail.workspace = true
 mime_guess.workspace = true
 mimalloc.workspace = true

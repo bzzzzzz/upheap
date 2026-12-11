@@ -84,6 +84,7 @@ mod m20270118_000078_revoke_links_older_than_removals;
 mod m20270119_000079_notifications;
 mod m20270120_000080_run_review;
 mod m20270121_000081_run_limits;
+mod m20270122_000082_tick_and_jira_account;
 
 pub struct Migrator;
 
@@ -172,6 +173,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270119_000079_notifications::Migration),
             Box::new(m20270120_000080_run_review::Migration),
             Box::new(m20270121_000081_run_limits::Migration),
+            Box::new(m20270122_000082_tick_and_jira_account::Migration),
         ]
     }
 }

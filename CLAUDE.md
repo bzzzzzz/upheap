@@ -16,6 +16,7 @@ web app, on SQLite, MySQL or Postgres.
   `service` or `store` outside its tests.
 - `crates/mail`: sending plain-text mail (SMTP, or files and the log for development). No IO beyond that; depends on
   nothing in the workspace.
+- `crates/jira`: a small Jira Cloud REST client. Depends on nothing in the workspace.
 - `crates/server`: the `upheap-server` binary (config, startup, `openapi` subcommand).
 - `web/`: React + TanStack Query client, with types generated from `openapi.json`.
 

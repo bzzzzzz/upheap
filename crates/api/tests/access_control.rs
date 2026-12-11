@@ -7,6 +7,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result};
@@ -451,6 +452,14 @@ fn endpoints() -> Vec<Endpoint> {
             Target::Nothing,
             RequestBody::ItemOpening,
             StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::GET,
+            "/jira",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
         ),
         row(
             Method::GET,
@@ -1752,7 +1761,17 @@ struct World {
 
 impl World {
     async fn build() -> Result<Self> {
-        let app = TestApp::start().await?;
+        // Jira is set up, at an address nothing answers on: reading `/jira` never calls it.
+        let site = "https://jira.invalid/";
+        let client = jira::Client::new(
+            url::Url::parse(site)?,
+            "bot@example.test".to_owned(),
+            "token".to_owned(),
+        )?;
+        let app = TestApp::start().await?.with_tick(
+            None,
+            Some(service::jira::JiraSettings::new(Arc::new(client), site.to_owned())),
+        );
         let (admin_session, _) = app.register_as("admin@example.test", "Ada").await?;
         let (member_session, _) = app.register_as("member@example.test", "Ben").await?;
         let (outsider_session, _) = app.register("outsider@example.test").await?;

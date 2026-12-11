@@ -201,6 +201,9 @@ enum Command {
     /// Your notifications, such as an admin adding you to a team
     #[command(subcommand)]
     Notification(NotificationCommand),
+    /// The server's Jira account
+    #[command(subcommand)]
+    Jira(JiraCommand),
     /// Signing in and out
     #[command(subcommand)]
     Auth(AuthCommand),
@@ -401,6 +404,12 @@ enum TeamCommand {
 }
 
 #[derive(Subcommand)]
+enum JiraCommand {
+    /// The Jira site the server is set up with and how its account was last checked
+    Status(commands::jira::status::StatusArgs),
+}
+
+#[derive(Subcommand)]
 enum NotificationCommand {
     /// Your notifications, unseen first
     List(commands::notification::list::ListArgs),
@@ -556,6 +565,7 @@ impl Command {
             Self::Team(TeamCommand::Leave(args)) => &args.shared,
             Self::Team(TeamCommand::Blocks(args)) => &args.shared,
             Self::Team(TeamCommand::Unblock(args)) => &args.shared,
+            Self::Jira(JiraCommand::Status(args)) => &args.shared,
             Self::Notification(NotificationCommand::List(args)) => &args.shared,
             Self::Notification(NotificationCommand::Seen(args)) => &args.shared,
             Self::Auth(AuthCommand::Login(args)) => &args.shared,
@@ -834,6 +844,7 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Team(TeamCommand::Leave(args)) => commands::team::leave::run(args, app, out).await,
         Command::Team(TeamCommand::Blocks(args)) => commands::team::blocks::run(args, app, out).await,
         Command::Team(TeamCommand::Unblock(args)) => commands::team::unblock::run(args, app, out).await,
+        Command::Jira(JiraCommand::Status(args)) => commands::jira::status::run(args, app, out).await,
         Command::Notification(NotificationCommand::List(args)) => {
             commands::notification::list::run(args, app, out).await
         }
