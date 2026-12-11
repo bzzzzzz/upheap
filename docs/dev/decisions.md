@@ -868,6 +868,5 @@ database and needs a key to manage. Calling Jira during the request, which makes
 Upheap write when Jira is down, and can't be trusted on Cloud Run, which pauses the CPU once a response is sent.
 
 **Consequences.** A change reaches Jira within a tick, never during the request, and a change the transaction rolls
-back is never sent. One Jira account and one owner per server; a redeploy changes the token. The job lease is the only
-lock, so a pass runs once at a time. A failing item is tried five times, then left until it changes again, with its
-error shown on the link. The Jira calls for one pass are cut off inside the tick's budget and the rest wait.
+back is never sent. One Jira account and one owner per server; a redeploy changes the token. A pass runs once at a
+time, so the push needs no lock of its own.

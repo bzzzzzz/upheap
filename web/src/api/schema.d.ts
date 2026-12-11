@@ -12988,7 +12988,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `jira_epic_not_found`, `jira_not_an_epic`, or invalid fields */
+            /** @description `jira_epic_not_found`, `jira_not_an_epic`, or invalid fields (`issue_type` is empty or over 255 characters) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13042,7 +13042,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_found`: no such heap, no link, or the server has no Jira sync */
+            /** @description `not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -13089,7 +13089,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_found`: no such heap, no link, or the server has no Jira sync */
+            /** @description `not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -13107,7 +13107,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `jira_unavailable`: the job failed, with its error */
+            /** @description `jira_unavailable`: the job failed on Jira, with its error */
             502: {
                 headers: {
                     [name: string]: unknown;

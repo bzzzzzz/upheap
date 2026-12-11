@@ -143,7 +143,8 @@ What it is not:
    belong to. This is deliberate.
 5. A heap has a context: text that says what the project is, points at where its knowledge lives, such as a
    repository or a wiki, and says where its work is reviewed and what finishing a piece means. Upheap stores the
-   pointers and doesn't fetch what they point at, except a heap mirrored to Jira (Mirroring to Jira).
+   pointers and doesn't fetch what they point at, except a heap mirrored to Jira: Upheap sends its items there and
+   reads back what people write on them, comments and edits to the description (Mirroring to Jira).
 6. Each person orders their own heaps: a priority they give each heap, theirs alone, decides how its items compare
    with their other heaps' wherever several heaps are shown together (all their items, what waits for them, and the
    agents' queue). Teammates in a shared heap each have their own.
@@ -418,8 +419,7 @@ The main view and the answer to "what should I work on?"
 
 1. A person can mirror a heap to a Jira Cloud epic, with the Jira account the operator set up for them, so others see
    the work there.
-2. Upheap stays where the work is planned: the mirror carries each item to Jira and keeps it current, and nothing
-   comes back.
+2. Upheap stays where the work is planned: the mirror carries each item to Jira and keeps it current.
 
 ## Audit log
 

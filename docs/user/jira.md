@@ -22,7 +22,8 @@ upheap jira link <heap> <EPIC-KEY> --issue-type Bug
 
 The server checks that the epic exists and is an epic, then makes an issue for every item that isn't closed, within a
 minute or two. New issues are `Task`s unless you give `--issue-type`. A heap links to one epic. Linking it again
-replaces the link; the issues already made are kept and reused, never made twice.
+replaces the link; the issues already made are kept and reused, never made twice. Linking again also gives every item
+that stopped after five failed attempts a fresh start.
 
 `upheap heap show <heap>` shows the epic and its address, and the heap's settings page lists it with the heap's other
 links.
@@ -38,11 +39,12 @@ links.
 | Done, won't do, became another item | A status in the Done category, with the resolution Done or Won't Do |
 
 The status is chosen by its category, so it works with any workflow. An item added or changed later reaches Jira on
-the next tick. An item that is already closed when you link isn't made in Jira. A Jira issue is never deleted, and
-an issue you or a colleague add under the epic is left alone.
+the next tick. An item that is closed and has no issue yet isn't made in Jira, whenever it was closed. A Jira issue
+is never deleted, and an issue you or a colleague add under the epic is left alone.
 
-Not mirrored yet: priority, due date, tags, effort, impact, steps, comments, and anything edited in Jira.
-Edits made to an issue in Jira are overwritten the next time the item changes in Upheap.
+Not mirrored yet: priority, due date, tags, effort, impact, steps, comments, and anything edited in Jira. What you
+change in Jira is overwritten only for what changed in Upheap: the summary when the title differs, the description
+when the context changed, and the status when its category differs from the item's state.
 
 ## Push now, and stop
 
@@ -69,4 +71,4 @@ item five times and then leaves it until it changes again.
 | The owner lost access to the heap | The owner left the team or isn't an admin of the heap any more; an admin must be again, or unlink |
 | The epic is not found, or not an epic | Check the key; a Jira admin may have deleted or retyped it |
 | An issue type error on creating | The project has no issue type with that name; link again with `--issue-type` |
-| Jira is busy or down | It is retried on the next tick |
+| Jira is busy or down | The pass stops and the items are tried again on the next tick, without counting a failed attempt |
