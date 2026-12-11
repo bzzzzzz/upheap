@@ -1960,6 +1960,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{team}/heaps/{heap}/jira": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Links the heap to a Jira epic, or moves its link to another epic, and answers with the heap. The epic must exist
+         *     for the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a
+         *     child issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira
+         *     account belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked
+         *     before are reused, not made again.
+         */
+        put: operations["link_heap"];
+        post?: never;
+        /**
+         * Unlinks the heap from its Jira epic. The issues stay in Jira as they are, and linking the heap again to any epic
+         *     reuses them. Allowed to the same person as `PUT`.
+         */
+        delete: operations["unlink_heap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/jira/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pushes what changed to Jira now, instead of at the next tick: runs the Jira job, which pushes every linked heap's
+         *     items, not only this one's. Allowed to the same person as `PUT`, on a heap with a link.
+         */
+        post: operations["sync_heap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{team}/heaps/{heap}/options/{option_id}/archive": {
         parameters: {
             query?: never;
@@ -3352,7 +3399,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "team_add_block_lifted" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "team_add_block_lifted" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "jira_linked" | "jira_unlinked";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -4087,6 +4134,7 @@ export interface components {
             context?: string | null;
             /** Format: uuid */
             id: string;
+            jira_link: null | components["schemas"]["JiraLink"];
             /**
              * @description Named places useful for the heap's work, in the order saved. Empty when there are none. Set with `PATCH` and
              *     `links`.
@@ -4863,6 +4911,42 @@ export interface components {
          * @enum {string}
          */
         JiraCheckStatus: "ok" | "refused" | "failed";
+        /** @description A heap's link to a Jira epic: its items are mirrored to child issues of the epic. */
+        JiraLink: {
+            /** @description The epic's key, such as `PROJ-12`. */
+            epic_key: string;
+            /**
+             * @description What the last push that touched the link got wrong, with the issue or item it was about; `null` when the
+             *     last one went well.
+             */
+            last_error: string | null;
+            /**
+             * Format: int64
+             * @description When a push last finished with an item pushed and no error, in UTC milliseconds; `null` before the first.
+             */
+            last_pass_at: number | null;
+            /** @description The epic's page on the Jira site. */
+            url: string;
+        };
+        /** @description What a sync pushed. */
+        JiraSync: {
+            /**
+             * Format: int32
+             * @description Items whose push failed; their links show why, and the next tick tries again.
+             */
+            failed: number;
+            /**
+             * Format: int32
+             * @description Items not reached in the time, or held back because the owner lost access to their heap: the next tick pushes
+             *     them.
+             */
+            left: number;
+            /**
+             * Format: int32
+             * @description Items brought up to date in Jira.
+             */
+            pushed: number;
+        };
         /**
          * @description What an item is. A note or a reminder becomes a task in place; a task never goes back, and a note and a reminder
          *     never become each other.
@@ -4876,6 +4960,19 @@ export interface components {
              *     or join through the team's invite link. Defaults to `false`.
              */
             block_adds?: boolean;
+        };
+        /** @description Links a heap to a Jira epic, or moves its link to another epic. */
+        LinkJiraEpicRequest: {
+            /**
+             * @description The epic's key, such as `PROJ-12`; trimmed and upper-cased.
+             * @example PROJ-12
+             */
+            epic_key: string;
+            /**
+             * @description The name of the issue type new child issues get; `Task` when left out. It isn't checked here: a wrong one shows
+             *     as the first push's `last_error`.
+             */
+            issue_type?: string | null;
         };
         LinkTagsRequest: {
             /**
@@ -6996,8 +7093,11 @@ export type Jira = components['schemas']['Jira'];
 export type JiraAccount = components['schemas']['JiraAccount'];
 export type JiraCheck = components['schemas']['JiraCheck'];
 export type JiraCheckStatus = components['schemas']['JiraCheckStatus'];
+export type JiraLink = components['schemas']['JiraLink'];
+export type JiraSync = components['schemas']['JiraSync'];
 export type Kind = components['schemas']['Kind'];
 export type LeaveTeamRequest = components['schemas']['LeaveTeamRequest'];
+export type LinkJiraEpicRequest = components['schemas']['LinkJiraEpicRequest'];
 export type LinkTagsRequest = components['schemas']['LinkTagsRequest'];
 export type ListSort = components['schemas']['ListSort'];
 export type ListView = components['schemas']['ListView'];
@@ -12830,6 +12930,185 @@ export interface operations {
             };
             /** @description `heap_archived` or `turn_not_stuck`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    link_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkJiraEpicRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Heap"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such heap, or the server has no Jira sync */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_epic_not_found`, `jira_not_an_epic`, or invalid fields */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_unavailable`: Jira can't be reached or refused the account */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unlink_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such heap, no link, or the server has no Jira sync */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sync_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraSync"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such heap, no link, or the server has no Jira sync */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_sync_running`: a sync is running already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_unavailable`: the job failed, with its error */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

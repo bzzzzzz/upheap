@@ -688,8 +688,22 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
         </form>
       ) : (
         <>
-          {heap.links.length > 0 ? (
+          {heap.links.length > 0 || heap.jira_link ? (
             <ul className="mt-2 flex flex-col gap-1 text-sm/normal">
+              {heap.jira_link && (
+                <li className="break-words">
+                  <a
+                    href={heap.jira_link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={heap.jira_link.url}
+                    className={linkClass}
+                  >
+                    Jira epic {heap.jira_link.epic_key}
+                  </a>
+                  {heap.jira_link.last_error && <span className="block text-muted">{heap.jira_link.last_error}</span>}
+                </li>
+              )}
               {heap.links.map((link) => (
                 <li key={link.name} className="break-words">
                   <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.url} className={linkClass}>
