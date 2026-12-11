@@ -269,11 +269,12 @@ pub(crate) enum AuthorMarks {
 }
 
 impl AuthorMarks {
-    /// The marks a command prints authors with in human output: inside a run (`UPHEAP_RUN` set), relative to
-    /// `holder`, the item's [`holder`](api_types::common::ItemDto::holder), so a teammate who took the person's name
-    /// still reads as a teammate; outside a run, none, and nothing changes. The run's brief marks the same way.
+    /// The marks a command prints authors with in human output: inside a run (`UPHEAP_RUN` set) or a run's review
+    /// (`UPHEAP_REVIEW` set), relative to `holder`, the item's [`holder`](api_types::common::ItemDto::holder), so a
+    /// teammate who took the person's name still reads as a teammate; outside both, none, and nothing changes. The
+    /// briefs of a run and of a review mark the same way.
     pub(crate) fn for_run(app: &App, holder: Option<&UserRefDto>) -> Self {
-        if app.env.run.is_some() {
+        if in_agent_run(app) {
             Self::RelativeTo(holder.map(|user| user.id))
         } else {
             Self::Off
@@ -281,11 +282,16 @@ impl AuthorMarks {
     }
 }
 
+/// Whether an agent runs the command: inside a run or a run's review.
+fn in_agent_run(app: &App) -> bool {
+    app.env.run.is_some() || app.env.review.is_some()
+}
+
 impl HeapApi<'_> {
     /// [`AuthorMarks::for_run`] for a command whose response doesn't carry the item's holder: inside a run, with
     /// human output, it reads the item with `key` (typed as `typed`) for it; otherwise it reads nothing.
     pub async fn run_marks(&self, app: &App, typed: &str, key: &str, human: bool) -> Result<AuthorMarks, CliError> {
-        if app.env.run.is_none() || !human {
+        if !in_agent_run(app) || !human {
             return Ok(AuthorMarks::Off);
         }
         let item = self.get_item(typed, key).await?;

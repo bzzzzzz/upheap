@@ -973,7 +973,8 @@ impl Shared<'_> {
         if let Some(recorded) = recorded.filter(|_| reviewed)
             && let Some(config_dir) = self.app.env.config_dir.as_deref()
         {
-            self.review_run(&recorded, goal, config_dir, item_dir.as_deref()).await;
+            // A review is limited by the same account as the runs: the next claim would be limited at once.
+            limit = self.review_run(&recorded, goal, config_dir, item_dir.as_deref()).await;
         }
         Ok(limit.map_or(Next::Again, Next::Hold))
     }
@@ -981,12 +982,19 @@ impl Shared<'_> {
     /// Reviews the run that ended: reads its log, starts the review on the server, runs the tool over the log in an
     /// empty directory (under `--root`, one with worktrees of the item's clones; see [`Self::run_review_tool`]),
     /// records how it ended and says how it went. Never fails: every error is said and logged, and
-    /// the loop goes on.
+    /// the loop goes on. Returns the usage limit the review's tool stopped at, with the hold for it set and said, as
+    /// for a run that hit it.
     ///
     /// The log is read before the review starts, since the server allows one review a run: a run that left no log
     /// (its tool never wrote one) or one that holds nothing (a tool that failed at once) has nothing to learn from,
     /// and isn't reviewed at all.
-    async fn review_run(&self, run: &RunDto, goal: KnownGoal, config_dir: &Path, item_dir: Option<&Path>) {
+    async fn review_run(
+        &self,
+        run: &RunDto,
+        goal: KnownGoal,
+        config_dir: &Path,
+        item_dir: Option<&Path>,
+    ) -> Option<UsageLimit> {
         let id = run.id.to_string();
         let log = {
             let (path, tool) = (logs::log_path(config_dir, &id), self.tool);
@@ -1000,17 +1008,21 @@ impl Shared<'_> {
         let log = match log {
             Ok(log) if log != EMPTY => log,
             Ok(_) => {
-                return tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run's log holds nothing");
+                tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run's log holds nothing");
+                return None;
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run left no log");
+                tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run left no log");
+                return None;
             }
             Err(err) => {
-                return self.warn_review(run, "couldn't read the run's log", &err);
+                self.warn_review(run, "couldn't read the run's log", &err);
+                return None;
             }
         };
         if let Err(err) = self.start_review(&id).await {
-            return self.warn_review(run, "couldn't start the review", &err);
+            self.warn_review(run, "couldn't start the review", &err);
+            return None;
         }
         let review_log = logs::review_log_path(config_dir, &id);
         let report = match self.run_review_tool(run, goal, &log, &review_log, item_dir).await {
@@ -1026,11 +1038,21 @@ impl Shared<'_> {
             failure: report.failure.clone(),
             links: review_links(report.last_message.as_deref()),
         };
+        // Held before the end is sent, so no other worker claims while it is on its way, as for a run.
+        let held = report.limit.as_ref().and_then(|limit| self.hold_for(limit));
         if let Err(err) = self.finish_review(&id, &request).await {
-            return self.warn_review(run, "couldn't record the review", &err);
+            self.warn_review(run, "couldn't record the review", &err);
+        } else {
+            tracing::info!(run_id = %run.id, item = %run.item.key, failure = ?report.failure, "run reviewed");
+            self.print_review(run, &report, &review_log);
         }
-        tracing::info!(run_id = %run.id, item = %run.item.key, failure = ?report.failure, "run reviewed");
-        self.print_review(run, &report, &review_log);
+        // Said after the review's line, which it explains. With `--once` the loop says when to run again instead.
+        if let (Some(limit), Some(until)) = (&report.limit, held)
+            && !self.once
+        {
+            self.note_hold(limit, until);
+        }
+        report.limit
     }
 
     /// The model a review's tool is started with: `--review-model`, else `--model`, else none.

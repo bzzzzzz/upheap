@@ -4036,6 +4036,69 @@ async fn a_run_that_hit_the_usage_limit_is_not_reviewed() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_review_at_the_limit_holds_the_loop_before_the_next_claim() -> Result<()> {
+    // Arrange: two notes, so the loop has another to claim once the first is reviewed.
+    let (server, ada, cli, note) = with_prepared_note().await?;
+    add_note(&server, &ada, "Tidy the wiki").await?;
+    let tool = run_and_review(reaching_run(&cli.agent()), |_| async {
+        Ok(ToolReport {
+            failure: Some("claude reported an error: You've hit your limit".to_owned()),
+            limit: Some(UsageLimit {
+                resets_at: jiff::Timestamp::now().checked_add(StdDuration::from_secs(60)).ok(),
+                window: Some("five_hour".to_owned()),
+            }),
+            ..ToolReport::default()
+        })
+    });
+    let (interrupt, interrupts) = unbounded_channel();
+    let (stdout, stderr) = (Buffer::default(), Buffer::default());
+
+    // Act
+    let looping = cli.run_work_watched(REVIEWED_LOOP, &tool, interrupts, &stdout, &stderr);
+    let holding = async {
+        let watched = async {
+            wait_until("the hold line", || stdout.contents().contains("waiting until")).await?;
+            // Held: no claim for a good while by the loop's own checks.
+            tokio::time::sleep(StdDuration::from_millis(100)).await;
+            let starts_while_held = tool.starts().len();
+            cli.clock_offset.fetch_add(3 * 60 * 1000, Ordering::SeqCst);
+            wait_until("the next run", || tool.starts().len() >= 3).await?;
+            anyhow::Ok(starts_while_held)
+        }
+        .await;
+        // Stopped whatever was seen, so a loop that never held ends and the test fails instead of hanging.
+        interrupt.send(Interrupt::CtrlC)?;
+        watched
+    };
+    let (outcome, starts_while_held) = tokio::join!(looping, holding);
+
+    // Assert: the run and its review, then nothing until the hold ended.
+    expect_that!(starts_while_held?, eq(2));
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(
+        lines_with(&outcome.stdout, "Claude limit reached"),
+        elements_are![matches_regex(
+            r"^\d\d:\d\d  Claude limit reached \(five_hour\), waiting until (\w{3} \d+ )?\d\d:\d\d\.$"
+        )]
+    );
+    // The hold line comes after the review's line it explains.
+    let order: Vec<&str> = outcome
+        .stdout
+        .lines()
+        .filter(|line| line.contains("review failed") || line.contains("Claude limit reached"))
+        .take(2)
+        .collect();
+    expect_that!(
+        order
+            .first()
+            .is_some_and(|line| line.contains(&format!("{note}  review failed"))),
+        eq(true)
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_run_that_left_no_log_or_an_empty_one_is_not_reviewed() -> Result<()> {
     for log in [None, Some("")] {
         // Arrange

@@ -277,8 +277,8 @@ impl CliError {
         self.to_message_in(false)
     }
 
-    /// [`to_message`](Self::to_message) for a command run inside a run (`UPHEAP_RUN` is set), whose hints are about
-    /// what an agent does next.
+    /// [`to_message`](Self::to_message) for a command run inside a run or a run's review (`UPHEAP_RUN` or
+    /// `UPHEAP_REVIEW` is set), whose hints are about what an agent does next.
     pub fn to_message_in(&self, in_run: bool) -> Vec<String> {
         match self {
             Self::Reported { .. } => return Vec::new(),
