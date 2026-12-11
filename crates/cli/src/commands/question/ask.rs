@@ -28,10 +28,11 @@ pub struct AskArgs {
     /// The question in one line, 1 to 300 characters
     #[arg(value_name = "TEXT")]
     pub text: String,
-    /// The long version, read from this file, or from stdin for `-`
+    /// The long version, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub details_file: Option<String>,
-    /// An answer to pick from; give it 2 to 10 times. Left out, the answer is free text
+    /// An answer to pick from, up to 100 characters; give it 2 to 10 times. Put the explanation in --details-file. Left
+    /// out, the answer is free text
     #[arg(long = "choice", value_name = "LABEL")]
     pub choices: Vec<String>,
     /// Allow picking any number of the choices, not just one
@@ -60,10 +61,11 @@ pub struct ReviewArgs {
     /// What it is, in one line, 1 to 300 characters
     #[arg(value_name = "TEXT")]
     pub text: String,
-    /// What you did and how you checked it, read from this file, or from stdin for `-`
+    /// What you did and how you checked it, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub details_file: Option<String>,
-    /// The piece of work this is about, if it isn't the link: asking again about the same piece is the next round
+    /// The piece of work this is about, if it isn't the link, up to 2,000 characters: asking again about the same piece
+    /// is the next round
     #[arg(long, value_name = "TEXT")]
     pub piece: Option<String>,
     /// The document it is about, named like k3x9a.d1 or by its number, 1
@@ -83,7 +85,7 @@ pub struct DocReviewArgs {
     /// What it is, in one line, 1 to 300 characters
     #[arg(value_name = "TEXT")]
     pub text: String,
-    /// What to look at, read from this file, or from stdin for `-`
+    /// What to look at, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub details_file: Option<String>,
     #[command(flatten)]
@@ -100,7 +102,7 @@ pub struct ProposeDoneArgs {
     /// What was done, in one line, 1 to 300 characters
     #[arg(value_name = "TEXT")]
     pub text: String,
-    /// The result and links, read from this file, or from stdin for `-`
+    /// The result and links, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub details_file: Option<String>,
     /// The document it is about, named like k3x9a.d1 or by its number, 1
@@ -120,7 +122,7 @@ pub struct RequestArgs {
     /// What to do, in one line, 1 to 300 characters
     #[arg(value_name = "TEXT")]
     pub text: String,
-    /// The long version, read from this file, or from stdin for `-`
+    /// The long version, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub details_file: Option<String>,
     /// The step it is about, named like k3x9a.3 or by its number, 3

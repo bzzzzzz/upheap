@@ -24,7 +24,7 @@ pub struct AddArgs {
     /// The comment: Markdown, up to 20,000 characters. Or use --file
     #[arg(value_name = "TEXT", conflicts_with = "file", required_unless_present = "file")]
     pub text: Option<String>,
-    /// Read the comment from this file, or from stdin for `-`
+    /// Read the comment from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub file: Option<String>,
     #[command(flatten)]

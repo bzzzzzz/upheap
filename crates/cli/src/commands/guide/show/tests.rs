@@ -55,7 +55,7 @@ fn every_command_is_listed_with_its_inputs_and_its_own_flags() {
     expect_that!(
         guide,
         contains_substring(
-            "  upheap item add <TITLE> [heap]: Add an item\n      <TITLE>                    What needs doing\n"
+            "  upheap item add <TITLE> [heap]: Add an item\n      <TITLE>                    What needs doing, 1 to 300 characters\n"
         )
     );
     expect_that!(

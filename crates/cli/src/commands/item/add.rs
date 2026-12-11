@@ -29,16 +29,16 @@ use crate::{App, CliError};
 
 #[derive(Args, Debug)]
 pub struct AddArgs {
-    /// What needs doing
+    /// What needs doing, 1 to 300 characters
     #[arg(value_name = "TITLE")]
     pub title: String,
     /// How much it's needed: idea, nice_to_have, expected, critical. nice_to_have when left out
     #[arg(long, value_name = "NEED", value_parser = parse_api_value::<NeedDto>)]
     pub need: Option<NeedDto>,
-    /// More about it. `-` reads all of stdin. For longer text, use --context-file
+    /// More about it, up to 20,000 characters. `-` reads all of stdin. For longer text, use --context-file
     #[arg(long, value_name = "TEXT")]
     pub description: Option<String>,
-    /// The item's context, read from this file, or from stdin for `-`
+    /// The item's context, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE", conflicts_with = "description")]
     pub context_file: Option<String>,
     /// How much work: s, m, l, xl

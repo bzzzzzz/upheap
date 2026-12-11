@@ -26,7 +26,7 @@ pub struct AddArgs {
     /// note's team. Add its tasks and notes with `item add --from`, then close the note with `item became`
     #[arg(long, value_name = "ITEM")]
     pub from: Option<String>,
-    /// The heap's context, read from this file, or from stdin for `-`
+    /// The heap's context, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub context_file: Option<String>,
     /// The name in the heap's links and in team/heap: lowercase letters, digits and single dashes, starting with a
