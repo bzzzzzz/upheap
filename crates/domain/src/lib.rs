@@ -20,6 +20,7 @@ pub mod ids;
 pub mod invite_link;
 pub mod item;
 pub mod item_move;
+pub mod jira;
 pub mod list_view;
 pub mod notification;
 pub mod oauth;

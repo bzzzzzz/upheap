@@ -1,5 +1,5 @@
 //! The HTTP API of Upheap, served under `/api/v1`, plus the health probes and, when the operator sets a token, the
-//! SCIM endpoints under `/scim/v2`.
+//! SCIM endpoints under `/scim/v2` and the scheduled tick at `/internal/tick`.
 //!
 //! The request and response types are in `api_types`, which clients share. Handlers translate HTTP to use-case
 //! calls and back; they never check permissions or compute anything about items themselves. Errors become
@@ -20,6 +20,7 @@ mod health;
 mod heaps;
 mod invites;
 mod items;
+mod jira;
 mod me;
 mod oauth;
 mod operator;
@@ -32,6 +33,7 @@ mod scim;
 mod steps;
 mod tags;
 mod teams;
+mod tick;
 mod turns;
 mod users;
 mod views;
@@ -90,6 +92,7 @@ pub struct CookieSettings {
         (name = "tags", description = "A heap's tags and a team's"),
         (name = "teams", description = "Teams and their members"),
         (name = "heaps", description = "Creating, renaming and archiving heaps"),
+        (name = "jira", description = "The Jira account the server is set up with. Answers `404 not_found` when the server has no Jira sync."),
         (name = "operator", description = "What an operator of the server does about accounts. Every endpoint answers `404 not_found` to anyone who isn't one."),
         (name = "users", description = "Finding users to add to a team"),
         (name = "views", description = "A heap's saved views"),
@@ -188,6 +191,7 @@ fn api_router() -> OpenApiRouter<AppState> {
     let v1 = v1
         .merge(me::routes())
         .merge(due_choices::routes())
+        .merge(jira::routes())
         .merge(items::routes())
         .merge(questions::routes())
         .merge(comments::routes())
@@ -247,6 +251,9 @@ pub fn router(state: AppState) -> Router {
     let mut app = Router::new().merge(api);
     if state.services.scim_enabled() {
         app = app.merge(scim::routes(&state));
+    }
+    if state.services.tick_enabled() {
+        app = app.merge(tick::routes(&state));
     }
     app.route(
         "/api/v1/openapi.json",

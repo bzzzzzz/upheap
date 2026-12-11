@@ -24,6 +24,7 @@ pub mod group_teams;
 pub mod handles;
 pub mod heaps;
 pub mod items;
+pub mod jira;
 pub mod me;
 pub mod moves;
 pub mod notifications;
@@ -45,6 +46,7 @@ mod splitting;
 pub mod steps;
 pub mod tags;
 pub mod teams;
+pub mod tick;
 pub mod turns;
 pub mod users;
 pub mod waiting;
@@ -95,6 +97,10 @@ pub struct Settings {
     pub group_teams: group_teams::GroupTeams,
     /// The provider's SCIM access, if the operator set a token. Needs [`Settings::oidc`] or [`Settings::proxy_auth`].
     pub scim: Option<scim::ScimSettings>,
+    /// The scheduler's access to the tick, if the operator set a token.
+    pub tick: Option<tick::TickSettings>,
+    /// The Jira account the server checks, if the operator set one.
+    pub jira: Option<jira::JiraSettings>,
     /// Who to ask, shown where the web app or a mail says to ask whoever runs the server.
     pub operator_contact: Option<String>,
     /// `BASE_URL`, without a trailing slash: the address links the server shows start with, such as the reset link
@@ -132,7 +138,7 @@ impl Default for DocumentLimits {
 }
 
 impl Default for Settings {
-    /// Registration closed, 30-day sessions, the default sign-in limit, no provider or proxy, no group-managed team, no SCIM,
+    /// Registration closed, 30-day sessions, the default sign-in limit, no provider or proxy, no group-managed team, no SCIM, no tick, no Jira,
     /// `http://localhost:8080` as the base URL, and as many password hashes at once as the process has CPUs.
     fn default() -> Self {
         Self {
@@ -144,6 +150,8 @@ impl Default for Settings {
             proxy_auth: None,
             group_teams: group_teams::GroupTeams::default(),
             scim: None,
+            tick: None,
+            jira: None,
             operator_contact: None,
             base_url: "http://localhost:8080".to_owned(),
             documents: DocumentLimits::default(),

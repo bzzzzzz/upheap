@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
+use service::jira::JiraSettings;
 use service::oidc::OidcSettings;
 use service::proxy_auth::{ProxyAuth, ProxyAuthSettingsError};
 use service::scim::ScimSettings;
+use service::tick::TickSettings;
 
 use crate::tls::TlsFiles;
 
@@ -85,11 +87,31 @@ pub struct Config {
     /// `UPHEAP_SCIM_TOKEN`: the bearer token the provider's SCIM client sends, at least 32 characters. `None` when unset
     /// or blank: the SCIM endpoints aren't served. Needs the provider or the proxy.
     pub scim: Option<ScimSettings>,
+    /// `UPHEAP_TICK_TOKEN`: the bearer token a scheduler sends to `POST /internal/tick`, at least 32 characters. `None`
+    /// when unset or blank: the endpoint isn't served.
+    pub tick: Option<TickSettings>,
+    /// `UPHEAP_TICK_INTERVAL_SECS`: how often the server runs the tick itself. `None` when unset: no timer.
+    pub tick_interval: Option<Duration>,
+    /// `UPHEAP_JIRA_SITE`, `UPHEAP_JIRA_EMAIL`, `UPHEAP_JIRA_API_TOKEN` and `UPHEAP_JIRA_OWNER`, all or none: the Jira
+    /// Cloud account the server checks, and who owns the sync. Needs `UPHEAP_TICK_TOKEN` or
+    /// `UPHEAP_TICK_INTERVAL_SECS`. No request is made to Jira at startup.
+    pub jira: Option<JiraConfig>,
     /// `UPHEAP_OPERATOR_CONTACT`: one line, at most 200 characters, shown wherever the web app or a mail says to ask
     /// whoever runs the server. `None` when unset or blank.
     pub operator_contact: Option<String>,
     /// `MAIL_URL` and `MAIL_FROM`: where mail goes and who it is from. `None` when `MAIL_URL` is unset: mail is off.
     pub mail: Option<Arc<mail::Mailer>>,
+}
+
+/// The Jira account the operator set up.
+#[derive(Debug)]
+pub struct JiraConfig {
+    /// The settings the use cases take. Its `Debug` hides the API token.
+    pub settings: JiraSettings,
+    /// `UPHEAP_JIRA_OWNER`: the email of the person who owns the sync. Validated and kept, but nothing reads it
+    /// until heaps can be linked.
+    #[allow(dead_code, reason = "validated at startup; the use that reads it comes with linking")]
+    pub owner: String,
 }
 
 /// The URL schemes of the databases the server can use. sqlx takes both spellings of Postgres's.
@@ -223,6 +245,14 @@ impl Config {
         let oidc = oidc.map(|oidc| oidc.with_provider_logout(provider_logout));
         let group_teams = group_teams(&lookup, has_provider)?;
         let scim = scim_settings(&lookup, has_provider, &base_url)?;
+        let tick = tick_settings(&lookup)?;
+        let tick_interval = tick_interval(&lookup)?;
+        let jira = jira_config(&lookup)?;
+        if jira.is_some() && tick.is_none() && tick_interval.is_none() {
+            bail!(
+                "UPHEAP_JIRA_SITE is set, but nothing runs the tick: set UPHEAP_TICK_TOKEN (for a scheduler) or UPHEAP_TICK_INTERVAL_SECS (for an in-process timer)"
+            );
+        }
         let operator_contact = operator_contact(&lookup)?;
         let mail = match lookup("MAIL_URL").filter(|v| !v.trim().is_empty()) {
             None => None,
@@ -261,6 +291,9 @@ impl Config {
             proxy_auth,
             group_teams,
             scim,
+            tick,
+            tick_interval,
+            jira,
             operator_contact,
             mail,
         })
@@ -590,6 +623,58 @@ fn scim_settings(
         bail!("{NAME} must be at least {SCIM_TOKEN_MIN_CHARS} characters");
     }
     Ok(Some(ScimSettings::new(&token, base_url)))
+}
+
+/// The tick's access: none when `UPHEAP_TICK_TOKEN` is unset or blank, and an error when it is shorter than
+/// [`SCIM_TOKEN_MIN_CHARS`]. The token is never in the error.
+fn tick_settings(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<TickSettings>> {
+    const NAME: &str = "UPHEAP_TICK_TOKEN";
+    let Some(token) = lookup(NAME)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    if token.chars().count() < SCIM_TOKEN_MIN_CHARS {
+        bail!("{NAME} must be at least {SCIM_TOKEN_MIN_CHARS} characters");
+    }
+    Ok(Some(TickSettings::new(&token)))
+}
+
+/// How often the server runs the tick itself: none when `UPHEAP_TICK_INTERVAL_SECS` is unset.
+fn tick_interval(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<Duration>> {
+    const NAME: &str = "UPHEAP_TICK_INTERVAL_SECS";
+    if lookup(NAME).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(Duration::from_secs(positive_number(lookup, NAME, 1)?)))
+}
+
+/// The Jira account: none when none of its four variables is set, and an error naming each one that is missing when
+/// only some are. The API token is never in an error.
+fn jira_config(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<JiraConfig>> {
+    const REQUIRED: [&str; 4] = [
+        "UPHEAP_JIRA_SITE",
+        "UPHEAP_JIRA_EMAIL",
+        "UPHEAP_JIRA_API_TOKEN",
+        "UPHEAP_JIRA_OWNER",
+    ];
+    let Some([site, email, api_token, owner]) = all_or_none(lookup, REQUIRED)? else {
+        return Ok(None);
+    };
+    let site = url::Url::parse(site.trim())
+        .ok()
+        .filter(|site| site.scheme() == "https" && site.host().is_some())
+        .context("UPHEAP_JIRA_SITE must be the Jira Cloud address, such as https://example.atlassian.net")?;
+    let owner = owner.trim().to_owned();
+    ensure!(owner.contains('@'), "UPHEAP_JIRA_OWNER must be an email address");
+    let key = site.as_str().to_owned();
+    let client = jira::Client::new(site, email.trim().to_owned(), api_token.trim().to_owned())
+        .context("UPHEAP_JIRA_SITE can't be used")?;
+    Ok(Some(JiraConfig {
+        settings: JiraSettings::new(Arc::new(client), key),
+        owner,
+    }))
 }
 
 /// The shortest `UPHEAP_SCIM_TOKEN`: `openssl rand -hex 32` makes 64.
@@ -1327,6 +1412,113 @@ mod tests {
     }
 
     const SCIM_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    const JIRA: [(&str, &str); 4] = [
+        ("UPHEAP_JIRA_SITE", "https://example.atlassian.net"),
+        ("UPHEAP_JIRA_EMAIL", "bot@example.com"),
+        ("UPHEAP_JIRA_API_TOKEN", "jira-secret-api-token"),
+        ("UPHEAP_JIRA_OWNER", "owner@example.com"),
+    ];
+
+    fn jira_with(extra: &[(&str, &str)]) -> anyhow::Result<Config> {
+        let mut vars = vec![BASE[0], BASE[1]];
+        vars.extend(JIRA);
+        vars.extend_from_slice(extra);
+        // Later entries replace earlier ones of the same name.
+        let vars: HashMap<_, _> = vars.into_iter().collect();
+        let vars: Vec<_> = vars.into_iter().collect();
+        config(&vars)
+    }
+
+    #[test]
+    fn reads_the_jira_account_and_keeps_the_site_as_url_writes_it() -> anyhow::Result<()> {
+        let config = jira_with(&[("UPHEAP_TICK_INTERVAL_SECS", "60")])?;
+        let jira = config.jira.context("jira")?;
+        assert_eq!(jira.owner, "owner@example.com");
+        assert!(format!("{:?}", jira.settings).contains("https://example.atlassian.net/"));
+        assert_eq!(config.tick_interval, Some(Duration::from_secs(60)));
+        Ok(())
+    }
+
+    #[test]
+    fn jira_settings_go_together_and_the_error_names_the_missing_ones() {
+        let error = config(&[BASE[0], BASE[1], JIRA[0], JIRA[1]]).expect_err("partial");
+        let message = format!("{error:#}");
+        assert!(message.contains("UPHEAP_JIRA_API_TOKEN"), "{message}");
+        assert!(message.contains("UPHEAP_JIRA_OWNER"), "{message}");
+        assert!(!message.contains("UPHEAP_JIRA_EMAIL is required"), "{message}");
+    }
+
+    #[test]
+    fn refuses_a_jira_site_that_is_not_https() {
+        for site in ["http://example.atlassian.net", "example.atlassian.net", "https://"] {
+            let error =
+                jira_with(&[("UPHEAP_JIRA_SITE", site), ("UPHEAP_TICK_INTERVAL_SECS", "60")]).expect_err("not https");
+            assert!(
+                format!("{error:#}").contains("UPHEAP_JIRA_SITE must be the Jira Cloud address"),
+                "{site}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_jira_owner_that_is_not_an_email() {
+        let error =
+            jira_with(&[("UPHEAP_JIRA_OWNER", "owner"), ("UPHEAP_TICK_INTERVAL_SECS", "60")]).expect_err("no @");
+        assert!(format!("{error:#}").contains("UPHEAP_JIRA_OWNER"));
+    }
+
+    #[test]
+    fn refuses_jira_when_nothing_runs_the_tick() {
+        let error = jira_with(&[]).expect_err("no tick");
+        assert!(format!("{error:#}").contains("nothing runs the tick"));
+    }
+
+    #[test]
+    fn accepts_jira_with_either_tick_setting_and_a_tick_without_jira() -> anyhow::Result<()> {
+        assert!(jira_with(&[("UPHEAP_TICK_TOKEN", SCIM_TOKEN)])?.jira.is_some());
+        assert!(jira_with(&[("UPHEAP_TICK_INTERVAL_SECS", "60")])?.jira.is_some());
+        let tick_only = config(&[BASE[0], BASE[1], ("UPHEAP_TICK_TOKEN", SCIM_TOKEN)])?;
+        assert!(tick_only.tick.is_some() && tick_only.jira.is_none());
+        assert!(config(&BASE)?.tick.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_short_tick_token_without_showing_it() {
+        let short = "0123456789abcdef0123456789abcde";
+        let error = config(&[BASE[0], BASE[1], ("UPHEAP_TICK_TOKEN", short)]).expect_err("short");
+        let message = format!("{error:#}");
+        assert!(message.contains("UPHEAP_TICK_TOKEN"), "{message}");
+        assert!(!message.contains(short), "{message}");
+    }
+
+    #[test]
+    fn reads_the_tick_interval_in_whole_seconds() -> anyhow::Result<()> {
+        assert_eq!(config(&BASE)?.tick_interval, None);
+        assert_eq!(
+            config(&[BASE[0], BASE[1], ("UPHEAP_TICK_INTERVAL_SECS", "30")])?.tick_interval,
+            Some(Duration::from_secs(30))
+        );
+        for bad in ["0", "60s", "soon"] {
+            assert!(
+                config(&[BASE[0], BASE[1], ("UPHEAP_TICK_INTERVAL_SECS", bad)]).is_err(),
+                "{bad}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_debug_of_the_config_hides_both_tokens() -> anyhow::Result<()> {
+        let config = jira_with(&[("UPHEAP_TICK_TOKEN", SCIM_TOKEN)])?;
+        let shown = format!("{config:?}");
+        assert!(
+            !shown.contains(SCIM_TOKEN) && !shown.contains("jira-secret-api-token"),
+            "{shown}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn has_no_scim_unless_a_token_is_set() -> anyhow::Result<()> {
