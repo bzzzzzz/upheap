@@ -1,0 +1,175 @@
+//! The items whose Jira issues are to be brought up to date: one row per item, made or touched when the item
+//! changes in a linked heap.
+
+use std::collections::{HashMap, HashSet};
+
+use domain::audit::EntityType;
+use domain::{HeapId, ItemId, Timestamp};
+use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect,
+};
+use uuid::Uuid;
+
+use crate::StoreError;
+use crate::audit::NewAuditEntry;
+use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
+use crate::entities::{jira_heap_links, jira_outbox};
+
+const TABLE: &str = "jira_outbox";
+
+/// An item waiting to be pushed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutboxRow {
+    pub item_id: ItemId,
+    /// When the item last changed.
+    pub changed_at: Timestamp,
+    /// How many pushes of it failed since it last changed.
+    pub attempts: u32,
+}
+
+/// Marks every item that `entries` are about and that is in a linked heap: each gets a row with `changed_at` the
+/// entry's time and no failed attempts.
+///
+/// It lives here, and [`crate::audit::insert_audit_entry`] and [`crate::audit::insert_audit_entries`] call it, because
+/// every item change writes an item audit entry in its transaction. A use case can't forget the mark, and a change
+/// that is rolled back is never sent. Without an item entry in a heap, nothing is queried.
+pub(crate) async fn mark_for_entries(db: &impl ConnectionTrait, entries: &[NewAuditEntry]) -> Result<(), StoreError> {
+    let items: Vec<(HeapId, Uuid, Timestamp)> = entries
+        .iter()
+        .filter(|entry| entry.entity_type == EntityType::Item)
+        .filter_map(|entry| Some((entry.heap_id?, entry.entity_id, entry.created_at)))
+        .collect();
+    if items.is_empty() {
+        return Ok(());
+    }
+    let heap_ids: Vec<HeapId> = items
+        .iter()
+        .map(|(heap, _, _)| *heap)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let linked = linked_heaps(db, &heap_ids).await?;
+    // One row per item: a statement can't change a row twice (Postgres refuses), and the latest entry wins.
+    let mut latest: HashMap<Uuid, Timestamp> = HashMap::new();
+    for (heap, item, at) in items {
+        if linked.contains(&heap) {
+            let entry = latest.entry(item).or_insert(at);
+            *entry = (*entry).max(at);
+        }
+    }
+    let rows: Vec<jira_outbox::ActiveModel> = latest
+        .into_iter()
+        .map(|(item, at)| jira_outbox::ActiveModel {
+            item_id: Set(id_to_db(&item)),
+            changed_at: Set(at.as_millis()),
+            attempts: Set(0),
+        })
+        .collect();
+    upsert_rows(db, rows).await
+}
+
+/// Marks `item_ids` as changed at `at`, with no failed attempts.
+pub async fn mark_items(db: &impl ConnectionTrait, item_ids: &[ItemId], at: Timestamp) -> Result<(), StoreError> {
+    let rows = item_ids
+        .iter()
+        .map(|item| jira_outbox::ActiveModel {
+            item_id: Set(id_to_db(item.as_uuid())),
+            changed_at: Set(at.as_millis()),
+            attempts: Set(0),
+        })
+        .collect();
+    upsert_rows(db, rows).await
+}
+
+async fn upsert_rows(db: &impl ConnectionTrait, rows: Vec<jira_outbox::ActiveModel>) -> Result<(), StoreError> {
+    // Well under the bind-parameter limits of SQLite and MySQL at 3 columns a row.
+    const CHUNK: usize = 500;
+    let on_conflict = OnConflict::column(jira_outbox::Column::ItemId)
+        .update_columns([jira_outbox::Column::ChangedAt, jira_outbox::Column::Attempts])
+        .to_owned();
+    for chunk in rows.chunks(CHUNK) {
+        jira_outbox::Entity::insert_many(chunk.iter().cloned())
+            .on_conflict(on_conflict.clone())
+            .exec_without_returning(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Those of `heap_ids` that have a link.
+async fn linked_heaps(db: &impl ConnectionTrait, heap_ids: &[HeapId]) -> Result<Vec<HeapId>, StoreError> {
+    let mut linked = Vec::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let found: Vec<String> = jira_heap_links::Entity::find()
+            .select_only()
+            .column(jira_heap_links::Column::HeapId)
+            .filter(jira_heap_links::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .into_tuple()
+            .all(db)
+            .await?;
+        for id in found {
+            let read = RowReader {
+                table: "jira_heap_links",
+                id: &id,
+            };
+            linked.push(HeapId::from_uuid(read.uuid(&id)?));
+        }
+    }
+    Ok(linked)
+}
+
+/// Up to `limit` rows with fewer than `max_attempts` failed attempts, the oldest change first.
+pub async fn list_pending(
+    db: &impl ConnectionTrait,
+    max_attempts: u32,
+    limit: u64,
+) -> Result<Vec<OutboxRow>, StoreError> {
+    let rows = jira_outbox::Entity::find()
+        .filter(jira_outbox::Column::Attempts.lt(i32::try_from(max_attempts).unwrap_or(i32::MAX)))
+        .order_by_asc(jira_outbox::Column::ChangedAt)
+        .order_by_asc(jira_outbox::Column::ItemId)
+        .limit(limit)
+        .all(db)
+        .await?;
+    rows.into_iter()
+        .map(|row| {
+            let read = RowReader {
+                table: TABLE,
+                id: &row.item_id,
+            };
+            Ok(OutboxRow {
+                item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
+                changed_at: read.timestamp(row.changed_at)?,
+                attempts: u32::try_from(row.attempts).map_err(|_| read.corrupt("negative attempts".to_owned()))?,
+            })
+        })
+        .collect()
+}
+
+/// Deletes the row of `item_id` only if it still says `changed_at`: a row that changed meanwhile stays.
+pub async fn delete_if_unchanged(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    changed_at: Timestamp,
+) -> Result<(), StoreError> {
+    jira_outbox::Entity::delete_many()
+        .filter(jira_outbox::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(jira_outbox::Column::ChangedAt.eq(changed_at.as_millis()))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Counts one more failed attempt on the row of `item_id`.
+pub async fn record_attempt(db: &impl ConnectionTrait, item_id: ItemId) -> Result<(), StoreError> {
+    jira_outbox::Entity::update_many()
+        .col_expr(
+            jira_outbox::Column::Attempts,
+            Expr::col(jira_outbox::Column::Attempts).add(1),
+        )
+        .filter(jira_outbox::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}

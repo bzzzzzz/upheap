@@ -1,0 +1,214 @@
+//! A heap's link to a Jira epic, and the Jira issue each item became. A heap has at most one link. Issue links are
+//! keyed by item and never deleted, so linking a heap again, to any epic, reuses the issues instead of making
+//! duplicates.
+
+use std::collections::HashMap;
+
+use domain::{HeapId, ItemId, Timestamp, UserId};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+
+use crate::StoreError;
+use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
+use crate::entities::{jira_heap_links, jira_issue_links};
+
+const HEAP_LINKS: &str = "jira_heap_links";
+
+/// A heap's link to an epic, as stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeapLink {
+    pub heap_id: HeapId,
+    /// The person who linked it.
+    pub linked_by: UserId,
+    pub epic_key: String,
+    pub epic_id: String,
+    pub project_id: String,
+    /// The name of the issue type new child issues get.
+    pub issue_type: String,
+    /// When a push last finished with an item pushed and no error. `None` before the first.
+    pub last_pass_at: Option<Timestamp>,
+    /// What the last push that touched the link got wrong; `None` after one that went well.
+    pub last_error: Option<String>,
+}
+
+/// What a link is made from.
+#[derive(Clone, Debug)]
+pub struct NewHeapLink<'a> {
+    pub heap_id: HeapId,
+    pub linked_by: UserId,
+    pub epic_key: &'a str,
+    pub epic_id: &'a str,
+    pub project_id: &'a str,
+    pub issue_type: &'a str,
+}
+
+fn to_link(row: jira_heap_links::Model) -> Result<HeapLink, StoreError> {
+    let read = RowReader {
+        table: HEAP_LINKS,
+        id: &row.heap_id,
+    };
+    Ok(HeapLink {
+        heap_id: HeapId::from_uuid(read.uuid(&row.heap_id)?),
+        linked_by: UserId::from_uuid(read.uuid(&row.linked_by)?),
+        last_pass_at: read.optional_timestamp(row.last_pass_at)?,
+        epic_key: row.epic_key,
+        epic_id: row.epic_id,
+        project_id: row.project_id,
+        issue_type: row.issue_type,
+        last_error: row.last_error,
+    })
+}
+
+/// The link of `heap_id`, if it has one.
+pub async fn find_heap_link(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Option<HeapLink>, StoreError> {
+    jira_heap_links::Entity::find_by_id(id_to_db(heap_id.as_uuid()))
+        .one(db)
+        .await?
+        .map(to_link)
+        .transpose()
+}
+
+/// The links of those of `heap_ids` that have one, in one query per [`IN_LIST_CHUNK`] heaps.
+pub async fn list_heap_links(
+    db: &impl ConnectionTrait,
+    heap_ids: &[HeapId],
+) -> Result<HashMap<HeapId, HeapLink>, StoreError> {
+    let mut found = HashMap::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let rows = jira_heap_links::Entity::find()
+            .filter(jira_heap_links::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .all(db)
+            .await?;
+        for row in rows {
+            let link = to_link(row)?;
+            found.insert(link.heap_id, link);
+        }
+    }
+    Ok(found)
+}
+
+/// Links the heap to the epic, replacing the epic, the issue type and the person of the link it has, and clears its
+/// last error.
+pub async fn upsert_heap_link(
+    db: &impl ConnectionTrait,
+    link: &NewHeapLink<'_>,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let row = jira_heap_links::ActiveModel {
+        heap_id: Set(id_to_db(link.heap_id.as_uuid())),
+        linked_by: Set(id_to_db(link.linked_by.as_uuid())),
+        epic_key: Set(link.epic_key.to_owned()),
+        epic_id: Set(link.epic_id.to_owned()),
+        project_id: Set(link.project_id.to_owned()),
+        issue_type: Set(link.issue_type.to_owned()),
+        last_pass_at: Set(None),
+        last_error: Set(None),
+        created_at: Set(now.as_millis()),
+        updated_at: Set(now.as_millis()),
+    };
+    let on_conflict = OnConflict::column(jira_heap_links::Column::HeapId)
+        .update_columns([
+            jira_heap_links::Column::LinkedBy,
+            jira_heap_links::Column::EpicKey,
+            jira_heap_links::Column::EpicId,
+            jira_heap_links::Column::ProjectId,
+            jira_heap_links::Column::IssueType,
+            jira_heap_links::Column::LastError,
+            jira_heap_links::Column::UpdatedAt,
+        ])
+        .to_owned();
+    jira_heap_links::Entity::insert(row)
+        .on_conflict(on_conflict)
+        .exec_without_returning(db)
+        .await?;
+    Ok(())
+}
+
+/// Deletes the link of `heap_id`. Returns whether there was one.
+pub async fn delete_heap_link(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<bool, StoreError> {
+    let result = jira_heap_links::Entity::delete_by_id(id_to_db(heap_id.as_uuid()))
+        .exec(db)
+        .await?;
+    Ok(result.rows_affected == 1)
+}
+
+/// Records what the last push got wrong on the link of `heap_id`.
+pub async fn record_link_error(db: &impl ConnectionTrait, heap_id: HeapId, error: &str) -> Result<(), StoreError> {
+    jira_heap_links::Entity::update_many()
+        .col_expr(jira_heap_links::Column::LastError, error.into())
+        .filter(jira_heap_links::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Records a push that went well on the link of `heap_id` at `now`, and clears its error.
+pub async fn record_link_pass(db: &impl ConnectionTrait, heap_id: HeapId, now: Timestamp) -> Result<(), StoreError> {
+    jira_heap_links::Entity::update_many()
+        .col_expr(jira_heap_links::Column::LastPassAt, now.as_millis().into())
+        .col_expr(
+            jira_heap_links::Column::LastError,
+            sea_orm::sea_query::Expr::value(Option::<String>::None),
+        )
+        .filter(jira_heap_links::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// The Jira issue an item became.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueLink {
+    pub issue_id: String,
+    pub issue_key: String,
+    /// SHA-256 in lowercase hex of the Markdown context last written as the description; empty for none.
+    pub description_hash: String,
+}
+
+/// The issue `item_id` became, if it did.
+pub async fn find_issue_link(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Option<IssueLink>, StoreError> {
+    Ok(jira_issue_links::Entity::find_by_id(id_to_db(item_id.as_uuid()))
+        .one(db)
+        .await?
+        .map(|row| IssueLink {
+            issue_id: row.issue_id,
+            issue_key: row.issue_key,
+            description_hash: row.description_hash,
+        }))
+}
+
+/// Records that `item_id` became `link`.
+pub async fn insert_issue_link(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    link: &IssueLink,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    jira_issue_links::Entity::insert(jira_issue_links::ActiveModel {
+        item_id: Set(id_to_db(item_id.as_uuid())),
+        issue_id: Set(link.issue_id.clone()),
+        issue_key: Set(link.issue_key.clone()),
+        description_hash: Set(link.description_hash.clone()),
+        created_at: Set(now.as_millis()),
+        updated_at: Set(now.as_millis()),
+    })
+    .exec_without_returning(db)
+    .await?;
+    Ok(())
+}
+
+/// Records the hash of the description last written to the issue of `item_id`.
+pub async fn set_description_hash(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    hash: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    jira_issue_links::Entity::update_many()
+        .col_expr(jira_issue_links::Column::DescriptionHash, hash.into())
+        .col_expr(jira_issue_links::Column::UpdatedAt, now.as_millis().into())
+        .filter(jira_issue_links::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
