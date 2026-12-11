@@ -79,7 +79,12 @@ async fn link_heap(
 ) -> Result<Json<HeapDto>, ApiError> {
     let view = state
         .services
-        .link_heap_to_jira_epic(path.principal, path.heap.heap_id, &body.epic_key, body.issue_type.as_deref())
+        .link_heap_to_jira_epic(
+            path.principal,
+            path.heap.heap_id,
+            &body.epic_key,
+            body.issue_type.as_deref(),
+        )
         .await?;
     Ok(Json(to_heap_dto(view)))
 }

@@ -45,6 +45,8 @@ pub struct FakeIssue {
     pub edits: Vec<Vec<String>>,
     /// Whether its writes answer `400`.
     pub refuses_writes: bool,
+    /// How many writes it answered `400`.
+    pub refused: u32,
 }
 
 impl FakeIssue {
@@ -99,6 +101,7 @@ impl Issues {
             writes: 0,
             edits: Vec::new(),
             refuses_writes: false,
+            refused: 0,
         };
         self.by_id.insert(id, issue.clone());
         issue
@@ -153,7 +156,11 @@ fn issue_json(issue: &FakeIssue) -> Value {
 }
 
 fn bad_request(message: &str) -> Response {
-    (StatusCode::BAD_REQUEST, axum::Json(json!({ "errorMessages": [message] }))).into_response()
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(json!({ "errorMessages": [message] })),
+    )
+        .into_response()
 }
 
 async fn get_issue(State(shared): Fake, Path(key): Path<String>) -> Response {
@@ -199,6 +206,7 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
         return StatusCode::NOT_FOUND.into_response();
     };
     if issue.refuses_writes {
+        issue.refused += 1;
         return bad_request("The fake refuses this issue's writes");
     }
     let fields = body["fields"].as_object().cloned().unwrap_or_default();
@@ -255,6 +263,7 @@ async fn transition_issue(
         return StatusCode::NOT_FOUND.into_response();
     };
     if issue.refuses_writes {
+        issue.refused += 1;
         return bad_request("The fake refuses this issue's writes");
     }
     issue.status = match body["transition"]["id"].as_str() {
