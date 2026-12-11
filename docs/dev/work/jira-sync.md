@@ -64,8 +64,8 @@ on the audit entry, `jira`, beside `run_id`), and shows as "<owner>, from Jira".
   item's context at that time, and whether the item has left the heap.
 - `jira_comment_links`: Upheap comment ↔ Jira comment ID, and which way it went, so neither side's copy is sent
   back.
-- `tick_jobs`: one row per scheduled job (`jira` is the first): the lease below, when it last ran and finished, and
-  its last error. Generic, so the next scheduled job adds a row, not a table.
+- `tick_jobs`: one row per scheduled job (`jira` is the first), holding only its lease (below). Generic, so the next
+  scheduled job's migration adds a row, not a table.
 - `jira_outbox`: items that changed since the last push, one row per item (inserted or touched), with a lease time.
 
 None of these is deleted with the item, which is never deleted anyway. Unlinking marks the link row, so linking the
@@ -84,11 +84,11 @@ scheduler job. A server that runs as a long-lived process (the Docker image) can
 `UPHEAP_TICK_INTERVAL_SECS=60` and run the same tick on an in-process timer. `UPHEAP_TICK_TOKEN` is at least 32
 characters, a secret like `UPHEAP_SCIM_TOKEN`; unset, the endpoint answers `404`.
 
-The tick knows a list of jobs, each a function with a name, how often it wants to run (at most once a tick) and a
-time budget. On each call it runs the jobs that are due, one after another, each under a lease on its `tick_jobs` row
+The tick knows a list of jobs, each a function with a name and a time budget. On each call it runs every job, one
+after another (a job that wants a slower cadence decides that itself, as the Jira account check does), each under a lease on its `tick_jobs` row
 (a conditional `UPDATE ... SET leased_until = ? WHERE leased_until < now`, portable across the three databases,
 decision 12), so two instances or overlapping ticks never run the same job at once. A job that fails or runs over
-its budget is recorded and doesn't stop the others. The tick answers `200` with each job's outcome, so the
+its budget is logged and doesn't stop the others. The tick answers `200` with each job's outcome, so the
 scheduler's log shows it. The jobs share about 40 seconds, under Cloud Run's request timeout.
 
 **The Jira job**, on each tick:
@@ -103,7 +103,7 @@ scheduler's log shows it. The jobs share about 40 seconds, under Cloud Run's req
 4. Stops starting new work when its budget is spent, and leaves the rest for the next tick.
 
 Jira's `429` with `Retry-After` pauses the Jira job until then. A `401` stops the job until the next deploy or the
-next account check (every 10 minutes), and every link shows `refused: Jira refused the token`. Other errors are
+next account check (every tick while refused; every 10 minutes while good), and every link shows `refused: Jira refused the token`. Other errors are
 recorded as the link's last error and retried next tick; an item that fails five ticks in a row is skipped, with
 its error shown, until it changes again. Nothing is mailed in this version: `upheap jira status` shows the Jira account
 and its last check, and each link's state, last pass and last error, and so does the heap's link entry.
