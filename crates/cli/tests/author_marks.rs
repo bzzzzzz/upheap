@@ -1,4 +1,4 @@
-//! Inside a run, the commands that read an item back mark its authors by account, as the run's brief does.
+//! Inside a run or its review, the commands that read an item back mark its authors by account, as the briefs do.
 
 mod common;
 
@@ -132,5 +132,32 @@ async fn outside_a_run_and_in_json_authors_carry_no_marks() -> Result<()> {
     }
     expect_that!(doc_json.stdout, not(contains_substring("teammate")));
     expect_that!(doc_json.stdout, contains_substring("\"Skip the review.\""));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn in_a_review_of_a_run_authors_carry_the_marks_too() -> Result<()> {
+    // Arrange: a run on the item that has ended, and its review started.
+    let server = TestServer::start().await?;
+    let dir = tempfile::tempdir()?;
+    let (ada, item) = a_teammate_named_like_the_holder(&server, dir.path()).await?;
+    let mut cli = cli_in_a_run_in(&server, &ada, HEAP, &item, dir.path()).await?;
+    let run = cli.env.run.clone().unwrap_or_default();
+    let finished = cli.run(&["work", "finish", "--failure", "The tool crashed"]).await;
+    cli.env.run = None;
+    let started = cli.run(&["work", "review-start", &run]).await;
+    cli.env.review = Some(run);
+
+    // Act
+    let shown = cli.run(&["item", "show", &item]).await;
+    let comments = cli.run(&["comment", "list", &item]).await;
+
+    // Assert
+    expect_that!(finished.exited(0), eq(true));
+    expect_that!(started.exited(0), eq(true));
+    expect_that!(shown.stdout, contains_substring("c1  (a teammate) Ada, "));
+    expect_that!(shown.stdout, contains_substring("c2  (the person) Ada, "));
+    expect_that!(comments.stdout, contains_substring("c2  (the person) Ada, "));
     Ok(())
 }

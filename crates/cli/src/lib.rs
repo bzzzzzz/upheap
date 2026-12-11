@@ -593,7 +593,8 @@ where
         http,
     } = deps;
     let color = env.stdout_is_terminal && !env.no_color;
-    let in_run = env.run.is_some();
+    // An agent writes in a review as in a run, so its errors get the hints for an agent too.
+    let in_run = env.run.is_some() || env.review.is_some();
     let has_env_token = env.token.is_some();
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
