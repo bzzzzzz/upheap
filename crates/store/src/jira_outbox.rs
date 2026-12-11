@@ -99,6 +99,11 @@ async fn upsert_rows(db: &impl ConnectionTrait, rows: Vec<jira_outbox::ActiveMod
 }
 
 /// Those of `heap_ids` that have a link that isn't unlinked.
+///
+/// A locking read (`FOR SHARE`), though it changes nothing: on MySQL a plain read in a `REPEATABLE READ` transaction
+/// sees the snapshot of the transaction's first read, which an item write makes before it locks the heap, so a link
+/// committed meanwhile would be missed and the item never marked. A locking read sees the latest committed row. It
+/// costs nothing on Postgres, and SQLite has no row locks and drops the clause.
 async fn linked_heaps(db: &impl ConnectionTrait, heap_ids: &[HeapId]) -> Result<Vec<HeapId>, StoreError> {
     let mut linked = Vec::new();
     for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
@@ -107,6 +112,7 @@ async fn linked_heaps(db: &impl ConnectionTrait, heap_ids: &[HeapId]) -> Result<
             .column(jira_heap_links::Column::HeapId)
             .filter(jira_heap_links::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
             .filter(jira_heap_links::Column::UnlinkedAt.is_null())
+            .lock_shared()
             .into_tuple()
             .all(db)
             .await?;
