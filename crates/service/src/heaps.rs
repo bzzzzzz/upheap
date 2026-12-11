@@ -32,6 +32,7 @@ use crate::audit::{diff_parameters, diff_policies};
 use crate::error::handle_taken_on_duplicate;
 use crate::handles::{free_heap_slug, retry_derived_slug};
 use crate::items::{ensure_tags_in_use, load_heap_tags};
+use crate::jira::load_heap_jira_link;
 use crate::parameters::{ParameterEntry, list_parameters_in_use, lock_listed};
 use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_heap_view, to_heap_view, with_origin};
 use crate::{Principal, ServiceError, Services};
@@ -254,6 +255,7 @@ impl Services {
                 open_count: 0,
                 priority,
                 origin: None,
+                jira_link: None,
             },
         )
         .await?;
@@ -275,6 +277,7 @@ impl Services {
         let access = authorize_heap(&self.db, principal, heap_id, Permission::ViewHeap).await?;
         load_heap_view(
             &self.db,
+            self.jira_site(),
             access.heap,
             access.membership.role,
             principal.user_id,
@@ -349,7 +352,7 @@ impl Services {
             && agents_prepare.is_none()
             && parent.is_none()
         {
-            return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, self.jira_site(), current, role, principal.user_id, self.now()).await;
         }
         if parent == Some(None) {
             return Err(HeapParentError::Missing.into());
@@ -443,7 +446,7 @@ impl Services {
         entries.extend(parent_diff.map(|diff| (AuditAction::HeapParentChanged, diff)));
         let mut entries = entries.into_iter();
         let Some((action, first)) = entries.next() else {
-            return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, self.jira_site(), current, role, principal.user_id, self.now()).await;
         };
         let saved = self
             .write_heap(&txn, principal, &edited, expected, action, first, now)
@@ -453,9 +456,10 @@ impl Services {
             store::audit::insert_audit_entry(&txn, &entry).await?;
         }
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
+        let jira_link = load_heap_jira_link(&txn, self.jira_site(), heap_id).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(%heap_id, user_id = %principal.user_id, "heap updated");
-        with_origin(&self.db, to_heap_view(saved, role, open_count, priority)).await
+        with_origin(&self.db, to_heap_view(saved, role, open_count, priority, jira_link)).await
     }
 
     /// Sets the heap's own weights and its parameters' weights in one transaction, if the heap is still at version
@@ -563,7 +567,8 @@ impl Services {
         let open_count = count_heap_open_items(&txn, heap_id, self.now()).await?;
         let parameters = list_parameters_in_use(&txn, &heap, role).await?;
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
-        let heap = with_origin(&txn, to_heap_view(heap, role, open_count, priority)).await?;
+        let jira_link = load_heap_jira_link(&txn, self.jira_site(), heap_id).await?;
+        let heap = with_origin(&txn, to_heap_view(heap, role, open_count, priority, jira_link)).await?;
         if heap_changed || parameters_changed > 0 {
             txn.commit().await.map_err(StoreError::from)?;
             tracing::info!(%heap_id, user_id = %principal.user_id, heap_changed, parameters_changed, "weights updated");
@@ -596,7 +601,7 @@ impl Services {
         let role = access.membership.role;
         let before = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         if before == priority {
-            return load_heap_view(&txn, access.heap, role, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, self.jira_site(), access.heap, role, principal.user_id, self.now()).await;
         }
         let now = self.now();
         store::heap_priorities::upsert_heap_priority(&txn, principal.user_id, heap_id, priority, now).await?;
@@ -614,7 +619,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let view = load_heap_view(&txn, access.heap, role, principal.user_id, now).await?;
+        let view = load_heap_view(&txn, self.jira_site(), access.heap, role, principal.user_id, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(%heap_id, user_id = %principal.user_id, priority = priority.get(), "heap priority set");
         Ok(view)
@@ -739,7 +744,7 @@ impl Services {
             .cloned()
             .ok_or(ServiceError::NotFound)?;
         if current.is_archived() == archived {
-            return load_heap_view(&txn, current, role, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, self.jira_site(), current, role, principal.user_id, self.now()).await;
         }
         if archived && current.is_root() {
             return Err(ServiceError::RootHeapFixed);
@@ -797,6 +802,7 @@ impl Services {
             .take_back_turns_outside_agent_heaps(&txn, principal, &below, now)
             .await?;
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
+        let jira_link = load_heap_jira_link(&txn, self.jira_site(), heap_id).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(
             %heap_id,
@@ -806,7 +812,7 @@ impl Services {
             turns_taken_back,
             "heap archive state changed"
         );
-        with_origin(&self.db, to_heap_view(saved, role, open_count, priority)).await
+        with_origin(&self.db, to_heap_view(saved, role, open_count, priority, jira_link)).await
     }
 
     /// Archives or unarchives `heap` and writes its entry, without committing, and returns it with the number of

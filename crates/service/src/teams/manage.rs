@@ -172,7 +172,15 @@ impl Services {
         for entry in &entries {
             store::audit::insert_audit_entry(&txn, entry).await?;
         }
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(team_id = %detail.team.id, user_id = %principal.user_id, "team created");
@@ -212,7 +220,15 @@ impl Services {
         let name = patch.name.filter(|name| *name != current.name);
         let slug = patch.slug.filter(|slug| *slug != current.slug);
         if name.is_none() && slug.is_none() {
-            return load_team_detail(&txn, &self.settings.group_teams, principal, current, self.now()).await;
+            return load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                current,
+                self.now(),
+            )
+            .await;
         }
         current.ensure_shared()?;
         if slug.is_some() {
@@ -258,7 +274,15 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, saved, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            saved,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, user_id = %principal.user_id, "team updated");
@@ -336,7 +360,15 @@ impl Services {
         locked.team.ensure_shared()?;
         self.ensure_not_group_managed(team_id)?;
         if locked.find(user_id).is_some() {
-            let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
+            let detail = load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                locked.team,
+                self.now(),
+            )
+            .await?;
             return Ok((detail, MemberAdded::AlreadyMember));
         }
         store::users::find_user(&txn, user_id)
@@ -376,7 +408,15 @@ impl Services {
             acknowledged_at: None,
         };
         store::notifications::insert_notification(&txn, user_id, &notification).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            locked.team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, member_id = %user_id, user_id = %principal.user_id, "member added");
@@ -397,7 +437,15 @@ impl Services {
         let locked = lock_team_for(&txn, principal, team_id, Permission::ManageTeam).await?;
         let target = locked.find(user_id).ok_or(ServiceError::NotFound)?;
         if target.role == role {
-            return load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await;
+            return load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                locked.team,
+                self.now(),
+            )
+            .await;
         }
         ensure_admin_remains(team_id, &locked.members, user_id, Some(role))?;
 
@@ -413,7 +461,15 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            locked.team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, member_id = %user_id, user_id = %principal.user_id, role = role.code(), "member role changed");

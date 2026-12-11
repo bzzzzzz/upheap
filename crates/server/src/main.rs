@@ -90,7 +90,7 @@ fn build_services(config: &Config, group_teams: GroupTeams, db: store::DatabaseC
             group_teams,
             scim: config.scim.clone(),
             tick: config.tick.clone(),
-            jira: config.jira.as_ref().map(|jira| jira.settings.clone()),
+            jira: config.jira.clone(),
             operator_contact: config.operator_contact.clone(),
             base_url: config.base_url.clone(),
             documents: service::DocumentLimits {

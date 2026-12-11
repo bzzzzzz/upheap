@@ -116,7 +116,9 @@ pub const fn audit_permission(action: AuditAction) -> Permission {
         AuditAction::ParameterCreated
         | AuditAction::ParameterUpdated
         | AuditAction::ParameterArchived
-        | AuditAction::OptionArchived => Permission::ConfigureHeap,
+        | AuditAction::OptionArchived
+        | AuditAction::JiraLinked
+        | AuditAction::JiraUnlinked => Permission::ConfigureHeap,
     }
 }
 

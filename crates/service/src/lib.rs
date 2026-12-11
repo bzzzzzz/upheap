@@ -25,6 +25,7 @@ pub mod handles;
 pub mod heaps;
 pub mod items;
 pub mod jira;
+mod jira_push;
 pub mod me;
 pub mod moves;
 pub mod notifications;

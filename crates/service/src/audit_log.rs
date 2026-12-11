@@ -768,6 +768,8 @@ pub(crate) const fn describe_action(action: AuditAction, about_actor: bool) -> (
         (AuditAction::EmailConfirmed, _) => ("confirmed their email address", false),
         (AuditAction::OperatorGranted, _) => ("was made an operator", false),
         (AuditAction::OperatorRemoved, _) => ("was no longer an operator", false),
+        (AuditAction::JiraLinked, _) => ("linked a Jira epic to heap", true),
+        (AuditAction::JiraUnlinked, _) => ("unlinked the Jira epic from heap", true),
     }
 }
 
@@ -827,6 +829,8 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::MemberRoleChanged
         | AuditAction::HeapUpdated
         | AuditAction::HeapContextUpdated
+        | AuditAction::JiraLinked
+        | AuditAction::JiraUnlinked
         | AuditAction::HeapArchived
         | AuditAction::HeapUnarchived
         | AuditAction::HeapParentChanged
@@ -1013,6 +1017,7 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Color => "Colour",
         AuditField::Context => "Context",
         AuditField::Links => "Links",
+        AuditField::JiraEpic => "Jira epic",
         AuditField::State => "State",
         AuditField::BlockedBy => "Blocked by",
         AuditField::Origin => "Made from",
@@ -1200,6 +1205,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::Slug
         | AuditField::Username
         | AuditField::Email
+        | AuditField::JiraEpic
         | AuditField::Url => shown(Form::Plain),
     }
 }

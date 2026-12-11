@@ -12,6 +12,7 @@ use store::StoreError;
 use crate::Services;
 use crate::auth::sha256_hex;
 use crate::jira::CheckError;
+use crate::jira_push::{PushError, PushSummary};
 
 /// How long past its budget a job's lease lasts.
 const LEASE_MARGIN: domain::Duration = domain::Duration::from_minutes(1);
@@ -53,6 +54,15 @@ pub enum JobOutcome {
     Busy,
 }
 
+/// How one run of a job went.
+#[derive(Debug)]
+pub(crate) struct JobRun {
+    pub outcome: JobOutcome,
+    pub error: Option<String>,
+    /// What the Jira push did; zeros when the job didn't run.
+    pub pushed: PushSummary,
+}
+
 #[derive(Clone, Debug)]
 pub struct JobReport {
     pub name: &'static str,
@@ -67,8 +77,8 @@ pub struct TickReport {
 
 /// The jobs a tick can run.
 #[derive(Clone, Copy, Debug)]
-enum Job {
-    /// Checks the Jira account (`jira.rs`).
+pub(crate) enum Job {
+    /// Checks the Jira account (`jira.rs`), then pushes the items that changed (`jira_push.rs`).
     Jira,
 }
 
@@ -95,6 +105,8 @@ enum JobError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Jira(#[from] CheckError),
+    #[error(transparent)]
+    Push(#[from] PushError),
     #[error("ran over its budget of {} s", .0.as_secs())]
     OverBudget(Duration),
 }
@@ -128,7 +140,7 @@ impl Services {
     pub async fn run_tick(&self) -> TickReport {
         let mut jobs = Vec::new();
         for job in self.tick_jobs() {
-            let (outcome, error) = self.run_job(job).await;
+            let JobRun { outcome, error, .. } = self.run_job(job).await;
             match &error {
                 None if outcome == JobOutcome::Busy => tracing::info!(job = job.name(), ?outcome, "tick job skipped"),
                 None => tracing::info!(job = job.name(), ?outcome, "tick job finished"),
@@ -143,14 +155,19 @@ impl Services {
         TickReport { jobs }
     }
 
-    async fn run_job(&self, job: Job) -> (JobOutcome, Option<String>) {
+    pub(crate) async fn run_job(&self, job: Job) -> JobRun {
+        let run = |outcome, error| JobRun {
+            outcome,
+            error,
+            pushed: PushSummary::default(),
+        };
         let budget = job.budget();
         let budget_millis = i64::try_from(budget.as_millis()).unwrap_or(i64::MAX);
         let lease = domain::Duration::from_millis(budget_millis.saturating_add(LEASE_MARGIN.as_millis()));
         match store::tick_jobs::take_lease(&self.db, job.name(), self.now(), lease).await {
             Ok(true) => {}
-            Ok(false) => return (JobOutcome::Busy, None),
-            Err(error) => return (JobOutcome::Failed, Some(JobError::from(error).to_string())),
+            Ok(false) => return run(JobOutcome::Busy, None),
+            Err(error) => return run(JobOutcome::Failed, Some(JobError::from(error).to_string())),
         }
         let result = match tokio::time::timeout(budget, self.do_job(job)).await {
             Ok(result) => result,
@@ -168,8 +185,11 @@ impl Services {
             );
         }
         match result {
-            Ok(()) => (JobOutcome::Ran, None),
-            Err(error) => (JobOutcome::Failed, Some(error.to_string())),
+            Ok(pushed) => JobRun {
+                pushed,
+                ..run(JobOutcome::Ran, None)
+            },
+            Err(error) => run(JobOutcome::Failed, Some(error.to_string())),
         }
     }
 
@@ -184,9 +204,12 @@ impl Services {
         }
     }
 
-    async fn do_job(&self, job: Job) -> Result<(), JobError> {
+    async fn do_job(&self, job: Job) -> Result<PushSummary, JobError> {
         match job {
-            Job::Jira => Ok(self.check_jira_account().await?),
+            Job::Jira => {
+                self.check_jira_account().await?;
+                Ok(self.push_to_jira().await?)
+            }
         }
     }
 }

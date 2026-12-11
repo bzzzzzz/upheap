@@ -289,6 +289,18 @@ pub enum ServiceError {
     PasswordHashing(String),
     #[error("a blocking task failed: {0}")]
     BlockingTask(String),
+    /// The epic to link a heap to isn't there for the server's Jira account.
+    #[error("Jira has no issue {key}, or the account can't see it")]
+    JiraEpicNotFound { key: String },
+    /// The issue to link a heap to isn't an epic.
+    #[error("{key} is a {issue_type}, not an epic")]
+    JiraNotAnEpic { key: String, issue_type: String },
+    /// Jira can't be asked, or refused. The message is Jira's error with its causes, never the token.
+    #[error("{message}")]
+    JiraUnavailable { message: String },
+    /// A sync asked for while the Jira job's lease is held.
+    #[error("A sync is running already; try again in a minute")]
+    JiraSyncRunning,
     #[error("storage failed")]
     Store(#[from] StoreError),
 }
