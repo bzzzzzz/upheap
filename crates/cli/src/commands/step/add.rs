@@ -22,7 +22,7 @@ pub struct AddArgs {
     /// What the step is, 1 to 300 characters
     #[arg(value_name = "TITLE")]
     pub title: String,
-    /// Background for the step, read from this file, or from stdin for `-`
+    /// Background for the step, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE")]
     pub context_file: Option<String>,
     /// Put it right after this step, named like k3x9a.2 or by its number, 2. Left out, it goes at the end

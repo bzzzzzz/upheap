@@ -18,7 +18,8 @@ pub struct EditArgs {
     /// team/heap, or a heap slug only one of your teams has. Without it, the default heap
     #[arg(value_name = "HEAP")]
     pub heap: Option<String>,
-    /// The heap's context, read from this file, or from stdin for `-`. Only an admin of the team may change it
+    /// The heap's context, read from this file, or from stdin for `-`, up to 20,000 characters.
+    /// Only an admin of the team may change it
     #[arg(long, value_name = "FILE")]
     pub context_file: Option<String>,
     /// Clear the heap's context. Only an admin of the team may
