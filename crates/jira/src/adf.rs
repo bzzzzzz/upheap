@@ -1,7 +1,7 @@
 //! Markdown to Atlassian Document Format (ADF), the JSON Jira Cloud stores descriptions in.
 //!
 //! The conversion covers what an item's context holds: paragraphs, headings, lists, code, quotes, rules and the
-//! marks strong, em, strike, code and link. Tables and task lists aren't parsed (the options leave them off), so
+//! marks strong, em, strike, code and link, kept to what ADF allows where blocks nest. Tables and task lists aren't parsed (the options leave them off), so
 //! they come out as the plain text they are written as, which stays readable.
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -56,7 +56,13 @@ impl Node {
             Kind::Doc => json!({ "type": "doc", "version": 1, "content": self.content }),
             Kind::Paragraph => json!({ "type": "paragraph", "content": self.content }),
             Kind::Heading(level) => json!({ "type": "heading", "attrs": { "level": level }, "content": self.content }),
-            Kind::BlockQuote => json!({ "type": "blockquote", "content": self.content }),
+            Kind::BlockQuote => {
+                // A quote holds at least one block, as a list item does.
+                if self.content.is_empty() {
+                    self.content.push(json!({ "type": "paragraph", "content": [] }));
+                }
+                json!({ "type": "blockquote", "content": self.content })
+            }
             Kind::CodeBlock(language) => {
                 let mut block = json!({ "type": "codeBlock" });
                 if let Some(language) = language {
@@ -200,7 +206,7 @@ impl Converter {
         let marks = if marks.iter().any(|mark| mark["type"] == "code") {
             vec![json!({ "type": "code" })]
         } else {
-            marks
+            one_of_each(marks)
         };
         let mut node = json!({ "type": "text", "text": text });
         if !marks.is_empty() {
@@ -228,7 +234,59 @@ impl Converter {
         }
     }
 
+    /// Adds `block` to the node being read. A list item and a quote take only paragraphs, lists and code blocks, so
+    /// there a heading becomes a paragraph in bold, a quote (a nested one, or one in a list item) is flattened into
+    /// its blocks, and a rule is dropped.
     fn push_block(&mut self, block: Value) {
-        self.top().content.push(block);
+        let top = self.top();
+        if !matches!(top.kind, Kind::ListItem | Kind::BlockQuote) {
+            top.content.push(block);
+            return;
+        }
+        match block["type"].as_str() {
+            Some("rule") => {}
+            Some("blockquote") => {
+                if let Some(Value::Array(blocks)) = block.get("content") {
+                    top.content.extend(blocks.iter().cloned());
+                }
+            }
+            Some("heading") => {
+                let text = block["content"].as_array().map_or_else(Vec::new, |nodes| {
+                    nodes.iter().map(|node| strongly(node.clone())).collect()
+                });
+                top.content.push(json!({ "type": "paragraph", "content": text }));
+            }
+            _ => top.content.push(block),
+        }
     }
+}
+
+/// `node` with the strong mark added, when it is text that can take it: text in code takes no other mark.
+fn strongly(mut node: Value) -> Value {
+    if node["type"] != "text" {
+        return node;
+    }
+    let mut marks = node["marks"].as_array().cloned().unwrap_or_default();
+    if marks
+        .iter()
+        .any(|mark| mark["type"] == "code" || mark["type"] == "strong")
+    {
+        return node;
+    }
+    marks.push(json!({ "type": "strong" }));
+    node["marks"] = Value::Array(marks);
+    node
+}
+
+/// `marks` with one mark of each type, the innermost (the last): ADF refuses two of a type on one text node, as a
+/// link inside a link, which Markdown allows through an image in a link.
+fn one_of_each(marks: Vec<Value>) -> Vec<Value> {
+    let mut kept: Vec<Value> = Vec::new();
+    for mark in marks.into_iter().rev() {
+        if !kept.iter().any(|other| other["type"] == mark["type"]) {
+            kept.push(mark);
+        }
+    }
+    kept.reverse();
+    kept
 }

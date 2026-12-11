@@ -163,3 +163,56 @@ fn inline_code_drops_the_other_marks() {
         ]))])))
     );
 }
+
+#[gtest]
+fn list_items_and_quotes_keep_to_the_blocks_adf_allows_in_them() {
+    let item = |content: Value| json!({ "type": "listItem", "content": content });
+    let quote = |content: Value| json!({ "type": "blockquote", "content": content });
+    let strong = |words: &str| paragraph(json!([marked(words, json!([{ "type": "strong" }]))]));
+    let cases = [
+        (
+            "a heading in a list item is a bold paragraph",
+            "- # Step",
+            doc(json!([{ "type": "bulletList", "content": [item(json!([strong("Step")]))] }])),
+        ),
+        (
+            "a heading in a quote is a bold paragraph",
+            "> ## Note",
+            doc(json!([quote(json!([strong("Note")]))])),
+        ),
+        (
+            "a nested quote is flattened",
+            "> > nested",
+            doc(json!([quote(json!([paragraph(json!([text("nested")]))]))])),
+        ),
+        (
+            "a rule in a quote is dropped",
+            "> ---",
+            doc(json!([quote(json!([paragraph(json!([]))]))])),
+        ),
+        (
+            "a quote in a list item is flattened",
+            "- > quote",
+            doc(json!([{
+                "type": "bulletList",
+                "content": [item(json!([paragraph(json!([text("quote")]))]))],
+            }])),
+        ),
+    ];
+    for (name, markdown, expected) in cases {
+        expect_that!(markdown_to_adf(markdown), eq(&expected), "{name}");
+    }
+}
+
+#[gtest]
+fn a_text_node_never_has_two_marks_of_a_type() {
+    let adf = markdown_to_adf("[![alt](https://example.com/i.png)](https://example.com/page)");
+
+    expect_that!(
+        adf,
+        eq(&doc(json!([paragraph(json!([marked(
+            "alt",
+            json!([{ "type": "link", "attrs": { "href": "https://example.com/i.png" } }])
+        )]))])))
+    );
+}

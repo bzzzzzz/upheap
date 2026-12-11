@@ -28,8 +28,12 @@ const MAX_RETRIES: u32 = 2;
 /// Why a call to Jira failed.
 #[derive(Debug, thiserror::Error)]
 pub enum JiraError {
+    /// `401`: the credentials are wrong or revoked.
     #[error("Jira refused the account's credentials (status {status})")]
     Unauthorized { status: u16 },
+    /// `403`: the account is known but isn't allowed to do this, which may be about one issue or project only.
+    #[error("Jira says the account isn't allowed to do this (status {status})")]
+    Forbidden { status: u16 },
     #[error("Jira is rate limiting the account{}", retry_hint(*.retry_after))]
     RateLimited { retry_after: Option<Duration> },
     #[error("Jira has no such resource, or the account can't see it (status 404)")]
@@ -40,6 +44,19 @@ pub enum JiraError {
     Transport(#[source] reqwest::Error),
     #[error("Jira's answer can't be read")]
     Body(#[source] reqwest::Error),
+}
+
+impl JiraError {
+    /// Whether the failure says nothing about what was asked and a later try may go well: rate limiting, a network
+    /// failure or timeout, an answer that can't be read off the wire, and any `5xx`.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::RateLimited { .. } | Self::Transport(_) => true,
+            Self::Status { status, .. } => *status >= 500,
+            Self::Body(error) => !error.is_decode(),
+            Self::Unauthorized { .. } | Self::Forbidden { .. } | Self::NotFound => false,
+        }
+    }
 }
 
 fn retry_hint(retry_after: Option<Duration>) -> String {
@@ -215,7 +232,8 @@ impl Client {
                 return Ok(response);
             }
             match status.as_u16() {
-                code @ (401 | 403) => return Err(JiraError::Unauthorized { status: code }),
+                code @ 401 => return Err(JiraError::Unauthorized { status: code }),
+                code @ 403 => return Err(JiraError::Forbidden { status: code }),
                 404 => return Err(JiraError::NotFound),
                 429 => {
                     let retry_after = response
