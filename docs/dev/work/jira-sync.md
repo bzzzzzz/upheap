@@ -48,8 +48,8 @@ heap's links, as an entry that opens the epic: this follows the existing links p
 heap changes.
 
 **Whose name the sync acts in.** `UPHEAP_JIRA_OWNER`, as agents act for their person (decision 50). Their access is
-checked on every pass: if they leave the team or stop being an admin of the heap, the link pauses (`paused: owner lost
-access`) until they are again, or an admin unlinks it. In Jira, every write is by the configured Jira account. In
+checked on every pass: if they leave the team or stop being an admin of the heap, the pass skips the link and records
+`the owner lost access to the heap` as its last error, until they have access again, or an admin unlinks it. In Jira, every write is by the configured Jira account. In
 Upheap, every write the sync makes is recorded under the owner with a mark that it came from Jira (a `source` column
 on the audit entry, `jira`, beside `run_id`), and shows as "<owner>, from Jira".
 
@@ -57,25 +57,27 @@ on the audit entry, `jira`, beside `run_id`), and shows as "<owner>, from Jira".
 
 - `jira_account`: one row for the server's Jira account: the Jira account ID and name the last check found, when it
   ran, and its result (no token).
-- `jira_heap_links`: heap, who linked it, epic key and ID, project, issue type, status (`active`, `paused`,
-  `refused`) and its reason, the time of the last finished pass and the last error, and the Jira `updated`
-  time the last poll read up to.
+- `jira_heap_links`: heap, who linked it, epic key and ID, project, issue type, the time of the last finished pass
+  and the last error, and the Jira `updated` time the last poll read up to. It has no stored status: an owner who
+  lost access or a Jira refusal shows as the last error or in the account check.
 - `jira_issue_links`: item, issue key and ID, the hash of the description the sync last wrote, the hash of the
   item's context at that time, and whether the item has left the heap.
 - `jira_comment_links`: Upheap comment ↔ Jira comment ID, and which way it went, so neither side's copy is sent
   back.
 - `tick_jobs`: one row per scheduled job (`jira` is the first), holding only its lease (below). Generic, so the next
   scheduled job's migration adds a row, not a table.
-- `jira_outbox`: items that changed since the last push, one row per item (inserted or touched), with a lease time.
+- `jira_outbox`: items that changed since the last push, one row per item (inserted or touched), with its attempts.
+  There is no per-row lease: the job's lease is the only lock.
 
-None of these is deleted with the item, which is never deleted anyway. Unlinking marks the link row, so linking the
-same heap to the same epic again picks the issues up instead of making duplicates.
+None of these is deleted with the item, which is never deleted anyway. Unlinking deletes the heap's link row and
+keeps the issue links, so linking the same heap to the same epic again picks the issues up instead of making
+duplicates.
 
 **Upheap → Jira: the outbox.** Every use case that changes an item in a linked heap (its fields, context, state,
 tags, steps, comments, a move out of the heap) upserts the item's row in `jira_outbox`, in the same transaction as
 the change and its audit entry. So a change is never lost, and a change the transaction rolls back is never sent.
-One helper in the service crate does it, called from the same place the audit entry is written, so a new use case
-can't forget it (a test lists the item actions and checks each one marks the outbox).
+The audit insert in the store crate does it, on one condition: the entry is about an item that has a heap, and the heap
+is linked. A new use case can't forget it, because every change is audited.
 
 **The tick: one for every scheduled job.** `POST /internal/tick`, with `Authorization: Bearer <UPHEAP_TICK_TOKEN>`,
 outside `/api/v1` and `openapi.json`, like `/scim/v2`. Cloud Scheduler calls it every minute; it is the server's one
@@ -93,11 +95,10 @@ scheduler's log shows it. The jobs share about 40 seconds, under Cloud Run's req
 
 **The Jira job**, on each tick:
 
-1. Takes a lease on up to N outbox rows (the same conditional update, per row), so an item is never pushed twice at
-   once.
+1. Reads up to N outbox rows that have fewer than five attempts, oldest first.
 2. For each item: reads it, creates its issue or updates it, writing only the fields that differ from what Jira
    has, so an unchanged item makes no Jira write. Then deletes the outbox row if nothing changed it meanwhile (its
-   `changed_at` is compared), or releases the lease.
+   `changed_at` is compared), or counts the attempt when the push failed.
 3. For each active link, polls the epic: `parent = PROJ-12 AND updated >= "<last poll>"`, and for each issue
    updated, brings back what is new (pieces 4 and 5).
 4. Stops starting new work when its budget is spent, and leaves the rest for the next tick.
@@ -160,7 +161,7 @@ and runs aren't mirrored. A child issue under the epic that the sync didn't make
   `PUT /heaps/{heap}/jira`, `DELETE` it; the
   heap's response gains `jira_link` (epic key, address, status, last pass, last error) when it has one.
 - CLI: `upheap jira status | link | unlink`, and `upheap jira sync <heap>`, which asks the
-  server to run the heap's pass now and prints what it did (useful for a first link and for testing).
+  server to run the whole Jira job now and prints what it did (useful for a first link and for testing).
 - Web: the heap's link entry for the epic, with its status. Linking is CLI-only in this version.
 
 ## Stages

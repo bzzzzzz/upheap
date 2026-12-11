@@ -850,3 +850,24 @@ which makes a person's request pay for it and runs nothing when nobody is using 
 
 **Consequences.** The operator sets up one scheduler job, and without it no scheduled work runs. The cadence of every
 job is at most the tick's. A job killed midway is taken again once its lease, its time budget and a minute, ends.
+
+## 63. The Jira sync runs on the server from an outbox, with one Jira account from a deployment secret
+
+**Context.** A heap can be mirrored into a Jira epic so colleagues see the work and its progress there. Something
+has to hold the Jira credentials, notice every change to an item, and call Jira, and Jira can be slow or down.
+
+**Decision.** The server does it. Every audit entry about an item in a linked heap marks the item in an outbox,
+inside the same transaction, from the one function that writes audit entries, so no use case can forget to. The
+tick's Jira job pushes the marked items: it makes or edits the issue, moves its status by category, and deletes the
+mark if nothing changed it meanwhile. The credentials are one Jira account's email and API token from the
+deployment's secrets, and one configured person, the Jira owner, is the only one who can link.
+
+**Instead of.** A sync run by the CLI on the person's machine, which stops when the laptop closes and can't be seen by
+the heap's other members. A token each person sends for the server to store and encrypt, which puts a secret in the
+database and needs a key to manage. Calling Jira during the request, which makes a request wait on Jira, fails an
+Upheap write when Jira is down, and can't be trusted on Cloud Run, which pauses the CPU once a response is sent.
+
+**Consequences.** A change reaches Jira within a tick, never during the request, and a change the transaction rolls
+back is never sent. One Jira account and one owner per server; a redeploy changes the token. The job lease is the only
+lock, so a pass runs once at a time. A failing item is tried five times, then left until it changes again, with its
+error shown on the link. The Jira calls for one pass are cut off inside the tick's budget and the rest wait.

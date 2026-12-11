@@ -50,7 +50,7 @@ longer ones turn on is in [sign-in.md](sign-in.md) and [mail.md](mail.md); our o
 | `UPHEAP_JIRA_SITE` | none | The Jira Cloud address, `https://example.atlassian.net`; must be `https://`, with no path, query or name and password. Set it with the next three, or none of the four. Needs `UPHEAP_TICK_TOKEN` or `UPHEAP_TICK_INTERVAL_SECS`, or the server stops: nothing would check the account |
 | `UPHEAP_JIRA_EMAIL` | none | The email of the Jira account the server signs in as |
 | `UPHEAP_JIRA_API_TOKEN` | none | An API token of that account, made at id.atlassian.com. The tick checks that Jira accepts it: a good token again every 10 minutes, a refused one on every tick, so a fixed token shows within a minute. `upheap jira status` shows the result |
-| `UPHEAP_JIRA_OWNER` | none | The email of the person Jira work is done for. Only checked to be an email for now |
+| `UPHEAP_JIRA_OWNER` | none | The email of the person Jira work is done for. Only this person, when an admin of the heap, can link it to an epic; the mirror writes in Jira with the account above |
 | `UPHEAP_OPERATOR_CONTACT` | none | One line of plain text, at most 200 characters, shown on the sign-in, reset and team pages wherever they say to ask whoever runs the server, and in the mail that tells the old address it was changed: who that is and how to reach them, such as `Ask Sam in #it`. Public: anyone who opens the sign-in page sees it |
 
 ## Serving HTTPS
