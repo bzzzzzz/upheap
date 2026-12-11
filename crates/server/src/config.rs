@@ -664,7 +664,17 @@ fn jira_config(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Optio
     };
     let site = url::Url::parse(site.trim())
         .ok()
-        .filter(|site| site.scheme() == "https" && site.host().is_some())
+        .filter(|site| {
+            // The site is the whole address: a path, a query or a name and password in it would end up in every
+            // request's URL, and in what the API shows of the site.
+            site.scheme() == "https"
+                && site.host().is_some()
+                && site.path() == "/"
+                && site.query().is_none()
+                && site.fragment().is_none()
+                && site.username().is_empty()
+                && site.password().is_none()
+        })
         .context("UPHEAP_JIRA_SITE must be the Jira Cloud address, such as https://example.atlassian.net")?;
     let owner = owner.trim().to_owned();
     ensure!(owner.contains('@'), "UPHEAP_JIRA_OWNER must be an email address");
@@ -1451,7 +1461,14 @@ mod tests {
 
     #[test]
     fn refuses_a_jira_site_that_is_not_https() {
-        for site in ["http://example.atlassian.net", "example.atlassian.net", "https://"] {
+        for site in [
+            "http://example.atlassian.net",
+            "example.atlassian.net",
+            "https://",
+            "https://example.atlassian.net/jira/your-work",
+            "https://example.atlassian.net/?x=1",
+            "https://bot:pw@example.atlassian.net",
+        ] {
             let error =
                 jira_with(&[("UPHEAP_JIRA_SITE", site), ("UPHEAP_TICK_INTERVAL_SECS", "60")]).expect_err("not https");
             assert!(

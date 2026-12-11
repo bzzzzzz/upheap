@@ -154,7 +154,11 @@ impl Services {
         }
         let result = match tokio::time::timeout(budget, self.do_job(job)).await {
             Ok(result) => result,
-            Err(_) => Err(JobError::OverBudget(budget)),
+            Err(_) => {
+                let error = JobError::OverBudget(budget);
+                self.record_cut_off(job, &error.to_string()).await;
+                Err(error)
+            }
         };
         if let Err(error) = store::tick_jobs::release_lease(&self.db, job.name()).await {
             tracing::warn!(
@@ -166,6 +170,17 @@ impl Services {
         match result {
             Ok(()) => (JobOutcome::Ran, None),
             Err(error) => (JobOutcome::Failed, Some(error.to_string())),
+        }
+    }
+
+    /// Stores that `job` was cut off, where the job keeps an outcome others read; a failure to store is only logged,
+    /// since the tick reports the cut-off itself.
+    async fn record_cut_off(&self, job: Job, message: &str) {
+        let stored = match job {
+            Job::Jira => self.record_jira_check_cut_off(message).await,
+        };
+        if let Err(error) = stored {
+            tracing::warn!(job = job.name(), ?error, "can't store that a tick job was cut off");
         }
     }
 

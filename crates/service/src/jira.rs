@@ -41,10 +41,24 @@ impl std::fmt::Debug for JiraSettings {
 pub(crate) enum CheckError {
     #[error("Jira refused the token")]
     Refused(#[source] jira::JiraError),
-    #[error(transparent)]
+    /// The message names the cause too (a DNS, TLS or timeout failure), so the operator can tell which it was.
+    #[error("{}", with_causes(.0))]
     Failed(jira::JiraError),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// The error's message followed by each of its causes, joined by `: `. A cause from `reqwest` names the URL, which
+/// holds no credentials (the site has none, configuration refuses them), and never the auth header.
+fn with_causes(error: &jira::JiraError) -> String {
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    message
 }
 
 /// The configured site and how its account was last checked.
@@ -104,6 +118,15 @@ impl Services {
                 Err(error)
             }
         }
+    }
+
+    /// Stores a failed check with `message`, for a check the tick cut off before it could store its own outcome.
+    pub(crate) async fn record_jira_check_cut_off(&self, message: &str) -> Result<(), StoreError> {
+        let Some(settings) = &self.settings.jira else {
+            return Ok(());
+        };
+        store::jira_account::record_failure(&self.db, &settings.site, JiraCheckStatus::Failed, message, self.now())
+            .await
     }
 
     /// The configured Jira site and the last check of its account, for any signed-in person. Fails with

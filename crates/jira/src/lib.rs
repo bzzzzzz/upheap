@@ -102,7 +102,8 @@ impl Client {
     /// GETs `path` under the site and returns the answer when it is a success. Waits out a `429` whose `Retry-After`
     /// is short, at most twice.
     async fn send(&self, path: &str) -> Result<reqwest::Response, JiraError> {
-        // A site's serialisation ends in `/`, so the path goes straight after it.
+        // The site has no path, query or fragment (configuration refuses them), so its serialisation ends in `/`
+        // and the path goes straight after it.
         let url = format!("{}{path}", self.site);
         let mut retries = 0;
         loop {

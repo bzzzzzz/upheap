@@ -420,8 +420,8 @@ gh api -X PUT repos/bzzzzzz/upheap/automated-security-fixes
   the direct endpoint in the secret, or have `store::connect` stop sending the parameter
   (`PgConnectOptions::extra_float_digits(None)`; no column is a float).
 - **Several instances start at once.** Migrations run under a transaction-scoped advisory lock, so each is applied
-  once ([architecture.md](../dev/architecture.md#configuration-and-deployment)). Nothing else needs coordinating between
-  instances today.
+  once ([architecture.md](../dev/architecture.md#configuration-and-deployment)). Each scheduled job is leased in the
+  database, so ticks on several instances run it once ([Scheduled work](#scheduled-work)).
 - **No work between requests.** Cloud Run pauses the CPU between requests, so a timer in the server doesn't run
   there. Scheduled work runs from the tick, which Cloud Scheduler calls every minute
   ([Scheduled work](#scheduled-work)); without that job, none of it runs.
