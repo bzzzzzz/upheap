@@ -122,6 +122,9 @@ pub enum CliError {
     /// `GET /jira` answered `404`: the operator didn't set the server up with a Jira account.
     #[error("this server has no Jira sync")]
     NoJiraSync,
+    /// A heap a `jira unlink` or `jira sync` names has no Jira epic linked.
+    #[error("{heap} isn't linked to a Jira epic")]
+    NotLinkedToJira { heap: String },
     /// A command that told of its failures itself, such as `item move` with several items, and only has the exit code
     /// of the first left to give.
     #[error("some of the items weren't moved")]
@@ -173,6 +176,7 @@ impl CliError {
             | Self::NoAgents
             | Self::NoAgentHeaps
             | Self::NoJiraSync
+            | Self::NotLinkedToJira { .. }
             | Self::NoSuchRun { .. }
             | Self::NoSuchNotification { .. }
             | Self::SignInEnded { .. } => 4,
@@ -495,6 +499,7 @@ impl CliError {
                 _,
             ) => Some(format!("add it with `{}`", tag_add_command(name, heap))),
             (Self::HeapNotAgents { hint, .. }, _) => Some(hint.clone()),
+            (Self::NotLinkedToJira { heap }, _) => Some(format!("link it with `upheap jira link {heap} <EPIC-KEY>`")),
             (Self::NoJiraSync, _) => Some("the operator turns it on with the UPHEAP_JIRA_* settings".to_owned()),
             (Self::NoSuchNotification { .. }, _) => {
                 Some("`upheap notification list` lists your notifications".to_owned())
