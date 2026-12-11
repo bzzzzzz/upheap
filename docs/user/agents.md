@@ -256,6 +256,10 @@ After each run ends, the loop starts a short second pass of the same tool, the r
    Every run is asked to write a one-line `Learned: ...` message as it goes, when it had to search for a fact, dropped
    a first approach or was corrected. The review reads those lines first, even from a long log it cuts, and weighs
    each against what the log shows: a lead, not a gap by itself. They are only in the log; nothing on the item.
+   Only the working agent's own lines are gathered, never a subagent's text or a tool's output, since those may
+   repeat what they read. A subagent doesn't get the run's brief, so the brief tells the working agent to ask the
+   subagents it hands work to for `Learned:` facts in their final report, and to repeat the ones it agrees with as
+   its own lines.
 2. **What it adds.** A task for each gap the run hit, at most 3: a fact it had to dig for, a first approach it dropped
    because of something it didn't know, a correction of yours that holds beyond this item. `Add to the context: ...`
    goes in the heap whose context should carry the fact, for a team admin to apply. `Docs: ...` goes in the heap whose

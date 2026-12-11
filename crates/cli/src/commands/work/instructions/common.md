@@ -46,6 +46,9 @@ Rules
   message that starts with Learned:, with the fact and where you found it. Only facts that would help the next run
   too, not ones about this task. A review of this run reads those lines after it ends and proposes putting the fact
   where the next run will find it. They don't replace a comment. When nothing was missing, write none.
+  A subagent you hand work to (such as a skill's implementation subagent) doesn't get this brief: tell it to end
+  its final report with a Learned: line for each such fact it had to dig for. The review reads only your own
+  lines, so repeat the ones you agree with as your own Learned: lines.
 - Never set or change this item's need, tags or due dates, and never close it: closing is refused (a task you are doing is closed by proposing it, see below). The only exception is `upheap item became`, after a split, and `upheap item to-step`. A heap is made only from this item, with `upheap heap add --from`, with its context.
 
 Whose item it is
