@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::StoreError;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
 use crate::entities::audit_log;
+use crate::jira_outbox;
 
 const TABLE: &str = "audit_log";
 
@@ -33,11 +34,12 @@ pub struct NewAuditEntry {
     pub created_at: Timestamp,
 }
 
+/// Records `entry`, and marks its item for Jira when the item is in a linked heap ([`jira_outbox::mark_for_entries`]).
 pub async fn insert_audit_entry(db: &impl ConnectionTrait, entry: &NewAuditEntry) -> Result<(), StoreError> {
     audit_log::Entity::insert(to_row(entry))
         .exec_without_returning(db)
         .await?;
-    Ok(())
+    jira_outbox::mark_for_entries(db, std::slice::from_ref(entry)).await
 }
 
 fn to_row(entry: &NewAuditEntry) -> audit_log::ActiveModel {
@@ -64,7 +66,7 @@ pub async fn insert_audit_entries(db: &impl ConnectionTrait, entries: &[NewAudit
             .exec_without_returning(db)
             .await?;
     }
-    Ok(())
+    jira_outbox::mark_for_entries(db, entries).await
 }
 
 /// A recorded audit entry, as read back.

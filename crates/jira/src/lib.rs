@@ -1,15 +1,22 @@
-//! A small Jira Cloud REST client: basic auth with an account's email and API token, and the one call the server
-//! makes so far. Depends on nothing in the workspace.
+//! A small Jira Cloud REST client: basic auth with an account's email and API token, and the calls the server makes.
+//! Depends on nothing in the workspace.
 //!
 //! Every call goes through one private helper that maps Jira's refusals to [`JiraError`] and waits out a short
-//! rate limit. Nothing here logs: the caller decides what an error means, and the token is in no error.
+//! rate limit. Nothing here logs: the caller decides what an error means, and the token is in no error. The structs
+//! an answer is read into hold only the fields the server uses.
 
 #![forbid(unsafe_code)]
+
+mod adf;
+
+pub use adf::markdown_to_adf;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use reqwest::Method;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// How long one request may take, connecting and reading the body.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -21,16 +28,43 @@ const MAX_RETRIES: u32 = 2;
 /// Why a call to Jira failed.
 #[derive(Debug, thiserror::Error)]
 pub enum JiraError {
+    /// `401`: the credentials are wrong or revoked.
     #[error("Jira refused the account's credentials (status {status})")]
     Unauthorized { status: u16 },
+    /// `403`: the account is known but isn't allowed to do this, which may be about one issue or project only.
+    #[error("Jira says the account isn't allowed to do this (status {status})")]
+    Forbidden { status: u16 },
     #[error("Jira is rate limiting the account{}", retry_hint(*.retry_after))]
     RateLimited { retry_after: Option<Duration> },
+    #[error("Jira has no such resource, or the account can't see it (status 404)")]
+    NotFound,
     #[error("Jira answered with status {status}{}", message_list(.messages))]
     Status { status: u16, messages: Vec<String> },
     #[error("can't reach Jira")]
     Transport(#[source] reqwest::Error),
     #[error("Jira's answer can't be read")]
     Body(#[source] reqwest::Error),
+}
+
+impl JiraError {
+    /// Whether the failure says nothing about what was asked and a later try may go well: rate limiting, a network
+    /// failure or timeout, an answer that can't be read off the wire, `408` and any `5xx`.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::RateLimited { .. } | Self::Transport(_) => true,
+            Self::Status { status, .. } => *status >= 500 || *status == 408,
+            Self::Body(error) => !error.is_decode(),
+            Self::Unauthorized { .. } | Self::Forbidden { .. } | Self::NotFound => false,
+        }
+    }
+}
+
+impl JiraError {
+    /// Whether Jira answered with a `5xx`: a failure on its side, which a write may or may not have been done
+    /// before.
+    pub fn is_server_error(&self) -> bool {
+        matches!(self, Self::Status { status, .. } if *status >= 500)
+    }
 }
 
 fn retry_hint(retry_after: Option<Duration>) -> String {
@@ -95,32 +129,121 @@ impl Client {
 
     /// The account the credentials belong to: `GET /rest/api/3/myself`.
     pub async fn load_myself(&self) -> Result<Myself, JiraError> {
-        let response = self.send("rest/api/3/myself").await?;
+        let response = self.send(Method::GET, &["myself"], &[], None).await?;
         response.json().await.map_err(JiraError::Body)
     }
 
-    /// GETs `path` under the site and returns the answer when it is a success. Waits out a `429` whose `Retry-After`
-    /// is short, at most twice.
-    async fn send(&self, path: &str) -> Result<reqwest::Response, JiraError> {
-        // The site has no path, query or fragment (configuration refuses them), so its serialisation ends in `/`
-        // and the path goes straight after it.
-        let url = format!("{}{path}", self.site);
+    /// `GET /rest/api/3/issue/{key_or_id}?fields={fields}`: the issue with the listed fields (a comma-separated list).
+    /// [`JiraError::NotFound`] when there is no such issue or the account can't see it.
+    pub async fn load_issue(&self, key_or_id: &str, fields: &str) -> Result<Issue, JiraError> {
+        let response = self
+            .send(Method::GET, &["issue", key_or_id], &[("fields", fields)], None)
+            .await?;
+        response.json().await.map_err(JiraError::Body)
+    }
+
+    /// `POST /rest/api/3/issue`: makes an issue under `issue.parent_id`. A create whose answer is lost (a timeout, a
+    /// dropped connection) may have been made, and trying again makes a duplicate: inherent to `POST`.
+    pub async fn create_issue(&self, issue: &NewIssue<'_>) -> Result<CreatedIssue, JiraError> {
+        let mut fields = json!({
+            "project": { "id": issue.project_id },
+            "issuetype": { "name": issue.issue_type },
+            "parent": { "id": issue.parent_id },
+            "summary": issue.summary,
+        });
+        if let Some(description) = &issue.description {
+            fields["description"] = description.clone();
+        }
+        let body = json!({ "fields": fields });
+        let response = self.send(Method::POST, &["issue"], &[], Some(&body)).await?;
+        response.json().await.map_err(JiraError::Body)
+    }
+
+    /// `PUT /rest/api/3/issue/{id}`: changes the fields `edit` sets and leaves the others.
+    pub async fn edit_issue(&self, id: &str, edit: &IssueEdit<'_>) -> Result<(), JiraError> {
+        let mut fields = serde_json::Map::new();
+        if let Some(summary) = edit.summary {
+            fields.insert("summary".to_owned(), json!(summary));
+        }
+        if let Some(description) = &edit.description {
+            fields.insert("description".to_owned(), description.clone());
+        }
+        if let Some(parent_id) = edit.parent_id {
+            fields.insert("parent".to_owned(), json!({ "id": parent_id }));
+        }
+        let body = json!({ "fields": fields });
+        self.send(Method::PUT, &["issue", id], &[], Some(&body)).await?;
+        Ok(())
+    }
+
+    /// `GET /rest/api/3/issue/{id}/transitions?expand=transitions.fields`: the moves open to the issue now, with the
+    /// fields each one's screen asks for.
+    pub async fn list_transitions(&self, id: &str) -> Result<Vec<Transition>, JiraError> {
+        let response = self
+            .send(
+                Method::GET,
+                &["issue", id, "transitions"],
+                &[("expand", "transitions.fields")],
+                None,
+            )
+            .await?;
+        let list: TransitionList = response.json().await.map_err(JiraError::Body)?;
+        Ok(list.transitions)
+    }
+
+    /// `POST /rest/api/3/issue/{id}/transitions`: moves the issue by `transition_id`, setting its resolution to
+    /// `resolution_id` when given.
+    pub async fn transition_issue(
+        &self,
+        id: &str,
+        transition_id: &str,
+        resolution_id: Option<&str>,
+    ) -> Result<(), JiraError> {
+        let mut body = json!({ "transition": { "id": transition_id } });
+        if let Some(resolution_id) = resolution_id {
+            body["fields"] = json!({ "resolution": { "id": resolution_id } });
+        }
+        self.send(Method::POST, &["issue", id, "transitions"], &[], Some(&body))
+            .await?;
+        Ok(())
+    }
+
+    /// Sends the request to `/rest/api/3/{segments}` (each segment encoded) with `query` and the JSON `body`, and
+    /// returns the answer when it is a success. Waits out a `429` whose `Retry-After` is short, at most twice.
+    async fn send(
+        &self,
+        method: Method,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<reqwest::Response, JiraError> {
+        let mut url = self.site.clone();
+        // The site is an http(s) address, which can be a base.
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().extend(["rest", "api", "3"]).extend(segments);
+        }
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
         let mut retries = 0;
         loop {
-            let response = self
+            let mut request = self
                 .http
-                .get(&url)
+                .request(method.clone(), url.clone())
                 .basic_auth(&self.email, Some(&self.api_token))
-                .header(reqwest::header::ACCEPT, "application/json")
-                .send()
-                .await
-                .map_err(JiraError::Transport)?;
+                .header(reqwest::header::ACCEPT, "application/json");
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            let response = request.send().await.map_err(JiraError::Transport)?;
             let status = response.status();
             if status.is_success() {
                 return Ok(response);
             }
             match status.as_u16() {
-                code @ (401 | 403) => return Err(JiraError::Unauthorized { status: code }),
+                code @ 401 => return Err(JiraError::Unauthorized { status: code }),
+                code @ 403 => return Err(JiraError::Forbidden { status: code }),
+                404 => return Err(JiraError::NotFound),
                 429 => {
                     let retry_after = response
                         .headers()
@@ -152,4 +275,111 @@ impl Client {
             }
         }
     }
+}
+
+/// An issue, with the fields asked for in [`Client::load_issue`]; the others are absent.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Issue {
+    pub id: String,
+    pub key: String,
+    pub fields: IssueFields,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct IssueFields {
+    pub summary: Option<String>,
+    pub status: Option<Status>,
+    pub parent: Option<IssueRef>,
+    #[serde(rename = "issuetype")]
+    pub issue_type: Option<IssueType>,
+    pub project: Option<IssueRef>,
+}
+
+/// Another issue or a project, by ID.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct IssueRef {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct IssueType {
+    pub name: String,
+    /// 1 for an epic, 0 for the issues in one, -1 for their subtasks.
+    #[serde(rename = "hierarchyLevel")]
+    pub hierarchy_level: i32,
+}
+
+/// Where an issue stands in its workflow.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Status {
+    pub name: String,
+    #[serde(rename = "statusCategory")]
+    pub category: StatusCategory,
+}
+
+/// A status's category, which every workflow has: `new` (To Do), `indeterminate` (In Progress) or `done`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct StatusCategory {
+    pub key: String,
+}
+
+/// An issue to make.
+#[derive(Clone, Debug)]
+pub struct NewIssue<'a> {
+    pub project_id: &'a str,
+    /// The issue type's name.
+    pub issue_type: &'a str,
+    /// The epic's ID.
+    pub parent_id: &'a str,
+    pub summary: &'a str,
+    /// An ADF document, or none.
+    pub description: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CreatedIssue {
+    pub id: String,
+    pub key: String,
+}
+
+/// The fields of an issue to change; `None` leaves a field as it is.
+#[derive(Clone, Debug, Default)]
+pub struct IssueEdit<'a> {
+    pub summary: Option<&'a str>,
+    /// An ADF document, or `Value::Null` to clear it.
+    pub description: Option<Value>,
+    pub parent_id: Option<&'a str>,
+}
+
+impl IssueEdit<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.summary.is_none() && self.description.is_none() && self.parent_id.is_none()
+    }
+}
+
+#[derive(Deserialize)]
+struct TransitionList {
+    transitions: Vec<Transition>,
+}
+
+/// A move an issue can make now.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Transition {
+    pub id: String,
+    pub to: Status,
+    /// The fields its screen asks for, by field ID.
+    #[serde(default)]
+    pub fields: BTreeMap<String, TransitionField>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct TransitionField {
+    #[serde(default, rename = "allowedValues")]
+    pub allowed_values: Vec<AllowedValue>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct AllowedValue {
+    pub id: String,
+    pub name: String,
 }

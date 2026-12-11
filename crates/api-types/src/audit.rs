@@ -96,6 +96,8 @@ pub enum AuditActionDto {
     EmailConfirmed,
     OperatorGranted,
     OperatorRemoved,
+    JiraLinked,
+    JiraUnlinked,
     /// An action this client doesn't know: one the server added later. Only read, never sent, so it isn't in the
     /// API's schema.
     #[serde(other, skip_serializing)]
@@ -174,6 +176,8 @@ impl From<AuditAction> for AuditActionDto {
             AuditAction::EmailConfirmed => Self::EmailConfirmed,
             AuditAction::OperatorGranted => Self::OperatorGranted,
             AuditAction::OperatorRemoved => Self::OperatorRemoved,
+            AuditAction::JiraLinked => Self::JiraLinked,
+            AuditAction::JiraUnlinked => Self::JiraUnlinked,
         }
     }
 }

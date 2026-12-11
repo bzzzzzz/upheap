@@ -1,4 +1,4 @@
-//! The Jira account the server is set up with (`/jira`).
+//! The Jira account the server is set up with (`/jira`), and a heap's link to a Jira epic.
 
 use domain::jira::JiraCheckStatus;
 use serde::{Deserialize, Serialize};
@@ -66,4 +66,50 @@ impl From<JiraCheckStatus> for JiraCheckStatusDto {
 pub struct JiraAccountDto {
     pub account_id: String,
     pub display_name: String,
+}
+
+/// A heap's link to a Jira epic: its items are mirrored to child issues of the epic.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = JiraLink)]
+pub struct JiraLinkDto {
+    /// The epic's key, such as `PROJ-12`.
+    pub epic_key: String,
+    /// The epic's page on the Jira site.
+    pub url: String,
+    /// When a push last finished with an item pushed and no error, in UTC milliseconds; `null` before the first.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub last_pass_at: Option<i64>,
+    /// What the last push that touched the link got wrong, with the issue or item it was about; `null` when the
+    /// last one went well.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub last_error: Option<String>,
+}
+
+/// Links a heap to a Jira epic, or moves its link to another epic.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = LinkJiraEpicRequest)]
+pub struct LinkJiraEpicRequestDto {
+    /// The epic's key, such as `PROJ-12`; trimmed and upper-cased.
+    #[schema(example = "PROJ-12")]
+    pub epic_key: String,
+    /// The name of the issue type new child issues get; `Task` when left out. It isn't checked here: a wrong one shows
+    /// as the first push's `last_error`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_type: Option<String>,
+}
+
+/// What a sync pushed.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = JiraSync)]
+pub struct JiraSyncDto {
+    /// Items brought up to date in Jira.
+    pub pushed: u32,
+    /// Items whose push failed; their links show why, and the next tick tries again.
+    pub failed: u32,
+    /// Items not reached in the time, or held back because the owner lost access to their heap: the next tick pushes
+    /// them.
+    pub left: u32,
 }

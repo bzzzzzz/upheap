@@ -154,6 +154,13 @@ fn render(
             out.table_line("  ", &line)?;
         }
     }
+    if let Some(link) = &heap.jira_link {
+        out.line("")?;
+        out.line(&format!("Jira epic: {} {}", link.epic_key, link.url))?;
+        if let Some(error) = &link.last_error {
+            out.line_toned(&format!("  last error: {error}"), Tone::Dim)?;
+        }
+    }
     out.line("")?;
     out.line_toned("Context", Tone::Strong)?;
     match heap.context.as_deref().filter(|text| !text.is_empty()) {

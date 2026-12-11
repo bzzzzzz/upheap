@@ -158,6 +158,13 @@ pub struct HeapDto {
     #[serde(default)]
     #[schema(required = true)]
     pub origin: Option<crate::common::ItemOriginDto>,
+    /// The Jira epic the heap is mirrored to; `null` without a link, and on a server with no Jira sync. Set with
+    /// `PUT …/jira`.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub jira_link: Option<crate::jira::JiraLinkDto>,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<HeapActionDto>,
 }

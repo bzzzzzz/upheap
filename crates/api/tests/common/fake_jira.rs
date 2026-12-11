@@ -1,22 +1,69 @@
-//! A fake Jira Cloud site: an axum server on a free local port that answers `GET /rest/api/3/myself`, counts the
-//! requests, and answers with the status the test sets, after the delay the test sets.
+//! A fake Jira Cloud site: an axum server on a free local port that keeps issues in memory. It answers
+//! `GET /rest/api/3/myself` with the status and delay the test sets, and the issue calls the server makes: get,
+//! create, edit, and the transitions to To Do, In Progress and Done (whose screen has a resolution field). A test can
+//! make every issue call answer one status, take its time over creating, or refuse one issue's writes with `400`
+//! or `403`.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::get;
-use serde_json::json;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use domain::user::Email;
+use serde_json::{Value, json};
 use service::jira::JiraSettings;
 use tokio::net::TcpListener;
 
 pub const ACCOUNT_ID: &str = "557058:abc";
 pub const DISPLAY_NAME: &str = "Eugene Jay";
+pub const PROJECT_ID: &str = "10000";
+
+/// The issue types a site has. Creating an issue of another is refused.
+const ISSUE_TYPES: [&str; 2] = ["Task", "Bug"];
+
+/// An issue as the fake keeps it.
+#[derive(Clone, Debug)]
+pub struct FakeIssue {
+    pub id: String,
+    pub key: String,
+    pub issue_type: String,
+    pub summary: String,
+    /// The ADF document last written, if any.
+    pub description: Option<Value>,
+    /// `To Do`, `In Progress` or `Done`.
+    pub status: String,
+    /// The ID of the parent.
+    pub parent: Option<String>,
+    pub resolution: Option<String>,
+    /// How many writes it took: creating, editing and transitioning.
+    pub writes: u32,
+    /// The names of the fields each edit set.
+    pub edits: Vec<Vec<String>>,
+    /// Whether its writes answer `400`.
+    pub refuses_writes: bool,
+    /// Whether its writes answer `403`.
+    pub forbids_writes: bool,
+    /// Whether its writes answer `500`.
+    pub fails_writes: bool,
+    /// How many writes it answered `400`, `403` or `500`.
+    pub refused: u32,
+}
+
+impl FakeIssue {
+    fn category(&self) -> &'static str {
+        match self.status.as_str() {
+            "To Do" => "new",
+            "In Progress" => "indeterminate",
+            _ => "done",
+        }
+    }
+}
 
 #[derive(Default)]
 struct Shared {
@@ -24,6 +71,54 @@ struct Shared {
     /// `0` answers `200`.
     status: AtomicU16,
     delay_ms: AtomicU64,
+    /// `0` lets the issue calls through.
+    issue_status: AtomicU16,
+    create_delay_ms: AtomicU64,
+    /// How many creates answer `429` with `Retry-After: 5` (after their delay) before one is made.
+    create_rate_limits: AtomicU32,
+    issues: Mutex<Issues>,
+}
+
+#[derive(Default)]
+struct Issues {
+    by_id: BTreeMap<String, FakeIssue>,
+    last_id: u32,
+}
+
+impl Issues {
+    fn find(&self, key_or_id: &str) -> Option<&FakeIssue> {
+        self.by_id
+            .get(key_or_id)
+            .or_else(|| self.by_id.values().find(|issue| issue.key == key_or_id))
+    }
+
+    fn find_mut(&mut self, key_or_id: &str) -> Option<&mut FakeIssue> {
+        let id = self.find(key_or_id)?.id.clone();
+        self.by_id.get_mut(&id)
+    }
+
+    fn add(&mut self, issue_type: &str, summary: &str, parent: Option<String>) -> FakeIssue {
+        self.last_id += 1;
+        let id = (10_000 + self.last_id).to_string();
+        let issue = FakeIssue {
+            key: format!("PROJ-{}", self.last_id),
+            id: id.clone(),
+            issue_type: issue_type.to_owned(),
+            summary: summary.to_owned(),
+            description: None,
+            status: "To Do".to_owned(),
+            parent,
+            resolution: None,
+            writes: 0,
+            edits: Vec::new(),
+            refuses_writes: false,
+            forbids_writes: false,
+            fails_writes: false,
+            refused: 0,
+        };
+        self.by_id.insert(id, issue.clone());
+        issue
+    }
 }
 
 pub struct FakeJira {
@@ -32,7 +127,15 @@ pub struct FakeJira {
     shared: Arc<Shared>,
 }
 
-async fn myself(State(shared): State<Arc<Shared>>) -> impl IntoResponse {
+type Fake = State<Arc<Shared>>;
+
+impl Shared {
+    fn issues(&self) -> MutexGuard<'_, Issues> {
+        self.issues.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+async fn myself(State(shared): Fake) -> impl IntoResponse {
     shared.requests.fetch_add(1, Ordering::SeqCst);
     let delay = shared.delay_ms.load(Ordering::SeqCst);
     if delay > 0 {
@@ -50,11 +153,209 @@ async fn myself(State(shared): State<Arc<Shared>>) -> impl IntoResponse {
     }
 }
 
+/// The answer of every issue call while the test has set a status for them.
+fn issue_calls_refused(shared: &Shared) -> Option<Response> {
+    match shared.issue_status.load(Ordering::SeqCst) {
+        0 => None,
+        status => Some(
+            StatusCode::from_u16(status)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                .into_response(),
+        ),
+    }
+}
+
+fn issue_json(issue: &FakeIssue) -> Value {
+    let hierarchy_level = i32::from(issue.issue_type == "Epic");
+    let mut fields = json!({
+        "summary": issue.summary,
+        "description": issue.description,
+        "issuetype": { "name": issue.issue_type, "hierarchyLevel": hierarchy_level },
+        "project": { "id": PROJECT_ID },
+        "status": { "name": issue.status, "statusCategory": { "key": issue.category() } },
+    });
+    if let Some(parent) = &issue.parent {
+        fields["parent"] = json!({ "id": parent });
+    }
+    json!({ "id": issue.id, "key": issue.key, "fields": fields })
+}
+
+fn bad_request(message: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(json!({ "errorMessages": [message] })),
+    )
+        .into_response()
+}
+
+async fn get_issue(State(shared): Fake, Path(key): Path<String>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    match shared.issues().find(&key) {
+        Some(issue) => axum::Json(issue_json(issue)).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({ "errorMessages": ["Issue does not exist or you do not have permission to see it."] })),
+        )
+            .into_response(),
+    }
+}
+
+async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let delay = shared.create_delay_ms.load(Ordering::SeqCst);
+    if delay > 0 {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+    let limited = shared
+        .create_rate_limits
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+        .is_ok();
+    if limited {
+        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "5")]).into_response();
+    }
+    let fields = &body["fields"];
+    let issue_type = fields["issuetype"]["name"].as_str().unwrap_or_default();
+    if !ISSUE_TYPES.contains(&issue_type) {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({ "errors": { "issuetype": "The issue type selected is invalid." } })),
+        )
+            .into_response();
+    }
+    let mut issues = shared.issues();
+    let parent = fields["parent"]["id"].as_str().map(str::to_owned);
+    let summary = fields["summary"].as_str().unwrap_or_default();
+    let id = issues.add(issue_type, summary, parent).id;
+    let Some(issue) = issues.by_id.get_mut(&id) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    issue.description = fields.get("description").cloned();
+    issue.writes += 1;
+    (
+        StatusCode::CREATED,
+        axum::Json(json!({ "id": issue.id, "key": issue.key })),
+    )
+        .into_response()
+}
+
+async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let mut issues = shared.issues();
+    let Some(issue) = issues.find_mut(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if issue.forbids_writes {
+        issue.refused += 1;
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if issue.fails_writes {
+        issue.refused += 1;
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if issue.refuses_writes {
+        issue.refused += 1;
+        return bad_request("The fake refuses this issue's writes");
+    }
+    let fields = body["fields"].as_object().cloned().unwrap_or_default();
+    for (name, value) in &fields {
+        match name.as_str() {
+            "summary" => issue.summary = value.as_str().unwrap_or_default().to_owned(),
+            "description" => issue.description = (!value.is_null()).then(|| value.clone()),
+            "parent" => issue.parent = value["id"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    issue.edits.push(fields.keys().cloned().collect());
+    issue.writes += 1;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn list_transitions(State(shared): Fake, Path(id): Path<String>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let issues = shared.issues();
+    let Some(issue) = issues.find(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let all = [
+        ("11", "To Do", "new", json!({})),
+        ("21", "In Progress", "indeterminate", json!({})),
+        (
+            "31",
+            "Done",
+            "done",
+            json!({ "resolution": { "allowedValues": [{ "id": "1", "name": "Done" }, { "id": "2", "name": "Won't Do" }] } }),
+        ),
+    ];
+    let transitions: Vec<Value> = all
+        .into_iter()
+        .filter(|(_, name, _, _)| *name != issue.status)
+        .map(|(id, name, category, fields)| {
+            json!({
+                "id": id,
+                "name": name,
+                "to": { "name": name, "statusCategory": { "key": category } },
+                "fields": fields,
+            })
+        })
+        .collect();
+    axum::Json(json!({ "transitions": transitions })).into_response()
+}
+
+async fn transition_issue(
+    State(shared): Fake,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let mut issues = shared.issues();
+    let Some(issue) = issues.find_mut(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if issue.fails_writes {
+        issue.refused += 1;
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if issue.refuses_writes {
+        issue.refused += 1;
+        return bad_request("The fake refuses this issue's writes");
+    }
+    issue.status = match body["transition"]["id"].as_str() {
+        Some("11") => "To Do",
+        Some("21") => "In Progress",
+        Some("31") => "Done",
+        _ => return bad_request("No such transition"),
+    }
+    .to_owned();
+    issue.resolution = match body["fields"]["resolution"]["id"].as_str() {
+        Some("1") => Some("Done".to_owned()),
+        Some("2") => Some("Won't Do".to_owned()),
+        _ => None,
+    };
+    issue.writes += 1;
+    StatusCode::NO_CONTENT.into_response()
+}
+
 impl FakeJira {
     pub async fn start() -> Result<Self> {
         let shared = Arc::new(Shared::default());
         let app = Router::new()
             .route("/rest/api/3/myself", get(myself))
+            .route("/rest/api/3/issue", post(create_issue))
+            .route("/rest/api/3/issue/{id}", get(get_issue).put(edit_issue))
+            .route(
+                "/rest/api/3/issue/{id}/transitions",
+                get(list_transitions).post(transition_issue),
+            )
             .with_state(shared.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let site = format!("http://{}/", listener.local_addr()?);
@@ -62,30 +363,141 @@ impl FakeJira {
         Ok(Self { site, shared })
     }
 
-    /// The settings of a server that talks to this site.
-    pub fn settings(&self) -> Result<JiraSettings> {
+    /// The settings of a server that talks to this site, for the sync owned by the account with `owner`'s email.
+    pub fn settings(&self, owner: &str) -> Result<JiraSettings> {
         let client = jira::Client::new(
             url::Url::parse(&self.site)?,
             "bot@example.test".to_owned(),
             "fake-api-token".to_owned(),
         )?;
-        Ok(JiraSettings::new(Arc::new(client), self.site.clone()))
+        Ok(JiraSettings::new(
+            Arc::new(client),
+            self.site.clone(),
+            Email::parse(owner)?,
+        ))
     }
 
-    /// How many requests the site has answered or is answering.
+    /// How many requests the site has answered or is answering to `myself`.
     pub fn requests(&self) -> usize {
         self.shared.requests.load(Ordering::SeqCst)
     }
 
-    /// Answers with `status` from now on.
+    /// Answers `myself` with `status` from now on.
     pub fn answer_with(&self, status: u16) {
         self.shared.status.store(status, Ordering::SeqCst);
     }
 
-    /// Takes `delay` to answer from now on.
+    /// Takes `delay` to answer `myself` from now on.
     pub fn answer_after(&self, delay: Duration) {
         self.shared
             .delay_ms
             .store(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
+    }
+
+    /// Answers every issue call with `status` from now on; `0` lets them through again.
+    pub fn answer_issue_calls_with(&self, status: u16) {
+        self.shared.issue_status.store(status, Ordering::SeqCst);
+    }
+
+    /// Takes `delay` to create an issue from now on.
+    pub fn create_after(&self, delay: Duration) {
+        self.shared
+            .create_delay_ms
+            .store(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
+    }
+
+    /// Makes the next `times` creates answer `429` with `Retry-After: 5`, each after the create delay.
+    pub fn rate_limit_creates(&self, times: u32) {
+        self.shared.create_rate_limits.store(times, Ordering::SeqCst);
+    }
+
+    /// Adds an epic and returns its key.
+    pub fn add_epic(&self, summary: &str) -> String {
+        self.shared.issues().add("Epic", summary, None).key
+    }
+
+    /// Adds an issue that isn't an epic, with no parent, and returns its key.
+    pub fn add_task(&self, summary: &str) -> String {
+        self.shared.issues().add("Task", summary, None).key
+    }
+
+    /// The ID of the issue with `key`.
+    pub fn id_of(&self, key: &str) -> Result<String> {
+        Ok(self.issue(key)?.id)
+    }
+
+    /// The issue with `key`.
+    pub fn issue(&self, key: &str) -> Result<FakeIssue> {
+        self.shared
+            .issues()
+            .find(key)
+            .cloned()
+            .with_context(|| format!("the fake has no issue {key}"))
+    }
+
+    /// Every issue whose parent is `epic_key`, by key.
+    pub fn children_of(&self, epic_key: &str) -> Result<Vec<FakeIssue>> {
+        let epic = self.issue(epic_key)?;
+        let issues = self.shared.issues();
+        let mut children: Vec<FakeIssue> = issues
+            .by_id
+            .values()
+            .filter(|issue| issue.parent.as_deref() == Some(epic.id.as_str()))
+            .cloned()
+            .collect();
+        children.sort_by_key(|issue| issue.id.clone());
+        Ok(children)
+    }
+
+    /// How many issues the site has that aren't epics.
+    pub fn issue_count(&self) -> usize {
+        self.shared
+            .issues()
+            .by_id
+            .values()
+            .filter(|issue| issue.issue_type != "Epic")
+            .count()
+    }
+
+    /// How many writes the site has taken, over every issue.
+    pub fn writes(&self) -> u32 {
+        self.shared.issues().by_id.values().map(|issue| issue.writes).sum()
+    }
+
+    /// Makes the writes to the issue with `key` answer `400` from now on.
+    pub fn refuse_writes_to(&self, key: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .refuses_writes = true;
+        Ok(())
+    }
+
+    /// Makes the writes to the issue with `key` answer `403` from now on.
+    pub fn forbid_writes_to(&self, key: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .forbids_writes = true;
+        Ok(())
+    }
+
+    /// Makes the writes to the issue with `key` answer `500` from now on.
+    pub fn fail_writes_to(&self, key: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .fails_writes = true;
+        Ok(())
+    }
+
+    /// Deletes the issue with `key`.
+    pub fn delete_issue(&self, key: &str) -> Result<()> {
+        let id = self.id_of(key)?;
+        self.shared.issues().by_id.remove(&id);
+        Ok(())
     }
 }

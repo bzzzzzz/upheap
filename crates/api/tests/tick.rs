@@ -36,7 +36,7 @@ async fn with_jira() -> Result<(TestApp, FakeJira, String)> {
     let base = TestApp::start().await?;
     let (session, _) = base.register("ada@example.test").await?;
     let jira = FakeJira::start().await?;
-    let app = base.with_tick(Some(TOKEN), Some(jira.settings()?));
+    let app = base.with_tick(Some(TOKEN), Some(jira.settings("ada@example.test")?));
     Ok((app, jira, session))
 }
 
@@ -186,7 +186,7 @@ async fn a_check_of_an_older_site_is_ignored() -> Result<()> {
     let (app, _jira, session) = with_jira().await?;
     tick(&app).await?;
     let other = FakeJira::start().await?;
-    let moved = app.with_tick(Some(TOKEN), Some(other.settings()?));
+    let moved = app.with_tick(Some(TOKEN), Some(other.settings("ada@example.test")?));
 
     let shown = jira_status(&moved, &session).await?;
 

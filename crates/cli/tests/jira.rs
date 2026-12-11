@@ -1,26 +1,63 @@
-//! `upheap jira status`: what it prints before and after the server's first tick, and on a server without Jira.
+//! `upheap jira`: what status prints before and after the server's first tick, linking, syncing and unlinking a heap,
+//! and every command on a server without Jira.
 
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result};
 use common::{TestCli, TestServer};
 use domain::Timestamp;
+use domain::user::Email;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::SystemRandom;
 use service::jira::JiraSettings;
 use service::tick::TickSettings;
 
+const OWNER: &str = "ada@example.test";
 const TICK_TOKEN: &str = "tick-test-token-0123456789abcdef-0123456789";
 
-/// A fake Jira site that knows one account, on a free local port. Returns the site as `url::Url` writes it.
+/// A fake Jira site on a free local port that knows one account, one epic (`PROJ-1`) and the issues made under it.
+/// Returns the site as `url::Url` writes it.
 async fn fake_jira() -> Result<String> {
-    let app = axum::Router::new().route(
-        "/rest/api/3/myself",
-        axum::routing::get(|| async { axum::Json(json!({ "accountId": "557058:abc", "displayName": "Eugene Jay" })) }),
-    );
+    let made = Arc::new(AtomicU32::new(0));
+    let app = axum::Router::new()
+        .route(
+            "/rest/api/3/myself",
+            axum::routing::get(|| async {
+                axum::Json(json!({ "accountId": "557058:abc", "displayName": "Eugene Jay" }))
+            }),
+        )
+        .route(
+            "/rest/api/3/issue/{key}",
+            axum::routing::get(|axum::extract::Path(key): axum::extract::Path<String>| async move {
+                let epic = key == "PROJ-1";
+                axum::Json(json!({
+                    "id": if epic { "10".to_owned() } else { key.clone() },
+                    "key": if epic { key.clone() } else { format!("PROJ-{key}") },
+                    "fields": {
+                        "issuetype": { "name": if epic { "Epic" } else { "Task" }, "hierarchyLevel": i32::from(epic) },
+                        "project": { "id": "1" },
+                        "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+                    },
+                }))
+            }),
+        )
+        .route(
+            "/rest/api/3/issue",
+            axum::routing::post(move || {
+                let made = made.clone();
+                async move {
+                    let n = made.fetch_add(1, Ordering::SeqCst) + 100;
+                    (
+                        axum::http::StatusCode::CREATED,
+                        axum::Json(json!({ "id": n.to_string(), "key": format!("PROJ-{n}") })),
+                    )
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let site = format!("http://{}/", listener.local_addr()?);
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -35,7 +72,7 @@ async fn server_with_jira() -> Result<TestServer> {
         "bot@example.test".to_owned(),
         "token".to_owned(),
     )?;
-    let settings = JiraSettings::new(Arc::new(client), site);
+    let settings = JiraSettings::new(Arc::new(client), site, Email::parse(OWNER)?);
     TestServer::start_configured(
         Arc::new(SystemRandom),
         Timestamp::from_millis(common::START).context("start in range")?,
@@ -131,5 +168,92 @@ async fn a_server_without_jira_says_so_and_exits_4() -> Result<()> {
         outcome.stderr,
         contains_substring("hint: the operator turns it on with the UPHEAP_JIRA_* settings")
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn link_sync_show_and_unlink_a_heap() -> Result<()> {
+    // Arrange
+    let server = server_with_jira().await?;
+    let (ada, _) = common::ada_with_items(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let linked = cli
+        .run(&["jira", "link", common::HEAP, "proj-1", "--issue-type", "Task"])
+        .await;
+    let shown = cli.run(&["heap", "show", common::HEAP]).await;
+    let synced = cli.run(&["jira", "sync", common::HEAP]).await;
+    let json = cli.run(&["jira", "sync", common::HEAP, "--json"]).await;
+    let unlinked = cli.run(&["jira", "unlink", common::HEAP]).await;
+    let shown_after = cli.run(&["heap", "show", common::HEAP]).await;
+    let unlinked_again = cli.run(&["jira", "unlink", common::HEAP]).await;
+    let synced_again = cli.run(&["jira", "sync", common::HEAP]).await;
+
+    // Assert
+    expect_that!(linked.exited(0), eq(true));
+    expect_that!(
+        linked.stdout,
+        contains_substring("Linked ada/personal to PROJ-1 (http://127.0.0.1:")
+    );
+    expect_that!(
+        linked.stdout,
+        contains_substring(
+            "browse/PROJ-1). The next tick creates its issues; `upheap jira sync ada/personal` does it now."
+        )
+    );
+    expect_that!(shown.stdout, contains_substring("Jira epic: PROJ-1 http://127.0.0.1:"));
+    expect_that!(
+        synced.stdout,
+        eq("Pushed 3 items, 0 failed, 0 left for the next tick.\n")
+    );
+    let body: Value = serde_json::from_str(&json.stdout)?;
+    expect_that!(body, eq(&json!({ "pushed": 0, "failed": 0, "left": 0 })));
+    expect_that!(
+        unlinked.stdout,
+        eq("Unlinked ada/personal from its Jira epic. The Jira issues stay as they are.\n")
+    );
+    expect_that!(shown_after.stdout, not(contains_substring("Jira epic")));
+    expect_that!(unlinked_again.exited(4), eq(true));
+    expect_that!(
+        unlinked_again.stderr,
+        contains_substring("error: ada/personal isn't linked to a Jira epic")
+    );
+    expect_that!(synced_again.exited(4), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn linking_something_that_is_not_an_epic_is_refused() -> Result<()> {
+    // Arrange
+    let server = server_with_jira().await?;
+    let (ada, _) = common::ada_with_items(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let outcome = cli.run(&["jira", "link", common::HEAP, "PROJ-7"]).await;
+
+    // Assert
+    expect_that!(outcome.exited(0), eq(false));
+    expect_that!(outcome.stderr, contains_substring("PROJ-7 is a Task, not an epic"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_server_without_jira_refuses_a_link() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let (ada, _) = common::ada_with_items(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+
+    // Act
+    let link = cli.run(&["jira", "link", common::HEAP, "PROJ-1"]).await;
+
+    // Assert
+    expect_that!(link.exited(4), eq(true));
+    expect_that!(link.stderr, contains_substring("error: this server has no Jira sync"));
     Ok(())
 }

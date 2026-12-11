@@ -201,7 +201,7 @@ enum Command {
     /// Your notifications, such as an admin adding you to a team
     #[command(subcommand)]
     Notification(NotificationCommand),
-    /// The server's Jira account
+    /// The server's Jira account, and mirroring a heap to a Jira epic
     #[command(subcommand)]
     Jira(JiraCommand),
     /// Signing in and out
@@ -407,6 +407,12 @@ enum TeamCommand {
 enum JiraCommand {
     /// The Jira site the server is set up with and how its account was last checked
     Status(commands::jira::status::StatusArgs),
+    /// Mirror a heap to a Jira epic
+    Link(commands::jira::link::LinkArgs),
+    /// Stop mirroring a heap to its Jira epic
+    Unlink(commands::jira::unlink::UnlinkArgs),
+    /// Push what changed to Jira now
+    Sync(commands::jira::sync::SyncArgs),
 }
 
 #[derive(Subcommand)]
@@ -566,6 +572,9 @@ impl Command {
             Self::Team(TeamCommand::Blocks(args)) => &args.shared,
             Self::Team(TeamCommand::Unblock(args)) => &args.shared,
             Self::Jira(JiraCommand::Status(args)) => &args.shared,
+            Self::Jira(JiraCommand::Link(args)) => &args.shared,
+            Self::Jira(JiraCommand::Unlink(args)) => &args.shared,
+            Self::Jira(JiraCommand::Sync(args)) => &args.shared,
             Self::Notification(NotificationCommand::List(args)) => &args.shared,
             Self::Notification(NotificationCommand::Seen(args)) => &args.shared,
             Self::Auth(AuthCommand::Login(args)) => &args.shared,
@@ -846,6 +855,9 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Team(TeamCommand::Blocks(args)) => commands::team::blocks::run(args, app, out).await,
         Command::Team(TeamCommand::Unblock(args)) => commands::team::unblock::run(args, app, out).await,
         Command::Jira(JiraCommand::Status(args)) => commands::jira::status::run(args, app, out).await,
+        Command::Jira(JiraCommand::Link(args)) => commands::jira::link::run(args, app, out).await,
+        Command::Jira(JiraCommand::Unlink(args)) => commands::jira::unlink::run(args, app, out).await,
+        Command::Jira(JiraCommand::Sync(args)) => commands::jira::sync::run(args, app, out).await,
         Command::Notification(NotificationCommand::List(args)) => {
             commands::notification::list::run(args, app, out).await
         }

@@ -75,6 +75,8 @@ coded_enum! {
         EmailConfirmed = "email_confirmed",
         OperatorGranted = "operator_granted",
         OperatorRemoved = "operator_removed",
+        JiraLinked = "jira_linked",
+        JiraUnlinked = "jira_unlinked",
     }
 }
 
@@ -193,5 +195,7 @@ coded_enum! {
         Agent = "agent",
         /// How a person opens items from a list: `pane` or `full_screen`.
         ItemOpening = "item_opening",
+        /// The key of the Jira epic a heap is linked to.
+        JiraEpic = "jira_epic",
     }
 }

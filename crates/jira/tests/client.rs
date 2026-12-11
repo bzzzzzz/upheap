@@ -90,6 +90,39 @@ async fn refused_credentials_are_unauthorized() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_403_is_forbidden_not_unauthorized() -> Result<()> {
+    let (client, _) = client_for(vec![(403, None, String::new())]).await?;
+    let error = client.load_myself().await.err().context("expected an error")?;
+    expect_that!(error, matches_pattern!(JiraError::Forbidden { status: eq(&403) }));
+    expect_that!(error.is_transient(), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn only_server_errors_and_rate_limits_are_transient() -> Result<()> {
+    let (client, _) = client_for(vec![
+        (503, None, String::new()),
+        (400, None, String::new()),
+        (429, Some("60"), String::new()),
+        (408, None, String::new()),
+    ])
+    .await?;
+    let unavailable = client.load_myself().await.err().context("expected an error")?;
+    let refused = client.load_myself().await.err().context("expected an error")?;
+    let limited = client.load_myself().await.err().context("expected an error")?;
+    let timed_out = client.load_myself().await.err().context("expected an error")?;
+    expect_that!(unavailable.is_transient(), eq(true));
+    expect_that!(unavailable.is_server_error(), eq(true));
+    expect_that!(timed_out.is_transient(), eq(true));
+    expect_that!(timed_out.is_server_error(), eq(false));
+    expect_that!(refused.is_transient(), eq(false));
+    expect_that!(limited.is_transient(), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn waits_out_a_short_rate_limit() -> Result<()> {
     let (client, fake) = client_for(vec![(429, Some("1"), String::new()), (200, None, ME.to_owned())]).await?;
     expect_that!(client.load_myself().await, ok(anything()));

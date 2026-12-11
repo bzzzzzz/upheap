@@ -214,6 +214,8 @@ pub enum Field {
     From,
     /// How a person opens items from a list.
     ItemOpening,
+    /// The issue type new Jira issues get.
+    IssueType,
 }
 
 impl Field {
@@ -271,6 +273,7 @@ impl Field {
             Self::Block => "block",
             Self::From => "from",
             Self::ItemOpening => "item_opening",
+            Self::IssueType => "issue_type",
         }
     }
 }

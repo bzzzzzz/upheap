@@ -599,6 +599,19 @@ fn classify_service(err: &ServiceError) -> Classified {
             field: Some("param"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "option_not_in_team", Category::Caller)
         },
+        ServiceError::JiraEpicNotFound { .. } => simple(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "jira_epic_not_found",
+            Category::Caller,
+        ),
+        ServiceError::JiraNotAnEpic { .. } => {
+            simple(StatusCode::UNPROCESSABLE_ENTITY, "jira_not_an_epic", Category::Caller)
+        }
+        ServiceError::JiraUnavailable { .. } => {
+            simple(StatusCode::BAD_GATEWAY, "jira_unavailable", Category::Dependency)
+        }
+        ServiceError::JiraNotLinked => simple(StatusCode::NOT_FOUND, "jira_not_linked", Category::Caller),
+        ServiceError::JiraSyncRunning => simple(StatusCode::CONFLICT, "jira_sync_running", Category::Conflict),
         ServiceError::PasswordHashing(_) | ServiceError::BlockingTask(_) | ServiceError::RandomSource(_) => {
             unexpected()
         }

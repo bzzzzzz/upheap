@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
+use domain::user::Email;
 use service::jira::JiraSettings;
 use service::oidc::OidcSettings;
 use service::proxy_auth::{ProxyAuth, ProxyAuthSettingsError};
@@ -95,23 +96,12 @@ pub struct Config {
     /// `UPHEAP_JIRA_SITE`, `UPHEAP_JIRA_EMAIL`, `UPHEAP_JIRA_API_TOKEN` and `UPHEAP_JIRA_OWNER`, all or none: the Jira
     /// Cloud account the server checks, and who owns the sync. Needs `UPHEAP_TICK_TOKEN` or
     /// `UPHEAP_TICK_INTERVAL_SECS`. No request is made to Jira at startup.
-    pub jira: Option<JiraConfig>,
+    pub jira: Option<JiraSettings>,
     /// `UPHEAP_OPERATOR_CONTACT`: one line, at most 200 characters, shown wherever the web app or a mail says to ask
     /// whoever runs the server. `None` when unset or blank.
     pub operator_contact: Option<String>,
     /// `MAIL_URL` and `MAIL_FROM`: where mail goes and who it is from. `None` when `MAIL_URL` is unset: mail is off.
     pub mail: Option<Arc<mail::Mailer>>,
-}
-
-/// The Jira account the operator set up.
-#[derive(Debug)]
-pub struct JiraConfig {
-    /// The settings the use cases take. Its `Debug` hides the API token.
-    pub settings: JiraSettings,
-    /// `UPHEAP_JIRA_OWNER`: the email of the person who owns the sync. Validated and kept, but nothing reads it
-    /// until heaps can be linked.
-    #[allow(dead_code, reason = "validated at startup; the use that reads it comes with linking")]
-    pub owner: String,
 }
 
 /// The URL schemes of the databases the server can use. sqlx takes both spellings of Postgres's.
@@ -652,7 +642,7 @@ fn tick_interval(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Opt
 
 /// The Jira account: none when none of its four variables is set, and an error naming each one that is missing when
 /// only some are. The API token is never in an error.
-fn jira_config(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<JiraConfig>> {
+fn jira_config(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<JiraSettings>> {
     const REQUIRED: [&str; 4] = [
         "UPHEAP_JIRA_SITE",
         "UPHEAP_JIRA_EMAIL",
@@ -676,15 +666,11 @@ fn jira_config(lookup: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Optio
                 && site.password().is_none()
         })
         .context("UPHEAP_JIRA_SITE must be the Jira Cloud address, such as https://example.atlassian.net")?;
-    let owner = owner.trim().to_owned();
-    ensure!(owner.contains('@'), "UPHEAP_JIRA_OWNER must be an email address");
+    let owner = Email::parse(&owner).context("UPHEAP_JIRA_OWNER must be an email address")?;
     let key = site.as_str().to_owned();
     let client = jira::Client::new(site, email.trim().to_owned(), api_token.trim().to_owned())
         .context("UPHEAP_JIRA_SITE can't be used")?;
-    Ok(Some(JiraConfig {
-        settings: JiraSettings::new(Arc::new(client), key),
-        owner,
-    }))
+    Ok(Some(JiraSettings::new(Arc::new(client), key, owner)))
 }
 
 /// The shortest `UPHEAP_SCIM_TOKEN`: `openssl rand -hex 32` makes 64.
@@ -1444,8 +1430,8 @@ mod tests {
     fn reads_the_jira_account_and_keeps_the_site_as_url_writes_it() -> anyhow::Result<()> {
         let config = jira_with(&[("UPHEAP_TICK_INTERVAL_SECS", "60")])?;
         let jira = config.jira.context("jira")?;
-        assert_eq!(jira.owner, "owner@example.com");
-        assert!(format!("{:?}", jira.settings).contains("https://example.atlassian.net/"));
+        assert!(format!("{jira:?}").contains("https://example.atlassian.net/"));
+        assert!(format!("{jira:?}").contains("owner@example.com"));
         assert_eq!(config.tick_interval, Some(Duration::from_secs(60)));
         Ok(())
     }

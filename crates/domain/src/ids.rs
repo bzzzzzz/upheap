@@ -196,7 +196,9 @@ mod tests {
                 "email_changed",
                 "email_confirmed",
                 "operator_granted",
-                "operator_removed"
+                "operator_removed",
+                "jira_linked",
+                "jira_unlinked"
             ]
         );
         pinned!(
@@ -285,7 +287,8 @@ mod tests {
                 "parent",
                 "archived_with",
                 "agent",
-                "item_opening"
+                "item_opening",
+                "jira_epic"
             ]
         );
         pinned!(

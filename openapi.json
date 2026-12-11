@@ -8889,6 +8889,260 @@
         ]
       }
     },
+    "/api/v1/teams/{team}/heaps/{heap}/jira": {
+      "put": {
+        "tags": [
+          "jira"
+        ],
+        "summary": "Links the heap to a Jira epic, or moves its link to another epic, and answers with the heap. The epic must exist\nfor the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a\nchild issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira\naccount belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked\nbefore are reused, not made again.",
+        "operationId": "link_heap",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkJiraEpicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Heap"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such heap, or the server has no Jira sync",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`jira_epic_not_found`, `jira_not_an_epic`, or invalid fields (`issue_type` is empty or over 255 characters)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`jira_unavailable`: Jira can't be reached or refused the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "jira"
+        ],
+        "summary": "Unlinks the heap from its Jira epic. The issues stay in Jira as they are, and linking the heap again to any epic\nreuses them. Allowed to the same person as `PUT`.",
+        "operationId": "unlink_heap",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/jira/sync": {
+      "post": {
+        "tags": [
+          "jira"
+        ],
+        "summary": "Pushes what changed to Jira now, instead of at the next tick: runs the Jira job, which pushes every linked heap's\nitems, not only this one's. Allowed to the same person as `PUT`, on a heap with a link.",
+        "operationId": "sync_heap",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraSync"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`jira_sync_running`: a sync is running already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`jira_unavailable`: the job failed on Jira, with its error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/teams/{team}/heaps/{heap}/options/{option_id}/archive": {
       "post": {
         "tags": [
@@ -15057,7 +15311,9 @@
           "email_changed",
           "email_confirmed",
           "operator_granted",
-          "operator_removed"
+          "operator_removed",
+          "jira_linked",
+          "jira_unlinked"
         ]
       },
       "AuditChange": {
@@ -16803,6 +17059,7 @@
           "version",
           "parent_id",
           "origin",
+          "jira_link",
           "allowed_actions"
         ],
         "properties": {
@@ -16834,6 +17091,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "jira_link": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JiraLink",
+                "description": "The Jira epic the heap is mirrored to; `null` without a link, and on a server with no Jira sync. Set with\n`PUT …/jira`."
+              }
+            ]
           },
           "links": {
             "type": "array",
@@ -18724,6 +18992,70 @@
           "failed"
         ]
       },
+      "JiraLink": {
+        "type": "object",
+        "description": "A heap's link to a Jira epic: its items are mirrored to child issues of the epic.",
+        "required": [
+          "epic_key",
+          "url",
+          "last_pass_at",
+          "last_error"
+        ],
+        "properties": {
+          "epic_key": {
+            "type": "string",
+            "description": "The epic's key, such as `PROJ-12`."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the last push that touched the link got wrong, with the issue or item it was about; `null` when the\nlast one went well."
+          },
+          "last_pass_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a push last finished with an item pushed and no error, in UTC milliseconds; `null` before the first."
+          },
+          "url": {
+            "type": "string",
+            "description": "The epic's page on the Jira site."
+          }
+        }
+      },
+      "JiraSync": {
+        "type": "object",
+        "description": "What a sync pushed.",
+        "required": [
+          "pushed",
+          "failed",
+          "left"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items whose push failed; their links show why, and the next tick tries again.",
+            "minimum": 0
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items not reached in the time, or held back because the owner lost access to their heap: the next tick pushes\nthem.",
+            "minimum": 0
+          },
+          "pushed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items brought up to date in Jira.",
+            "minimum": 0
+          }
+        }
+      },
       "Kind": {
         "type": "string",
         "description": "What an item is. A note or a reminder becomes a task in place; a task never goes back, and a note and a reminder\nnever become each other.",
@@ -18740,6 +19072,28 @@
           "block_adds": {
             "type": "boolean",
             "description": "Also stop the team from adding the caller again, until they lift the block (`DELETE /me/team-blocks/{team}`)\nor join through the team's invite link. Defaults to `false`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkJiraEpicRequest": {
+        "type": "object",
+        "description": "Links a heap to a Jira epic, or moves its link to another epic.",
+        "required": [
+          "epic_key"
+        ],
+        "properties": {
+          "epic_key": {
+            "type": "string",
+            "description": "The epic's key, such as `PROJ-12`; trimmed and upper-cased.",
+            "example": "PROJ-12"
+          },
+          "issue_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the issue type new child issues get; `Task` when left out. It isn't checked here: a wrong one shows\nas the first push's `last_error`."
           }
         },
         "additionalProperties": false

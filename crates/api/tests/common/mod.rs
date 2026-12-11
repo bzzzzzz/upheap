@@ -949,6 +949,28 @@ impl TestApp {
         Ok(())
     }
 
+    /// Gives the member `user_id` of `team_id` `role` straight in the database.
+    pub async fn set_member_role(&self, team_id: &str, user_id: &str, role: Role) -> Result<()> {
+        let (team, user): (uuid::Uuid, uuid::Uuid) = (team_id.parse()?, user_id.parse()?);
+        self.db
+            .execute_unprepared(&format!(
+                "UPDATE team_members SET role = '{}' WHERE team_id = '{team}' AND user_id = '{user}'",
+                role.code()
+            ))
+            .await
+            .context("set member role")?;
+        Ok(())
+    }
+
+    /// Takes the lease on the tick job `name` for an hour, as a run of it in another process would.
+    pub async fn hold_tick_job(&self, name: &str) -> Result<()> {
+        let held = store::tick_jobs::take_lease(&self.db, name, self.clock.now(), domain::Duration::from_minutes(60))
+            .await
+            .context("take the lease")?;
+        anyhow::ensure!(held, "the lease of {name} is held already");
+        Ok(())
+    }
+
     /// The audit entries about `entity_id`, oldest first, as `(action, diff)`.
     ///
     /// Read straight from the database, so it sees every entry whatever the caller's role; `tests/audit.rs` covers the
