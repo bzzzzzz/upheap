@@ -595,11 +595,11 @@ async fn bad_item(w: &World, title: &str) -> Result<(String, common::fake_jira::
 
 #[gtest]
 #[tokio::test]
-async fn a_failing_jira_does_not_burn_attempts_and_the_next_tick_pushes() -> Result<()> {
+async fn a_rate_limited_jira_does_not_burn_attempts_shows_on_the_link_and_the_next_tick_pushes() -> Result<()> {
     let w = world().await?;
     w.add_item("Patient", None).await?;
     w.link().await?;
-    w.jira.answer_issue_calls_with(503);
+    w.jira.answer_issue_calls_with(429);
 
     let mut errors = Vec::new();
     for _ in 0..6 {
@@ -609,9 +609,89 @@ async fn a_failing_jira_does_not_burn_attempts_and_the_next_tick_pushes() -> Res
     w.jira.answer_issue_calls_with(0);
     w.tick().await?;
 
-    expect_that!(errors[5].as_str().unwrap_or_default(), contains_substring("503"));
-    expect_that!(shown["jira_link"]["last_error"], eq(&Value::Null));
+    expect_that!(
+        errors[5].as_str().unwrap_or_default(),
+        contains_substring("rate limiting")
+    );
+    expect_that!(
+        shown["jira_link"]["last_error"].as_str().unwrap_or_default(),
+        contains_substring("rate limiting")
+    );
     expect_that!(w.children()?.len(), eq(1));
+    expect_that!(w.heap().await?["jira_link"]["last_error"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_5xx_to_a_write_counts_an_attempt_so_one_item_cannot_stall_the_outbox_for_ever() -> Result<()> {
+    let w = world().await?;
+    let (bad, issue) = bad_item(&w, "Bad").await?;
+    w.jira.fail_writes_to(&issue.key)?;
+    w.edit_item(&bad, json!({ "title": "Worse" })).await?;
+    w.add_item("Good", None).await?;
+
+    let first = w.tick().await?;
+    let shown = w.heap().await?;
+    for _ in 0..4 {
+        w.tick().await?;
+    }
+    let sixth = w.tick().await?;
+
+    expect_that!(first["error"].as_str().unwrap_or_default(), contains_substring("500"));
+    expect_that!(
+        shown["jira_link"]["last_error"].as_str().unwrap_or_default(),
+        starts_with(format!("{}: ", issue.key))
+    );
+    expect_that!(w.jira.issue(&issue.key)?.refused, eq(5));
+    expect_that!(sixth["error"], eq(&Value::Null));
+    expect_that!(w.children()?.len(), eq(2));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_pass_that_only_dropped_rows_keeps_the_error_while_another_row_has_failed() -> Result<()> {
+    let w = world().await?;
+    let (bad, issue) = bad_item(&w, "Bad").await?;
+    w.jira.refuse_writes_to(&issue.key)?;
+    w.edit_item(&bad, json!({ "title": "Worse" })).await?;
+    for _ in 0..5 {
+        w.tick().await?;
+    }
+    let gone = w.add_item("Closed before it was made", None).await?;
+    w.edit_item(&gone, json!({ "state": "wont_do" })).await?;
+
+    w.tick().await?;
+
+    let error = w.heap().await?["jira_link"]["last_error"].clone();
+    expect_that!(
+        error.as_str().unwrap_or_default(),
+        starts_with(format!("{}: ", issue.key))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_create_that_outlives_the_budget_keeps_the_lease_so_no_second_issue_is_made() -> Result<()> {
+    let w = world().await?;
+    w.add_item("Slow", None).await?;
+    w.link().await?;
+    // 9 s, a 429 asking for 5 s, 9 s again: the create ends at 23 s, after the 20 s budget.
+    w.jira.create_after(Duration::from_secs(9));
+    w.jira.rate_limit_creates(1);
+
+    let job = w.tick().await?;
+    let during = w.sync().await?;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    w.jira.create_after(Duration::ZERO);
+    let after = w.sync().await?;
+
+    expect_that!(job["error"].as_str().unwrap_or_default(), contains_substring("budget"));
+    expect_that!(during.status, eq(StatusCode::CONFLICT));
+    expect_that!(after.status, eq(StatusCode::CONFLICT));
+    expect_that!(w.jira.issue_count(), eq(1));
     Ok(())
 }
 

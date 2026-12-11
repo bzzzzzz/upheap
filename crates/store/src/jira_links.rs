@@ -165,7 +165,7 @@ pub async fn record_link_error(db: &impl ConnectionTrait, heap_id: HeapId, error
     Ok(())
 }
 
-/// Clears the last error of the link of `heap_id`, for a pass that handled its rows without one.
+/// Clears the last error of the link of `heap_id`.
 pub async fn clear_link_error(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<(), StoreError> {
     jira_heap_links::Entity::update_many()
         .col_expr(jira_heap_links::Column::LastError, Expr::value(Option::<String>::None))
@@ -175,14 +175,10 @@ pub async fn clear_link_error(db: &impl ConnectionTrait, heap_id: HeapId) -> Res
     Ok(())
 }
 
-/// Records a push that went well on the link of `heap_id` at `now`, and clears its error.
+/// Records a push that pushed an item on the link of `heap_id` at `now`. Leaves its error to [`clear_link_error`].
 pub async fn record_link_pass(db: &impl ConnectionTrait, heap_id: HeapId, now: Timestamp) -> Result<(), StoreError> {
     jira_heap_links::Entity::update_many()
         .col_expr(jira_heap_links::Column::LastPassAt, now.as_millis().into())
-        .col_expr(
-            jira_heap_links::Column::LastError,
-            sea_orm::sea_query::Expr::value(Option::<String>::None),
-        )
         .filter(jira_heap_links::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .exec(db)
         .await?;

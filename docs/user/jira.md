@@ -71,4 +71,4 @@ item five times and then leaves it until it changes again.
 | The owner lost access to the heap | The owner left the team or isn't an admin of the heap any more; an admin must be again, or unlink |
 | The epic is not found, or not an epic | Check the key; a Jira admin may have deleted or retyped it |
 | An issue type error on creating | The project has no issue type with that name; link again with `--issue-type` |
-| Jira is busy or down | The pass stops and the items are tried again on the next tick, without counting a failed attempt |
+| Jira is busy or down | The pass stops, shows the error on the heap, and the items are tried again on the next tick. A busy Jira, a network failure or a timeout counts no failed attempt; a server error (`5xx`) in answer to a write does, so an item Jira can't write doesn't hold up the others for ever |

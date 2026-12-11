@@ -5,7 +5,7 @@
 //! or `403`.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -49,7 +49,9 @@ pub struct FakeIssue {
     pub refuses_writes: bool,
     /// Whether its writes answer `403`.
     pub forbids_writes: bool,
-    /// How many writes it answered `400`.
+    /// Whether its writes answer `500`.
+    pub fails_writes: bool,
+    /// How many writes it answered `400`, `403` or `500`.
     pub refused: u32,
 }
 
@@ -72,6 +74,8 @@ struct Shared {
     /// `0` lets the issue calls through.
     issue_status: AtomicU16,
     create_delay_ms: AtomicU64,
+    /// How many creates answer `429` with `Retry-After: 5` (after their delay) before one is made.
+    create_rate_limits: AtomicU32,
     issues: Mutex<Issues>,
 }
 
@@ -109,6 +113,7 @@ impl Issues {
             edits: Vec::new(),
             refuses_writes: false,
             forbids_writes: false,
+            fails_writes: false,
             refused: 0,
         };
         self.by_id.insert(id, issue.clone());
@@ -205,6 +210,13 @@ async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) 
     if delay > 0 {
         tokio::time::sleep(Duration::from_millis(delay)).await;
     }
+    let limited = shared
+        .create_rate_limits
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+        .is_ok();
+    if limited {
+        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "5")]).into_response();
+    }
     let fields = &body["fields"];
     let issue_type = fields["issuetype"]["name"].as_str().unwrap_or_default();
     if !ISSUE_TYPES.contains(&issue_type) {
@@ -241,6 +253,10 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
     if issue.forbids_writes {
         issue.refused += 1;
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if issue.fails_writes {
+        issue.refused += 1;
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if issue.refuses_writes {
         issue.refused += 1;
@@ -305,6 +321,10 @@ async fn transition_issue(
     let Some(issue) = issues.find_mut(&id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if issue.fails_writes {
+        issue.refused += 1;
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     if issue.refuses_writes {
         issue.refused += 1;
         return bad_request("The fake refuses this issue's writes");
@@ -386,6 +406,11 @@ impl FakeJira {
             .store(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
     }
 
+    /// Makes the next `times` creates answer `429` with `Retry-After: 5`, each after the create delay.
+    pub fn rate_limit_creates(&self, times: u32) {
+        self.shared.create_rate_limits.store(times, Ordering::SeqCst);
+    }
+
     /// Adds an epic and returns its key.
     pub fn add_epic(&self, summary: &str) -> String {
         self.shared.issues().add("Epic", summary, None).key
@@ -456,6 +481,16 @@ impl FakeJira {
             .find_mut(key)
             .with_context(|| format!("the fake has no issue {key}"))?
             .forbids_writes = true;
+        Ok(())
+    }
+
+    /// Makes the writes to the issue with `key` answer `500` from now on.
+    pub fn fail_writes_to(&self, key: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .fails_writes = true;
         Ok(())
     }
 

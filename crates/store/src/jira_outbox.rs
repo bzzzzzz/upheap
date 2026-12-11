@@ -186,6 +186,16 @@ pub async fn count_pending_in_heaps(
         .await?)
 }
 
+/// Whether any row of an item in `heap_id` has failed attempts: something is stuck there.
+pub async fn has_failing_rows_in_heap(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<bool, StoreError> {
+    Ok(jira_outbox::Entity::find()
+        .filter(jira_outbox::Column::Attempts.gt(0))
+        .filter(jira_outbox::Column::ItemId.in_subquery(in_heaps(&[heap_id])))
+        .count(db)
+        .await?
+        > 0)
+}
+
 fn attempts_bound(max_attempts: u32) -> i32 {
     i32::try_from(max_attempts).unwrap_or(i32::MAX)
 }

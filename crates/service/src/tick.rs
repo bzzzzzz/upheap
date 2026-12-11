@@ -198,7 +198,11 @@ impl Services {
                 Err(error)
             }
         };
-        if let Err(error) = store::tick_jobs::release_lease(&self.db, job.name()).await {
+        // A job cut off at its budget may have a task still running that no other run may meet (the Jira push's
+        // create), so its lease isn't released: it ends 60 s after the budget, longer than the task takes.
+        if !matches!(result, Err(JobError::OverBudget(_)))
+            && let Err(error) = store::tick_jobs::release_lease(&self.db, job.name()).await
+        {
             tracing::warn!(
                 job = job.name(),
                 ?error,

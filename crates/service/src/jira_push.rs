@@ -6,13 +6,18 @@
 //! its own. A row is deleted only if its `changed_at` is still the value the pass read, so a change made while the
 //! item was being pushed stays for the next tick.
 //!
-//! What ends a pass: a Jira call is never started after the pass's deadline, which counts from the start of the job
-//! and leaves a clear margin in its budget for the call in flight (it ends within the client's timeout). A pass that
-//! meets what would be met again by the next item (the account refused, rate limiting, a network failure, a `5xx`)
-//! stops without counting an attempt on anything: those say nothing about the item. Only a refusal about the item
-//! itself (a `4xx`) counts an attempt and is stored on its link.
+//! What ends a pass: a Jira call is never started after the pass's deadline, which counts from the start of the job,
+//! and a call that isn't a create is cut off at a later one, still inside the job's budget. A create is the exception:
+//! it runs in a task that nothing cuts off, and may take as long as the client takes (a `429` waited out twice), so
+//! the job doesn't release its lease when it runs over its budget. A pass that meets what would be met again by the
+//! next item (the account refused, rate limiting, a network failure, a `5xx`) stops, and stores the error on the
+//! link of the row it met it on, so the stall shows. It counts no attempt on that row, unless the `5xx` answered a
+//! write: a row whose own write always fails would otherwise head every pass for ever, so it counts, and leaves the
+//! pass after five. A refusal about the item itself (a `4xx`) counts an attempt and is stored on its link, and the
+//! pass goes on.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,9 +38,12 @@ use crate::jira::{JiraSettings, with_causes};
 const BATCH: u64 = 50;
 /// How many pushes of an item may fail before it is left alone until it changes again.
 const MAX_ATTEMPTS: u32 = 5;
-/// How long into the job's budget a pass starts a Jira call; the rest waits for the next tick. A call takes at most
-/// the client's 10 s timeout, so the pass ends inside the 20 s budget, with the account check's time counted.
+/// How long into the job's budget a pass starts a Jira call; the rest waits for the next tick.
 const CALLS_FOR: Duration = Duration::from_secs(8);
+/// How long into the job's budget a call that isn't a create may run: one is cut off then, and tried again on the
+/// next tick, so the pass ends inside the 20 s budget. A call may take much longer than the client's 10 s timeout, as
+/// the client waits out up to two rate limits of 5 s each. A create isn't cut off (see [`Pass::create_issue`]).
+const CALLS_END: Duration = Duration::from_secs(18);
 /// The longest summary Jira takes, in characters.
 const MAX_SUMMARY_CHARS: usize = 255;
 
@@ -65,15 +73,19 @@ pub(crate) enum PushError {
 /// Why one item couldn't be pushed.
 #[derive(Debug, thiserror::Error)]
 enum ItemError {
-    #[error("{}", with_causes(.0))]
-    Jira(#[from] jira::JiraError),
+    /// `write` is whether the call was a create, an edit or a transition.
+    #[error("{}", with_causes(.error))]
+    Jira { error: jira::JiraError, write: bool },
     #[error("no transition to a {target} status from {from}")]
     NoTransition { target: &'static str, from: String },
     /// The pass's deadline came before this call.
     #[error("the pass ran out of time")]
     OutOfTime,
-    #[error("the task making an issue ended early: {0}")]
+    #[error("the task making an issue failed: {0}")]
     Task(String),
+    /// The task making an issue was cancelled, as the runtime shuts down.
+    #[error("the task making an issue was cancelled")]
+    Cancelled,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -145,6 +157,8 @@ struct Pass<'a> {
     settings: &'a JiraSettings,
     /// When the pass starts no more Jira calls.
     deadline: Instant,
+    /// When a call that isn't a create is cut off.
+    calls_end: Instant,
     /// By heap; `None` for a heap with no link.
     links: HashMap<HeapId, Option<PassLink>>,
     summary: PushSummary,
@@ -155,8 +169,9 @@ impl Services {
     /// the job. Does nothing when Jira isn't set up.
     ///
     /// A refusal about one item is stored on its link (`last_error`) and counted on its row, and the pass goes on. A
-    /// refusal of the account, a rate limit, a network failure or a `5xx` stops it, storing nothing, since the rest
-    /// would meet the same answer and none of it is the item's fault. The rows of a link whose owner lost access
+    /// refusal of the account, a rate limit, a network failure or a `5xx` stops it, since the rest would meet the same
+    /// answer. The error is stored on the row's link, and counts as an attempt on the row only when a `5xx` answered
+    /// a write. The rows of a link whose owner lost access
     /// aren't read, so they can't take the place of other heaps' rows; they count as left.
     pub(crate) async fn push_to_jira(&self, started: Instant) -> Result<PushSummary, PushError> {
         let Some(settings) = &self.settings.jira else {
@@ -166,6 +181,7 @@ impl Services {
             services: self,
             settings,
             deadline: started + CALLS_FOR,
+            calls_end: started + CALLS_END,
             links: HashMap::new(),
             summary: PushSummary::default(),
         };
@@ -242,12 +258,21 @@ impl Pass<'_> {
                 self.met(item.heap_id, |met| met.handled += 1);
                 Ok(Flow::Continue)
             }
-            Err(ItemError::OutOfTime) => Ok(Flow::Stop),
+            Err(ItemError::OutOfTime | ItemError::Cancelled) => Ok(Flow::Stop),
             Err(ItemError::Store(error)) => Err(error.into()),
-            Err(ItemError::Jira(error)) if stops_the_pass(&error) => Err(PushError::Jira(error)),
             Err(error) => {
-                self.record_failure(&item, &link, &error).await?;
-                Ok(Flow::Continue)
+                let stops = matches!(&error, ItemError::Jira { error, .. } if stops_the_pass(error));
+                // A `5xx` to a write counts, or a row whose write always fails would head every pass for ever.
+                let counts =
+                    !stops || matches!(&error, ItemError::Jira { error, write: true } if error.is_server_error());
+                self.record_failure(&item, &link, &error, counts).await?;
+                match error {
+                    ItemError::Jira { error, .. } if stops => Err(PushError::Jira(error)),
+                    _ => {
+                        self.summary.failed += 1;
+                        Ok(Flow::Continue)
+                    }
+                }
             }
         }
     }
@@ -258,7 +283,14 @@ impl Pass<'_> {
         }
     }
 
-    async fn record_failure(&mut self, item: &Item, link: &HeapLink, error: &ItemError) -> Result<(), PushError> {
+    /// Stores `error` on the link, and counts an attempt on the item's row when `counts`.
+    async fn record_failure(
+        &mut self,
+        item: &Item,
+        link: &HeapLink,
+        error: &ItemError,
+        counts: bool,
+    ) -> Result<(), PushError> {
         let db = &self.services.db;
         let name = match store::jira_links::find_issue_link(db, item.id).await? {
             Some(issue) => issue.issue_key,
@@ -266,9 +298,10 @@ impl Pass<'_> {
         };
         let message = format!("{name}: {error}");
         tracing::warn!(item_id = %item.id, heap_id = %item.heap_id, %message, "can't push an item to Jira");
-        store::jira_outbox::record_attempt(db, item.id).await?;
+        if counts {
+            store::jira_outbox::record_attempt(db, item.id).await?;
+        }
         store::jira_links::record_link_error(db, link.heap_id, &message).await?;
-        self.summary.failed += 1;
         self.met(item.heap_id, |met| met.errored = true);
         Ok(())
     }
@@ -333,6 +366,28 @@ impl Pass<'_> {
             .is_some_and(|membership| Permission::ConfigureHeap.is_granted_to(membership.role)))
     }
 
+    /// Runs a read of Jira, cut off at the end of the pass's calls ([`ItemError::OutOfTime`]).
+    async fn read<T>(&self, call: impl Future<Output = Result<T, jira::JiraError>>) -> Result<T, ItemError> {
+        self.bounded(call, false).await
+    }
+
+    /// Runs an edit or a transition, cut off like a read. Cutting one off loses nothing: the next pass finds the
+    /// issue as it is and writes what is still to write.
+    async fn write<T>(&self, call: impl Future<Output = Result<T, jira::JiraError>>) -> Result<T, ItemError> {
+        self.bounded(call, true).await
+    }
+
+    async fn bounded<T>(
+        &self,
+        call: impl Future<Output = Result<T, jira::JiraError>>,
+        write: bool,
+    ) -> Result<T, ItemError> {
+        match tokio::time::timeout_at(self.calls_end.into(), call).await {
+            Ok(answer) => answer.map_err(|error| ItemError::Jira { error, write }),
+            Err(_) => Err(ItemError::OutOfTime),
+        }
+    }
+
     /// Fails with [`ItemError::OutOfTime`] when the deadline has passed: called before every Jira call.
     fn in_time(&self) -> Result<(), ItemError> {
         if Instant::now() >= self.deadline {
@@ -356,19 +411,25 @@ impl Pass<'_> {
                 self.in_time()?;
                 let created = self.create_issue(item, link, summary, context).await?;
                 self.in_time()?;
-                let issue = client.load_issue(&created, "status").await?;
+                let issue = self.read(client.load_issue(&created, "status")).await?;
                 (created, issue.fields.status)
             }
             Some(issue_link) => {
                 self.in_time()?;
-                let issue = match client.load_issue(&issue_link.issue_id, "summary,status,parent").await {
+                let issue = match self
+                    .read(client.load_issue(&issue_link.issue_id, "summary,status,parent"))
+                    .await
+                {
                     Ok(issue) => issue,
-                    Err(jira::JiraError::NotFound) => {
+                    Err(ItemError::Jira {
+                        error: jira::JiraError::NotFound,
+                        ..
+                    }) => {
                         // Deleted in Jira, and not made again; its issue link stays.
                         store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
                         return Ok(Handled::Dropped);
                     }
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(error),
                 };
                 self.edit_issue(item, link, &issue_link, &issue, summary, context)
                     .await?;
@@ -384,9 +445,11 @@ impl Pass<'_> {
     ///
     /// The two steps run in a task of their own that this future only awaits. If the future is dropped between them
     /// (the job's timeout, or a caller that went away), the task still stores the link, so the next pass finds the
-    /// issue and edits it instead of making a second one. The pass's deadline keeps new calls from starting late, so
-    /// the timeout seldom meets a task at all. A failure of the store itself, with the issue made, is the one case
-    /// left that makes a duplicate; the database being down at that moment is what it takes.
+    /// issue and edits it instead of making a second one. The task may outlive the job's budget, though: the client
+    /// waits out up to two rate limits, so a create started just before the pass's deadline can take about 40 s. The
+    /// job therefore keeps its lease when it runs over, which ends 60 s after the budget, so no other run starts a
+    /// create for the same item meanwhile. A failure of the store itself, with the issue made, is the one case left
+    /// that makes a duplicate; the database being down at that moment is what it takes.
     async fn create_issue(
         &self,
         item: &Item,
@@ -413,7 +476,8 @@ impl Pass<'_> {
                     summary: &summary,
                     description: context.as_deref().map(jira::markdown_to_adf),
                 })
-                .await?;
+                .await
+                .map_err(|error| ItemError::Jira { error, write: true })?;
             let issue_link = IssueLink {
                 issue_id: created.id.clone(),
                 issue_key: created.key,
@@ -423,7 +487,13 @@ impl Pass<'_> {
             Ok::<_, ItemError>(created.id)
         })
         .await
-        .map_err(|error| ItemError::Task(error.to_string()))?
+        .map_err(|error| {
+            if error.is_cancelled() {
+                ItemError::Cancelled
+            } else {
+                ItemError::Task(error.to_string())
+            }
+        })?
     }
 
     /// Writes what differs between the item and `issue`: the summary, the description (by the hash of the context
@@ -449,7 +519,7 @@ impl Pass<'_> {
             return Ok(());
         }
         self.in_time()?;
-        self.settings.client.edit_issue(&issue.id, &edit).await?;
+        self.write(self.settings.client.edit_issue(&issue.id, &edit)).await?;
         if description_changed {
             store::jira_links::set_description_hash(&self.services.db, item.id, hash.as_deref(), self.services.now())
                 .await?;
@@ -470,7 +540,7 @@ impl Pass<'_> {
         }
         let client = &self.settings.client;
         self.in_time()?;
-        let transitions = client.list_transitions(issue_id).await?;
+        let transitions = self.read(client.list_transitions(issue_id)).await?;
         let Some(transition) = transitions
             .iter()
             .find(|transition| transition.to.category.key == target.key())
@@ -488,20 +558,20 @@ impl Pass<'_> {
                 field.allowed_values.iter().find(|value| value.name == wanted)
             });
         self.in_time()?;
-        client
-            .transition_issue(issue_id, &transition.id, resolution.map(|value| value.id.as_str()))
+        self.write(client.transition_issue(issue_id, &transition.id, resolution.map(|value| value.id.as_str())))
             .await?;
         Ok(())
     }
 
-    /// For each link that fared well in this pass: records the pass when an item was pushed, and otherwise clears a
-    /// stale error when rows were dropped.
+    /// For each link that fared well in this pass: records the pass when an item was pushed, and clears a stale
+    /// error when something was pushed or dropped and no row of the heap is left with failed attempts.
     async fn finish(&self) -> Result<(), StoreError> {
         let db = &self.services.db;
         for met in self.links.values().flatten().filter(|met| !met.errored) {
             if met.pushed > 0 {
                 store::jira_links::record_link_pass(db, met.link.heap_id, self.services.now()).await?;
-            } else if met.handled > 0 {
+            }
+            if met.handled > 0 && !store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
                 store::jira_links::clear_link_error(db, met.link.heap_id).await?;
             }
         }
