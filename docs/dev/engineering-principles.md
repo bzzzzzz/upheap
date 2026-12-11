@@ -285,6 +285,8 @@ and use cases. **Operations** are functions that do one job and return a result.
 2. **Async tests use `#[tokio::test]` and return `Result<()>`.**
 3. **Arrange, Act, Assert,** in that order, visibly.
 4. **Assertions use `googletest` matchers,** so a failure shows both sides.
+   A test that uses `expect_that!` is marked `#[gtest]`, above `#[tokio::test]` for an async one; without it the
+   test panics with "No test context found".
 5. **Tracing in tests is initialised once per test binary,** through a `std::sync::Once` in the shared harness, with
    the level from `RUST_LOG`. Not `ctor`: it expands to `unsafe`, which `forbid(unsafe_code)` rejects.
 6. **Property tests with `proptest`** for invariants; **table tests** for access control and anything with a matrix
