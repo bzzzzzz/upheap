@@ -97,7 +97,10 @@ async fn the_first_tick_checks_the_account_and_a_good_check_stands_for_ten_minut
     expect_that!(unchecked.status, eq(StatusCode::OK));
     expect_that!(unchecked.body["site"], eq(&json!(jira.site)));
     expect_that!(unchecked.body["check"], eq(&Value::Null));
-    expect_that!(outcome(&first), eq(&json!({ "name": "jira", "outcome": "ran", "error": null })));
+    expect_that!(
+        outcome(&first),
+        eq(&json!({ "name": "jira", "outcome": "ran", "error": null }))
+    );
     expect_that!(shown.body["check"]["status"], eq(&json!("ok")));
     expect_that!(
         shown.body["check"]["account"],
@@ -151,7 +154,10 @@ async fn an_unusable_answer_shows_as_failed_and_hides_the_account_of_an_earlier_
 
     expect_that!(outcome(&response)["outcome"], eq(&json!("failed")));
     expect_that!(shown.body["check"]["status"], eq(&json!("failed")));
-    expect_that!(shown.body["check"]["message"], eq(&json!("Jira answered with status 500")));
+    expect_that!(
+        shown.body["check"]["message"],
+        eq(&json!("Jira answered with status 500"))
+    );
     expect_that!(shown.body["check"]["account"], eq(&Value::Null));
     Ok(())
 }

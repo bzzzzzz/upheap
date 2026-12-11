@@ -119,6 +119,9 @@ pub enum CliError {
     /// An agent heaps route answered `404` for a heap found among the caller's: a server older than agent heaps.
     #[error("This server doesn't keep agent heaps yet: it needs upgrading.")]
     NoAgentHeaps,
+    /// `GET /jira` answered `404`: the operator didn't set the server up with a Jira account.
+    #[error("this server has no Jira sync")]
+    NoJiraSync,
     /// A command that told of its failures itself, such as `item move` with several items, and only has the exit code
     /// of the first left to give.
     #[error("some of the items weren't moved")]
@@ -169,6 +172,7 @@ impl CliError {
             | Self::NoSuchDocument { .. }
             | Self::NoAgents
             | Self::NoAgentHeaps
+            | Self::NoJiraSync
             | Self::NoSuchRun { .. }
             | Self::NoSuchNotification { .. }
             | Self::SignInEnded { .. } => 4,
@@ -491,6 +495,7 @@ impl CliError {
                 _,
             ) => Some(format!("add it with `{}`", tag_add_command(name, heap))),
             (Self::HeapNotAgents { hint, .. }, _) => Some(hint.clone()),
+            (Self::NoJiraSync, _) => Some("the operator turns it on with the UPHEAP_JIRA_* settings".to_owned()),
             (Self::NoSuchNotification { .. }, _) => {
                 Some("`upheap notification list` lists your notifications".to_owned())
             }
@@ -976,6 +981,18 @@ mod tests {
         expect_that!(
             CliError::NoAgents.to_message(),
             elements_are![eq("error: This server doesn't run agents.")]
+        );
+    }
+
+    #[gtest]
+    fn a_server_without_jira_sync_is_exit_4_with_a_hint() {
+        expect_that!(CliError::NoJiraSync.exit_code(), eq(4));
+        expect_that!(
+            CliError::NoJiraSync.to_message(),
+            elements_are![
+                eq("error: this server has no Jira sync"),
+                eq("hint: the operator turns it on with the UPHEAP_JIRA_* settings")
+            ]
         );
     }
 
