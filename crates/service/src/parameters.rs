@@ -1064,6 +1064,7 @@ impl Services {
                 entity_id: *item.id.as_uuid(),
                 diff: diff_items(&item, &edited),
                 run_id: None,
+                source: principal.source,
                 created_at: now,
             };
             store::audit::insert_audit_entry(txn, &entry).await?;
@@ -1219,6 +1220,7 @@ impl Services {
                     entity_id: *item_id.as_uuid(),
                     diff: diff_switched_value(parameter_id, option_id, replaced_by),
                     run_id: None,
+                    source: principal.source,
                     created_at: now,
                 })
                 .collect();
@@ -1392,6 +1394,7 @@ impl Services {
             entity_id: *parameter.id.as_uuid(),
             diff,
             run_id: None,
+            source: principal.source,
             created_at: now,
         }
     }

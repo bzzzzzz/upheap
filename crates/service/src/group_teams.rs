@@ -147,6 +147,7 @@ impl Services {
             user_id,
             run: None,
             review: None,
+            source: None,
         };
         for (team_id, mapped) in self.settings.group_teams.iter() {
             if teams.is_some_and(|teams| !teams.contains(&team_id)) {
@@ -334,6 +335,7 @@ mod tests {
                     user_id: sam.user.id,
                     run: None,
                     review: None,
+                    source: None,
                 },
                 domain::text::Name::parse("Ops")?,
                 Some(Handle::parse("ops", Field::Slug)?),
@@ -404,6 +406,7 @@ mod tests {
                 user_id: grant.user.id,
                 run: None,
                 review: None,
+                source: None,
             });
         }
         let (sam, alex) = (people[0], people[1]);

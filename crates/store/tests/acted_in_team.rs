@@ -52,6 +52,7 @@ async fn leaving_and_lifting_a_block_are_not_acts_in_the_team() -> Result<()> {
             entity_id: *user.id.as_uuid(),
             diff: json!({}),
             run_id: None,
+            source: None,
             created_at: now,
         };
         store::audit::insert_audit_entry(&db, &entry).await?;

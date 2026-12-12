@@ -513,6 +513,7 @@ impl Services {
                 user_id: user.id,
                 run: None,
                 review: None,
+                source: None,
             },
             team.id,
             AuditAction::MemberRoleChanged,

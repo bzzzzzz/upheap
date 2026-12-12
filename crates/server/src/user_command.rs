@@ -766,6 +766,7 @@ mod tests {
             user_id: sam.id,
             run: None,
             review: None,
+            source: None,
         };
         let tz = jiff::tz::TimeZone::UTC;
 

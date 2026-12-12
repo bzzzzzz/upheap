@@ -196,6 +196,7 @@ async fn add_entry(f: &Fixture, heap_id: HeapId, action: AuditAction, created_at
         entity_id: Uuid::now_v7(),
         diff: serde_json::json!({}),
         run_id: None,
+        source: None,
         created_at: at(created_at)?,
     };
     store::audit::insert_audit_entry(&f.db, &entry).await?;

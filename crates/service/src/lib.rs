@@ -56,6 +56,7 @@ pub mod work;
 use std::sync::{Arc, Mutex};
 
 use across_heaps::MAX_HEAPS_PER_REQUEST;
+use domain::audit::AuditSource;
 use domain::item::MAX_HEAP_OPEN_ITEMS;
 use domain::sign_in::SignInLimit;
 use domain::{Duration, RunId, Timestamp, UserId};
@@ -77,6 +78,9 @@ pub struct Principal {
     /// The run whose review the request is made in (the `Upheap-Review` header). Only the API sets it; the run stays
     /// `None`, so nothing that reads `run` changes meaning (architecture.md, Data model, Runs).
     pub review: Option<RunId>,
+    /// Where the change came from when the Jira sync makes it for the owner; recorded on the audit entries it writes.
+    /// Only the sync sets it.
+    pub source: Option<AuditSource>,
 }
 
 /// Deployment settings the use cases depend on. All of them are about accounts.

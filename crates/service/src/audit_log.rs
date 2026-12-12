@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::{AuditAction, AuditField, AuditSource, EntityType};
 use domain::due::{describe_due_date, describe_time};
 use domain::heap::Heap;
 use domain::item::{Due, Kind, Need, Size, Stage, StateKind};
@@ -85,6 +85,8 @@ pub struct AuditEntryView {
     pub diff: Value,
     /// The run an agent made the change in; `None` for a person's own change.
     pub run: Option<AuditRun>,
+    /// Where the change came from, when not from a person or an agent in the app.
+    pub source: Option<AuditSource>,
 }
 
 /// The run an audit entry was made in.
@@ -579,6 +581,7 @@ fn present_page(
                 changes: describe_changes(&entry, names, tz, &budget),
                 diff: entry.diff,
                 run: entry.run_id.and_then(|id| runs.get(&id).cloned()),
+                source: entry.source,
             }
         })
         .collect();
@@ -1356,6 +1359,7 @@ mod tests {
             entity_id: Uuid::from_u128(4),
             diff,
             run_id: None,
+            source: None,
             created_at: Timestamp::EPOCH,
         }
     }

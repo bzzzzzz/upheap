@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::Problem;
-use crate::extract::{ApiJson, CurrentUser};
+use crate::extract::{ApiJson, ClientTimeZone, CurrentUser, TimeZoneHeader};
 use crate::heaps::to_heap_dto;
 use crate::paths::{HeapParams, HeapPath};
 use crate::{ApiError, AppState};
@@ -62,9 +62,10 @@ pub(crate) fn to_jira_link_dto(link: HeapJiraLink) -> JiraLinkDto {
 /// for the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a
 /// child issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira
 /// account belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked
-/// before are reused, not made again.
+/// before are reused, not made again. Dates written to Jira (the due date, a loose due in the description) use the
+/// request's time zone, UTC when it has none.
 #[utoipa::path(put, path = "/teams/{team}/heaps/{heap}/jira", tag = "jira", security(("session" = [])),
-    params(HeapParams), request_body = LinkJiraEpicRequestDto,
+    params(HeapParams, TimeZoneHeader), request_body = LinkJiraEpicRequestDto,
     responses(
         (status = 200, body = HeapDto),
         (status = 403, body = Problem),
@@ -75,8 +76,15 @@ pub(crate) fn to_jira_link_dto(link: HeapJiraLink) -> JiraLinkDto {
 async fn link_heap(
     State(state): State<AppState>,
     path: HeapPath,
+    ClientTimeZone(tz): ClientTimeZone,
     ApiJson(body): ApiJson<LinkJiraEpicRequestDto>,
 ) -> Result<Json<HeapDto>, ApiError> {
+    let priority_map = body
+        .priority_map
+        .into_iter()
+        .flatten()
+        .map(|(need, name)| (need.into(), name))
+        .collect();
     let view = state
         .services
         .link_heap_to_jira_epic(
@@ -84,6 +92,8 @@ async fn link_heap(
             path.heap.heap_id,
             &body.epic_key,
             body.issue_type.as_deref(),
+            priority_map,
+            &tz,
         )
         .await?;
     Ok(Json(to_heap_dto(view)))

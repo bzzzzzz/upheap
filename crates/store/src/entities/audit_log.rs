@@ -14,6 +14,7 @@ pub struct Model {
     pub entity_id: String,
     pub diff: String,
     pub run_id: Option<String>,
+    pub source: Option<String>,
     pub created_at: i64,
 }
 

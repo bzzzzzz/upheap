@@ -86,6 +86,7 @@ mod m20270120_000080_run_review;
 mod m20270121_000081_run_limits;
 mod m20270122_000082_tick_and_jira_account;
 mod m20270123_000083_jira_links;
+mod m20270124_000084_jira_fields;
 
 pub struct Migrator;
 
@@ -176,6 +177,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270121_000081_run_limits::Migration),
             Box::new(m20270122_000082_tick_and_jira_account::Migration),
             Box::new(m20270123_000083_jira_links::Migration),
+            Box::new(m20270124_000084_jira_fields::Migration),
         ]
     }
 }

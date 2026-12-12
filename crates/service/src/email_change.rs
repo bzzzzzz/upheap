@@ -194,6 +194,7 @@ impl Services {
                 user_id: user.id,
                 run: None,
                 review: None,
+                source: None,
             },
             personal_team,
             AuditAction::EmailChanged,

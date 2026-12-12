@@ -1,6 +1,6 @@
 //! The audit log. Insert-only: there is no update or delete function, on purpose.
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::{AuditAction, AuditField, AuditSource, EntityType};
 use domain::{HeapId, InviteLinkId, ItemId, RunId, TeamId, Timestamp, UserId};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder,
@@ -31,6 +31,8 @@ pub struct NewAuditEntry {
     pub diff: serde_json::Value,
     /// The run the change was made in, when an agent made it.
     pub run_id: Option<RunId>,
+    /// Where the change came from, when not from a person or an agent in the app.
+    pub source: Option<AuditSource>,
     pub created_at: Timestamp,
 }
 
@@ -53,13 +55,14 @@ fn to_row(entry: &NewAuditEntry) -> audit_log::ActiveModel {
         entity_id: Set(id_to_db(&entry.entity_id)),
         diff: Set(entry.diff.to_string()),
         run_id: Set(entry.run_id.map(|run| id_to_db(run.as_uuid()))),
+        source: Set(entry.source.map(|source| source.code().to_owned())),
         created_at: Set(entry.created_at.as_millis()),
     }
 }
 
 /// Records `entries`, as [`insert_audit_entry`] does each, in a few statements.
 pub async fn insert_audit_entries(db: &impl ConnectionTrait, entries: &[NewAuditEntry]) -> Result<(), StoreError> {
-    // Well under the bind-parameter limits of SQLite and MySQL at 9 columns a row.
+    // Well under the bind-parameter limits of SQLite and MySQL at 11 columns a row.
     const CHUNK: usize = 500;
     for chunk in entries.chunks(CHUNK) {
         audit_log::Entity::insert_many(chunk.iter().map(to_row))
@@ -84,6 +87,8 @@ pub struct AuditEntry {
     pub diff: serde_json::Value,
     /// The run the change was made in, when an agent made it.
     pub run_id: Option<RunId>,
+    /// Where the change came from, when not from a person or an agent in the app.
+    pub source: Option<AuditSource>,
     pub created_at: Timestamp,
 }
 
@@ -419,6 +424,13 @@ fn to_entry(row: audit_log::Model) -> Result<AuditEntry, StoreError> {
             .run_id
             .as_deref()
             .map(|run| read.uuid(run).map(RunId::from_uuid))
+            .transpose()?,
+        source: row
+            .source
+            .as_deref()
+            .map(|source| {
+                AuditSource::from_code(source).ok_or_else(|| read.corrupt(format!("unknown source {source:?}")))
+            })
             .transpose()?,
         created_at: read.timestamp(row.created_at)?,
     })

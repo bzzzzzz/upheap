@@ -3,8 +3,9 @@
 //! item, so linking a heap again, to any epic, reuses the issues instead of making duplicates. Every lookup of a
 //! heap's link treats an unlinked row as no link.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use domain::item::Need;
 use domain::{HeapId, ItemId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
 use sea_orm::sea_query::OnConflict;
@@ -27,6 +28,10 @@ pub struct HeapLink {
     pub project_id: String,
     /// The name of the issue type new child issues get.
     pub issue_type: String,
+    /// The priority names that replace the defaults, by need; empty for the defaults.
+    pub priority_map: BTreeMap<Need, String>,
+    /// The IANA name of the time zone the dates are written in; `None` for UTC.
+    pub time_zone: Option<String>,
     /// When a push last finished with an item pushed and no error. `None` before the first.
     pub last_pass_at: Option<Timestamp>,
     /// What the last push that touched the link got wrong; `None` after one that went well.
@@ -42,6 +47,8 @@ pub struct NewHeapLink<'a> {
     pub epic_id: &'a str,
     pub project_id: &'a str,
     pub issue_type: &'a str,
+    pub priority_map: &'a BTreeMap<Need, String>,
+    pub time_zone: Option<&'a str>,
 }
 
 fn to_link(row: jira_heap_links::Model) -> Result<HeapLink, StoreError> {
@@ -49,7 +56,21 @@ fn to_link(row: jira_heap_links::Model) -> Result<HeapLink, StoreError> {
         table: HEAP_LINKS,
         id: &row.heap_id,
     };
+    let priority_map = match row.priority_map.as_deref() {
+        None => BTreeMap::new(),
+        Some(text) => serde_json::from_str::<BTreeMap<String, String>>(text)
+            .map_err(|e| read.corrupt(format!("priority_map is not a JSON object: {e}")))?
+            .into_iter()
+            .map(|(code, name)| {
+                Need::from_code(&code)
+                    .map(|need| (need, name))
+                    .ok_or_else(|| read.corrupt(format!("unknown need {code:?} in priority_map")))
+            })
+            .collect::<Result<_, _>>()?,
+    };
     Ok(HeapLink {
+        priority_map,
+        time_zone: row.time_zone,
         heap_id: HeapId::from_uuid(read.uuid(&row.heap_id)?),
         linked_by: UserId::from_uuid(read.uuid(&row.linked_by)?),
         last_pass_at: read.optional_timestamp(row.last_pass_at)?,
@@ -104,7 +125,15 @@ pub async fn list_heap_links(
     Ok(found)
 }
 
-/// Links the heap to the epic, replacing the epic, the issue type and the person of the link it has, reviving the
+/// The map as stored: a JSON object from need code to name, `None` for no overrides.
+fn priority_map_text(map: &BTreeMap<Need, String>) -> Option<String> {
+    (!map.is_empty()).then(|| {
+        let by_code: BTreeMap<&str, &String> = map.iter().map(|(need, name)| (need.code(), name)).collect();
+        serde_json::json!(by_code).to_string()
+    })
+}
+
+/// Links the heap to the epic, replacing the epic, the issue type, the priority map, the time zone and the person of the link it has, reviving the
 /// row if it was unlinked, and clears its last error.
 pub async fn upsert_heap_link(
     db: &impl ConnectionTrait,
@@ -118,6 +147,8 @@ pub async fn upsert_heap_link(
         epic_id: Set(link.epic_id.to_owned()),
         project_id: Set(link.project_id.to_owned()),
         issue_type: Set(link.issue_type.to_owned()),
+        priority_map: Set(priority_map_text(link.priority_map)),
+        time_zone: Set(link.time_zone.map(str::to_owned)),
         last_pass_at: Set(None),
         last_error: Set(None),
         unlinked_at: Set(None),
@@ -131,6 +162,8 @@ pub async fn upsert_heap_link(
             jira_heap_links::Column::EpicId,
             jira_heap_links::Column::ProjectId,
             jira_heap_links::Column::IssueType,
+            jira_heap_links::Column::PriorityMap,
+            jira_heap_links::Column::TimeZone,
             jira_heap_links::Column::LastError,
             jira_heap_links::Column::UnlinkedAt,
             jira_heap_links::Column::UpdatedAt,
