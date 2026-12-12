@@ -85,7 +85,7 @@ impl Pass<'_> {
         let db = &self.services.db;
         let client = &self.settings.client;
         let search_started = self.services.now();
-        let minutes = window_minutes(link.polled_at.unwrap_or(link.created_at), search_started);
+        let minutes = window_minutes(link.polled_at, link.created_at, search_started);
         let jql = format!(
             "parent = {} AND updated >= \"-{minutes}m\" ORDER BY updated ASC",
             link.epic_id
@@ -151,9 +151,11 @@ impl Pass<'_> {
     }
 }
 
-/// How many minutes back a poll that starts at `now` searches, when the last one started at `since`: the whole
-/// minutes between them, rounded up, plus five. Never fewer than five.
-fn window_minutes(since: Timestamp, now: Timestamp) -> i64 {
+/// How many minutes back a poll that starts at `now` searches, when the last one started at `polled_at` (at
+/// `created_at`, the link's creation, when it never ran): the whole minutes between them, rounded up, plus five.
+/// Never fewer than five.
+fn window_minutes(polled_at: Option<Timestamp>, created_at: Timestamp, now: Timestamp) -> i64 {
+    let since = polled_at.unwrap_or(created_at);
     let elapsed = (now.as_millis() - since.as_millis()).max(0);
     (elapsed + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE + OVERLAP_MINUTES
 }
@@ -168,18 +170,16 @@ mod tests {
 
     #[test]
     fn the_window_rounds_the_minutes_since_the_last_poll_up_and_adds_five() {
-        assert_eq!(window_minutes(at(0), at(0)), 5);
-        assert_eq!(window_minutes(at(0), at(1)), 6);
-        assert_eq!(window_minutes(at(0), at(60_000)), 6);
-        assert_eq!(window_minutes(at(0), at(61_000)), 7);
-        assert_eq!(window_minutes(at(10 * 60_000), at(13 * 60_000 + 1)), 9);
+        let created = at(0);
+        assert_eq!(window_minutes(Some(at(0)), created, at(0)), 5);
+        assert_eq!(window_minutes(Some(at(0)), created, at(1)), 6);
+        assert_eq!(window_minutes(Some(at(0)), created, at(60_000)), 6);
+        assert_eq!(window_minutes(Some(at(0)), created, at(61_000)), 7);
+        assert_eq!(window_minutes(Some(at(10 * 60_000)), created, at(13 * 60_000 + 1)), 9);
     }
 
     #[test]
     fn the_window_of_a_link_never_polled_starts_at_its_creation() {
-        let created = at(1_000_000);
-        let polled_at: Option<Timestamp> = None;
-
-        assert_eq!(window_minutes(polled_at.unwrap_or(created), at(1_000_000 + 125_000)), 8);
+        assert_eq!(window_minutes(None, at(1_000_000), at(1_000_000 + 125_000)), 8);
     }
 }
