@@ -4209,6 +4209,11 @@ export interface components {
              * @description The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
              */
             parent_id: string | null;
+            /**
+             * Format: int32
+             * @description `open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.
+             */
+            total_open_count: number;
         };
         /** @description A change to a heap. Leave a field out to keep it. */
         HeapPatchRequest: {

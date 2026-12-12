@@ -378,10 +378,13 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
 
 ## The list
 
-A heap with active heaps directly under it starts its Open list with a **Heaps** group: a row for each, with its name
-and its open count, each a link to that heap (a screen reader hears "Kernel, heap, 4 open"). The group is navigation,
-not items: the search, the filters and the sort leave it as it is, it isn't part of select mode or the arrows, and the
-Closed, Activity and Data pages and the lists across heaps don't have it. The pinned groups follow it.
+A heap with active heaps directly under it starts its Open list with a **Heaps** group: one bordered card with a
+row for each, divided by thin lines, the same on every width. A row has a heap icon in a small tile, the heap's name,
+its count and a chevron, and is a link to that heap. The count says how many items the heap has open itself, and "in
+all" adds those in every active heap below it, at any depth: "3 open" when nothing below it has any, "3 open · 15 in
+all", "12 in all" when only the heaps below have items, and a dimmed "0 open" when there are none anywhere. A screen
+reader hears "Kernel, heap, 4 open, 9 in all". The group is navigation, not items: the search, the filters and the
+sort leave it as it is, it isn't part of select mode or the arrows, and the Closed, Activity and Data pages and the lists across heaps don't have it. The pinned groups follow it.
 
 1. A row is one or two lines: three buttons (point 3), the title, the due chip and tags, and below them the server's
    contributors, then, at the end, the kind and stage icons. A row shows no position and no sizes: the order is the

@@ -1,5 +1,5 @@
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
@@ -611,8 +611,9 @@ export function HiddenNote({
 }
 
 /**
- * The heaps directly under this one, as rows that open them (ux.md, The list). Not filtered, sorted or selectable:
- * they are places to go, not items.
+ * The heaps directly under this one, as a card of rows that open them (ux.md, The list). Each row has the heap's own
+ * open count and the total with everything below it. Not filtered, sorted or selectable: they are places to go, not
+ * items.
  */
 function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
   const { data: me } = useMe();
@@ -620,24 +621,51 @@ function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
   if (children.length === 0) return null;
   return (
     <Section title="Heaps">
-      <ul className="flex flex-col">
-        {children.map((heap) => (
-          <li key={heap.id}>
-            <Link
-              to="/teams/$team/heaps/$heap"
-              params={{ team, heap: heap.slug }}
-              aria-label={`${heap.name}, heap, ${heap.open_count} open`}
-              className={rowClass}
-            >
-              <span className="min-w-0 flex-1 break-words">{heap.name}</span>
-              <span className="shrink-0 text-[13px] text-muted tabular-nums">{heap.open_count} open</span>
-              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted sm:hidden" />
-            </Link>
-          </li>
-        ))}
+      <ul className="overflow-hidden rounded-xl border border-line bg-surface">
+        {children.map((heap) => {
+          const count = heapCount(heap.open_count, heap.total_open_count);
+          return (
+            <li key={heap.id} className="border-t border-line first:border-t-0">
+              <Link
+                to="/teams/$team/heaps/$heap"
+                params={{ team, heap: heap.slug }}
+                aria-label={`${heap.name}, heap, ${count.map((part) => part.text).join(", ")}`}
+                className={`${rowClass} rounded-none sm:rounded-none`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sunken text-ink-soft"
+                >
+                  <Layers className="size-3.5" />
+                </span>
+                <span className="min-w-0 flex-1 font-medium break-words">{heap.name}</span>
+                <span className="shrink-0 text-[13px] text-muted tabular-nums">
+                  {count.map((part, i) => (
+                    <span key={part.text} className={part.className}>
+                      {i > 0 && " · "}
+                      {part.text}
+                    </span>
+                  ))}
+                </span>
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </Section>
   );
+}
+
+/**
+ * The parts of a heap row's count: "3 open" when nothing is below it, "3 open · 15 in all" when items are, "12 in all"
+ * when only the heaps below have any, and a dimmed "0 open" when there are none anywhere.
+ */
+function heapCount(own: number, total: number): { text: string; className?: string }[] {
+  if (total === 0) return [{ text: "0 open", className: "text-muted/60" }];
+  if (own === 0) return [{ text: `${total} in all` }];
+  if (total === own) return [{ text: `${own} open` }];
+  return [{ text: `${own} open` }, { text: `${total} in all`, className: "text-ink-soft" }];
 }
 
 export function Section({ title, children }: { title: string | undefined; children: ReactNode }) {

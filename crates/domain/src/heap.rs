@@ -208,6 +208,23 @@ fn walk<'a>(start: HeapId, team_heaps: &'a [Heap], enter: &impl Fn(&Heap) -> boo
     found
 }
 
+/// For every heap of `team_heaps`, its own count from `own` (0 if missing) plus those of the heaps below it, at every
+/// depth, reached only through heaps that aren't archived: an archived heap below adds nothing, nor does anything
+/// under it.
+pub fn open_counts_with_below(team_heaps: &[Heap], own: &HashMap<HeapId, u32>) -> HashMap<HeapId, u32> {
+    let count = |id: HeapId| own.get(&id).copied().unwrap_or(0);
+    team_heaps
+        .iter()
+        .map(|heap| {
+            let below = walk(heap.id, team_heaps, &|h| !h.is_archived())
+                .into_iter()
+                .map(|(below, _)| count(below.id))
+                .sum::<u32>();
+            (heap.id, count(heap.id) + below)
+        })
+        .collect()
+}
+
 /// A named place that may be useful for the heap's work, such as its repository or a dashboard: a one-line name of 1
 /// to 200 characters and an absolute `http` or `https` address, by the same rule as a run's links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,6 +424,33 @@ mod tests {
         let heaps = vec![heap(1, "A", Some(2)), heap(2, "B", Some(1))];
 
         expect_that!(ids(&descendants(id(1), &heaps)), elements_are![eq(&2)]);
+    }
+
+    #[gtest]
+    fn open_counts_with_below_add_the_active_heaps_below() {
+        // 1 > 2 > 3 > 4, 5 archived under 2 with 6 active under it, 7 on its own with nothing anywhere.
+        let mut heaps = vec![
+            heap(1, "Root", None),
+            heap(2, "A", Some(1)),
+            heap(3, "B", Some(2)),
+            heap(4, "C", Some(3)),
+            heap(5, "Old", Some(2)),
+            heap(6, "Under old", Some(5)),
+            heap(7, "Empty", None),
+        ];
+        heaps[4].archived_at = Some(Timestamp::from_millis(1).expect("valid"));
+        let own = HashMap::from([(id(1), 1), (id(2), 2), (id(4), 4), (id(5), 8), (id(6), 16)]);
+
+        let totals = open_counts_with_below(&heaps, &own);
+
+        // Its own and below; none of its own, items two levels down; a leaf; nothing anywhere.
+        expect_that!(totals[&id(1)], eq(7));
+        expect_that!(totals[&id(2)], eq(6));
+        expect_that!(totals[&id(3)], eq(4));
+        expect_that!(totals[&id(4)], eq(4));
+        expect_that!(totals[&id(7)], eq(0));
+        // The archived heap and the active one under it add nothing above.
+        expect_that!(totals[&id(6)], eq(16));
     }
 
     #[gtest]
