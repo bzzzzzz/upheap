@@ -238,7 +238,9 @@ impl Services {
                 // A refused or failed check stores itself too.
                 outcome_stored.store(true, Ordering::SeqCst);
                 checked?;
-                Ok(self.push_to_jira(started).await?)
+                let pushed = self.push_to_jira(started).await?;
+                self.poll_jira(started).await?;
+                Ok(pushed)
             }
         }
     }

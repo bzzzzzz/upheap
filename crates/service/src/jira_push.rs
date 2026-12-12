@@ -2,6 +2,8 @@
 //! made a child issue of the heap's epic, or brought up to date (title, priority, due date, labels and a description
 //! that ends in a section generated from the item), and its status is moved to the category its state maps to.
 //!
+//! After the item's status is moved, each of its comments that has no comment link is added to the issue.
+//!
 //! The job's lease is the only lock: no two pushes run at once, on any number of instances, so a row needs none of
 //! its own. A row is deleted only if its `changed_at` is still the value the pass read, so a change made while the
 //! item was being pushed stays for the next tick.
@@ -18,6 +20,7 @@
 //! doesn't have the priority) isn't an item's failure: the write is sent again without them, the item counts as
 //! pushed, and the link's last error says what Jira won't take.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
@@ -32,6 +35,7 @@ use domain::step::StepState;
 use domain::user::Email;
 use jiff::tz::TimeZone;
 use store::StoreError;
+use store::jira_comments::CommentDirection;
 use store::jira_links::{HeapLink, IssueLink};
 use store::jira_outbox::OutboxRow;
 
@@ -45,10 +49,12 @@ const BATCH: u64 = 50;
 const MAX_ATTEMPTS: u32 = 5;
 /// How long into the job's budget a pass starts a Jira call; the rest waits for the next tick.
 const CALLS_FOR: Duration = Duration::from_secs(8);
+/// How long into the job's budget the poll that follows the push starts a Jira call.
+pub(crate) const POLL_CALLS_FOR: Duration = Duration::from_secs(14);
 /// How long into the job's budget a call that isn't a create may run: one is cut off then, and tried again on the
 /// next tick, so the pass ends inside the 20 s budget. A call may take much longer than the client's 10 s timeout, as
 /// the client waits out up to two rate limits of 5 s each. A create isn't cut off (see [`Pass::create_issue`]).
-const CALLS_END: Duration = Duration::from_secs(18);
+pub(crate) const CALLS_END: Duration = Duration::from_secs(18);
 /// The longest summary Jira takes, in characters.
 const MAX_SUMMARY_CHARS: usize = 255;
 /// The fields a refused write is sent again without, when they are the only ones Jira names.
@@ -81,7 +87,7 @@ pub(crate) enum PushError {
 
 /// Why one item couldn't be pushed.
 #[derive(Debug, thiserror::Error)]
-enum ItemError {
+pub(crate) enum ItemError {
     /// `write` is whether the call was a create, an edit or a transition.
     #[error("{}", with_causes(.error))]
     Jira { error: jira::JiraError, write: bool },
@@ -208,9 +214,9 @@ struct PassLink {
 }
 
 /// One pass over the outbox.
-struct Pass<'a> {
-    services: &'a Services,
-    settings: &'a JiraSettings,
+pub(crate) struct Pass<'a> {
+    pub(crate) services: &'a Services,
+    pub(crate) settings: &'a JiraSettings,
     /// When the pass starts no more Jira calls.
     deadline: Instant,
     /// When a call that isn't a create is cut off.
@@ -218,6 +224,8 @@ struct Pass<'a> {
     /// By heap; `None` for a heap with no link.
     links: HashMap<HeapId, Option<PassLink>>,
     summary: PushSummary,
+    /// Comments added to issues in this pass, for the log.
+    comments_sent: Cell<u32>,
 }
 
 impl Services {
@@ -233,14 +241,7 @@ impl Services {
         let Some(settings) = &self.settings.jira else {
             return Ok(PushSummary::default());
         };
-        let mut pass = Pass {
-            services: self,
-            settings,
-            deadline: started + CALLS_FOR,
-            calls_end: started + CALLS_END,
-            links: HashMap::new(),
-            summary: PushSummary::default(),
-        };
+        let mut pass = Pass::new(self, settings, started + CALLS_FOR, started + CALLS_END);
         // One link a linked heap, and one owner: the links are few.
         for link in store::jira_links::list_all_heap_links(&self.db).await? {
             pass.meet(link).await?;
@@ -275,6 +276,7 @@ impl Services {
             pushed = pass.summary.pushed,
             failed = pass.summary.failed,
             left = pass.summary.left,
+            comments_sent = pass.comments_sent.get(),
             "jira push finished"
         );
         stopped.map(|()| pass.summary)
@@ -283,6 +285,26 @@ impl Services {
 
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+impl<'a> Pass<'a> {
+    /// A pass that starts no Jira call after `deadline` and cuts a call off at `calls_end`.
+    pub(crate) fn new(
+        services: &'a Services,
+        settings: &'a JiraSettings,
+        deadline: Instant,
+        calls_end: Instant,
+    ) -> Self {
+        Self {
+            services,
+            settings,
+            deadline,
+            calls_end,
+            links: HashMap::new(),
+            summary: PushSummary::default(),
+            comments_sent: Cell::new(0),
+        }
+    }
 }
 
 impl Pass<'_> {
@@ -445,7 +467,7 @@ impl Pass<'_> {
     }
 
     /// Whether `link` was made by the owner of the sync, who still may configure the heap.
-    async fn owner_has_access(&self, link: &HeapLink) -> Result<bool, StoreError> {
+    pub(crate) async fn owner_has_access(&self, link: &HeapLink) -> Result<bool, StoreError> {
         let db = &self.services.db;
         let owner: &Email = &self.settings.owner;
         let Some(user) = store::users::find_user(db, link.linked_by).await? else {
@@ -461,7 +483,7 @@ impl Pass<'_> {
     }
 
     /// Runs a read of Jira, cut off at the end of the pass's calls ([`ItemError::OutOfTime`]).
-    async fn read<T>(&self, call: impl Future<Output = Result<T, jira::JiraError>>) -> Result<T, ItemError> {
+    pub(crate) async fn read<T>(&self, call: impl Future<Output = Result<T, jira::JiraError>>) -> Result<T, ItemError> {
         self.bounded(call, false).await
     }
 
@@ -483,7 +505,7 @@ impl Pass<'_> {
     }
 
     /// Fails with [`ItemError::OutOfTime`] when the deadline has passed: called before every Jira call.
-    fn in_time(&self) -> Result<(), ItemError> {
+    pub(crate) fn in_time(&self) -> Result<(), ItemError> {
         if Instant::now() >= self.deadline {
             return Err(ItemError::OutOfTime);
         }
@@ -576,6 +598,7 @@ impl Pass<'_> {
             }
         };
         self.move_status(item, &issue_id, current).await?;
+        self.push_comments(item, &issue_id).await?;
         store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
         Ok(Handled::Pushed(skipped))
     }
@@ -720,6 +743,51 @@ impl Pass<'_> {
         Ok(skipped)
     }
 
+    /// Adds each comment of the item that has no comment link to the issue, in comment-number order, and links it.
+    /// That is every comment, written before the heap was linked or not, and not one that came from Jira. The
+    /// comment reads "**From Upheap, <author>**", then its text; the author is the person's display name, or
+    /// "<name>'s agent" for a comment written in a run.
+    ///
+    /// An add whose answer is lost (a timeout, a call cut off at the end of the pass) may have been made in Jira
+    /// without its link being stored, so the comment is sent again by the next pass: a rare duplicate, the same as a
+    /// lost answer to a create. Nothing is built for it.
+    async fn push_comments(&self, item: &Item, issue_id: &str) -> Result<(), ItemError> {
+        let db = &self.services.db;
+        let comments = store::comments::list_comments(db, item.id).await?;
+        let ids: Vec<_> = comments.iter().map(|comment| comment.id).collect();
+        let linked = store::jira_comments::list_linked_comments(db, &ids).await?;
+        for comment in comments.iter().filter(|comment| !linked.contains(&comment.id)) {
+            let author = store::users::find_user(db, comment.created_by).await?.ok_or_else(|| {
+                StoreError::corrupt("item_comments", &comment.id.to_string(), "the comment has no author")
+            })?;
+            let name = author.display_name.as_str();
+            let from = if comment.run_id.is_some() {
+                format!("{name}'s agent")
+            } else {
+                name.to_owned()
+            };
+            let markdown = format!("**From Upheap, {from}**\n\n{}", comment.body.as_str());
+            self.in_time()?;
+            let created = self
+                .write(
+                    self.settings
+                        .client
+                        .add_comment(issue_id, jira::markdown_to_adf(&markdown)),
+                )
+                .await?;
+            store::jira_comments::insert_comment_link(
+                db,
+                comment.id,
+                &created.id,
+                CommentDirection::ToJira,
+                self.services.now(),
+            )
+            .await?;
+            self.comments_sent.set(self.comments_sent.get() + 1);
+        }
+        Ok(())
+    }
+
     /// Moves the issue to a status of the category the item's state maps to, unless it is in one already. `current`
     /// is the issue's status as Jira just said.
     async fn move_status(&self, item: &Item, issue_id: &str, current: Option<jira::Status>) -> Result<(), ItemError> {
@@ -779,7 +847,7 @@ impl Pass<'_> {
 
 /// Whether `error` would be met again by the next item: the account is refused, or Jira is rate limiting, can't be
 /// reached or is failing. Any other failure is about the item.
-fn stops_the_pass(error: &jira::JiraError) -> bool {
+pub(crate) fn stops_the_pass(error: &jira::JiraError) -> bool {
     matches!(error, jira::JiraError::Unauthorized { .. }) || error.is_transient()
 }
 

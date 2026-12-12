@@ -1,0 +1,185 @@
+//! The poll of Jira, run by the `jira` tick job after the push: each Jira comment on a synced issue that isn't linked
+//! yet becomes a comment on its item, written as the sync's owner and marked as from Jira.
+//!
+//! For each link whose owner still has access, it searches the epic's child issues updated since the link's last
+//! poll, reads the comments of each one the sync made an issue link for (and whose item is still in the link's heap),
+//! and copies those with no comment link. Copying is idempotent, so the window only has to be wide enough: it is
+//! given as a relative date (`-<N>m`), because an absolute date in a query is read in the Jira account's time zone,
+//! which the server doesn't know, and it overlaps the last poll by five minutes.
+//!
+//! The link's poll time moves to the start of this poll only when every issue found was handled. Out of time, a
+//! Jira error or a comment that has to wait (its item is held by another person's agent) leaves it, so the next tick
+//! reads the same window again.
+//!
+//! A refusal of the account, a rate limit, a network failure or a `5xx` ends the poll and is stored as the link's
+//! last error. Any other `4xx` on a link is stored as its last error and the poll goes on to the next link. Like the
+//! push, the poll doesn't clear an error: the push's end of pass does.
+
+use std::time::Instant;
+
+use domain::Timestamp;
+use store::jira_links::HeapLink;
+
+use crate::Services;
+use crate::comments::CopyOutcome;
+use crate::jira_push::{CALLS_END, ItemError, POLL_CALLS_FOR, Pass, PushError, stops_the_pass};
+
+/// How many minutes the poll's window reaches back past the last poll, so a change made while it ran is read again.
+const OVERLAP_MINUTES: i64 = 5;
+const MILLIS_PER_MINUTE: i64 = 60_000;
+
+/// What one poll did, for the log.
+#[derive(Default)]
+struct PollSummary {
+    /// Issues whose comments were read.
+    issues_read: u32,
+    /// Jira comments copied to items.
+    comments_copied: u32,
+}
+
+impl Services {
+    /// Copies the new Jira comments of every linked heap's issues onto their items, until 14 s after `started`, the
+    /// start of the job. Does nothing when Jira isn't set up. Fails when the account is refused or Jira can't be
+    /// reached, after storing the error on the link.
+    pub(crate) async fn poll_jira(&self, started: Instant) -> Result<(), PushError> {
+        let Some(settings) = &self.settings.jira else {
+            return Ok(());
+        };
+        let pass = Pass::new(self, settings, started + POLL_CALLS_FOR, started + CALLS_END);
+        let mut summary = PollSummary::default();
+        let mut stopped = Ok(());
+        for link in store::jira_links::list_all_heap_links(&self.db).await? {
+            if !pass.owner_has_access(&link).await? {
+                // The push says so on the link.
+                continue;
+            }
+            match pass.poll_link(&link, &mut summary).await {
+                Ok(()) => {}
+                Err(ItemError::OutOfTime | ItemError::Cancelled) => break,
+                Err(ItemError::Store(error)) => return Err(error.into()),
+                Err(error) => {
+                    let message = format!("{}: {error}", link.epic_key);
+                    tracing::warn!(heap_id = %link.heap_id, %message, "can't poll Jira");
+                    store::jira_links::record_link_error(&self.db, link.heap_id, &message).await?;
+                    if let ItemError::Jira { error, .. } = error
+                        && stops_the_pass(&error)
+                    {
+                        stopped = Err(PushError::Jira(error));
+                        break;
+                    }
+                }
+            }
+        }
+        tracing::info!(
+            issues_read = summary.issues_read,
+            comments_copied = summary.comments_copied,
+            "jira poll finished"
+        );
+        stopped
+    }
+}
+
+impl Pass<'_> {
+    /// Reads the new comments of the link's heap, and moves the link's poll time when every issue found was handled.
+    async fn poll_link(&self, link: &HeapLink, summary: &mut PollSummary) -> Result<(), ItemError> {
+        let db = &self.services.db;
+        let client = &self.settings.client;
+        let search_started = self.services.now();
+        let minutes = window_minutes(link.polled_at.unwrap_or(link.created_at), search_started);
+        let jql = format!(
+            "parent = {} AND updated >= \"-{minutes}m\" ORDER BY updated ASC",
+            link.epic_id
+        );
+        let mut found = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            self.in_time()?;
+            let page = self.read(client.search_issues(&jql, token.as_deref())).await?;
+            found.extend(page.issues);
+            token = page.next_page_token;
+            if token.is_none() {
+                break;
+            }
+        }
+
+        let mut complete = true;
+        for issue in found {
+            let Some((item_id, issue_link)) = store::jira_links::find_issue_link_by_issue_id(db, &issue.id).await?
+            else {
+                continue;
+            };
+            let in_heap = store::items::find_item(db, item_id)
+                .await?
+                .is_some_and(|item| item.heap_id == link.heap_id);
+            if !in_heap {
+                continue;
+            }
+            self.in_time()?;
+            let comments = self.read(client.list_comments(&issue.id)).await?;
+            summary.issues_read += 1;
+            for comment in &comments {
+                if store::jira_comments::has_jira_comment_link(db, &comment.id).await? {
+                    continue;
+                }
+                match self
+                    .services
+                    .copy_jira_comment(link.linked_by, item_id, &issue_link.issue_key, comment)
+                    .await
+                {
+                    Ok(CopyOutcome::Copied) => summary.comments_copied += 1,
+                    Ok(CopyOutcome::Held) => complete = false,
+                    Ok(CopyOutcome::Full) => {
+                        let message = format!(
+                            "{}: the item has the most comments it can take; a Jira comment wasn't copied",
+                            issue_link.issue_key
+                        );
+                        store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+                    }
+                    Err(crate::ServiceError::Store(error)) => return Err(error.into()),
+                    Err(error) => {
+                        let message = format!("{}: can't copy a Jira comment: {error}", issue_link.issue_key);
+                        store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+                        complete = false;
+                    }
+                }
+            }
+        }
+        if complete {
+            store::jira_links::record_link_poll(db, link.heap_id, search_started).await?;
+        }
+        Ok(())
+    }
+}
+
+/// How many minutes back a poll that starts at `now` searches, when the last one started at `since`: the whole
+/// minutes between them, rounded up, plus five. Never fewer than five.
+fn window_minutes(since: Timestamp, now: Timestamp) -> i64 {
+    let elapsed = (now.as_millis() - since.as_millis()).max(0);
+    (elapsed + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE + OVERLAP_MINUTES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(millis: i64) -> Timestamp {
+        Timestamp::from_millis(millis).expect("a time in range")
+    }
+
+    #[test]
+    fn the_window_rounds_the_minutes_since_the_last_poll_up_and_adds_five() {
+        assert_eq!(window_minutes(at(0), at(0)), 5);
+        assert_eq!(window_minutes(at(0), at(1)), 6);
+        assert_eq!(window_minutes(at(0), at(60_000)), 6);
+        assert_eq!(window_minutes(at(0), at(61_000)), 7);
+        assert_eq!(window_minutes(at(10 * 60_000), at(13 * 60_000 + 1)), 9);
+    }
+
+    #[test]
+    fn the_window_of_a_link_never_polled_starts_at_its_creation() {
+        let created = at(1_000_000);
+        let polled_at: Option<Timestamp> = None;
+
+        assert_eq!(window_minutes(polled_at.unwrap_or(created), at(1_000_000 + 125_000)), 8);
+    }
+}

@@ -3,19 +3,32 @@
 //! A comment write never changes the item's version, and an item write never changes a comment, so adding one
 //! doesn't conflict with someone editing the item (architecture.md, Data model). It answers with the whole item, so
 //! a client re-renders from one response.
+//!
+//! Also the copy of a Jira comment onto an item, which the Jira poll makes as the sync's owner.
 
-use domain::audit::AuditAction;
-use domain::comment::{Comment, CommentBody, number_comment};
+use domain::audit::{AuditAction, AuditSource};
+use domain::comment::{Comment, CommentBody, CommentError, number_comment};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
-use domain::{CommentId, ItemId, Timestamp};
+use domain::{CommentId, ItemId, Timestamp, UserId};
+use store::jira_comments::CommentDirection;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::describe_new_comment;
 use crate::items::{ItemChildren, ItemView, build_item_view, in_run};
 use crate::{Principal, ServiceError, Services};
+
+/// What became of a Jira comment the poll tried to copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyOutcome {
+    Copied,
+    /// Another person's agent holds the item: nothing was written, and the comment waits for a later poll.
+    Held,
+    /// The item has [`domain::comment::MAX_COMMENTS`] already: nothing was written, and it won't be tried again.
+    Full,
+}
 
 impl Services {
     /// Adds a comment to an item, open or closed. The new comment is the one with the highest number in the
@@ -92,5 +105,79 @@ impl Services {
         );
         store::audit::insert_audit_entry(txn, &entry).await?;
         Ok(comment)
+    }
+
+    /// Copies the Jira comment `jira_comment` of the issue `issue_key` onto `item_id` as a comment by `owner`, the
+    /// sync's owner, marked as from Jira, and links the two in the same transaction. The text reads
+    /// "**From Jira, <author>** (<issue key>):", then the comment's text as Markdown, cut to
+    /// [`CommentBody::MAX_CHARS`] characters (ending in `…`) when longer.
+    ///
+    /// Checked as [`Self::add_comment`] checks: the owner may edit items in the heap, and the item isn't held by
+    /// another person's agent ([`CopyOutcome::Held`]). Only the poll writes `from_jira` links, under the job's lease, so
+    /// the Jira comment isn't checked for a link again here; the unique index backs it.
+    pub(crate) async fn copy_jira_comment(
+        &self,
+        owner: UserId,
+        item_id: ItemId,
+        issue_key: &str,
+        jira_comment: &jira::JiraComment,
+    ) -> Result<CopyOutcome, ServiceError> {
+        let principal = Principal {
+            user_id: owner,
+            run: None,
+            review: None,
+            source: Some(AuditSource::Jira),
+        };
+        let author = jira_comment
+            .author
+            .as_ref()
+            .map_or("Unknown", |author| author.display_name.as_str());
+        let text = jira_comment
+            .body
+            .as_ref()
+            .map(jira::adf_to_markdown)
+            .unwrap_or_default();
+        let body = cut_body(&format!("**From Jira, {author}** ({issue_key}):\n\n{text}"));
+        let body = CommentBody::parse(&body)?;
+
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let found = store::items::find_item(&txn, item_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        match ensure_not_held(&txn, principal, &found).await {
+            Ok(()) => {}
+            Err(ServiceError::ItemHeld { .. }) => return Ok(CopyOutcome::Held),
+            Err(error) => return Err(error),
+        }
+        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
+        let now = self.now();
+        let comment = match self
+            .write_comment(&txn, &access.heap, principal, &item, body, now)
+            .await
+        {
+            Ok(comment) => comment,
+            Err(ServiceError::Comment(CommentError::TooMany { .. })) => return Ok(CopyOutcome::Full),
+            Err(error) => return Err(error),
+        };
+        store::jira_comments::insert_comment_link(&txn, comment.id, &jira_comment.id, CommentDirection::FromJira, now)
+            .await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(item_id = %item_id, comment = comment.number.get(), %issue_key, "Jira comment copied");
+        Ok(CopyOutcome::Copied)
+    }
+}
+
+/// `text` cut to [`CommentBody::MAX_CHARS`] characters on a character boundary, the last one `…` when it was cut.
+fn cut_body(text: &str) -> String {
+    match text.char_indices().nth(CommentBody::MAX_CHARS) {
+        None => text.to_owned(),
+        Some(_) => {
+            let end = text
+                .char_indices()
+                .nth(CommentBody::MAX_CHARS - 1)
+                .map_or(text.len(), |(end, _)| end);
+            format!("{}…", &text[..end])
+        }
     }
 }
