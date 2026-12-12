@@ -39,11 +39,11 @@ use store::jira_comments::CommentDirection;
 use store::jira_links::{DescriptionHashes, HeapLink, IssueLink};
 use store::jira_outbox::OutboxRow;
 
-use crate::{ServiceError, Services};
 use crate::auth::sha256_hex;
 use crate::comments::CopyOutcome;
 use crate::items::ApplyOutcome;
 use crate::jira::{JiraSettings, with_causes};
+use crate::{ServiceError, Services};
 
 /// How many outbox rows one pass reads.
 const BATCH: u64 = 50;
@@ -691,7 +691,11 @@ impl Pass<'_> {
     ) -> Result<JiraEdit, ItemError> {
         let text = jira_text(issue.fields.description.as_ref());
         let text_hash = sha256_hex(&text);
-        if issue_link.jira_text_hash.as_deref().is_none_or(|hash| hash == text_hash) {
+        if issue_link
+            .jira_text_hash
+            .as_deref()
+            .is_none_or(|hash| hash == text_hash)
+        {
             return Ok(JiraEdit::None);
         }
         let services = self.services;
@@ -886,8 +890,7 @@ impl Pass<'_> {
                 jira_text: jira_text_hash.as_deref(),
                 context: &context_hash(item),
             };
-            store::jira_links::set_description_hashes(&self.services.db, item.id, hashes, self.services.now())
-                .await?;
+            store::jira_links::set_description_hashes(&self.services.db, item.id, hashes, self.services.now()).await?;
         }
         Ok(skipped)
     }

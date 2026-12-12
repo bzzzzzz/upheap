@@ -170,14 +170,14 @@ impl Services {
             review: None,
             source: Some(AuditSource::Jira),
         };
-        let body =
-            format!("**Jira description edited** ({issue_key}), not applied because {reason}:\n\n{jira_text}")
-                .replace('\0', "");
+        let body = format!("**Jira description edited** ({issue_key}), not applied because {reason}:\n\n{jira_text}")
+            .replace('\0', "");
         let body = match CommentBody::parse(&cut_body(&body)) {
             Ok(body) => body,
             Err(error) => return Ok(CopyOutcome::Rejected(error.to_string())),
         };
-        self.write_owner_comment(principal, item_id, body, None, issue_key).await
+        self.write_owner_comment(principal, item_id, body, None, issue_key)
+            .await
     }
 
     /// Adds `body` to `item_id` as a comment by `principal`, the sync's owner, in one transaction with its audit entry

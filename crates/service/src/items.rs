@@ -6,7 +6,9 @@ use domain::audit::{AuditAction, AuditSource, EntityType};
 use domain::comment::Comment;
 use domain::handle::ItemKey;
 use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
-use domain::item::{BlockerGone, Description, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
+use domain::item::{
+    BlockerGone, Description, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title,
+};
 use domain::list_view::{ChildrenMode, Group, ListView, RemindersMode};
 use domain::parameter::{OptionLabel, Parameter, ParameterError, ParameterName, Weight, check_values, current_values};
 use domain::permission::{
@@ -1445,7 +1447,9 @@ impl Services {
         };
         let edited = match current.apply_patch(&patch, owner, now) {
             Ok(edited) => edited,
-            Err(error @ domain::item::ItemError::Closed { .. }) => return Ok(ApplyOutcome::Rejected(error.to_string())),
+            Err(error @ domain::item::ItemError::Closed { .. }) => {
+                return Ok(ApplyOutcome::Rejected(error.to_string()));
+            }
             Err(error) => return Err(error.into()),
         };
         let now_context = match edited {
