@@ -1268,3 +1268,229 @@ async fn a_label_added_in_jira_is_removed_on_the_items_next_push() -> Result<()>
     expect_that!(w.jira.issue(&issue_key)?.labels, is_empty());
     Ok(())
 }
+
+impl World {
+    async fn comment(&self, key: &str, body: &str) -> Result<()> {
+        let added = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/items/{key}/comments", self.heap_url),
+                Some(&self.session),
+                Some(json!({ "body": body })),
+            )
+            .await?;
+        anyhow::ensure!(added.status == StatusCode::CREATED, "comment failed: {}", added.body);
+        Ok(())
+    }
+
+    async fn item(&self, key: &str) -> Result<Value> {
+        let path = format!("{}/items/{key}", self.heap_url);
+        Ok(self.app.send(Method::GET, &path, Some(&self.session), None).await?.body)
+    }
+}
+
+/// The Markdown of each comment on `issue`, oldest first.
+fn jira_comments(w: &World, key: &str) -> Result<Vec<String>> {
+    Ok(w.jira.issue(key)?.comments.iter().map(|c| c.markdown()).collect())
+}
+
+#[gtest]
+#[tokio::test]
+async fn comments_go_both_ways_once_and_do_not_echo() -> Result<()> {
+    // Arrange: a comment written before the heap is linked.
+    let w = world().await?;
+    let key = w.add_item("Commented", None).await?;
+    w.comment(&key, "Before the link").await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Commented")?.key;
+    w.jira
+        .add_comment_by(&issue_key, "Colleague Jay", "Looks **good** to me")?;
+
+    // Act
+    w.tick().await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(
+        jira_comments(&w, &issue_key)?,
+        elements_are![
+            eq("**From Upheap, Tester**\n\nBefore the link"),
+            eq("Looks **good** to me")
+        ]
+    );
+    let item = w.item(&key).await?;
+    let comments: Vec<String> = item["comments"]
+        .as_array()
+        .context("no comments")?
+        .iter()
+        .filter_map(|comment| comment["body"].as_str().map(str::to_owned))
+        .collect();
+    expect_that!(
+        comments,
+        elements_are![
+            eq("Before the link"),
+            eq(&format!(
+                "**From Jira, Colleague Jay** ({issue_key}):\n\nLooks **good** to me"
+            ))
+        ]
+    );
+    let item_id = item["id"].as_str().context("no id")?;
+    let history = w
+        .app
+        .send(
+            Method::GET,
+            &format!("{}/audit?entity_id={item_id}", w.heap_url),
+            Some(&w.session),
+            None,
+        )
+        .await?;
+    let added: Vec<&Value> = history.body["entries"]
+        .as_array()
+        .context("no entries")?
+        .iter()
+        .filter(|entry| entry["action"] == json!("comment_added"))
+        .collect();
+    expect_that!(added.len(), eq(2));
+    expect_that!(added[0]["source"], eq(&json!("jira")));
+    expect_that!(added[1]["source"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_comment_written_in_a_run_says_whose_agent_wrote_it() -> Result<()> {
+    // Arrange: the owner sends the item to their agent, whose run comments.
+    let w = world().await?;
+    let key = w.add_item("Agent work", Some("Why")).await?;
+    w.app.accept_heap(&w.session, &w.heap_id).await?;
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.heap_url),
+            Some(&w.session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let heap_ref = w
+        .heap_url
+        .strip_prefix("/api/v1/teams/")
+        .context("heap url")?
+        .replace("/heaps/", "/");
+    let claimed = w
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/work/runs",
+            Some(&w.session),
+            Some(json!({ "heaps": [heap_ref] })),
+        )
+        .await?;
+    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
+    let by_agent = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/items/{key}/comments", w.heap_url),
+            Some(&w.session),
+            Some(json!({ "body": "Wrote the context." })),
+            &[common::CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+    anyhow::ensure!(
+        by_agent.status == StatusCode::CREATED,
+        "comment failed: {}",
+        by_agent.body
+    );
+    w.link().await?;
+
+    // Act
+    w.tick().await?;
+
+    // Assert
+    let issue_key = issue_of(&w, "Agent work")?.key;
+    expect_that!(
+        jira_comments(&w, &issue_key)?,
+        elements_are![eq("**From Upheap, Tester's agent**\n\nWrote the context.")]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_jira_comment_on_a_held_item_waits_for_the_agents_turn_to_end() -> Result<()> {
+    // Arrange: Ada's agent holds her item on the owner's team heap.
+    let w = world().await?;
+    let (ada, _) = w.app.register_as("ada@example.test", "Ada").await?;
+    let me = w.app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let ada_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
+    w.app.add_member(&w.team_id, &ada_id, Role::Member).await?;
+    w.app.accept_heap(&ada, &w.heap_id).await?;
+    let item = w
+        .app
+        .new_item(&ada, &w.heap_id, json!({ "title": "Held", "description": "Why" }))
+        .await?;
+    let key = item["key"].as_str().context("no key")?.to_owned();
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.heap_url),
+            Some(&ada),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let heap_ref = w
+        .heap_url
+        .strip_prefix("/api/v1/teams/")
+        .context("heap url")?
+        .replace("/heaps/", "/");
+    let claimed = w
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/work/runs",
+            Some(&ada),
+            Some(json!({ "heaps": [heap_ref] })),
+        )
+        .await?;
+    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Held")?.key;
+    w.jira.add_comment_by(&issue_key, "Colleague Jay", "A question")?;
+
+    // Act
+    w.tick().await?;
+    let while_held = w.item(&key).await?["comments"].clone();
+    let taken = w
+        .app
+        .send(
+            Method::DELETE,
+            &format!("{}/items/{key}/turn", w.heap_url),
+            Some(&ada),
+            None,
+        )
+        .await?;
+    anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+    w.tick().await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(while_held, eq(&json!([])));
+    let after = w.item(&key).await?;
+    let comments = after["comments"].as_array().context("no comments")?;
+    expect_that!(comments.len(), eq(1));
+    expect_that!(
+        comments[0]["body"],
+        eq(&json!(format!(
+            "**From Jira, Colleague Jay** ({issue_key}):\n\nA question"
+        )))
+    );
+    Ok(())
+}

@@ -20,10 +20,10 @@
 //! doesn't have the priority) isn't an item's failure: the write is sent again without them, the item counts as
 //! pushed, and the link's last error says what Jira won't take.
 
-use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use domain::HeapId;
@@ -225,7 +225,7 @@ pub(crate) struct Pass<'a> {
     links: HashMap<HeapId, Option<PassLink>>,
     summary: PushSummary,
     /// Comments added to issues in this pass, for the log.
-    comments_sent: Cell<u32>,
+    comments_sent: AtomicU32,
 }
 
 impl Services {
@@ -276,7 +276,7 @@ impl Services {
             pushed = pass.summary.pushed,
             failed = pass.summary.failed,
             left = pass.summary.left,
-            comments_sent = pass.comments_sent.get(),
+            comments_sent = pass.comments_sent.load(Ordering::Relaxed),
             "jira push finished"
         );
         stopped.map(|()| pass.summary)
@@ -302,7 +302,7 @@ impl<'a> Pass<'a> {
             calls_end,
             links: HashMap::new(),
             summary: PushSummary::default(),
-            comments_sent: Cell::new(0),
+            comments_sent: AtomicU32::new(0),
         }
     }
 }
@@ -783,7 +783,7 @@ impl Pass<'_> {
                 self.services.now(),
             )
             .await?;
-            self.comments_sent.set(self.comments_sent.get() + 1);
+            self.comments_sent.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
