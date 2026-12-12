@@ -36,7 +36,8 @@ pub struct HeapLink {
     pub last_pass_at: Option<Timestamp>,
     /// What the last push that touched the link got wrong; `None` after one that went well.
     pub last_error: Option<String>,
-    /// When the last finished poll of the epic started; `None` before the first.
+    /// How far the polls of the epic got: Jira changes before it, less the polls' overlap, are read. `None` before
+    /// the first poll.
     pub polled_at: Option<Timestamp>,
     /// When the link was made.
     pub created_at: Timestamp,
@@ -225,7 +226,7 @@ pub async fn record_link_pass(db: &impl ConnectionTrait, heap_id: HeapId, now: T
     Ok(())
 }
 
-/// Records that a poll of the link of `heap_id` that started at `at` read everything it found.
+/// Records that the polls of the link of `heap_id` read every change up to `at`.
 pub async fn record_link_poll(db: &impl ConnectionTrait, heap_id: HeapId, at: Timestamp) -> Result<(), StoreError> {
     jira_heap_links::Entity::update_many()
         .col_expr(jira_heap_links::Column::PolledAt, at.as_millis().into())

@@ -15,7 +15,8 @@
 //! same links every tick.
 //!
 //! A refusal of the account, a rate limit, a network failure or a `5xx` ends the poll and is stored as the link's
-//! last error. Any other `4xx` on a link is stored as its last error and the poll goes on to the next link. Like the
+//! last error. Any other `4xx` on a link's search is stored as its last error and the poll goes on to the next link;
+//! one on an issue's comments is stored too, and the poll goes on to the next issue. An archived heap isn't polled. Like the
 //! push, the poll doesn't clear an error: the push's end of pass does.
 
 use std::time::Instant;
@@ -59,6 +60,14 @@ impl Services {
                 // The push says so on the link.
                 continue;
             }
+            // An archived heap takes no comments. Its poll time stays, so the window covers the archived time once
+            // the heap is unarchived.
+            if store::heaps::find_heap(&self.db, link.heap_id)
+                .await?
+                .is_none_or(|heap| heap.is_archived())
+            {
+                continue;
+            }
             match pass.poll_link(&link, &mut summary).await {
                 Ok(()) => {}
                 Err(ItemError::OutOfTime | ItemError::Cancelled) => break,
@@ -86,7 +95,7 @@ impl Services {
 }
 
 impl Pass<'_> {
-    /// Reads the new comments of the link's heap, and moves the link's poll time when every issue found was handled.
+    /// Reads the new comments of the link's heap, and moves the link's poll time as far as the issues it handled reach.
     async fn poll_link(&self, link: &HeapLink, summary: &mut PollSummary) -> Result<(), ItemError> {
         let db = &self.services.db;
         let client = &self.settings.client;
@@ -115,6 +124,7 @@ impl Pass<'_> {
         let to = if result.is_ok() && !progress.waiting {
             Some(search_started)
         } else {
+            // Jira's own time: the overlap covers a small difference between its clock and the server's.
             progress.upto.map(|upto| upto.min(search_started))
         };
         if let Some(to) = to
@@ -151,7 +161,18 @@ impl Pass<'_> {
                 continue;
             }
             self.in_time()?;
-            let comments = self.read(client.list_comments(&issue.id)).await?;
+            let comments = match self.read(client.list_comments(&issue.id)).await {
+                Ok(comments) => comments,
+                // A refusal of this issue's comments, or an answer that can't be read, would come back every tick:
+                // noted, and the issue counted as handled so the issues after it are read.
+                Err(ItemError::Jira { error, .. }) if !stops_the_pass(&error) => {
+                    let message = format!("{}: can't read its Jira comments: {}", issue_link.issue_key, error);
+                    store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+                    progress.handled(updated);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             summary.issues_read += 1;
             let ids: Vec<String> = comments.iter().map(|comment| comment.id.clone()).collect();
             let linked = store::jira_comments::list_linked_jira_comments(db, &ids).await?;

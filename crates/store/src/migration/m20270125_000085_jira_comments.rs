@@ -1,5 +1,5 @@
 //! Which Upheap comment is which Jira comment (`jira_comment_links`), so neither side's copy is sent back, and the
-//! time the last poll of a link started (`jira_heap_links.polled_at`).
+//! time the polls of a link got to (`jira_heap_links.polled_at`).
 //!
 //! The table is new. `polled_at` is nullable: a link never polled reads from the time it was made.
 

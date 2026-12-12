@@ -85,8 +85,8 @@ Comments go both ways.
   the agent's turn ends.
 - A comment is never sent back to where it came from.
 - Editing or deleting a comment isn't mirrored on either side. A comment an item can't take (an item holds at most 200)
-  is skipped, and noted briefly in the link's last error. Comments on issues that Upheap didn't
-  make are ignored.
+  is skipped, and noted briefly in the link's last error. Comments on issues that Upheap didn't make are ignored.
+  While the heap is archived, Jira comments wait, and come back once it is unarchived.
 
 Not mirrored yet: anything else edited in Jira. What you change in Jira is overwritten only for what changed
 in Upheap: the summary when the title differs, the description when the context or anything in the section changed,
