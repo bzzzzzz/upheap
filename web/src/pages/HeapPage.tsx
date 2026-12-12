@@ -1,7 +1,7 @@
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
 import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { ApiProblem, isNotFound, requestIdOf, type HeapRef } from "../api/client";
 import type { HeapSummary, Item, ItemPatchRequest, RankedItem, RankedList } from "../api/schema";
@@ -641,10 +641,10 @@ function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
                 <span className="min-w-0 flex-1 font-medium break-words">{heap.name}</span>
                 <span className="shrink-0 text-[13px] text-muted tabular-nums">
                   {count.map((part, i) => (
-                    <span key={part.text} className={part.className}>
+                    <Fragment key={part.text}>
                       {i > 0 && " · "}
-                      {part.text}
-                    </span>
+                      <span className={part.className}>{part.text}</span>
+                    </Fragment>
                   ))}
                 </span>
                 <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
