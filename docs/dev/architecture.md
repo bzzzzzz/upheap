@@ -870,8 +870,9 @@ planned, so the rules below keep either side from silently overwriting the other
    sync sent it, so Jira rewriting ADF never looks like an edit. The poll only marks the item in the outbox; the push
    applies the rule, because it runs first in a tick and so never overwrites a Jira edit it hasn't seen. If the
    item's context is as it was at that write, the Jira text becomes the context, as the owner marked from Jira; else
-   Upheap keeps its context, the Jira text goes on the item as a comment, and Jira is overwritten. An item held by an
-   agent's turn waits, its outbox row kept, since the sync must not fight the agent.
+   Upheap keeps its context, the Jira text goes on the item as a comment, and Jira is overwritten. A context write
+   waits while any agent's turn holds the item, its outbox row kept and dated again, since the sync must not fight the
+   agent; the comment waits only where any comment of the owner's would.
 4. **The sync acts as the owner**, whose access is checked on every pass, and every write it makes in Upheap is an
    ordinary use case under the owner with the audit source `jira`.
 

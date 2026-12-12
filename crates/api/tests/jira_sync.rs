@@ -1821,3 +1821,116 @@ async fn a_description_the_sync_wrote_is_not_taken_for_an_edit_even_when_jira_re
     expect_that!(entries(&w, &key, "item_updated").await?.len(), eq(1));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_jira_description_edit_on_a_full_item_is_noted_on_the_link_after_the_pass() -> Result<()> {
+    // Arrange: a full item whose description is edited on both sides.
+    let w = world().await?;
+    let key = w.add_item("Crowded", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    for number in 0..domain::comment::MAX_COMMENTS {
+        w.comment(&key, &format!("Comment {number}")).await?;
+    }
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Crowded")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "Jira's idea"))?;
+    w.edit_item(&key, json!({ "description": "Upheap's plan" })).await?;
+
+    // Act
+    w.tick().await?;
+
+    // Assert
+    let error = w.heap().await?["jira_link"]["last_error"].clone();
+    expect_that!(
+        error.as_str().unwrap_or_default(),
+        contains_substring("a Jira description edit wasn't posted")
+    );
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("Upheap's plan\n\n---\n\n## Synced from Upheap")
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_description_edited_in_jira_waits_while_the_owners_own_agent_holds_the_item() -> Result<()> {
+    // Arrange: the owner's own agent holds the item.
+    let w = world().await?;
+    let key = w.add_item("Mine", Some("Why")).await?;
+    w.app.accept_heap(&w.session, &w.heap_id).await?;
+    w.link().await?;
+    w.tick().await?;
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.heap_url),
+            Some(&w.session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let heap_ref = w
+        .heap_url
+        .strip_prefix("/api/v1/teams/")
+        .context("heap url")?
+        .replace("/heaps/", "/");
+    let claimed = w
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/work/runs",
+            Some(&w.session),
+            Some(json!({ "heaps": [heap_ref] })),
+        )
+        .await?;
+    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    let issue_key = issue_of(&w, "Mine")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    let edited = before.replace("Why", "Why, says Jira");
+    w.jira.edit_description_by_colleague(&issue_key, &edited)?;
+
+    // Act
+    w.tick().await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(w.item(&key).await?["description"], eq(&json!("Why")));
+    expect_that!(description_markdown(&w, &issue_key)?, eq(&edited));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn jira_text_that_matches_the_context_is_not_taken_for_a_conflict() -> Result<()> {
+    // Arrange: the context changes here, and Jira already shows the new text, as after a write whose answer was lost.
+    let w = world().await?;
+    let key = w.add_item("Lost", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Lost")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.edit_item(&key, json!({ "description": "New plan" })).await?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "New plan"))?;
+
+    // Act
+    for _ in 0..3 {
+        w.tick().await?;
+    }
+
+    // Assert
+    let item = w.item(&key).await?;
+    expect_that!(item["description"], eq(&json!("New plan")));
+    expect_that!(item["comments"], eq(&json!([])));
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("New plan\n\n---\n\n## Synced from Upheap")
+    );
+    Ok(())
+}

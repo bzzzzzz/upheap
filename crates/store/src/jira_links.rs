@@ -371,8 +371,10 @@ pub async fn set_text_hashes(
     Ok(())
 }
 
-/// Records the Jira text hash alone, for the issue of `item_id`: the Jira text it was last seen with.
-pub async fn set_jira_text_hash(
+/// Records that a Jira edit of the issue of `item_id` was seen and is to be overwritten: the Jira text hash it was
+/// seen with, and no hash for the description last written, so the description is written on every pass until a
+/// write succeeds.
+pub async fn set_jira_edit_seen(
     db: &impl ConnectionTrait,
     item_id: ItemId,
     jira_text: &str,
@@ -380,6 +382,10 @@ pub async fn set_jira_text_hash(
 ) -> Result<(), StoreError> {
     jira_issue_links::Entity::update_many()
         .col_expr(jira_issue_links::Column::JiraTextHash, jira_text.into())
+        .col_expr(
+            jira_issue_links::Column::DescriptionHash,
+            Expr::value(Option::<String>::None),
+        )
         .col_expr(jira_issue_links::Column::UpdatedAt, now.as_millis().into())
         .filter(jira_issue_links::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .exec(db)

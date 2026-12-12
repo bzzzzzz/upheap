@@ -137,16 +137,22 @@ enum Flow {
 /// What became of a row.
 enum Handled {
     /// The item is in Jira as it is here, apart from what Jira refused to take, if anything.
-    Pushed(Option<Skipped>),
+    Pushed {
+        /// What Jira refused to take, when the issue was written without it.
+        skipped: Option<Skipped>,
+        /// A Jira description edit that could be neither applied nor posted as a comment, for the link's last error.
+        note: Option<String>,
+    },
     /// Nothing is to be done for the item, and its row is gone.
     Dropped,
     /// The row stays, and no attempt is counted: the item waits for a later pass (a Jira edit of its description
-    /// is held back by an agent's turn, or was just applied to the context and the next pass writes the result).
+    /// is held back by an agent's turn, or was just applied to the context and the next pass writes the result). The
+    /// row is dated now, so it goes behind the others.
     Waiting,
 }
 
 /// What the push found when it looked for an edit of an issue's description made in Jira.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum JiraEdit {
     /// No edit.
     None,
@@ -154,8 +160,9 @@ enum JiraEdit {
     Applied,
     /// An agent holds the item: the description isn't written, and the row stays.
     Held,
-    /// The edit was kept as a comment (or noted), and Jira's description is overwritten.
-    Overwrite,
+    /// The edit was kept as a comment, or noted with the given note when it couldn't be, and Jira's description is
+    /// overwritten.
+    Overwrite(Option<String>),
 }
 
 /// Why a Jira edit wasn't applied when the context changed in Upheap too.
@@ -376,12 +383,15 @@ impl Pass<'_> {
         }
         let (link, item_base) = (link.link.clone(), link.item_base.clone());
         match self.push_item(&item, &link, &item_base, row).await {
-            Ok(Handled::Pushed(skipped)) => {
+            Ok(Handled::Pushed { skipped, note }) => {
                 self.summary.pushed += 1;
                 self.met(item.heap_id, |met| {
                     met.pushed += 1;
                     met.handled += 1;
                 });
+                if let Some(note) = note {
+                    self.met(item.heap_id, |met| met.skip_note = Some(note));
+                }
                 if let Some(skipped) = skipped {
                     let note = format!(
                         "{}: Jira won't take {}: {}",
@@ -399,6 +409,8 @@ impl Pass<'_> {
                 Ok(Flow::Continue)
             }
             Ok(Handled::Waiting) => {
+                // Behind the other rows, or a long hold would head every pass and could fill its batch.
+                store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now()).await?;
                 self.summary.left += 1;
                 Ok(Flow::Continue)
             }
@@ -619,6 +631,7 @@ impl Pass<'_> {
         let db = &self.services.db;
         let client = &self.settings.client;
         let mut held = false;
+        let mut note = None;
         let (issue_id, current, skipped) = match store::jira_links::find_issue_link(db, item.id).await? {
             None if item.is_closed() => {
                 store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
@@ -661,18 +674,20 @@ impl Pass<'_> {
                     Err(error) => return Err(error),
                 };
                 let check = self.check_jira_edit(item, link, &issue_link, &issue).await?;
-                if check == JiraEdit::Applied {
-                    return Ok(Handled::Waiting);
-                }
                 let plan = match check {
+                    JiraEdit::Applied => return Ok(Handled::Waiting),
                     JiraEdit::None => DescriptionPlan::IfChanged,
-                    JiraEdit::Held => DescriptionPlan::Skip,
-                    JiraEdit::Overwrite => DescriptionPlan::Force,
-                    JiraEdit::Applied => unreachable!("returned above"),
+                    JiraEdit::Held => {
+                        held = true;
+                        DescriptionPlan::Skip
+                    }
+                    JiraEdit::Overwrite(edit_note) => {
+                        note = edit_note;
+                        DescriptionPlan::Force
+                    }
                 };
                 let wanted = self.wanted(item, link, item_base).await?;
                 let skipped = self.edit_issue(item, link, &issue_link, &issue, &wanted, plan).await?;
-                held = check == JiraEdit::Held;
                 (issue_link.issue_id, issue.fields.status, skipped)
             }
         };
@@ -682,7 +697,7 @@ impl Pass<'_> {
             return Ok(Handled::Waiting);
         }
         store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
-        Ok(Handled::Pushed(skipped))
+        Ok(Handled::Pushed { skipped, note })
     }
 
     /// Looks for a description edited in Jira since the sync wrote it: the Jira text of `issue` hashes differently from
@@ -707,6 +722,14 @@ impl Pass<'_> {
             return Ok(JiraEdit::None);
         }
         let services = self.services;
+        let context = item.description.as_ref().map_or("", |context| context.as_str()).trim();
+        if text == context {
+            // The sync's own write whose answer was lost, or an edit to what the context already says: nothing to
+            // apply. The next write records the hashes from Jira's answer.
+            let db = &services.db;
+            store::jira_links::set_text_hashes(db, item.id, &text_hash, &context_hash(item), services.now()).await?;
+            return Ok(JiraEdit::None);
+        }
         let reason = if issue_link.context_hash.as_deref() == Some(context_hash(item).as_str()) {
             let outcome = services
                 .apply_jira_description(
@@ -738,13 +761,14 @@ impl Pass<'_> {
             }
             CopyOutcome::Rejected(why) => Some(format!("can't post a Jira description edit: {why}")),
         };
-        if let Some(note) = note {
-            let message = format!("{}: {note}", issue_link.issue_key);
-            store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+        let note = note.map(|note| format!("{}: {note}", issue_link.issue_key));
+        if let Some(note) = &note {
+            // Stored now too, in case the pass doesn't get as far as its end.
+            store::jira_links::record_link_error(db, link.heap_id, note).await?;
         }
-        // So a later failed write doesn't post the comment again.
-        store::jira_links::set_jira_text_hash(db, item.id, &text_hash, services.now()).await?;
-        Ok(JiraEdit::Overwrite)
+        // So a later failed write doesn't post the comment again, and is still retried.
+        store::jira_links::set_jira_edit_seen(db, item.id, &text_hash, services.now()).await?;
+        Ok(JiraEdit::Overwrite(note))
     }
 
     /// Makes the item's issue and stores that it became it; returns the issue's ID, and what Jira refused to take if

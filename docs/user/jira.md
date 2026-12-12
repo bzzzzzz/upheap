@@ -100,8 +100,14 @@ it writes (above), and acts only on an edit made since it last wrote the descrip
   "**Jira description edited** (<issue>), not applied because the context changed here too:", and the description in
   Jira is overwritten with Upheap's. The same happens to text that can't be a context, such as one longer than 20,000
   characters, with the reason in place of "the context changed here too".
-- While another person's agent, or your own, is working on the item, the Jira edit waits until the agent's turn ends;
-  the rest of the item is still pushed, but its description isn't, so the edit isn't overwritten meanwhile.
+- While an agent is working on the item, another person's or your own, a Jira edit that would become the context
+  waits until the agent's turn ends; the rest of the item is still pushed, but its description isn't, so the edit
+  isn't overwritten meanwhile. A Jira edit that would go on the item as a comment waits only for another person's
+  agent, since you may comment on your own item while your agent works on it.
+- If the comment can't be written (the item already has 200 comments), the link's last error says so, and the
+  description in Jira is still overwritten.
+- Jira can't refuse a write made over a newer edit, so an edit made in Jira in the second or so between Upheap
+  reading the description and writing it is overwritten without being seen.
 
 Issues made before this version are watched for description edits only after Upheap next writes their description,
 which happens when the item's context or its section changes. Who edited in Jira isn't recorded.
