@@ -136,6 +136,12 @@ The generated section sits after a rule, under a fixed heading (`Synced from Uph
 description is compared or brought back. The priority names are a setting on the link (`--priority-map`), for
 projects that rename them.
 
+A field is found missing by trying: when Jira refuses a write with a `400` that names only the priority, due date or
+labels, the pass sends the write again without those fields, counts the item as pushed, and stores what Jira said as
+the link's last error, without counting an attempt. No call asks the project's screens in advance. Dates (the due date,
+a loose due time in the section) use the time zone of the request that linked the heap, stored on the link, UTC when
+it sent none.
+
 **What comes back (Jira → Upheap):**
 
 - **Comments.** A Jira comment the sync didn't create, and hasn't copied yet, becomes an Upheap comment:

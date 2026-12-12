@@ -18,12 +18,17 @@ Make the epic in Jira first, then:
 ```
 upheap jira link <heap> <EPIC-KEY>
 upheap jira link <heap> <EPIC-KEY> --issue-type Bug
+upheap jira link <heap> <EPIC-KEY> --priority-map idea=Lowest,critical=High
 ```
 
 The server checks that the epic exists and is an epic, then makes an issue for every item that isn't closed, within a
 minute or two. New issues are `Task`s unless you give `--issue-type`. A heap links to one epic. Linking it again
 replaces the link; the issues already made are kept and reused, never made twice. Linking again also gives every item
-that stopped after five failed attempts a fresh start.
+that stopped after five failed attempts a fresh start. This is also how to refresh the issues made before a version
+that mirrored more fields: linking the heap again pushes every item that isn't closed.
+
+Dates written to Jira (the due date, and the date of a loose due time in the description) use the time zone of the
+computer that linked the heap, and each link again stores the time zone of the computer that does it.
 
 `upheap heap show <heap>` shows the epic and its address, and the heap's settings page lists it with the heap's other
 links.
@@ -33,18 +38,42 @@ links.
 | Upheap | Jira |
 | --- | --- |
 | Title | Summary (cut to 255 characters) |
-| Context | Description |
+| Context | Description, followed by a section Upheap writes (below) |
 | Open | A status in the To Do category |
 | In progress, blocked | A status in the In Progress category |
 | Done, won't do, became another item | A status in the Done category, with the resolution Done or Won't Do |
+| Need | Priority: idea is Lowest, nice to have is Low, expected is Medium, critical is Highest |
+| An exact deadline | Due date. No due time, or a loose one, leaves it empty |
+| Tags | Labels. Spaces in a tag's name become `-` |
+
+`--priority-map` takes `need=Name` pairs, separated by commas, for projects whose priorities are named differently. The
+needs are `idea`, `nice_to_have`, `expected` and `critical`; those you leave out keep their names above. The names
+aren't checked when you link: a name the project doesn't have shows as Jira's refusal (see below). Linking again
+without `--priority-map` goes back to the names above.
+
+Each description ends with a rule and a section headed "Synced from Upheap", which Upheap rewrites whenever the item
+changes. It lists, when the item has them:
+
+- Effort and impact.
+- A loose due time, such as "around 12 Mar 2027".
+- Why the item is blocked, when it has a reason.
+- The steps as a checklist, in their order: ☑ for a ticked step, ☐ for an open one, and a struck-through title for a
+  dropped one.
+
+Under the list is a link that opens the item in Upheap.
 
 The status is chosen by its category, so it works with any workflow. An item added or changed later reaches Jira on
 the next tick. An item that is closed and has no issue yet isn't made in Jira, whenever it was closed. A Jira issue
 is never deleted, and an issue you or a colleague add under the epic is left alone.
 
-Not mirrored yet: priority, due date, tags, effort, impact, steps, comments, and anything edited in Jira. What you
-change in Jira is overwritten only for what changed in Upheap: the summary when the title differs, the description
-when the context changed, and the status when its category differs from the item's state.
+Labels are set to match the item's tags exactly: a label a colleague adds in Jira is removed the next time the item
+is pushed. A project whose screen lacks the priority, due date or labels field, or has no priority of that name, still
+gets the item with its other fields; the link's last error says which field Jira wouldn't take and why, as
+`<issue>: Jira won't take priority: <Jira's message>`, and the next push of the item tries again.
+
+Not mirrored yet: comments, and anything edited in Jira. What you change in Jira is overwritten only for what changed
+in Upheap: the summary when the title differs, the description when the context or anything in the section changed,
+the priority, due date and labels when they differ, and the status when its category differs from the item's state.
 
 ## Push now, and stop
 

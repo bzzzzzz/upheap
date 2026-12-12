@@ -424,7 +424,7 @@ The main view and the answer to "what should I work on?"
 ## Audit log
 
 1. Every action by a user or an admin is recorded in an audit log.
-2. Each entry shows who made the change and what changed. A change the provider's groups made says so.
+2. Each entry shows who made the change and what changed. A change the provider's groups made says so. A change the Jira mirror brought back says so.
 3. Entries can't be edited or deleted, and they are kept forever.
 4. Users see audit entries on the page where the action happens, for every kind of action they are allowed to do. For
    example, every member sees item and tag changes on the heap page, and only admins see team membership changes and

@@ -1973,7 +1973,8 @@ export interface paths {
          *     for the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a
          *     child issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira
          *     account belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked
-         *     before are reused, not made again.
+         *     before are reused, not made again. Dates written to Jira (the due date, a loose due in the description) use the
+         *     request's time zone, UTC when it has none.
          */
         put: operations["link_heap"];
         post?: never;
@@ -3458,6 +3459,7 @@ export interface components {
             /** @description What was done, to show after the actor's name: "edited item", "joined the team". */
             phrase: string;
             run: null | components["schemas"]["AuditRun"];
+            source: null | components["schemas"]["AuditSource"];
         };
         AuditLog: {
             /** @description Newest first. */
@@ -3470,6 +3472,11 @@ export interface components {
             id: string;
             item: null | components["schemas"]["ItemOrigin"];
         };
+        /**
+         * @description Where a change came from, when not from a person or an agent in the app.
+         * @enum {string}
+         */
+        AuditSource: "jira";
         /** @description An edited text as a word diff, whitespace and line breaks kept. */
         AuditTextDiff: {
             /**
@@ -4973,6 +4980,14 @@ export interface components {
              *     as the first push's `last_error`.
              */
             issue_type?: string | null;
+            /**
+             * @description The Jira priority name to write for each need, replacing the default of that need (`idea` Lowest, `nice_to_have`
+             *     Low, `expected` Medium, `critical` Highest); the needs left out keep theirs. Not checked here: a name the
+             *     project lacks shows as Jira's refusal in `last_error`. Linking again without it goes back to the defaults.
+             */
+            priority_map?: {
+                [key: string]: string;
+            } | null;
         };
         LinkTagsRequest: {
             /**
@@ -6991,6 +7006,7 @@ export type AuditEntityType = components['schemas']['AuditEntityType'];
 export type AuditEntry = components['schemas']['AuditEntry'];
 export type AuditLog = components['schemas']['AuditLog'];
 export type AuditRun = components['schemas']['AuditRun'];
+export type AuditSource = components['schemas']['AuditSource'];
 export type AuditTextDiff = components['schemas']['AuditTextDiff'];
 export type BlockedLayout = components['schemas']['BlockedLayout'];
 export type BlockerGone = components['schemas']['BlockerGone'];
@@ -12942,7 +12958,10 @@ export interface operations {
     link_heap: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
             path: {
                 /**
                  * @description The team's slug.
