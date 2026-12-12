@@ -4,6 +4,14 @@
 //!
 //! After the item's status is moved, each of its comments that has no comment link is added to the issue.
 //!
+//! Before it writes the description of an issue the sync made, the push looks for an edit made in Jira: the Jira
+//! text (the description as Markdown, cut before the generated section) hashes differently from the hash recorded
+//! after the sync's last write, which is of what Jira returned, so Jira's own rewriting of ADF isn't an edit. If the
+//! item's context is as it was at that write, the Jira text becomes the context ([`Services::apply_jira_description`])
+//! and the row stays for the next tick to write the description from it, as it does while an agent's turn holds the
+//! item. Otherwise the Jira text goes on the item as a comment and the description is overwritten. The poll only
+//! marks the items whose Jira text changed.
+//!
 //! The job's lease is the only lock: no two pushes run at once, on any number of instances, so a row needs none of
 //! its own. A row is deleted only if its `changed_at` is still the value the pass read, so a change made while the
 //! item was being pushed stays for the next tick.
