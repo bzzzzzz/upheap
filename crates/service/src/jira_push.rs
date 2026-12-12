@@ -51,7 +51,7 @@ const CALLS_FOR: Duration = Duration::from_secs(8);
 const CALLS_END: Duration = Duration::from_secs(18);
 /// The longest summary Jira takes, in characters.
 const MAX_SUMMARY_CHARS: usize = 255;
-/// The fields a refused write is sent again without, when they are all Jira names.
+/// The fields a refused write is sent again without, when they are the only ones Jira names.
 const SKIPPABLE_FIELDS: [&str; 3] = ["priority", "duedate", "labels"];
 /// The heading of the section the sync generates at the end of a description.
 const SECTION_HEADING: &str = "Synced from Upheap";
@@ -132,6 +132,12 @@ impl Skipped {
             fields: errors.keys().cloned().collect(),
             messages: errors.values().cloned().collect(),
         })
+    }
+}
+
+impl Skipped {
+    fn names(&self, field: &str) -> bool {
+        self.fields.iter().any(|name| name == field)
     }
 }
 
@@ -606,9 +612,9 @@ impl Pass<'_> {
                         return Err(ItemError::Jira { error, write: true });
                     };
                     let without = jira::NewIssue {
-                        priority: None,
-                        due_date: None,
-                        labels: None,
+                        priority: new_issue.priority.filter(|_| !skipped.names("priority")),
+                        due_date: new_issue.due_date.clone().filter(|_| !skipped.names("duedate")),
+                        labels: new_issue.labels.clone().filter(|_| !skipped.names("labels")),
                         ..new_issue
                     };
                     let created = client
@@ -667,27 +673,29 @@ impl Pass<'_> {
             return Ok(None);
         }
         self.in_time()?;
-        let mut skipped = None;
-        if let Err(error) = self.write(self.settings.client.edit_issue(&issue.id, &edit)).await {
-            let refused = match &error {
-                ItemError::Jira { error, .. } => Skipped::of(error),
-                _ => None,
-            };
-            let Some(refused) = refused else {
-                return Err(error);
-            };
-            skipped = Some(refused);
-            let without = jira::IssueEdit {
-                priority: None,
-                due_date: None,
-                labels: None,
-                ..edit
-            };
-            if !without.is_empty() {
-                self.in_time()?;
-                self.write(self.settings.client.edit_issue(&issue.id, &without)).await?;
+        let skipped = match self.write(self.settings.client.edit_issue(&issue.id, &edit)).await {
+            Ok(()) => None,
+            Err(error) => {
+                let refused = match &error {
+                    ItemError::Jira { error, .. } => Skipped::of(error),
+                    _ => None,
+                };
+                let Some(refused) = refused else {
+                    return Err(error);
+                };
+                let without = jira::IssueEdit {
+                    priority: edit.priority.filter(|_| !refused.names("priority")),
+                    due_date: edit.due_date.clone().filter(|_| !refused.names("duedate")),
+                    labels: edit.labels.clone().filter(|_| !refused.names("labels")),
+                    ..edit
+                };
+                if !without.is_empty() {
+                    self.in_time()?;
+                    self.write(self.settings.client.edit_issue(&issue.id, &without)).await?;
+                }
+                Some(refused)
             }
-        }
+        };
         if description_changed {
             store::jira_links::set_description_hash(
                 &self.services.db,

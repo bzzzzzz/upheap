@@ -40,6 +40,11 @@ pub struct FakeIssue {
     pub status: String,
     /// The ID of the parent.
     pub parent: Option<String>,
+    /// The priority's name.
+    pub priority: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub duedate: Option<String>,
+    pub labels: Vec<String>,
     pub resolution: Option<String>,
     /// How many writes it took: creating, editing and transitioning.
     pub writes: u32,
@@ -76,6 +81,8 @@ struct Shared {
     create_delay_ms: AtomicU64,
     /// How many creates answer `429` with `Retry-After: 5` (after their delay) before one is made.
     create_rate_limits: AtomicU32,
+    /// The fields a create or an edit that sets one of them is refused for, with `400` and Jira's field errors.
+    refused_fields: Mutex<Vec<String>>,
     issues: Mutex<Issues>,
 }
 
@@ -108,6 +115,9 @@ impl Issues {
             description: None,
             status: "To Do".to_owned(),
             parent,
+            priority: None,
+            duedate: None,
+            labels: Vec::new(),
             resolution: None,
             writes: 0,
             edits: Vec::new(),
@@ -173,6 +183,9 @@ fn issue_json(issue: &FakeIssue) -> Value {
         "issuetype": { "name": issue.issue_type, "hierarchyLevel": hierarchy_level },
         "project": { "id": PROJECT_ID },
         "status": { "name": issue.status, "statusCategory": { "key": issue.category() } },
+        "priority": issue.priority.as_ref().map(|name| json!({ "name": name })),
+        "duedate": issue.duedate,
+        "labels": issue.labels,
     });
     if let Some(parent) = &issue.parent {
         fields["parent"] = json!({ "id": parent });
@@ -186,6 +199,45 @@ fn bad_request(message: &str) -> Response {
         axum::Json(json!({ "errorMessages": [message] })),
     )
         .into_response()
+}
+
+/// Jira's `400` for a write that sets a field the project's screen doesn't have, when the test refuses it.
+fn refused_field_answer(shared: &Shared, fields: &serde_json::Map<String, Value>) -> Option<Response> {
+    let refused = shared.refused_fields.lock().unwrap_or_else(PoisonError::into_inner);
+    let errors: serde_json::Map<String, Value> = refused
+        .iter()
+        .filter(|name| fields.contains_key(name.as_str()))
+        .map(|name| {
+            let message = format!("Field '{name}' cannot be set. It is not on the appropriate screen, or unknown.");
+            (name.clone(), json!(message))
+        })
+        .collect();
+    (!errors.is_empty()).then(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({ "errorMessages": [], "errors": errors })),
+        )
+            .into_response()
+    })
+}
+
+/// Sets the priority, due date and labels among `fields` on `issue`.
+fn set_listed_fields(issue: &mut FakeIssue, fields: &serde_json::Map<String, Value>) {
+    for (name, value) in fields {
+        match name.as_str() {
+            "priority" => issue.priority = value["name"].as_str().map(str::to_owned),
+            "duedate" => issue.duedate = value.as_str().map(str::to_owned),
+            "labels" => {
+                issue.labels = value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|label| label.as_str().map(str::to_owned))
+                    .collect();
+            }
+            _ => {}
+        }
+    }
 }
 
 async fn get_issue(State(shared): Fake, Path(key): Path<String>) -> Response {
@@ -218,6 +270,12 @@ async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) 
         return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "5")]).into_response();
     }
     let fields = &body["fields"];
+    if let Some(refused) = fields
+        .as_object()
+        .and_then(|fields| refused_field_answer(&shared, fields))
+    {
+        return refused;
+    }
     let issue_type = fields["issuetype"]["name"].as_str().unwrap_or_default();
     if !ISSUE_TYPES.contains(&issue_type) {
         return (
@@ -234,6 +292,7 @@ async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) 
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     issue.description = fields.get("description").cloned();
+    set_listed_fields(issue, fields.as_object().unwrap_or(&serde_json::Map::new()));
     issue.writes += 1;
     (
         StatusCode::CREATED,
@@ -250,6 +309,13 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
     let Some(issue) = issues.find_mut(&id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if let Some(refused) = body["fields"]
+        .as_object()
+        .and_then(|fields| refused_field_answer(&shared, fields))
+    {
+        issue.refused += 1;
+        return refused;
+    }
     if issue.forbids_writes {
         issue.refused += 1;
         return StatusCode::FORBIDDEN.into_response();
@@ -271,6 +337,7 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
             _ => {}
         }
     }
+    set_listed_fields(issue, &fields);
     issue.edits.push(fields.keys().cloned().collect());
     issue.writes += 1;
     StatusCode::NO_CONTENT.into_response()
@@ -411,6 +478,16 @@ impl FakeJira {
         self.shared.create_rate_limits.store(times, Ordering::SeqCst);
     }
 
+    /// Makes every create or edit that sets one of `fields` (such as `priority`) answer `400` with Jira's field
+    /// error for it, until called again.
+    pub fn refuse_fields(&self, fields: &[&str]) {
+        *self
+            .shared
+            .refused_fields
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = fields.iter().map(|field| (*field).to_owned()).collect();
+    }
+
     /// Adds an epic and returns its key.
     pub fn add_epic(&self, summary: &str) -> String {
         self.shared.issues().add("Epic", summary, None).key
@@ -491,6 +568,17 @@ impl FakeJira {
             .find_mut(key)
             .with_context(|| format!("the fake has no issue {key}"))?
             .fails_writes = true;
+        Ok(())
+    }
+
+    /// Adds `label` to the issue with `key`, as a colleague in Jira would.
+    pub fn add_label(&self, key: &str, label: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .labels
+            .push(label.to_owned());
         Ok(())
     }
 

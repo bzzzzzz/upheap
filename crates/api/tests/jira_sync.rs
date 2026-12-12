@@ -65,6 +65,19 @@ impl World {
             .await
     }
 
+    /// Links the heap with `body` as the request, from a client in the time zone `zone`.
+    async fn link_with(&self, body: Value, zone: &str) -> Result<TestResponse> {
+        self.app
+            .send_with(
+                Method::PUT,
+                &format!("{}/jira", self.heap_url),
+                Some(&self.session),
+                Some(body),
+                &[common::CSRF, ("time-zone", zone)],
+            )
+            .await
+    }
+
     async fn unlink(&self) -> Result<TestResponse> {
         self.app
             .send(
@@ -131,10 +144,65 @@ impl World {
         Ok(())
     }
 
+    async fn add_step(&self, key: &str, title: &str) -> Result<()> {
+        let added = self
+            .app
+            .send(
+                Method::POST,
+                &format!("{}/items/{key}/steps", self.heap_url),
+                Some(&self.session),
+                Some(json!({ "title": title })),
+            )
+            .await?;
+        anyhow::ensure!(added.status == StatusCode::CREATED, "add step failed: {}", added.body);
+        Ok(())
+    }
+
+    /// Sets the state of step `number` (counted from 1) of the item to `state`.
+    async fn set_step(&self, key: &str, number: usize, state: &str) -> Result<()> {
+        let path = format!("{}/items/{key}", self.heap_url);
+        let item = self.app.send(Method::GET, &path, Some(&self.session), None).await?;
+        let version = item.body["steps"][number - 1]["version"].clone();
+        let saved = self
+            .app
+            .patch(
+                &self.session,
+                &format!("{path}/steps/{number}"),
+                &version,
+                json!({ "state": state }),
+            )
+            .await?;
+        anyhow::ensure!(saved.status == StatusCode::OK, "step edit failed: {}", saved.body);
+        Ok(())
+    }
+
     /// The Jira issues under the epic, by creation.
     fn children(&self) -> Result<Vec<common::fake_jira::FakeIssue>> {
         self.jira.children_of(&self.epic)
     }
+}
+
+/// Every text of an ADF document, in order.
+fn texts(adf: &Value) -> Vec<String> {
+    fn walk(node: &Value, found: &mut Vec<String>) {
+        if let Some(text) = node["text"].as_str() {
+            found.push(text.to_owned());
+        }
+        for child in node["content"].as_array().into_iter().flatten() {
+            walk(child, found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(adf, &mut found);
+    found
+}
+
+/// The issue of the item titled `title`.
+fn issue_of(w: &World, title: &str) -> Result<common::fake_jira::FakeIssue> {
+    w.children()?
+        .into_iter()
+        .find(|issue| issue.summary == title)
+        .with_context(|| format!("no issue {title}"))
 }
 
 fn doc(text: &str) -> Value {
@@ -283,22 +351,24 @@ async fn a_tick_makes_one_issue_per_open_item_and_a_second_tick_writes_nothing()
         .context("no First")?;
     expect_that!(first_issue.issue_type, eq("Task"));
     expect_that!(first_issue.status, eq("To Do"));
+    let first_description = first_issue.description.clone().context("no description")?;
     expect_that!(
-        first_issue.description,
-        some(eq(&json!({ "type": "doc", "version": 1, "content": [{
+        first_description["content"][0],
+        eq(&json!({
             "type": "paragraph",
             "content": [
                 { "type": "text", "text": "Why " },
                 { "type": "text", "text": "and", "marks": [{ "type": "strong" }] },
                 { "type": "text", "text": " how" },
             ],
-        }] })))
+        }))
     );
     let second_issue = children
         .iter()
         .find(|issue| issue.summary == "Second")
         .context("no Second")?;
-    expect_that!(second_issue.description, none());
+    let second_description = second_issue.description.clone().context("no description")?;
+    expect_that!(second_description["content"][0], eq(&json!({ "type": "rule" })));
     expect_that!(w.jira.writes(), eq(writes));
     let heap = w.heap().await?;
     expect_that!(heap["jira_link"]["last_pass_at"], not(eq(&Value::Null)));
@@ -330,7 +400,12 @@ async fn a_change_to_an_item_writes_only_what_changed() -> Result<()> {
 
     expect_that!(titled.summary, eq("Rotate the certs"));
     expect_that!(titled.edits, eq(&vec![vec!["summary".to_owned()]]));
-    expect_that!(described.description, some(eq(&doc("New context"))));
+    expect_that!(
+        described
+            .description
+            .map(|description| description["content"][0].clone()),
+        some(eq(&doc("New context")["content"][0]))
+    );
     expect_that!(
         described.edits,
         eq(&vec![vec!["summary".to_owned()], vec!["description".to_owned()]])
@@ -906,5 +981,265 @@ async fn unlink_and_sync_on_an_unlinked_heap_say_it_is_not_linked() -> Result<()
     expect_that!(unlink.status, eq(StatusCode::NOT_FOUND));
     expect_that!(unlink.body["code"], eq(&json!("jira_not_linked")));
     expect_that!(sync.body["code"], eq(&json!("jira_not_linked")));
+    Ok(())
+}
+
+/// A task with the fields the sync mirrors, made in the heap: need critical, an exact deadline, two tags (one with a
+/// space), effort and impact, and steps (the first ticked, the second dropped, the third open).
+async fn full_item(w: &World) -> Result<String> {
+    let key = w.add_item("Full", Some("The context")).await?;
+    let ops = w.app.new_tag_id(&w.session, &w.heap_id, "ops").await?;
+    let review = w.app.new_tag_id(&w.session, &w.heap_id, "needs review").await?;
+    w.edit_item(
+        &key,
+        json!({
+            "kind": "task",
+            "need": "critical",
+            "effort": "m",
+            "impact": "l",
+            "due": { "date": "2027-03-12", "firm": true },
+            "tag_ids": [ops, review],
+        }),
+    )
+    .await?;
+    for title in ["Ticked", "Dropped", "Open"] {
+        w.add_step(&key, title).await?;
+    }
+    w.set_step(&key, 1, "ticked").await?;
+    w.set_step(&key, 2, "dropped").await?;
+    Ok(key)
+}
+
+#[gtest]
+#[tokio::test]
+async fn every_mapped_field_shows_on_the_issue_in_the_links_time_zone() -> Result<()> {
+    let w = world().await?;
+    let key = full_item(&w).await?;
+    let loose = w.add_item("Loose", None).await?;
+    w.edit_item(&loose, json!({ "due": { "date": "2027-03-15", "firm": false } }))
+        .await?;
+    let blocked = w.add_item("Blocked", None).await?;
+    w.edit_item(
+        &blocked,
+        json!({ "state": "blocked", "blocked_reason": "Waits for the vendor" }),
+    )
+    .await?;
+    let plain = w.add_item("Plain", None).await?;
+    // Auckland is a day ahead of UTC when the exact deadline, the end of the day in Berlin, passes.
+    w.link_with(json!({ "epic_key": w.epic }), "Pacific/Auckland").await?;
+
+    w.tick().await?;
+
+    let full = issue_of(&w, "Full")?;
+    expect_that!(full.priority, some(eq("Highest")));
+    expect_that!(full.duedate, some(eq("2027-03-13")));
+    expect_that!(full.labels, unordered_elements_are![eq("ops"), eq("needs-review")]);
+    let description = full.description.context("no description")?;
+    let all = texts(&description);
+    for wanted in [
+        "The context",
+        "Synced from Upheap",
+        "Effort: M",
+        "Impact: L",
+        "Steps:",
+        "\u{2611} Ticked",
+        "Dropped",
+        "\u{2610} Open",
+        "Open in Upheap",
+    ] {
+        expect_that!(all, contains(eq(wanted)));
+    }
+    let types: Vec<&str> = description["content"]
+        .as_array()
+        .context("no content")?
+        .iter()
+        .filter_map(|block| block["type"].as_str())
+        .collect();
+    expect_that!(
+        types,
+        elements_are![
+            eq(&"paragraph"),
+            eq(&"rule"),
+            eq(&"heading"),
+            eq(&"bulletList"),
+            eq(&"paragraph")
+        ]
+    );
+    let json = description.to_string();
+    expect_that!(json.as_str(), contains_substring(format!("/{key}\"")));
+    expect_that!(json.as_str(), contains_substring("/h/"));
+    expect_that!(json.as_str(), contains_substring("\"strike\""));
+    expect_that!(json.as_str(), not(contains_substring("Due:")));
+    let loose_texts = texts_of(&issue_of(&w, "Loose")?)?;
+    expect_that!(loose_texts, contains(eq("Due: around 16 Mar 2027")));
+    expect_that!(issue_of(&w, "Loose")?.duedate, none());
+    expect_that!(issue_of(&w, "Loose")?.priority, some(eq("Medium")));
+    expect_that!(
+        texts_of(&issue_of(&w, "Blocked")?)?,
+        contains(eq("Blocked: Waits for the vendor"))
+    );
+    let plain_description = issue_of(&w, "Plain")?.description.context("no description")?;
+    expect_that!(
+        texts(&plain_description),
+        elements_are![eq("Synced from Upheap"), eq("Open in Upheap")]
+    );
+    expect_that!(plain_description["content"][0], eq(&json!({ "type": "rule" })));
+    expect_that!(issue_of(&w, "Plain")?.labels, is_empty());
+    let _ = plain;
+    Ok(())
+}
+
+fn texts_of(issue: &common::fake_jira::FakeIssue) -> Result<Vec<String>> {
+    Ok(texts(issue.description.as_ref().context("no description")?))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_changed_step_makes_one_edit_with_a_new_description_and_no_change_makes_none() -> Result<()> {
+    let w = world().await?;
+    let key = full_item(&w).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Full")?.key;
+    let writes = w.jira.writes();
+
+    w.tick().await?;
+    let unchanged = w.jira.writes();
+    w.set_step(&key, 3, "ticked").await?;
+    w.tick().await?;
+
+    expect_that!(unchanged, eq(writes));
+    let issue = w.jira.issue(&issue_key)?;
+    expect_that!(issue.edits, eq(&vec![vec!["description".to_owned()]]));
+    expect_that!(w.jira.writes(), eq(writes + 1));
+    expect_that!(texts_of(&issue)?, contains(eq("\u{2611} Open")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_priority_map_overrides_a_default() -> Result<()> {
+    let w = world().await?;
+    w.add_item("Expected", None).await?;
+    let idea = w.add_item("Idea", None).await?;
+    w.edit_item(&idea, json!({ "need": "idea" })).await?;
+
+    let linked = w
+        .link_with(
+            json!({ "epic_key": w.epic, "priority_map": { "expected": "High" } }),
+            "Europe/Berlin",
+        )
+        .await?;
+    w.tick().await?;
+
+    expect_that!(linked.status, eq(StatusCode::OK));
+    expect_that!(issue_of(&w, "Expected")?.priority, some(eq("High")));
+    expect_that!(issue_of(&w, "Idea")?.priority, some(eq("Lowest")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_unknown_need_in_the_priority_map_is_refused() -> Result<()> {
+    let w = world().await?;
+
+    let linked = w
+        .link_with(
+            json!({ "epic_key": w.epic, "priority_map": { "urgent": "High" } }),
+            "Europe/Berlin",
+        )
+        .await?;
+
+    expect_that!(linked.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(w.heap().await?["jira_link"], eq(&Value::Null));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_field_the_screen_lacks_is_skipped_and_shown_on_the_link() -> Result<()> {
+    let w = world().await?;
+    let key = w.add_item("Screen", None).await?;
+    w.edit_item(
+        &key,
+        json!({ "need": "critical", "due": { "date": "2027-03-12", "firm": true } }),
+    )
+    .await?;
+    w.jira.refuse_fields(&["priority"]);
+    w.link().await?;
+
+    w.tick().await?;
+
+    let issue = issue_of(&w, "Screen")?;
+    expect_that!(issue.priority, none());
+    expect_that!(issue.duedate, some(eq("2027-03-12")));
+    let heap = w.heap().await?;
+    let error = heap["jira_link"]["last_error"].as_str().context("no error")?.to_owned();
+    expect_that!(
+        error.as_str(),
+        starts_with(format!("{}: Jira won't take priority: ", issue.key))
+    );
+    expect_that!(error.as_str(), contains_substring("cannot be set"));
+    // The row is gone, and the item isn't tried again.
+    let writes = w.jira.writes();
+    w.tick().await?;
+    expect_that!(w.jira.writes(), eq(writes));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_edit_refused_for_a_field_is_sent_again_without_it() -> Result<()> {
+    let w = world().await?;
+    let key = w.add_item("Screen", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    w.jira.refuse_fields(&["priority", "labels"]);
+
+    w.edit_item(&key, json!({ "need": "critical", "title": "Screen two" }))
+        .await?;
+    w.tick().await?;
+
+    let issue = issue_of(&w, "Screen two")?;
+    expect_that!(issue.priority, some(eq("Medium")));
+    let heap = w.heap().await?;
+    let error = heap["jira_link"]["last_error"].as_str().context("no error")?;
+    expect_that!(error, contains_substring("Jira won't take priority: "));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn clearing_the_deadline_clears_the_due_date_and_removing_a_tag_removes_the_label() -> Result<()> {
+    let w = world().await?;
+    let key = full_item(&w).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Full")?.key;
+    let ops = w.app.new_tag_id(&w.session, &w.heap_id, "extra").await?;
+
+    w.edit_item(&key, json!({ "due": null, "tag_ids": [ops] })).await?;
+    w.tick().await?;
+
+    let issue = w.jira.issue(&issue_key)?;
+    expect_that!(issue.duedate, none());
+    expect_that!(issue.labels, elements_are![eq("extra")]);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_label_added_in_jira_is_removed_on_the_items_next_push() -> Result<()> {
+    let w = world().await?;
+    let key = w.add_item("Labelled", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Labelled")?.key;
+    w.jira.add_label(&issue_key, "from-jira")?;
+
+    w.edit_item(&key, json!({ "title": "Labelled again" })).await?;
+    w.tick().await?;
+
+    expect_that!(w.jira.issue(&issue_key)?.labels, is_empty());
     Ok(())
 }

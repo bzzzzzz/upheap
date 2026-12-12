@@ -511,10 +511,11 @@ impl TestApp {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<TestResponse> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("time-zone", "Europe/Berlin");
+        let mut request = Request::builder().method(method).uri(path);
+        // Berlin, unless the test sends a time zone of its own.
+        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("time-zone")) {
+            request = request.header("time-zone", "Europe/Berlin");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
