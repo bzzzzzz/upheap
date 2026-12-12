@@ -270,6 +270,9 @@ struct PassLink {
     /// The last "Jira won't take …" note of the pass: a field the project's screen lacks was left out of a write that
     /// then went through. A warning, not an error: [`Pass::finish`] stores it only when no item of the heap failed.
     skip_note: Option<String>,
+    /// The last note of the pass about a Jira description edit that was overwritten without being kept as a comment.
+    /// Shown over a skip note, being the only record of that text.
+    edit_note: Option<String>,
 }
 
 /// One pass over the outbox.
@@ -390,7 +393,7 @@ impl Pass<'_> {
                     met.handled += 1;
                 });
                 if let Some(note) = note {
-                    self.met(item.heap_id, |met| met.skip_note = Some(note));
+                    self.met(item.heap_id, |met| met.edit_note = Some(note));
                 }
                 if let Some(skipped) = skipped {
                     let note = format!(
@@ -503,6 +506,7 @@ impl Pass<'_> {
                 handled: 0,
                 errored: !usable,
                 skip_note: None,
+                edit_note: None,
             }),
         );
         Ok(())
@@ -723,7 +727,9 @@ impl Pass<'_> {
         }
         let services = self.services;
         let context = item.description.as_ref().map_or("", |context| context.as_str()).trim();
-        if text == context {
+        // Jira's text of a write may differ from the Markdown sent (`* ` lists come back as `- `), so the context is
+        // compared as it would come back too.
+        if text == context || text == jira_text(Some(&jira::markdown_to_adf(context))) {
             // The sync's own write whose answer was lost, or an edit to what the context already says: nothing to
             // apply. The next write records the hashes from Jira's answer.
             let db = &services.db;
@@ -1009,8 +1015,9 @@ impl Pass<'_> {
     }
 
     /// For each link that fared well in this pass: records the pass when an item was pushed. When no row of the heap
-    /// is left with failed attempts, stores the pass's skip note as the link's last error, or else clears a stale
-    /// error when something was pushed or dropped. A row that failed keeps its error showing over a note.
+    /// is left with failed attempts, stores the pass's edit note, or else its skip note, as the link's last error, or
+    /// else clears a stale error when something was pushed or dropped. A row that failed keeps its error showing over
+    /// a note.
     async fn finish(&self) -> Result<(), StoreError> {
         let db = &self.services.db;
         for met in self.links.values().flatten().filter(|met| !met.errored) {
@@ -1020,7 +1027,7 @@ impl Pass<'_> {
             if met.handled == 0 || store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
                 continue;
             }
-            match &met.skip_note {
+            match met.edit_note.as_ref().or(met.skip_note.as_ref()) {
                 Some(note) => store::jira_links::record_link_error(db, met.link.heap_id, note).await?,
                 None => store::jira_links::clear_link_error(db, met.link.heap_id).await?,
             }

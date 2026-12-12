@@ -1910,14 +1910,16 @@ async fn a_description_edited_in_jira_waits_while_the_owners_own_agent_holds_the
 async fn jira_text_that_matches_the_context_is_not_taken_for_a_conflict() -> Result<()> {
     // Arrange: the context changes here, and Jira already shows the new text, as after a write whose answer was lost.
     let w = world().await?;
+    // A list Jira gives back with other markers than the ones sent.
     let key = w.add_item("Lost", Some("Original")).await?;
     w.link().await?;
     w.tick().await?;
     let issue_key = issue_of(&w, "Lost")?.key;
     let before = description_markdown(&w, &issue_key)?;
-    w.edit_item(&key, json!({ "description": "New plan" })).await?;
+    w.edit_item(&key, json!({ "description": "* New plan\n* Second" }))
+        .await?;
     w.jira
-        .edit_description_by_colleague(&issue_key, &before.replace("Original", "New plan"))?;
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "- New plan\n- Second"))?;
 
     // Act
     for _ in 0..3 {
@@ -1926,11 +1928,11 @@ async fn jira_text_that_matches_the_context_is_not_taken_for_a_conflict() -> Res
 
     // Assert
     let item = w.item(&key).await?;
-    expect_that!(item["description"], eq(&json!("New plan")));
+    expect_that!(item["description"], eq(&json!("* New plan\n* Second")));
     expect_that!(item["comments"], eq(&json!([])));
     expect_that!(
         description_markdown(&w, &issue_key)?,
-        starts_with("New plan\n\n---\n\n## Synced from Upheap")
+        starts_with("- New plan\n- Second\n\n---\n\n## Synced from Upheap")
     );
     Ok(())
 }
