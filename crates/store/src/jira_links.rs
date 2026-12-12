@@ -318,8 +318,8 @@ pub async fn insert_issue_link(
 /// What the sync recorded when it last wrote the description of an issue.
 #[derive(Clone, Copy, Debug)]
 pub struct DescriptionHashes<'a> {
-    /// The hash of the Markdown written (`None` when it was cleared).
-    pub description: Option<&'a str>,
+    /// The hash of the Markdown written.
+    pub description: &'a str,
     /// The hash of the Jira text Jira returned after the write.
     pub jira_text: Option<&'a str>,
     /// The hash of the item's context at the write.
@@ -336,7 +336,7 @@ pub async fn set_description_hashes(
     jira_issue_links::Entity::update_many()
         .col_expr(
             jira_issue_links::Column::DescriptionHash,
-            Expr::value(hashes.description.map(str::to_owned)),
+            Expr::value(hashes.description.to_owned()),
         )
         .col_expr(
             jira_issue_links::Column::JiraTextHash,

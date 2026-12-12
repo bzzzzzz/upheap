@@ -1,5 +1,7 @@
 //! The poll of Jira, run by the `jira` tick job after the push: each Jira comment on a synced issue that isn't linked
-//! yet becomes a comment on its item, written as the sync's owner and marked as from Jira.
+//! yet becomes a comment on its item, written as the sync's owner and marked as from Jira. An issue whose description
+//! was edited in Jira since the sync wrote it puts its item in the outbox, and the push applies the edit
+//! ([`crate::jira_push`]).
 //!
 //! For each link whose owner still has access, it searches the epic's child issues updated since the link's last
 //! poll, reads the comments of each one the sync made an issue link for (and whose item is still in the link's heap),
@@ -25,8 +27,9 @@ use domain::Timestamp;
 use store::jira_links::HeapLink;
 
 use crate::Services;
+use crate::auth::sha256_hex;
 use crate::comments::CopyOutcome;
-use crate::jira_push::{CALLS_END, ItemError, POLL_CALLS_FOR, Pass, PushError, stops_the_pass};
+use crate::jira_push::{CALLS_END, ItemError, POLL_CALLS_FOR, Pass, PushError, jira_text, stops_the_pass};
 
 /// How many minutes the poll's window reaches back past the last poll, so a change made while it ran is read again.
 const OVERLAP_MINUTES: i64 = 5;
@@ -159,6 +162,14 @@ impl Pass<'_> {
             if !in_heap {
                 progress.handled(updated);
                 continue;
+            }
+            // A description edited in Jira: the push applies the rule, which needs the item in the outbox.
+            if issue_link
+                .jira_text_hash
+                .as_deref()
+                .is_some_and(|recorded| recorded != sha256_hex(&jira_text(issue.description())))
+            {
+                store::jira_outbox::mark_items(db, &[item_id], self.services.now()).await?;
             }
             self.in_time()?;
             let comments = match self.read(client.list_comments(&issue.id)).await {

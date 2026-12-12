@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use domain::audit::{AuditAction, EntityType};
+use domain::audit::{AuditAction, AuditSource, EntityType};
 use domain::comment::Comment;
 use domain::handle::ItemKey;
 use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
-use domain::item::{BlockerGone, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
+use domain::item::{BlockerGone, Description, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
 use domain::list_view::{ChildrenMode, Group, ListView, RemindersMode};
 use domain::parameter::{OptionLabel, Parameter, ParameterError, ParameterName, Weight, check_values, current_values};
 use domain::permission::{
@@ -33,7 +33,9 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 pub use store::items::ClosedCursor;
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_origin_turn};
+use crate::access::{
+    authorize_heap, authorize_heap_write, ensure_not_held, find_holding_turn, find_item_locking_in, find_origin_turn,
+};
 use crate::agent_heaps::takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
@@ -53,6 +55,18 @@ pub const DEFAULT_PREVIEW_LIMIT: usize = 5;
 
 /// Most items a ranking preview lists.
 pub const MAX_PREVIEW_LIMIT: usize = 20;
+
+/// What became of a description edited in Jira that the sync tried to apply to the item's context.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ApplyOutcome {
+    Applied,
+    /// An agent's turn holds the item: nothing was written, and it waits for a later tick.
+    Held,
+    /// The context changed since the sync wrote the description: nothing was written.
+    ContextChanged,
+    /// The text can't become the context (too long, or the item is closed): nothing was written. Says why.
+    Rejected(String),
+}
 
 /// An item with its tags, its parameter values, its blocker, and what the caller may do with it.
 #[derive(Debug)]
@@ -1382,6 +1396,71 @@ impl Services {
 
         tracing::info!(heap_id = %view.item.heap_id, item_id = %view.item.id, user_id = %principal.user_id, version = view.item.version.get(), turns_taken_back, questions_withdrawn, freed, "item updated");
         Ok(view)
+    }
+
+    /// Makes `text`, the Jira text of a description edited in Jira, the context of `item_id`, as `owner`, the sync's
+    /// owner, with audit source `jira`. In the same transaction sets the issue link's Jira text hash to
+    /// `jira_text_hash` and its context hash to the hash of the new context.
+    ///
+    /// Takes the item's lock rather than an expected version, and writes only if the hash of the context is still
+    /// `context_hash` ([`ApplyOutcome::ContextChanged`] if not). An item held by any open turn, the owner's own
+    /// included, isn't written ([`ApplyOutcome::Held`]). Text that doesn't make a context, or an item that can't be
+    /// edited (closed), is [`ApplyOutcome::Rejected`] with the reason. Checked as [`Self::update_item`] checks: the
+    /// owner may edit items in the heap.
+    pub(crate) async fn apply_jira_description(
+        &self,
+        owner: UserId,
+        item_id: ItemId,
+        context_hash: &str,
+        text: &str,
+        jira_text_hash: &str,
+    ) -> Result<ApplyOutcome, ServiceError> {
+        let principal = Principal {
+            user_id: owner,
+            run: None,
+            review: None,
+            source: Some(AuditSource::Jira),
+        };
+        // NUL can't be stored on Postgres, and the parse refuses it.
+        let description = match Description::parse(&text.replace('\0', "")) {
+            Ok(description) => description,
+            Err(error) => return Ok(ApplyOutcome::Rejected(error.to_string())),
+        };
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let found = store::items::find_item(&txn, item_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        if find_holding_turn(&txn, &found).await?.is_some() {
+            return Ok(ApplyOutcome::Held);
+        }
+        let current = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
+        if crate::jira_push::context_hash(&current) != context_hash {
+            return Ok(ApplyOutcome::ContextChanged);
+        }
+        let now = self.now();
+        let patch = ItemPatch {
+            description: Some(description),
+            ..ItemPatch::default()
+        };
+        let edited = match current.apply_patch(&patch, owner, now) {
+            Ok(edited) => edited,
+            Err(error @ domain::item::ItemError::Closed { .. }) => return Ok(ApplyOutcome::Rejected(error.to_string())),
+            Err(error) => return Err(error.into()),
+        };
+        let now_context = match edited {
+            Some(edited) => {
+                let (saved, _) = self
+                    .save_edited_item(&txn, &access.heap, principal, &current, &edited, now)
+                    .await?;
+                crate::jira_push::context_hash(&saved)
+            }
+            None => context_hash.to_owned(),
+        };
+        store::jira_links::set_text_hashes(&txn, item_id, jira_text_hash, &now_context, now).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(item_id = %item_id, "Jira description applied to the context");
+        Ok(ApplyOutcome::Applied)
     }
 
     /// What closing `current` ends: its open turn, which `on_turn` says how, and its open questions, withdrawn. Says how

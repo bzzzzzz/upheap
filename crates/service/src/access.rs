@@ -295,11 +295,7 @@ pub(crate) async fn ensure_not_held(
     principal: Principal,
     item: &Item,
 ) -> Result<(), ServiceError> {
-    let mut turn = store::turns::find_open_turn_locking(db, item.id).await?;
-    if turn.is_none() {
-        turn = find_origin_turn(db, item, true).await?;
-    }
-    let Some(turn) = turn else {
+    let Some(turn) = find_holding_turn(db, item).await? else {
         return Ok(());
     };
     let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(principal.user_id)) else {
@@ -312,4 +308,14 @@ pub(crate) async fn ensure_not_held(
         key: item.key,
         holder: Box::new(holder),
     })
+}
+
+/// The open turn that holds `item`: its own, or else that of the note it was split from ([`ensure_not_held`] says
+/// when). Read with locking reads, so it too must run after the heap lock.
+pub(crate) async fn find_holding_turn(db: &impl ConnectionTrait, item: &Item) -> Result<Option<Turn>, StoreError> {
+    let turn = store::turns::find_open_turn_locking(db, item.id).await?;
+    if turn.is_some() {
+        return Ok(turn);
+    }
+    find_origin_turn(db, item, true).await
 }
