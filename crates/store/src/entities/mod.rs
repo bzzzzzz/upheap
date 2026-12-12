@@ -26,6 +26,7 @@ pub mod item_tags;
 pub mod item_turns;
 pub mod items;
 pub mod jira_account;
+pub mod jira_comment_links;
 pub mod jira_heap_links;
 pub mod jira_issue_links;
 pub mod jira_outbox;

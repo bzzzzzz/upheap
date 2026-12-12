@@ -1,4 +1,7 @@
-//! Markdown to Atlassian Document Format (ADF), the JSON Jira Cloud stores descriptions in.
+//! Markdown to Atlassian Document Format (ADF), the JSON Jira Cloud stores descriptions and comments in, and back.
+//!
+//! [`adf_to_markdown`] reads what [`markdown_to_adf`] writes and what people type in Jira, and only has to read well
+//! in Upheap: converting a text there and back is not guaranteed to give the same text.
 //!
 //! The conversion covers what an item's context holds: paragraphs, headings, lists, code, quotes, rules and the
 //! marks strong, em, strike, code and link, kept to what ADF allows where blocks nest. Tables and task lists aren't parsed (the options leave them off), so
@@ -300,4 +303,174 @@ fn one_of_each(marks: Vec<Value>) -> Vec<Value> {
     }
     kept.reverse();
     kept
+}
+
+/// The Markdown of an ADF document: its blocks separated by a blank line. Covers paragraphs, headings, the marks
+/// strong, em, code, strike and link, hard breaks, lists, code blocks, quotes, rules, mentions, emoji and inline
+/// cards. A node it doesn't know is read as its content, or as nothing when it has none.
+pub fn adf_to_markdown(doc: &Value) -> String {
+    blocks(children(doc))
+}
+
+fn children(node: &Value) -> &[Value] {
+    node["content"].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn node_type(node: &Value) -> &str {
+    node["type"].as_str().unwrap_or_default()
+}
+
+fn is_inline(node: &Value) -> bool {
+    matches!(
+        node_type(node),
+        "text" | "hardBreak" | "mention" | "emoji" | "inlineCard"
+    )
+}
+
+/// `nodes` as blocks, the empty ones left out, separated by a blank line.
+fn blocks(nodes: &[Value]) -> String {
+    let rendered: Vec<String> = nodes.iter().map(block).filter(|text| !text.is_empty()).collect();
+    rendered.join("\n\n")
+}
+
+fn inlines(nodes: &[Value]) -> String {
+    nodes.iter().map(inline).collect()
+}
+
+fn block(node: &Value) -> String {
+    match node_type(node) {
+        "paragraph" => inlines(children(node)),
+        "heading" => {
+            let level = node["attrs"]["level"].as_u64().unwrap_or(1).clamp(1, 6);
+            format!("{} {}", "#".repeat(level as usize), inlines(children(node)))
+        }
+        "bulletList" => children(node)
+            .iter()
+            .map(|item| list_item(item, "- "))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "orderedList" => {
+            let start = node["attrs"]["order"].as_u64().unwrap_or(1);
+            children(node)
+                .iter()
+                .zip(start..)
+                .map(|(item, number)| list_item(item, &format!("{number}. ")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        "codeBlock" => {
+            let code: String = children(node).iter().filter_map(|part| part["text"].as_str()).collect();
+            let fence = "`".repeat(longest_run(&code, '`').max(2) + 1);
+            let language = node["attrs"]["language"].as_str().unwrap_or_default();
+            format!("{fence}{language}\n{code}\n{fence}")
+        }
+        "blockquote" => blocks(children(node))
+            .lines()
+            .map(|line| {
+                if line.is_empty() {
+                    ">".to_owned()
+                } else {
+                    format!("> {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "rule" => "---".to_owned(),
+        _ if is_inline(node) => inline(node),
+        _ => {
+            let content = children(node);
+            if content.iter().all(is_inline) {
+                inlines(content)
+            } else {
+                blocks(content)
+            }
+        }
+    }
+}
+
+/// A list item after `marker`, its other lines indented to sit under the first.
+fn list_item(item: &Value, marker: &str) -> String {
+    let body = children(item)
+        .iter()
+        .map(block)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let indent = " ".repeat(marker.len());
+    let mut lines = body.lines();
+    let first = lines.next().unwrap_or_default();
+    let rest: String = lines
+        .map(|line| {
+            if line.is_empty() {
+                "\n".to_owned()
+            } else {
+                format!("\n{indent}{line}")
+            }
+        })
+        .collect();
+    format!("{marker}{first}{rest}")
+}
+
+fn inline(node: &Value) -> String {
+    match node_type(node) {
+        "text" => marked_text(node),
+        "hardBreak" => "  \n".to_owned(),
+        "mention" => {
+            let name = node["attrs"]["text"].as_str().unwrap_or_default();
+            format!("@{}", name.trim_start_matches('@'))
+        }
+        "emoji" => node["attrs"]["text"]
+            .as_str()
+            .or_else(|| node["attrs"]["shortName"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        "inlineCard" => node["attrs"]["url"].as_str().unwrap_or_default().to_owned(),
+        _ => inlines(children(node)),
+    }
+}
+
+/// The text of a text node inside its marks. Space at either end stays outside them, where Markdown needs it.
+fn marked_text(node: &Value) -> String {
+    let text = node["text"].as_str().unwrap_or_default();
+    let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    let has = |kind: &str| marks.iter().any(|mark| node_type(mark) == kind);
+    let core = text.trim();
+    if core.is_empty() {
+        return text.to_owned();
+    }
+    let lead = &text[..text.len() - text.trim_start().len()];
+    let trail = &text[text.trim_end().len()..];
+    let mut out = core.to_owned();
+    if has("code") {
+        let fence = "`".repeat(longest_run(&out, '`') + 1);
+        let pad = if out.starts_with('`') || out.ends_with('`') {
+            " "
+        } else {
+            ""
+        };
+        out = format!("{fence}{pad}{out}{pad}{fence}");
+    }
+    for (kind, wrap) in [("em", "*"), ("strong", "**"), ("strike", "~~")] {
+        if has(kind) {
+            out = format!("{wrap}{out}{wrap}");
+        }
+    }
+    if let Some(href) = marks
+        .iter()
+        .find(|mark| node_type(mark) == "link")
+        .and_then(|mark| mark["attrs"]["href"].as_str())
+    {
+        out = format!("[{out}]({href})");
+    }
+    format!("{lead}{out}{trail}")
+}
+
+/// The length of the longest run of `c` in `text`.
+fn longest_run(text: &str, c: char) -> usize {
+    let (mut longest, mut run) = (0, 0);
+    for ch in text.chars() {
+        run = if ch == c { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
 }

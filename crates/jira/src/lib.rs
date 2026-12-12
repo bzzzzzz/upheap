@@ -9,7 +9,7 @@
 
 mod adf;
 
-pub use adf::markdown_to_adf;
+pub use adf::{adf_to_markdown, markdown_to_adf};
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -244,6 +244,43 @@ impl Client {
         Ok(())
     }
 
+    /// `GET /rest/api/3/issue/{id}/comment?orderBy=created&maxResults=5000`: the issue's comments, oldest first. One
+    /// page: an Upheap item takes at most 200 comments, so a longer thread can't be copied whole anyway.
+    pub async fn list_comments(&self, id: &str) -> Result<Vec<JiraComment>, JiraError> {
+        let response = self
+            .send(
+                Method::GET,
+                &["issue", id, "comment"],
+                &[("orderBy", "created"), ("maxResults", "5000")],
+                None,
+            )
+            .await?;
+        let list: CommentList = response.json().await.map_err(JiraError::Body)?;
+        Ok(list.comments)
+    }
+
+    /// `POST /rest/api/3/issue/{id}/comment`: adds a comment whose body is the ADF document `body`. An add whose
+    /// answer is lost (a timeout, a dropped connection) may have been made, and trying again makes a duplicate:
+    /// inherent to `POST`.
+    pub async fn add_comment(&self, id: &str, body: Value) -> Result<CreatedComment, JiraError> {
+        let body = json!({ "body": body });
+        let response = self
+            .send(Method::POST, &["issue", id, "comment"], &[], Some(&body))
+            .await?;
+        response.json().await.map_err(JiraError::Body)
+    }
+
+    /// `POST /rest/api/3/search/jql`: one page of the issues `jql` finds, by ID and key. Pass the previous page's
+    /// `next_page_token` for the next one.
+    pub async fn search_issues(&self, jql: &str, next_page_token: Option<&str>) -> Result<SearchPage, JiraError> {
+        let mut body = json!({ "jql": jql, "fields": ["id"], "maxResults": 5000 });
+        if let Some(token) = next_page_token {
+            body["nextPageToken"] = json!(token);
+        }
+        let response = self.send(Method::POST, &["search", "jql"], &[], Some(&body)).await?;
+        response.json().await.map_err(JiraError::Body)
+    }
+
     /// Sends the request to `/rest/api/3/{segments}` (each segment encoded) with `query` and the JSON `body`, and
     /// returns the answer when it is a success. Waits out a `429` whose `Retry-After` is short, at most twice.
     async fn send(
@@ -444,4 +481,45 @@ pub struct TransitionField {
 pub struct AllowedValue {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Deserialize)]
+struct CommentList {
+    comments: Vec<JiraComment>,
+}
+
+/// A comment on an issue.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct JiraComment {
+    pub id: String,
+    /// `None` for a comment whose author was deleted.
+    pub author: Option<Author>,
+    /// An ADF document.
+    pub body: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Author {
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CreatedComment {
+    pub id: String,
+}
+
+/// One page of a search.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SearchPage {
+    pub issues: Vec<FoundIssue>,
+    /// The token of the next page; `None` on the last.
+    #[serde(default, rename = "nextPageToken")]
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct FoundIssue {
+    pub id: String,
+    pub key: String,
 }

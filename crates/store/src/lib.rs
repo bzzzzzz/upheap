@@ -21,6 +21,7 @@ pub mod identities;
 pub mod invite_links;
 pub mod items;
 pub mod jira_account;
+pub mod jira_comments;
 pub mod jira_links;
 pub mod jira_outbox;
 mod migration;

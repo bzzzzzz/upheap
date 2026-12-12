@@ -251,3 +251,75 @@ async fn lists_transitions_with_their_fields_and_makes_one() -> Result<()> {
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn lists_an_issues_comments_with_author_and_body() -> Result<()> {
+    let answer = r#"{"comments":[
+        {"id":"7","author":{"displayName":"Grace"},"body":{"type":"doc","version":1,"content":[]}},
+        {"id":"8","body":null}]}"#;
+    let (client, fake) = client_for(200, answer).await?;
+
+    let comments = client.list_comments("11").await?;
+
+    expect_that!(comments.len(), eq(2));
+    expect_that!(comments[0].id, eq("7"));
+    expect_that!(
+        comments[0].author.as_ref().map(|a| a.display_name.as_str()),
+        some(eq("Grace"))
+    );
+    expect_that!(comments[0].body, some(anything()));
+    expect_that!(comments[1].author, none());
+    expect_that!(comments[1].body, none());
+    let (method, uri, body) = only_request(&fake)?;
+    expect_that!(method, eq(Method::GET));
+    expect_that!(uri, eq("/rest/api/3/issue/11/comment?orderBy=created&maxResults=5000"));
+    expect_that!(body, none());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn adds_a_comment_with_an_adf_body() -> Result<()> {
+    let (client, fake) = client_for(201, r#"{"id":"9"}"#).await?;
+    let adf = json!({ "type": "doc", "version": 1, "content": [] });
+
+    let created = client.add_comment("11", adf.clone()).await?;
+
+    expect_that!(created.id, eq("9"));
+    let (method, uri, body) = only_request(&fake)?;
+    expect_that!(method, eq(Method::POST));
+    expect_that!(uri, eq("/rest/api/3/issue/11/comment"));
+    expect_that!(body, some(eq(&json!({ "body": adf }))));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn searches_with_jql_and_follows_the_page_token() -> Result<()> {
+    let answer = r#"{"issues":[{"id":"1","key":"P-1"}],"nextPageToken":"abc"}"#;
+    let (client, fake) = client_for(200, answer).await?;
+
+    let first = client.search_issues("parent = 5", None).await?;
+    client.search_issues("parent = 5", Some("abc")).await?;
+
+    expect_that!(first.issues.len(), eq(1));
+    expect_that!(first.issues[0].key, eq("P-1"));
+    expect_that!(first.next_page_token, some(eq("abc")));
+    let requests = fake.requests.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    expect_that!(requests[0].0, eq(&Method::POST));
+    expect_that!(requests[0].1, eq("/rest/api/3/search/jql"));
+    expect_that!(
+        requests[0].2,
+        some(eq(
+            &json!({ "jql": "parent = 5", "fields": ["id"], "maxResults": 5000 })
+        ))
+    );
+    expect_that!(
+        requests[1].2,
+        some(eq(
+            &json!({ "jql": "parent = 5", "fields": ["id"], "maxResults": 5000, "nextPageToken": "abc" })
+        ))
+    );
+    Ok(())
+}

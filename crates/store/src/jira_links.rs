@@ -36,6 +36,10 @@ pub struct HeapLink {
     pub last_pass_at: Option<Timestamp>,
     /// What the last push that touched the link got wrong; `None` after one that went well.
     pub last_error: Option<String>,
+    /// When the last finished poll of the epic started; `None` before the first.
+    pub polled_at: Option<Timestamp>,
+    /// When the link was made.
+    pub created_at: Timestamp,
 }
 
 /// What a link is made from.
@@ -74,6 +78,8 @@ fn to_link(row: jira_heap_links::Model) -> Result<HeapLink, StoreError> {
         heap_id: HeapId::from_uuid(read.uuid(&row.heap_id)?),
         linked_by: UserId::from_uuid(read.uuid(&row.linked_by)?),
         last_pass_at: read.optional_timestamp(row.last_pass_at)?,
+        polled_at: read.optional_timestamp(row.polled_at)?,
+        created_at: read.timestamp(row.created_at)?,
         epic_key: row.epic_key,
         epic_id: row.epic_id,
         project_id: row.project_id,
@@ -152,6 +158,7 @@ pub async fn upsert_heap_link(
         last_pass_at: Set(None),
         last_error: Set(None),
         unlinked_at: Set(None),
+        polled_at: Set(None),
         created_at: Set(now.as_millis()),
         updated_at: Set(now.as_millis()),
     };
@@ -218,6 +225,16 @@ pub async fn record_link_pass(db: &impl ConnectionTrait, heap_id: HeapId, now: T
     Ok(())
 }
 
+/// Records that a poll of the link of `heap_id` that started at `at` read everything it found.
+pub async fn record_link_poll(db: &impl ConnectionTrait, heap_id: HeapId, at: Timestamp) -> Result<(), StoreError> {
+    jira_heap_links::Entity::update_many()
+        .col_expr(jira_heap_links::Column::PolledAt, at.as_millis().into())
+        .filter(jira_heap_links::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 /// The Jira issue an item became.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssueLink {
@@ -238,6 +255,31 @@ pub async fn find_issue_link(db: &impl ConnectionTrait, item_id: ItemId) -> Resu
             issue_key: row.issue_key,
             description_hash: row.description_hash,
         }))
+}
+
+/// The item whose issue has ID `issue_id`, and its issue link, if the sync made one.
+pub async fn find_issue_link_by_issue_id(
+    db: &impl ConnectionTrait,
+    issue_id: &str,
+) -> Result<Option<(ItemId, IssueLink)>, StoreError> {
+    jira_issue_links::Entity::find()
+        .filter(jira_issue_links::Column::IssueId.eq(issue_id))
+        .one(db)
+        .await?
+        .map(|row| {
+            let read = RowReader {
+                table: "jira_issue_links",
+                id: &row.item_id,
+            };
+            let item_id = ItemId::from_uuid(read.uuid(&row.item_id)?);
+            let link = IssueLink {
+                issue_id: row.issue_id,
+                issue_key: row.issue_key,
+                description_hash: row.description_hash,
+            };
+            Ok((item_id, link))
+        })
+        .transpose()
 }
 
 /// Records that `item_id` became `link`.
