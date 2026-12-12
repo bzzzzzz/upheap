@@ -72,6 +72,10 @@ const LIMIT_FALLBACK: Duration = Duration::from_secs(30 * 60);
 /// can't stop the loop for longer.
 const LIMIT_LONGEST: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// The shortest run the loop reviews, by its tool's wall-clock time. A shorter one (a quick question, a hand-back, a
+/// fast failure) had little room to dig for anything, so its review would mostly spend a pass of the tool for nothing.
+const SHORTEST_REVIEWED: jiff::SignedDuration = jiff::SignedDuration::from_mins(2);
+
 /// The longest title a run's line shows, in characters.
 const TITLE_WIDTH: usize = 40;
 
@@ -198,7 +202,8 @@ impl AllowRules {
 ///
 /// After each run that ends, unless it hit the usage limit or was stopped, the loop reviews it: a short second pass of
 /// the tool, over the run's log, that may add tasks for what the run had to find out, and prints
-/// `14:05  k3x9a  review: added m2c9d  $0.09`. A run that left no log, or one with nothing in it, isn't reviewed.
+/// `14:05  k3x9a  review: added m2c9d  $0.09`. A run that left no log, one with nothing in it, or one whose tool took
+/// under 2 minutes, isn't reviewed.
 /// `--no-review` turns it off, and `--review-model` picks its model. A review never fails the loop: its errors are
 /// said on stderr.
 ///
@@ -968,7 +973,11 @@ impl Shared<'_> {
             return Err(err.into());
         }
         // A person who pressed Ctrl-C asked to stop after the run, so a review would only make them wait.
-        let reviewed = self.review && tool_started.is_some() && limit.is_none() && !stopped && !self.is_stopping();
+        let mut reviewed = self.review && tool_started.is_some() && limit.is_none() && !stopped && !self.is_stopping();
+        if reviewed && tool_started.is_some_and(|started| tool_ended.duration_since(started) < SHORTEST_REVIEWED) {
+            tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run took under 2 minutes");
+            reviewed = false;
+        }
         // The marker is still held here, until the review is over.
         if let Some(recorded) = recorded.filter(|_| reviewed)
             && let Some(config_dir) = self.app.env.config_dir.as_deref()

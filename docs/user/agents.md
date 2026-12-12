@@ -276,7 +276,9 @@ After each run ends, the loop starts a short second pass of the same tool, the r
    Copilot reports no last message, so its pull requests aren't recorded on the run.
 4. **When there is none.** After a run that hit the usage limit, one you stopped with a second Ctrl-C, or once you
    pressed Ctrl-C to stop the loop, and with `--no-review`. A run whose end couldn't be recorded, or that left no log
-   or an empty one (its tool failed at once), isn't reviewed either, nor is any run when there is no config dir.
+   or an empty one (its tool failed at once), isn't reviewed either, nor is any run when there is no config dir. Nor
+   is a run whose tool took under 2 minutes (a quick question, a hand-back, a fast failure): it had little room to
+   dig for anything, so its review would mostly cost a pass for nothing.
 5. **What it costs.** One more pass of the tool for each run. Its line follows the run's, with its cost:
    `14:05  k3x9a  review: added m2c9d, p7k1x  $0.09`, or `review: done` when the tool doesn't report its last
    message (Copilot). The review's own log is `<config dir>/runs/<run id>.review.jsonl`,

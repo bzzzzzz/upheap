@@ -3798,17 +3798,32 @@ struct SeenReview {
     dir_was_there: bool,
 }
 
-/// A tool that plays `run` for a run, with its log written first, and `review` for a review.
-fn run_and_review<R, RFut, V, VFut>(run: R, review: V) -> StandIn
+/// How long a run's tool must take to be reviewed.
+const SHORTEST_REVIEWED_MS: i64 = 2 * 60 * 1000;
+
+/// A tool that plays `run` for a run, with its log written first, and `review` for a review. Each run takes
+/// [`SHORTEST_REVIEWED_MS`] on `cli`'s clock, so it is long enough to be reviewed.
+fn run_and_review<R, RFut, V, VFut>(cli: &TestCli, run: R, review: V) -> StandIn
 where
     R: Fn(ToolStart) -> RFut + Send + Sync + 'static,
     RFut: std::future::Future<Output = Result<ToolReport, ToolError>> + Send + 'static,
     V: Fn(ToolStart) -> VFut + Send + Sync + 'static,
     VFut: std::future::Future<Output = Result<ToolReport, ToolError>> + Send + 'static,
 {
-    let (run, review) = (Arc::new(run), Arc::new(review));
+    run_and_review_taking(cli, SHORTEST_REVIEWED_MS, run, review)
+}
+
+/// [`run_and_review`], with each run taking `took_ms` on `cli`'s clock.
+fn run_and_review_taking<R, RFut, V, VFut>(cli: &TestCli, took_ms: i64, run: R, review: V) -> StandIn
+where
+    R: Fn(ToolStart) -> RFut + Send + Sync + 'static,
+    RFut: std::future::Future<Output = Result<ToolReport, ToolError>> + Send + 'static,
+    V: Fn(ToolStart) -> VFut + Send + Sync + 'static,
+    VFut: std::future::Future<Output = Result<ToolReport, ToolError>> + Send + 'static,
+{
+    let (run, review, clock) = (Arc::new(run), Arc::new(review), cli.clock_offset.clone());
     StandIn::new(move |start: ToolStart| {
-        let (run, review) = (run.clone(), review.clone());
+        let (run, review, clock) = (run.clone(), review.clone(), clock.clone());
         async move {
             if env_of(&start, "UPHEAP_REVIEW").is_some() {
                 // A tool that can't write its log still runs; the test then fails on what it checks.
@@ -3816,7 +3831,9 @@ where
                 review(start).await
             } else {
                 let _ = write_run_log(&start);
-                run(start).await
+                let report = run(start).await;
+                clock.fetch_add(took_ms, Ordering::SeqCst);
+                report
             }
         }
     })
@@ -3914,7 +3931,11 @@ async fn after_a_reached_run_a_review_starts_in_an_empty_directory_and_files_a_t
     // Arrange
     let (server, ada, cli, note) = with_prepared_note().await?;
     let (seen, added) = (Arc::default(), Arc::default());
-    let tool = run_and_review(reaching_run(&cli.agent()), adding_review(&cli.agent(), &seen, &added));
+    let tool = run_and_review(
+        &cli,
+        reaching_run(&cli.agent()),
+        adding_review(&cli.agent(), &seen, &added),
+    );
 
     // Act
     let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
@@ -3973,6 +3994,7 @@ async fn a_failed_run_is_reviewed_too() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, note) = with_prepared_note().await?;
     let tool = run_and_review(
+        &cli,
         |_| async {
             Ok(ToolReport {
                 failure: Some("claude exited with code 1.".to_owned()),
@@ -4013,6 +4035,7 @@ async fn a_run_that_hit_the_usage_limit_is_not_reviewed() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let tool = run_and_review(
+        &cli,
         |_| async {
             Ok(ToolReport {
                 limit: Some(UsageLimit {
@@ -4040,15 +4063,22 @@ async fn a_review_at_the_limit_holds_the_loop_before_the_next_claim() -> Result<
     // Arrange: two notes, so the loop has another to claim once the first is reviewed.
     let (server, ada, cli, note) = with_prepared_note().await?;
     add_note(&server, &ada, "Tidy the wiki").await?;
-    let tool = run_and_review(reaching_run(&cli.agent()), |_| async {
-        Ok(ToolReport {
-            failure: Some("claude reported an error: You've hit your limit".to_owned()),
-            limit: Some(UsageLimit {
-                resets_at: jiff::Timestamp::now().checked_add(StdDuration::from_secs(60)).ok(),
-                window: Some("five_hour".to_owned()),
-            }),
-            ..ToolReport::default()
-        })
+    // A minute from now on the machine's clock, which the run moved on.
+    let clock = cli.clock_offset.clone();
+    let tool = run_and_review(&cli, reaching_run(&cli.agent()), move |_| {
+        let ahead = StdDuration::from_millis(u64::try_from(clock.load(Ordering::SeqCst)).unwrap_or(0));
+        async move {
+            Ok(ToolReport {
+                failure: Some("claude reported an error: You've hit your limit".to_owned()),
+                limit: Some(UsageLimit {
+                    resets_at: jiff::Timestamp::now()
+                        .checked_add(ahead + StdDuration::from_secs(60))
+                        .ok(),
+                    window: Some("five_hour".to_owned()),
+                }),
+                ..ToolReport::default()
+            })
+        }
     });
     let (interrupt, interrupts) = unbounded_channel();
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
@@ -4130,10 +4160,39 @@ async fn a_run_that_left_no_log_or_an_empty_one_is_not_reviewed() -> Result<()> 
 
 #[gtest]
 #[tokio::test]
+async fn a_run_under_2_minutes_is_not_reviewed_and_one_of_2_minutes_is() -> Result<()> {
+    // Ten seconds under the threshold leave room for the test's own real time, which the clock counts too.
+    for (took_ms, reviewed) in [(SHORTEST_REVIEWED_MS - 10_000, false), (SHORTEST_REVIEWED_MS, true)] {
+        // Arrange
+        let (_server, _ada, cli, note) = with_prepared_note().await?;
+        let tool = run_and_review_taking(&cli, took_ms, reaching_run(&cli.agent()), |_| async {
+            Ok(ToolReport {
+                cost_usd: Some(0.04),
+                last_message: Some("Added: nothing".to_owned()),
+                ..ToolReport::default()
+            })
+        });
+
+        // Act
+        let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
+
+        // Assert: a short run's review never started, so nothing was spent on it.
+        expect_that!(outcome.exited(0), eq(true), "{took_ms}");
+        expect_that!(tool.starts().len(), eq(if reviewed { 2 } else { 1 }), "{took_ms}");
+        let reviews = lines_with(&outcome.stdout, &format!("{note}  review:"));
+        expect_that!(reviews.len(), eq(usize::from(reviewed)), "{took_ms}");
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn with_no_review_a_run_is_not_reviewed() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
+        Ok(ToolReport::default())
+    });
 
     // Act
     let outcome = cli
@@ -4155,6 +4214,7 @@ async fn a_run_the_person_stopped_with_a_second_ctrl_c_is_not_reviewed() -> Resu
     let tool = {
         let entered = entered.clone();
         run_and_review(
+            &cli,
             move |_| {
                 let entered = entered.clone();
                 async move {
@@ -4198,6 +4258,7 @@ async fn after_one_ctrl_c_the_run_that_ends_is_not_reviewed() -> Result<()> {
     let tool = {
         let (agent, entered, release) = (cli.agent(), entered.clone(), release.clone());
         run_and_review(
+            &cli,
             move |start| {
                 let (agent, entered, release) = (agent.clone(), entered.clone(), release.clone());
                 async move {
@@ -4239,7 +4300,7 @@ async fn after_one_ctrl_c_the_run_that_ends_is_not_reviewed() -> Result<()> {
 async fn a_review_that_fails_says_so_with_its_log_and_the_loop_exits_cleanly() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, note) = with_prepared_note().await?;
-    let tool = run_and_review(reaching_run(&cli.agent()), |_| async {
+    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
         Ok(ToolReport {
             cost_usd: Some(0.41),
             failure: Some("claude exited with code 1: boom".to_owned()),
@@ -4274,6 +4335,7 @@ async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly
     let tool = {
         let agent = cli.agent();
         run_and_review(
+            &cli,
             move |start| {
                 let agent = agent.clone();
                 async move {
@@ -4316,7 +4378,9 @@ async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly
 async fn a_review_model_reaches_the_review_and_the_run_keeps_the_model() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
+        Ok(ToolReport::default())
+    });
 
     // Act
     let outcome = cli
@@ -4348,7 +4412,9 @@ async fn a_review_model_reaches_the_review_and_the_run_keeps_the_model() -> Resu
 async fn without_a_review_model_the_review_uses_the_runs_model() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
+        Ok(ToolReport::default())
+    });
 
     // Act
     let outcome = cli
@@ -4519,6 +4585,7 @@ async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_
     let latest = Arc::new(std::sync::Mutex::new(String::new()));
     let seen = Arc::new(std::sync::Mutex::new(None));
     let tool = run_and_review(
+        &cli,
         cloning_run(&cli.agent(), origin, seed, latest.clone()),
         pull_request_review(seen.clone()),
     );
@@ -4571,6 +4638,7 @@ async fn under_a_root_a_failed_review_still_leaves_no_worktree_behind() -> Resul
     let (parent, root, args) = reviewed_once_in_a_root()?;
     let (origin, seed) = make_origin(parent.path())?;
     let tool = run_and_review(
+        &cli,
         cloning_run(&cli.agent(), origin, seed, Arc::default()),
         |start: ToolStart| async move {
             let worktree = start.dir.clone().unwrap_or_default().join("repo");
@@ -4607,7 +4675,9 @@ async fn under_a_root_with_no_clone_the_review_is_as_without_a_root() -> Result<
     // Arrange: the run makes no clone.
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let (_parent, root, args) = reviewed_once_in_a_root()?;
-    let tool = run_and_review(reaching_run(&cli.agent()), |_| async { Ok(ToolReport::default()) });
+    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
+        Ok(ToolReport::default())
+    });
 
     // Act
     let outcome = cli
