@@ -1180,10 +1180,35 @@ async fn a_field_the_screen_lacks_is_skipped_and_shown_on_the_link() -> Result<(
         starts_with(format!("{}: Jira won't take priority: ", issue.key))
     );
     expect_that!(error.as_str(), contains_substring("cannot be set"));
+    // A note, not a failure: the pass still counts as one that pushed.
+    expect_that!(heap["jira_link"]["last_pass_at"], not(eq(&Value::Null)));
     // The row is gone, and the item isn't tried again.
     let writes = w.jira.writes();
     w.tick().await?;
     expect_that!(w.jira.writes(), eq(writes));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_skipped_field_does_not_hide_another_items_failure() -> Result<()> {
+    let w = world().await?;
+    let bad = w.add_item("Bad", None).await?;
+    let screen = w.add_item("Screen", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let bad_issue = issue_of(&w, "Bad")?;
+    w.jira.refuse_writes_to(&bad_issue.key)?;
+    w.jira.refuse_fields(&["priority"]);
+
+    w.edit_item(&bad, json!({ "title": "Worse" })).await?;
+    w.edit_item(&screen, json!({ "need": "critical" })).await?;
+    w.tick().await?;
+
+    let heap = w.heap().await?;
+    let error = heap["jira_link"]["last_error"].as_str().context("no error")?;
+    expect_that!(error, starts_with(format!("{}: ", bad_issue.key)));
+    expect_that!(error, contains_substring("The fake refuses this issue's writes"));
     Ok(())
 }
 

@@ -223,7 +223,8 @@ pub async fn record_link_pass(db: &impl ConnectionTrait, heap_id: HeapId, now: T
 pub struct IssueLink {
     pub issue_id: String,
     pub issue_key: String,
-    /// SHA-256 in lowercase hex of the Markdown context last written as the description; `None` for none.
+    /// SHA-256 in lowercase hex of the Markdown last written as the description: the context, then the section the
+    /// sync generates. `None` only for a link made before that section, whose context was empty.
     pub description_hash: Option<String>,
 }
 

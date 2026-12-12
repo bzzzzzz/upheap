@@ -202,6 +202,9 @@ struct PassLink {
     /// Rows deleted: pushed, or nothing to push.
     handled: u32,
     errored: bool,
+    /// The last "Jira won't take …" note of the pass: a field the project's screen lacks was left out of a write that
+    /// then went through. A warning, not an error: [`Pass::finish`] stores it only when no item of the heap failed.
+    skip_note: Option<String>,
 }
 
 /// One pass over the outbox.
@@ -306,12 +309,14 @@ impl Pass<'_> {
                     met.handled += 1;
                 });
                 if let Some(skipped) = skipped {
-                    let message = format!(
-                        "Jira won't take {}: {}",
+                    let note = format!(
+                        "{}: Jira won't take {}: {}",
+                        self.name_of(&item).await?,
                         skipped.fields.join(", "),
                         skipped.messages.join("; ")
                     );
-                    self.store_error(&item, &link, &message, false).await?;
+                    tracing::info!(item_id = %item.id, heap_id = %item.heap_id, %note, "left fields out of a Jira write");
+                    self.met(item.heap_id, |met| met.skip_note = Some(note));
                 }
                 Ok(Flow::Continue)
             }
@@ -352,18 +357,8 @@ impl Pass<'_> {
         error: &ItemError,
         counts: bool,
     ) -> Result<(), PushError> {
-        self.store_error(item, link, &error.to_string(), counts).await
-    }
-
-    /// Stores `<issue or item key>: <text>` on the link as its last error, marks the link as having erred in this
-    /// pass, and counts an attempt on the item's row when `counts`.
-    async fn store_error(&mut self, item: &Item, link: &HeapLink, text: &str, counts: bool) -> Result<(), PushError> {
         let db = &self.services.db;
-        let name = match store::jira_links::find_issue_link(db, item.id).await? {
-            Some(issue) => issue.issue_key,
-            None => item.key.to_string(),
-        };
-        let message = format!("{name}: {text}");
+        let message = format!("{}: {error}", self.name_of(item).await?);
         tracing::warn!(item_id = %item.id, heap_id = %item.heap_id, %message, "can't push an item to Jira");
         if counts {
             store::jira_outbox::record_attempt(db, item.id).await?;
@@ -371,6 +366,16 @@ impl Pass<'_> {
         store::jira_links::record_link_error(db, link.heap_id, &message).await?;
         self.met(item.heap_id, |met| met.errored = true);
         Ok(())
+    }
+
+    /// How a message about `item` names it: its issue's key, or its own key before it has an issue.
+    async fn name_of(&self, item: &Item) -> Result<String, StoreError> {
+        Ok(
+            match store::jira_links::find_issue_link(&self.services.db, item.id).await? {
+                Some(issue) => issue.issue_key,
+                None => item.key.to_string(),
+            },
+        )
     }
 
     /// The link of `heap_id`, read and checked the first time the pass meets it: `None` when the heap has none. When
@@ -407,6 +412,7 @@ impl Pass<'_> {
                 pushed: 0,
                 handled: 0,
                 errored: !usable,
+                skip_note: None,
             }),
         );
         Ok(())
@@ -487,11 +493,17 @@ impl Pass<'_> {
     /// What the item's issue should be, from the item, its tags and steps and the link's priority map and time zone.
     async fn wanted(&self, item: &Item, link: &HeapLink, item_base: &str) -> Result<Wanted, StoreError> {
         let db = &self.services.db;
-        let tz = link
-            .time_zone
-            .as_deref()
-            .and_then(|name| TimeZone::get(name).ok())
-            .unwrap_or(TimeZone::UTC);
+        // The name was checked when the link was stored, so one that doesn't resolve is a corrupt row.
+        let tz = match link.time_zone.as_deref() {
+            Some(name) => TimeZone::get(name).map_err(|error| {
+                StoreError::corrupt(
+                    "jira_heap_links",
+                    &link.heap_id.to_string(),
+                    format!("time_zone {name:?}: {error}"),
+                )
+            })?,
+            None => TimeZone::UTC,
+        };
         let priority = link
             .priority_map
             .get(&item.need)
@@ -744,16 +756,21 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// For each link that fared well in this pass: records the pass when an item was pushed, and clears a stale
-    /// error when something was pushed or dropped and no row of the heap is left with failed attempts.
+    /// For each link that fared well in this pass: records the pass when an item was pushed. When no row of the heap
+    /// is left with failed attempts, stores the pass's skip note as the link's last error, or else clears a stale
+    /// error when something was pushed or dropped. A row that failed keeps its error showing over a note.
     async fn finish(&self) -> Result<(), StoreError> {
         let db = &self.services.db;
         for met in self.links.values().flatten().filter(|met| !met.errored) {
             if met.pushed > 0 {
                 store::jira_links::record_link_pass(db, met.link.heap_id, self.services.now()).await?;
             }
-            if met.handled > 0 && !store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
-                store::jira_links::clear_link_error(db, met.link.heap_id).await?;
+            if met.handled == 0 || store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
+                continue;
+            }
+            match &met.skip_note {
+                Some(note) => store::jira_links::record_link_error(db, met.link.heap_id, note).await?,
+                None => store::jira_links::clear_link_error(db, met.link.heap_id).await?,
             }
         }
         Ok(())
@@ -805,9 +822,8 @@ fn markdown(item: &Item, steps: &[domain::step::Step], tz: &TimeZone, url: &str)
     }
     if !steps.is_empty() {
         lines.push("- Steps:".to_owned());
-        let mut ordered: Vec<_> = steps.iter().collect();
-        ordered.sort_by_key(|step| step.position);
-        for step in ordered {
+        // In their order: `store::steps::list_steps` reads them by position.
+        for step in steps {
             let title = step.title.as_str();
             lines.push(match step.state {
                 StepState::Ticked => format!("  - \u{2611} {title}"),

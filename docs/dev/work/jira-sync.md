@@ -131,14 +131,15 @@ and its last check, and each link's state, last pass and last error, and so does
 | — | a link back to the Upheap item, in the generated section |
 
 Transitions are chosen by the target status's **category**, not its name, so the sync works with any workflow. A
-field the project's edit screen doesn't have (priority, due date) is skipped, and the link's last error says so once.
+field the project's edit screen doesn't have (priority, due date, labels) is skipped, and the link's last error says so.
 The generated section sits after a rule, under a fixed heading (`Synced from Upheap`), and is cut off before a
 description is compared or brought back. The priority names are a setting on the link (`--priority-map`), for
 projects that rename them.
 
 A field is found missing by trying: when Jira refuses a write with a `400` that names only the priority, due date or
-labels, the pass sends the write again without those fields, counts the item as pushed, and stores what Jira said as
-the link's last error, without counting an attempt. No call asks the project's screens in advance. Dates (the due date,
+labels, the pass sends the write again without those fields and counts the item as pushed. What Jira said is a
+warning: at the end of the pass it becomes the link's last error only if no item of the heap is failing, so it never
+hides a real failure, and it counts no attempt. No call asks the project's screens in advance. Dates (the due date,
 a loose due time in the section) use the time zone of the request that linked the heap, stored on the link, UTC when
 it sent none.
 
