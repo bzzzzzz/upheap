@@ -21,13 +21,16 @@ use crate::items::{ItemChildren, ItemView, build_item_view, in_run};
 use crate::{Principal, ServiceError, Services};
 
 /// What became of a Jira comment the poll tried to copy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CopyOutcome {
     Copied,
     /// Another person's agent holds the item: nothing was written, and the comment waits for a later poll.
     Held,
     /// The item has [`domain::comment::MAX_COMMENTS`] already: nothing was written, and it won't be tried again.
     Full,
+    /// The comment can never be copied (its heap is archived, or the text isn't acceptable): nothing was written, and
+    /// it won't be tried again. Says why.
+    Rejected(String),
 }
 
 impl Services {
@@ -131,20 +134,29 @@ impl Services {
         let author = jira_comment
             .author
             .as_ref()
-            .map_or("Unknown", |author| author.display_name.as_str());
+            .and_then(|author| author.display_name.as_deref())
+            .map_or("Unknown", str::trim);
         let text = jira_comment
             .body
             .as_ref()
             .map(jira::adf_to_markdown)
             .unwrap_or_default();
-        let body = cut_body(&format!("**From Jira, {author}** ({issue_key}):\n\n{text}"));
-        let body = CommentBody::parse(&body)?;
+        // NUL can't be stored on Postgres, and the body parse refuses it.
+        let body = format!("**From Jira, {author}** ({issue_key}):\n\n{text}").replace('\0', "");
+        let body = match CommentBody::parse(&cut_body(&body)) {
+            Ok(body) => body,
+            Err(error) => return Ok(CopyOutcome::Rejected(error.to_string())),
+        };
 
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        let access = match authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await {
+            Ok(access) => access,
+            Err(error @ ServiceError::HeapArchived { .. }) => return Ok(CopyOutcome::Rejected(error.to_string())),
+            Err(error) => return Err(error),
+        };
         match ensure_not_held(&txn, principal, &found).await {
             Ok(()) => {}
             Err(ServiceError::ItemHeld { .. }) => return Ok(CopyOutcome::Held),

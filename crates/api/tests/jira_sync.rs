@@ -11,6 +11,7 @@ use common::{TestApp, TestResponse};
 use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
+use service::Clock;
 
 const TOKEN: &str = "tick-test-token-0123456789abcdef-0123456789";
 const OWNER: &str = "owner@example.test";
@@ -1420,11 +1421,8 @@ async fn a_comment_written_in_a_run_says_whose_agent_wrote_it() -> Result<()> {
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn a_jira_comment_on_a_held_item_waits_for_the_agents_turn_to_end() -> Result<()> {
-    // Arrange: Ada's agent holds her item on the owner's team heap.
-    let w = world().await?;
+/// Ada joins the owner's team, adds an item and sends it to her agent, which claims it. Her session and the item's key.
+async fn item_held_for_ada(w: &World, title: &str) -> Result<(String, String)> {
     let (ada, _) = w.app.register_as("ada@example.test", "Ada").await?;
     let me = w.app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
     let ada_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
@@ -1432,7 +1430,7 @@ async fn a_jira_comment_on_a_held_item_waits_for_the_agents_turn_to_end() -> Res
     w.app.accept_heap(&ada, &w.heap_id).await?;
     let item = w
         .app
-        .new_item(&ada, &w.heap_id, json!({ "title": "Held", "description": "Why" }))
+        .new_item(&ada, &w.heap_id, json!({ "title": title, "description": "Why" }))
         .await?;
     let key = item["key"].as_str().context("no key")?.to_owned();
     let sent = w
@@ -1460,6 +1458,15 @@ async fn a_jira_comment_on_a_held_item_waits_for_the_agents_turn_to_end() -> Res
         )
         .await?;
     anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    Ok((ada, key))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_jira_comment_on_a_held_item_waits_for_the_agents_turn_to_end() -> Result<()> {
+    // Arrange: Ada's agent holds her item on the owner's team heap.
+    let w = world().await?;
+    let (ada, key) = item_held_for_ada(&w, "Held").await?;
     w.link().await?;
     w.tick().await?;
     let issue_key = issue_of(&w, "Held")?.key;
@@ -1491,6 +1498,133 @@ async fn a_jira_comment_on_a_held_item_waits_for_the_agents_turn_to_end() -> Res
         eq(&json!(format!(
             "**From Jira, Colleague Jay** ({issue_key}):\n\nA question"
         )))
+    );
+    Ok(())
+}
+
+/// How the window of the last search reads: `-<N>m`.
+fn window_of(w: &World) -> Result<String> {
+    let jql = w.jira.last_search().context("no search")?;
+    let from = jql.find("\"-").context("no window")? + 1;
+    let rest = &jql[from..];
+    Ok(rest[..rest.find('"').context("no end")?].to_owned())
+}
+
+/// `at` and `minutes` minutes.
+fn later(at: domain::Timestamp, minutes: i64) -> domain::Timestamp {
+    at.checked_add(domain::Duration::from_minutes(minutes)).unwrap_or(at)
+}
+
+/// Jira's `updated` for `at`.
+fn jira_time(at: domain::Timestamp) -> String {
+    chrono::DateTime::from_timestamp_millis(at.as_millis())
+        .map(|time| time.format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string())
+        .unwrap_or_default()
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_held_comment_does_not_stop_the_poll_time_moving_past_the_issues_before_it() -> Result<()> {
+    // Arrange: the owner's item and Ada's held one, both with new Jira comments; the held item's issue was
+    // updated last.
+    let w = world().await?;
+    let (_ada, held_key) = item_held_for_ada(&w, "Held").await?;
+    let own_key = w.add_item("Own", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let started = w.app.clock.now();
+    let own_issue = issue_of(&w, "Own")?.key;
+    let held_issue = issue_of(&w, "Held")?.key;
+    w.jira.add_comment_by(&own_issue, "Colleague Jay", "First")?;
+    w.jira.add_comment_by(&held_issue, "Colleague Jay", "Second")?;
+    w.app.clock.advance(domain::Duration::from_minutes(10));
+    w.jira.set_updated(&own_issue, &jira_time(later(started, 2)))?;
+    w.jira.set_updated(&held_issue, &jira_time(later(started, 4)))?;
+
+    // Act: a tick with the second comment waiting, then another 20 minutes on.
+    w.tick().await?;
+    w.app.clock.advance(domain::Duration::from_minutes(20));
+    w.tick().await?;
+
+    // Assert: the first comment came, the second waits, and the window reaches back from the first issue's update
+    // (28 minutes before the tick, plus the overlap), not from the poll before.
+    expect_that!(
+        w.item(&own_key).await?["comments"].as_array().map(Vec::len),
+        some(eq(1))
+    );
+    expect_that!(
+        w.item(&held_key).await?["comments"].as_array().map(Vec::len),
+        some(eq(0))
+    );
+    expect_that!(window_of(&w)?, eq("-33m"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_jira_comment_on_an_issue_whose_item_moved_to_another_heap_is_skipped() -> Result<()> {
+    // Arrange: a synced item, then moved to another heap.
+    let w = world().await?;
+    let key = w.add_item("Moving", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let (_team, other) = w.app.shared_heap(&w.session).await?;
+    let item = w.item(&key).await?;
+    let moved = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{}/items/{key}/move", w.heap_url),
+            Some(&w.session),
+            Some(json!({ "heap_id": other })),
+            &[common::CSRF, ("if-match", &item["version"].to_string())],
+        )
+        .await?;
+    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    let issue_key = issue_of(&w, "Moving")?.key;
+    w.jira.add_comment_by(&issue_key, "Colleague Jay", "Too late")?;
+
+    // Act
+    w.tick().await?;
+
+    // Assert
+    let now_in = w.app.heap_url(&other).await?;
+    let read = w
+        .app
+        .send(Method::GET, &format!("{now_in}/items/{key}"), Some(&w.session), None)
+        .await?;
+    expect_that!(read.body["comments"], eq(&json!([])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_jira_comment_on_a_full_item_is_skipped_and_noted_on_the_link() -> Result<()> {
+    // Arrange: an item with the most comments it can take, all sent to Jira.
+    let w = world().await?;
+    let key = w.add_item("Busy", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    for number in 0..domain::comment::MAX_COMMENTS {
+        w.comment(&key, &format!("Comment {number}")).await?;
+    }
+    let issue_key = issue_of(&w, "Busy")?.key;
+    w.jira.add_comment_by(&issue_key, "Colleague Jay", "One too many")?;
+
+    // Act
+    w.tick().await?;
+    w.tick().await?;
+
+    // Assert
+    let item = w.item(&key).await?;
+    expect_that!(
+        item["comments"].as_array().map(Vec::len),
+        some(eq(domain::comment::MAX_COMMENTS))
+    );
+    let error = w.heap().await?["jira_link"]["last_error"].clone();
+    expect_that!(
+        error.as_str().unwrap_or_default(),
+        contains_substring("the item has the most comments it can take")
     );
     Ok(())
 }

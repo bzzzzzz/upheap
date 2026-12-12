@@ -65,6 +65,9 @@ pub struct FakeIssue {
     pub duedate: Option<String>,
     pub labels: Vec<String>,
     pub comments: Vec<FakeComment>,
+    /// When it was last updated, as Jira writes it (`2026-12-11T10:00:00.000+0000`). Set when it is made, and by
+    /// [`FakeJira::set_updated`]; the fake doesn't move it on its own writes.
+    pub updated: String,
     pub resolution: Option<String>,
     /// How many writes it took: creating, editing and transitioning.
     pub writes: u32,
@@ -104,6 +107,8 @@ struct Shared {
     /// The fields a create or an edit that sets one of them is refused for, with `400` and Jira's field errors.
     refused_fields: Mutex<Vec<String>>,
     issues: Mutex<Issues>,
+    /// The JQL of each search, oldest first.
+    searches: Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -154,6 +159,7 @@ impl Issues {
             duedate: None,
             labels: Vec::new(),
             comments: Vec::new(),
+            updated: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(),
             resolution: None,
             writes: 0,
             edits: Vec::new(),
@@ -476,7 +482,9 @@ async fn add_comment(State(shared): Fake, Path(id): Path<String>, axum::Json(bod
     (StatusCode::CREATED, axum::Json(json!({ "id": created }))).into_response()
 }
 
-/// Finds the child issues of the epic named by `parent = <id>` in the query, whatever else it says.
+/// Finds the child issues of the epic named by `parent = <id>` in the query, the oldest update first, whatever else
+/// the query says (the `updated` window is ignored, so a test shows what the poll's dedup does). Answers each issue's
+/// `updated`.
 async fn search_issues(State(shared): Fake, axum::Json(body): axum::Json<Value>) -> Response {
     if let Some(refused) = issue_calls_refused(&shared) {
         return refused;
@@ -486,12 +494,21 @@ async fn search_issues(State(shared): Fake, axum::Json(body): axum::Json<Value>)
         .strip_prefix("parent = ")
         .and_then(|rest| rest.split_whitespace().next())
         .unwrap_or_default();
+    shared
+        .searches
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(jql.to_owned());
     let issues = shared.issues();
-    let found: Vec<Value> = issues
+    let mut children: Vec<&FakeIssue> = issues
         .by_id
         .values()
         .filter(|issue| issue.parent.as_deref() == Some(parent))
-        .map(|issue| json!({ "id": issue.id, "key": issue.key }))
+        .collect();
+    children.sort_by(|a, b| a.updated.cmp(&b.updated));
+    let found: Vec<Value> = children
+        .into_iter()
+        .map(|issue| json!({ "id": issue.id, "fields": { "updated": issue.updated } }))
         .collect();
     axum::Json(json!({ "issues": found })).into_response()
 }
@@ -676,6 +693,26 @@ impl FakeJira {
             .find(key)
             .with_context(|| format!("the fake has no issue {key}"))?;
         issues.push_comment(key, author, body);
+        Ok(())
+    }
+
+    /// The JQL of the last search, if there was one.
+    pub fn last_search(&self) -> Option<String> {
+        self.shared
+            .searches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .cloned()
+    }
+
+    /// Sets when the issue with `key` was last updated, as Jira writes it.
+    pub fn set_updated(&self, key: &str, updated: &str) -> Result<()> {
+        let mut issues = self.shared.issues();
+        issues
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .updated = updated.to_owned();
         Ok(())
     }
 

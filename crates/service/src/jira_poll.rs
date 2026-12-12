@@ -7,9 +7,12 @@
 //! given as a relative date (`-<N>m`), because an absolute date in a query is read in the Jira account's time zone,
 //! which the server doesn't know, and it overlaps the last poll by five minutes.
 //!
-//! The link's poll time moves to the start of this poll only when every issue found was handled. Out of time, a
-//! Jira error or a comment that has to wait (its item is held by another person's agent) leaves it, so the next tick
-//! reads the same window again.
+//! The link's poll time moves to the start of this poll when every issue found was handled. When the poll stops
+//! early (out of time, a Jira error) or a comment has to wait (its item is held by another person's agent), it moves
+//! only to the update time of the last issue handled with none before it waiting (the search is oldest update first),
+//! or stays when there is none. So a long backlog is worked off over several ticks, and the next window starts where
+//! this one got to. Links are visited the longest unpolled first, so a poll that runs out of time doesn't starve the
+//! same links every tick.
 //!
 //! A refusal of the account, a rate limit, a network failure or a `5xx` ends the poll and is stored as the link's
 //! last error. Any other `4xx` on a link is stored as its last error and the poll goes on to the next link. Like the
@@ -48,7 +51,10 @@ impl Services {
         let pass = Pass::new(self, settings, started + POLL_CALLS_FOR, started + CALLS_END);
         let mut summary = PollSummary::default();
         let mut stopped = Ok(());
-        for link in store::jira_links::list_all_heap_links(&self.db).await? {
+        let mut links = store::jira_links::list_all_heap_links(&self.db).await?;
+        // Never polled first (oldest link first), then the longest since a poll.
+        links.sort_by_key(|link| (link.polled_at.is_some(), link.polled_at.unwrap_or(link.created_at)));
+        for link in links {
             if !pass.owner_has_access(&link).await? {
                 // The push says so on the link.
                 continue;
@@ -90,7 +96,7 @@ impl Pass<'_> {
             "parent = {} AND updated >= \"-{minutes}m\" ORDER BY updated ASC",
             link.epic_id
         );
-        let mut found = Vec::new();
+        let mut found: Vec<jira::FoundIssue> = Vec::new();
         let mut token: Option<String> = None;
         loop {
             self.in_time()?;
@@ -102,53 +108,125 @@ impl Pass<'_> {
             }
         }
 
-        let mut complete = true;
+        let mut progress = Progress::default();
+        let result = self.read_issues(link, found, summary, &mut progress).await;
+        // The poll time moves as far as the issues handled in order reach, also when it stopped early, so the next
+        // tick doesn't read them again and a held comment doesn't keep the window growing past what came before it.
+        let to = if result.is_ok() && !progress.waiting {
+            Some(search_started)
+        } else {
+            progress.upto.map(|upto| upto.min(search_started))
+        };
+        if let Some(to) = to
+            && link.polled_at.is_none_or(|polled_at| to > polled_at)
+        {
+            store::jira_links::record_link_poll(db, link.heap_id, to).await?;
+        }
+        result
+    }
+
+    /// Reads the comments of the issues found, oldest update first, copying what is new, and tells `progress` how far
+    /// it got.
+    async fn read_issues(
+        &self,
+        link: &HeapLink,
+        found: Vec<jira::FoundIssue>,
+        summary: &mut PollSummary,
+        progress: &mut Progress,
+    ) -> Result<(), ItemError> {
+        let db = &self.services.db;
+        let client = &self.settings.client;
         for issue in found {
+            let updated = issue.updated().and_then(parse_updated);
             let Some((item_id, issue_link)) = store::jira_links::find_issue_link_by_issue_id(db, &issue.id).await?
             else {
+                progress.handled(updated);
                 continue;
             };
             let in_heap = store::items::find_item(db, item_id)
                 .await?
                 .is_some_and(|item| item.heap_id == link.heap_id);
             if !in_heap {
+                progress.handled(updated);
                 continue;
             }
             self.in_time()?;
             let comments = self.read(client.list_comments(&issue.id)).await?;
             summary.issues_read += 1;
-            for comment in &comments {
-                if store::jira_comments::has_jira_comment_link(db, &comment.id).await? {
-                    continue;
-                }
-                match self
+            let ids: Vec<String> = comments.iter().map(|comment| comment.id.clone()).collect();
+            let linked = store::jira_comments::list_linked_jira_comments(db, &ids).await?;
+            let mut waiting = false;
+            for comment in comments.iter().filter(|comment| !linked.contains(&comment.id)) {
+                let skipped = match self
                     .services
                     .copy_jira_comment(link.linked_by, item_id, &issue_link.issue_key, comment)
                     .await
                 {
-                    Ok(CopyOutcome::Copied) => summary.comments_copied += 1,
-                    Ok(CopyOutcome::Held) => complete = false,
-                    Ok(CopyOutcome::Full) => {
-                        let message = format!(
-                            "{}: the item has the most comments it can take; a Jira comment wasn't copied",
-                            issue_link.issue_key
-                        );
-                        store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+                    Ok(CopyOutcome::Copied) => {
+                        summary.comments_copied += 1;
+                        None
                     }
+                    Ok(CopyOutcome::Held) => {
+                        waiting = true;
+                        None
+                    }
+                    Ok(CopyOutcome::Full) => {
+                        Some("the item has the most comments it can take; a Jira comment wasn't copied".to_owned())
+                    }
+                    Ok(CopyOutcome::Rejected(why)) => Some(format!("can't copy a Jira comment: {why}")),
                     Err(crate::ServiceError::Store(error)) => return Err(error.into()),
                     Err(error) => {
-                        let message = format!("{}: can't copy a Jira comment: {error}", issue_link.issue_key);
-                        store::jira_links::record_link_error(db, link.heap_id, &message).await?;
-                        complete = false;
+                        waiting = true;
+                        Some(format!("can't copy a Jira comment: {error}"))
                     }
+                };
+                // A comment that can never be copied is noted and counted as handled, so it doesn't stall the poll.
+                if let Some(note) = skipped {
+                    let message = format!("{}: {note}", issue_link.issue_key);
+                    store::jira_links::record_link_error(db, link.heap_id, &message).await?;
                 }
             }
-        }
-        if complete {
-            store::jira_links::record_link_poll(db, link.heap_id, search_started).await?;
+            if waiting {
+                progress.wait();
+            } else {
+                progress.handled(updated);
+            }
         }
         Ok(())
     }
+}
+
+/// How far a poll of one link got through the issues, which come oldest update first.
+#[derive(Default)]
+struct Progress {
+    /// The update time of the last issue handled with no issue before it waiting.
+    upto: Option<Timestamp>,
+    /// Whether an issue waits (a held item, a comment that failed) or has no known update time: the poll time can't
+    /// move past it.
+    waiting: bool,
+}
+
+impl Progress {
+    fn handled(&mut self, updated: Option<Timestamp>) {
+        if self.waiting {
+            return;
+        }
+        match updated {
+            Some(updated) => self.upto = Some(self.upto.map_or(updated, |upto| upto.max(updated))),
+            None => self.waiting = true,
+        }
+    }
+
+    fn wait(&mut self) {
+        self.waiting = true;
+    }
+}
+
+/// Jira's `updated` (`2026-12-11T10:00:00.000+0000`) as a time.
+fn parse_updated(text: &str) -> Option<Timestamp> {
+    let parsed = jiff::fmt::strtime::parse("%Y-%m-%dT%H:%M:%S%.f%z", text).ok()?;
+    let at = parsed.to_timestamp().ok()?;
+    Timestamp::from_millis(at.as_millisecond())
 }
 
 /// How many minutes back a poll that starts at `now` searches, when the last one started at `polled_at` (at
@@ -176,6 +254,41 @@ mod tests {
         assert_eq!(window_minutes(Some(at(0)), created, at(60_000)), 6);
         assert_eq!(window_minutes(Some(at(0)), created, at(61_000)), 7);
         assert_eq!(window_minutes(Some(at(10 * 60_000)), created, at(13 * 60_000 + 1)), 9);
+    }
+
+    #[test]
+    fn updated_times_are_read_as_jira_writes_them() {
+        let expected = at(1_797_000_000_123);
+        let text = jiff::Timestamp::from_millisecond(1_797_000_000_123)
+            .expect("in range")
+            .strftime("%Y-%m-%dT%H:%M:%S%.3f+0000")
+            .to_string();
+        assert_eq!(parse_updated(&text), Some(expected));
+        assert_eq!(
+            parse_updated("2026-12-11T12:00:00.000+0200"),
+            parse_updated("2026-12-11T10:00:00.000+0000")
+        );
+        assert_eq!(parse_updated("yesterday"), None);
+    }
+
+    #[test]
+    fn progress_stops_at_the_first_issue_that_waits() {
+        let mut progress = Progress::default();
+        progress.handled(Some(at(10)));
+        progress.handled(Some(at(20)));
+        progress.wait();
+        progress.handled(Some(at(30)));
+        assert_eq!(progress.upto, Some(at(20)));
+        assert!(progress.waiting);
+    }
+
+    #[test]
+    fn progress_stops_at_an_issue_without_an_update_time() {
+        let mut progress = Progress::default();
+        progress.handled(Some(at(10)));
+        progress.handled(None);
+        progress.handled(Some(at(30)));
+        assert_eq!(progress.upto, Some(at(10)));
     }
 
     #[test]
