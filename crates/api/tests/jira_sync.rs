@@ -1662,7 +1662,11 @@ async fn entries(w: &World, key: &str, action: &str) -> Result<Vec<Value>> {
 
 fn description_markdown(w: &World, key: &str) -> Result<String> {
     let issue = w.jira.issue(key)?;
-    Ok(issue.description.as_ref().map(jira::adf_to_markdown).unwrap_or_default())
+    Ok(issue
+        .description
+        .as_ref()
+        .map(jira::adf_to_markdown)
+        .unwrap_or_default())
 }
 
 #[gtest]
@@ -1686,7 +1690,10 @@ async fn a_description_edited_in_jira_replaces_the_context_when_it_did_not_chang
     // Assert
     expect_that!(w.item(&key).await?["description"], eq(&json!("Edited in **Jira**")));
     let updated = entries(&w, &key, "item_updated").await?;
-    let from_jira: Vec<&Value> = updated.iter().filter(|entry| entry["source"] == json!("jira")).collect();
+    let from_jira: Vec<&Value> = updated
+        .iter()
+        .filter(|entry| entry["source"] == json!("jira"))
+        .collect();
     expect_that!(from_jira.len(), eq(1));
     expect_that!(from_jira[0]["actor"]["id"], eq(&json!(me_id(&w).await?)));
     expect_that!(description_edits(&w, &issue_key)?, eq(1));
@@ -1703,7 +1710,8 @@ async fn a_description_edited_in_jira_replaces_the_context_when_it_did_not_chang
 
 #[gtest]
 #[tokio::test]
-async fn a_description_edited_in_jira_and_the_context_changed_here_keeps_the_context_and_posts_a_comment() -> Result<()> {
+async fn a_description_edited_in_jira_and_the_context_changed_here_keeps_the_context_and_posts_a_comment() -> Result<()>
+{
     // Arrange
     let w = world().await?;
     let key = w.add_item("Both", Some("Original")).await?;
@@ -1786,7 +1794,7 @@ async fn a_description_edited_in_jira_waits_while_an_agent_holds_the_item() -> R
 
 #[gtest]
 #[tokio::test]
-async fn the_sync_s_own_description_write_is_not_taken_for_an_edit_even_when_jira_rewrites_it() -> Result<()> {
+async fn a_description_the_sync_wrote_is_not_taken_for_an_edit_even_when_jira_rewrites_it() -> Result<()> {
     // Arrange
     let w = world().await?;
     w.jira.normalize_descriptions();
@@ -1799,7 +1807,8 @@ async fn the_sync_s_own_description_write_is_not_taken_for_an_edit_even_when_jir
     for _ in 0..2 {
         w.tick().await?;
     }
-    w.edit_item(&key, json!({ "description": "Other  words   here" })).await?;
+    w.edit_item(&key, json!({ "description": "Other  words   here" }))
+        .await?;
     for _ in 0..3 {
         w.tick().await?;
     }
