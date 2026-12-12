@@ -36,9 +36,10 @@ people.
 
 ### Scheduled work
 
-The server's scheduled work, such as checking the Jira account, runs when `POST /internal/tick` is called. Cloud Run
-has no background timers, so Cloud Scheduler calls it every minute. Each job decides itself whether it is due, so the
-schedule only sets how soon a fixed problem shows. The tick needs `UPHEAP_TICK_TOKEN`, and Jira needs its four
+The server's scheduled work, such as checking the Jira account, runs when `POST /internal/tick` is called. Cloud Run has
+no background timers, so Cloud Scheduler calls it every minute. Each job decides itself whether it is due, so the
+schedule sets how soon a fixed problem shows, how soon changes reach Jira and how soon new Jira comments come back. The
+tick needs `UPHEAP_TICK_TOKEN`, and Jira needs its four
 settings ([configuration.md](configuration.md)); both tokens are secrets. One time:
 
 ```sh

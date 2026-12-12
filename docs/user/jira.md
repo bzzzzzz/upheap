@@ -77,13 +77,16 @@ Comments go both ways.
 
 - Every comment on an item, agents' too, is added to its issue with its author: "From Upheap, Ada", or "From Upheap,
   Ada's agent" for one an agent wrote. Comments written before the heap was linked go too, the first time the item is
-  pushed.
-- A new comment on the issue comes back, within a minute or two, as a comment on the item written as the person who
-  linked the heap, and starting "From Jira, <author> (<issue>):". Its history entry says it came from Jira. A comment
-  on another person's item that their agent is working on waits until the agent's turn ends.
+  pushed; an item that was already synced before comments were mirrored sends its old comments the next time it
+  changes.
+- A new comment on the issue comes back, by the next tick or two (a minute or two when the tick runs every minute), as a
+  comment on the item written as the person who linked the heap, and starting "From Jira, <author> (<issue>):". Its
+  history entry says it came from Jira. A comment on another person's item that their agent is working on waits until
+  the agent's turn ends.
 - A comment is never sent back to where it came from.
 - Editing or deleting a comment isn't mirrored on either side. A comment an item can't take (an item holds at most 200)
-  isn't copied, and the link's last error says so. Comments on issues that Upheap didn't make are ignored.
+  is skipped, and noted briefly in the link's last error. Comments on issues that Upheap didn't
+  make are ignored.
 
 Not mirrored yet: anything else edited in Jira. What you change in Jira is overwritten only for what changed
 in Upheap: the summary when the title differs, the description when the context or anything in the section changed,
@@ -97,8 +100,8 @@ upheap jira unlink <heap>
 ```
 
 `sync` runs the server's whole Jira job now, not just this heap, which includes copying new Jira comments, and prints
-how many items it pushed, how many failed and how many are left for the next tick. It is useful after a first link. It says the job is busy if a tick is
-already running it.
+how many items it pushed, how many failed and how many are left for the next tick. It is useful after a first link.
+It says the job is busy if a tick is already running it.
 
 `unlink` stops the mirror. The issues stay in Jira as they are. Linking the heap to the same epic again picks them up.
 
