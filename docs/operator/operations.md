@@ -17,9 +17,10 @@ Set up by hand on 2026-11-08:
 | Image repository | Artifact Registry `us-west1-docker.pkg.dev/upheap/upheap`, image `upheap-server`, tagged with the commit |
 | Image cleanup | Keeps the 10 most recent images and deletes the rest once they're 2 days old; set 2026-11-11 |
 | Cloud Run service | `upheap`, public, 1 CPU and 512 MiB, 80 requests per instance, at most 3 instances, startup probe on `/readyz`, startup CPU boost |
-| Configuration | `DATABASE_URL` from the Secret Manager secret `upheap-database-url` (Neon's pooled URL, `sslmode=require`), `BASE_URL=https://upheap.barbashov.dev`, `DATABASE_MAX_CONNECTIONS=3`, `ALLOW_REGISTRATION=false` |
+| Configuration | `DATABASE_URL` from the Secret Manager secret `upheap-database-url` (Neon's pooled URL, `sslmode=require`), `BASE_URL=https://upheap.barbashov.dev`, `DATABASE_MAX_CONNECTIONS=3`, `ALLOW_REGISTRATION=false`, and mail ([below](#mail)) |
+| Mail | Resend, sending from the domain `mail.barbashov.dev`: `MAIL_URL` from the secret `upheap-mail-url`, `MAIL_FROM=Upheap <upheap@mail.barbashov.dev>`; set up 2026-12-12 |
 | Domain | `upheap.barbashov.dev`, a Cloud Run domain mapping; DNS has a `CNAME` from `upheap` to `ghs.googlehosted.com` |
-| Runtime identity | The service account `upheap-run`, whose only role is `secretmanager.secretAccessor` on the secret; it has none on the project |
+| Runtime identity | The service account `upheap-run`, whose only role is `secretmanager.secretAccessor` on the two secrets; it has none on the project |
 
 Every deploy pushes an image, so without cleanup the repository grows with each merge, and Artifact Registry's free
 tier holds 0.5 GB. The cleanup is tight because this is still a test deployment: the 10 newest images bound how
@@ -75,14 +76,15 @@ It builds the Docker image on the GitHub runner, pushes it to Artifact Registry,
 every setting in the table above, so a manual change to one of them is undone on the next deploy: change the
 workflow instead. Settings the workflow doesn't list keep their value on the service, and so does the public
 (`allUsers`) binding, which isn't part of a revision. Environment variables and secrets are added to the service's
-set rather than replacing it, so one set by hand, such as `MAIL_URL` or a sign-in provider's settings, survives a
+set rather than replacing it, so one set by hand, such as a sign-in provider's settings, survives a
 deploy. A secret one belongs in Secret Manager, readable by `upheap-run`, and goes on the service with
 `gcloud run services update upheap --region=us-west1 --update-secrets=NAME=secret:latest`. Taking one off is
 `--remove-env-vars` or `--remove-secrets` on the same command; dropping it from the workflow doesn't.
 
 The service runs as its own service account, `upheap-run`, rather than the project's default compute account, so
 code running in the server, or anything that reaches the metadata server through it, gets a token that can read the
-database URL and nothing else in the project.
+database URL and mail URL secrets and nothing else in the project. A new secret the service reads needs its own
+binding for `upheap-run`; a deploy that names a secret `upheap-run` can't read fails.
 
 The workflow signs in through Workload Identity Federation, not a service-account key in a repository secret:
 GitHub's OIDC token is exchanged for the `github-deploy` service account, so there is no key to leak or rotate. Only `deploy.yml`, run from `main`
@@ -116,8 +118,8 @@ cat > /tmp/cleanup.json <<'EOF'
 ]
 EOF
 gcloud artifacts repositories set-cleanup-policies upheap --location=us-west1 --policy=/tmp/cleanup.json --no-dry-run
-# The runtime identity: reads the database URL and nothing else. The deploy may start revisions that run as it, and
-# as no other account.
+# The runtime identity: reads the database URL (and the mail URL, see Mail) and nothing else. The deploy may start
+# revisions that run as it, and as no other account.
 gcloud iam service-accounts create upheap-run --display-name="Upheap server runtime"
 gcloud secrets add-iam-policy-binding upheap-database-url \
   --member=serviceAccount:$RUN_SA --role=roles/secretmanager.secretAccessor
@@ -144,9 +146,34 @@ gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER \
 gh variable set BASE_URL --body https://upheap.barbashov.dev
 ```
 
+## Mail
+
+Production sends mail through Resend over SMTP ([mail.md](mail.md)). The sending domain, `mail.barbashov.dev`, is
+verified in Resend with the SPF, DKIM and MX records it lists, and the API key has sending access only. The deploy
+workflow sets `MAIL_URL` from the secret and `MAIL_FROM` itself, so change them there, not on the service. One time,
+with the key from Resend:
+
+```sh
+printf '%s' 'smtps://resend:<API key>@smtp.resend.com:465' | gcloud secrets create upheap-mail-url --data-file=-
+gcloud secrets add-iam-policy-binding upheap-mail-url \
+  --member=serviceAccount:$RUN_SA --role=roles/secretmanager.secretAccessor
+```
+
+To rotate the key, add a new version (`gcloud secrets versions add upheap-mail-url --data-file=-`) and deploy: the
+service reads `latest` when a revision starts. To check mail, run the image locally as in the next section. The
+command reads the server's settings but opens no database, so `DATABASE_URL` only has to be well formed:
+
+```sh
+docker run --rm -e MAIL_URL="$(gcloud secrets versions access latest --secret=upheap-mail-url)" \
+  -e MAIL_FROM='Upheap <upheap@mail.barbashov.dev>' \
+  -e DATABASE_URL=sqlite://unused.db -e BASE_URL=https://upheap.barbashov.dev \
+  us-west1-docker.pkg.dev/upheap/upheap/upheap-server:<commit> mail test you@example.com
+```
+
 ## Resetting a password
 
-Unless the server has mail set up, a user who forgot their password needs a reset link from whoever runs the server
+Production has mail set up, so users ask for a reset link on the sign-in page. When mail doesn't arrive, a user who
+forgot their password needs a reset link from whoever runs the server
 ([accounts.md](accounts.md#resetting-a-password)). Cloud Run has no shell, so run the image locally with the two
 variables the command needs, the secret's value and the production address:
 
