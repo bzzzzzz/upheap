@@ -419,7 +419,8 @@ The main view and the answer to "what should I work on?"
 
 1. A person can mirror a heap to a Jira Cloud epic, with the Jira account the operator set up for them, so others see
    the work there.
-2. Upheap stays where the work is planned: the mirror carries each item to Jira and keeps it current.
+2. Upheap stays where the work is planned: the mirror carries each item to Jira and keeps it current, and brings back
+   only new comments and edits to the description.
 
 ## Audit log
 

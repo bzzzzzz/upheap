@@ -1628,3 +1628,311 @@ async fn a_jira_comment_on_a_full_item_is_skipped_and_noted_on_the_link() -> Res
     );
     Ok(())
 }
+
+/// How many edits of the issue `key` set its description.
+fn description_edits(w: &World, key: &str) -> Result<usize> {
+    Ok(w.jira
+        .issue(key)?
+        .edits
+        .iter()
+        .filter(|fields| fields.iter().any(|field| field == "description"))
+        .count())
+}
+
+/// The audit entries of the item `key` with `action`.
+async fn entries(w: &World, key: &str, action: &str) -> Result<Vec<Value>> {
+    let item_id = w.item(key).await?["id"].as_str().context("no id")?.to_owned();
+    let history = w
+        .app
+        .send(
+            Method::GET,
+            &format!("{}/audit?entity_id={item_id}", w.heap_url),
+            Some(&w.session),
+            None,
+        )
+        .await?;
+    Ok(history.body["entries"]
+        .as_array()
+        .context("no entries")?
+        .iter()
+        .filter(|entry| entry["action"] == json!(action))
+        .cloned()
+        .collect())
+}
+
+fn description_markdown(w: &World, key: &str) -> Result<String> {
+    let issue = w.jira.issue(key)?;
+    Ok(issue
+        .description
+        .as_ref()
+        .map(jira::adf_to_markdown)
+        .unwrap_or_default())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_description_edited_in_jira_replaces_the_context_when_it_did_not_change_here() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.add_item("Edited", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Edited")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "Edited in **Jira**"))?;
+
+    // Act
+    for _ in 0..3 {
+        w.tick().await?;
+    }
+
+    // Assert
+    expect_that!(w.item(&key).await?["description"], eq(&json!("Edited in **Jira**")));
+    let updated = entries(&w, &key, "item_updated").await?;
+    let from_jira: Vec<&Value> = updated
+        .iter()
+        .filter(|entry| entry["source"] == json!("jira"))
+        .collect();
+    expect_that!(from_jira.len(), eq(1));
+    expect_that!(from_jira[0]["actor"]["id"], eq(&json!(me_id(&w).await?)));
+    expect_that!(description_edits(&w, &issue_key)?, eq(1));
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("Edited in **Jira**\n\n---\n\n## Synced from Upheap")
+    );
+    let writes = w.jira.writes();
+    w.tick().await?;
+    expect_that!(w.jira.writes(), eq(writes));
+    expect_that!(description_edits(&w, &issue_key)?, eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_description_edited_in_jira_and_the_context_changed_here_keeps_the_context_and_posts_a_comment() -> Result<()>
+{
+    // Arrange
+    let w = world().await?;
+    let key = w.add_item("Both", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Both")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "Jira's idea"))?;
+    w.edit_item(&key, json!({ "description": "Upheap's plan" })).await?;
+
+    // Act
+    for _ in 0..3 {
+        w.tick().await?;
+    }
+
+    // Assert
+    let item = w.item(&key).await?;
+    expect_that!(item["description"], eq(&json!("Upheap's plan")));
+    let comments: Vec<&str> = item["comments"]
+        .as_array()
+        .context("no comments")?
+        .iter()
+        .filter_map(|comment| comment["body"].as_str())
+        .collect();
+    expect_that!(
+        comments,
+        elements_are![eq(&format!(
+            "**Jira description edited** ({issue_key}), not applied because the context changed here too:\n\nJira's idea"
+        ))]
+    );
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("Upheap's plan\n\n---\n\n## Synced from Upheap")
+    );
+    expect_that!(entries(&w, &key, "comment_added").await?.len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_description_edited_in_jira_waits_while_an_agent_holds_the_item() -> Result<()> {
+    // Arrange: Ada's agent holds her item.
+    let w = world().await?;
+    let (ada, key) = item_held_for_ada(&w, "Held").await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Held")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    let edited = before.replace("Why", "Why, says Jira");
+    w.jira.edit_description_by_colleague(&issue_key, &edited)?;
+
+    // Act
+    w.tick().await?;
+    w.tick().await?;
+    let while_held = w.item(&key).await?["description"].clone();
+    let edits_while_held = description_edits(&w, &issue_key)?;
+    let held_text = description_markdown(&w, &issue_key)?;
+    let taken = w
+        .app
+        .send(
+            Method::DELETE,
+            &format!("{}/items/{key}/turn", w.heap_url),
+            Some(&ada),
+            None,
+        )
+        .await?;
+    anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+    for _ in 0..3 {
+        w.tick().await?;
+    }
+
+    // Assert
+    expect_that!(while_held, eq(&json!("Why")));
+    expect_that!(edits_while_held, eq(0));
+    expect_that!(held_text, eq(&edited));
+    expect_that!(w.item(&key).await?["description"], eq(&json!("Why, says Jira")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_description_the_sync_wrote_is_not_taken_for_an_edit_even_when_jira_rewrites_it() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    w.jira.normalize_descriptions();
+    let key = w.add_item("Echo", Some("Plan  the   work")).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Echo")?.key;
+
+    // Act: the create, then an edit of the context here, each rewritten by the fake.
+    for _ in 0..2 {
+        w.tick().await?;
+    }
+    w.edit_item(&key, json!({ "description": "Other  words   here" }))
+        .await?;
+    for _ in 0..3 {
+        w.tick().await?;
+    }
+
+    // Assert
+    let item = w.item(&key).await?;
+    expect_that!(item["description"], eq(&json!("Other  words   here")));
+    expect_that!(item["comments"], eq(&json!([])));
+    expect_that!(description_edits(&w, &issue_key)?, eq(1));
+    expect_that!(entries(&w, &key, "item_updated").await?.len(), eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_jira_description_edit_on_a_full_item_is_noted_on_the_link_after_the_pass() -> Result<()> {
+    // Arrange: a full item whose description is edited on both sides.
+    let w = world().await?;
+    let key = w.add_item("Crowded", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    for number in 0..domain::comment::MAX_COMMENTS {
+        w.comment(&key, &format!("Comment {number}")).await?;
+    }
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Crowded")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "Jira's idea"))?;
+    w.edit_item(&key, json!({ "description": "Upheap's plan" })).await?;
+
+    // Act
+    w.tick().await?;
+
+    // Assert
+    let error = w.heap().await?["jira_link"]["last_error"].clone();
+    expect_that!(
+        error.as_str().unwrap_or_default(),
+        contains_substring("a Jira description edit wasn't posted")
+    );
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("Upheap's plan\n\n---\n\n## Synced from Upheap")
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_description_edited_in_jira_waits_while_the_owners_own_agent_holds_the_item() -> Result<()> {
+    // Arrange: the owner's own agent holds the item.
+    let w = world().await?;
+    let key = w.add_item("Mine", Some("Why")).await?;
+    w.app.accept_heap(&w.session, &w.heap_id).await?;
+    w.link().await?;
+    w.tick().await?;
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/items/{key}/turn", w.heap_url),
+            Some(&w.session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    let heap_ref = w
+        .heap_url
+        .strip_prefix("/api/v1/teams/")
+        .context("heap url")?
+        .replace("/heaps/", "/");
+    let claimed = w
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/work/runs",
+            Some(&w.session),
+            Some(json!({ "heaps": [heap_ref] })),
+        )
+        .await?;
+    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    let issue_key = issue_of(&w, "Mine")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    let edited = before.replace("Why", "Why, says Jira");
+    w.jira.edit_description_by_colleague(&issue_key, &edited)?;
+
+    // Act
+    w.tick().await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(w.item(&key).await?["description"], eq(&json!("Why")));
+    expect_that!(description_markdown(&w, &issue_key)?, eq(&edited));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn jira_text_that_matches_the_context_is_not_taken_for_a_conflict() -> Result<()> {
+    // Arrange: the context changes here, and Jira already shows the new text, as after a write whose answer was lost.
+    let w = world().await?;
+    // A list Jira gives back with other markers than the ones sent.
+    let key = w.add_item("Lost", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Lost")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.edit_item(&key, json!({ "description": "* New plan\n* Second" }))
+        .await?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "- New plan\n- Second"))?;
+
+    // Act
+    for _ in 0..3 {
+        w.tick().await?;
+    }
+
+    // Assert
+    let item = w.item(&key).await?;
+    expect_that!(item["description"], eq(&json!("* New plan\n* Second")));
+    expect_that!(item["comments"], eq(&json!([])));
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("- New plan\n- Second\n\n---\n\n## Synced from Upheap")
+    );
+    Ok(())
+}

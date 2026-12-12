@@ -9,6 +9,8 @@ pub struct Model {
     pub issue_id: String,
     pub issue_key: String,
     pub description_hash: Option<String>,
+    pub jira_text_hash: Option<String>,
+    pub context_hash: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

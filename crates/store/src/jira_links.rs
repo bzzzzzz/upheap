@@ -244,6 +244,12 @@ pub struct IssueLink {
     /// SHA-256 in lowercase hex of the Markdown last written as the description: the context, then the section the
     /// sync generates. `None` only for a link made before that section, whose context was empty.
     pub description_hash: Option<String>,
+    /// SHA-256 in lowercase hex of the Jira text (the description without the generated section) as Jira returned it
+    /// after the sync's last description write. `None` for a link made before it was kept, or when Jira's answer had
+    /// no description: an edit in Jira isn't noticed until the next write.
+    pub jira_text_hash: Option<String>,
+    /// SHA-256 in lowercase hex of the item's context at that write; `None` with `jira_text_hash`.
+    pub context_hash: Option<String>,
 }
 
 /// The issue `item_id` became, if it did.
@@ -255,6 +261,8 @@ pub async fn find_issue_link(db: &impl ConnectionTrait, item_id: ItemId) -> Resu
             issue_id: row.issue_id,
             issue_key: row.issue_key,
             description_hash: row.description_hash,
+            jira_text_hash: row.jira_text_hash,
+            context_hash: row.context_hash,
         }))
 }
 
@@ -277,6 +285,8 @@ pub async fn find_issue_link_by_issue_id(
                 issue_id: row.issue_id,
                 issue_key: row.issue_key,
                 description_hash: row.description_hash,
+                jira_text_hash: row.jira_text_hash,
+                context_hash: row.context_hash,
             };
             Ok((item_id, link))
         })
@@ -295,6 +305,8 @@ pub async fn insert_issue_link(
         issue_id: Set(link.issue_id.clone()),
         issue_key: Set(link.issue_key.clone()),
         description_hash: Set(link.description_hash.clone()),
+        jira_text_hash: Set(link.jira_text_hash.clone()),
+        context_hash: Set(link.context_hash.clone()),
         created_at: Set(now.as_millis()),
         updated_at: Set(now.as_millis()),
     })
@@ -303,17 +315,76 @@ pub async fn insert_issue_link(
     Ok(())
 }
 
-/// Records the hash of the description last written (`None` when it was cleared) to the issue of `item_id`.
-pub async fn set_description_hash(
+/// What the sync recorded when it last wrote the description of an issue.
+#[derive(Clone, Copy, Debug)]
+pub struct DescriptionHashes<'a> {
+    /// The hash of the Markdown written.
+    pub description: &'a str,
+    /// The hash of the Jira text Jira returned after the write.
+    pub jira_text: Option<&'a str>,
+    /// The hash of the item's context at the write.
+    pub context: &'a str,
+}
+
+/// Records the hashes of the description last written to the issue of `item_id`.
+pub async fn set_description_hashes(
     db: &impl ConnectionTrait,
     item_id: ItemId,
-    hash: Option<&str>,
+    hashes: DescriptionHashes<'_>,
     now: Timestamp,
 ) -> Result<(), StoreError> {
     jira_issue_links::Entity::update_many()
         .col_expr(
             jira_issue_links::Column::DescriptionHash,
-            Expr::value(hash.map(str::to_owned)),
+            Expr::value(hashes.description.to_owned()),
+        )
+        .col_expr(
+            jira_issue_links::Column::JiraTextHash,
+            Expr::value(hashes.jira_text.map(str::to_owned)),
+        )
+        .col_expr(
+            jira_issue_links::Column::ContextHash,
+            Expr::value(hashes.context.to_owned()),
+        )
+        .col_expr(jira_issue_links::Column::UpdatedAt, now.as_millis().into())
+        .filter(jira_issue_links::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Records the Jira text hash and the context hash of the issue of `item_id`, leaving `description_hash` alone.
+pub async fn set_text_hashes(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    jira_text: &str,
+    context: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    jira_issue_links::Entity::update_many()
+        .col_expr(jira_issue_links::Column::JiraTextHash, jira_text.into())
+        .col_expr(jira_issue_links::Column::ContextHash, context.into())
+        .col_expr(jira_issue_links::Column::UpdatedAt, now.as_millis().into())
+        .filter(jira_issue_links::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Records that a Jira edit of the issue of `item_id` was seen and is to be overwritten: the Jira text hash it was
+/// seen with, and no hash for the description last written, so the description is written on every pass until a
+/// write succeeds.
+pub async fn set_jira_edit_seen(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    jira_text: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    jira_issue_links::Entity::update_many()
+        .col_expr(jira_issue_links::Column::JiraTextHash, jira_text.into())
+        .col_expr(
+            jira_issue_links::Column::DescriptionHash,
+            Expr::value(Option::<String>::None),
         )
         .col_expr(jira_issue_links::Column::UpdatedAt, now.as_millis().into())
         .filter(jira_issue_links::Column::ItemId.eq(id_to_db(item_id.as_uuid())))

@@ -4,6 +4,14 @@
 //!
 //! After the item's status is moved, each of its comments that has no comment link is added to the issue.
 //!
+//! Before it writes the description of an issue the sync made, the push looks for an edit made in Jira: the Jira
+//! text (the description as Markdown, cut before the generated section) hashes differently from the hash recorded
+//! after the sync's last write, which is of what Jira returned, so Jira's own rewriting of ADF isn't an edit. If the
+//! item's context is as it was at that write, the Jira text becomes the context ([`Services::apply_jira_description`])
+//! and the row stays for the next tick to write the description from it, as it does while an agent's turn holds the
+//! item. Otherwise the Jira text goes on the item as a comment and the description is overwritten. The poll only
+//! marks the items whose Jira text changed.
+//!
 //! The job's lease is the only lock: no two pushes run at once, on any number of instances, so a row needs none of
 //! its own. A row is deleted only if its `changed_at` is still the value the pass read, so a change made while the
 //! item was being pushed stays for the next tick.
@@ -36,12 +44,14 @@ use domain::user::Email;
 use jiff::tz::TimeZone;
 use store::StoreError;
 use store::jira_comments::CommentDirection;
-use store::jira_links::{HeapLink, IssueLink};
+use store::jira_links::{DescriptionHashes, HeapLink, IssueLink};
 use store::jira_outbox::OutboxRow;
 
-use crate::Services;
 use crate::auth::sha256_hex;
+use crate::comments::CopyOutcome;
+use crate::items::ApplyOutcome;
 use crate::jira::{JiraSettings, with_causes};
+use crate::{ServiceError, Services};
 
 /// How many outbox rows one pass reads.
 const BATCH: u64 = 50;
@@ -101,8 +111,20 @@ pub(crate) enum ItemError {
     /// The task making an issue was cancelled, as the runtime shuts down.
     #[error("the task making an issue was cancelled")]
     Cancelled,
+    /// A use case the push runs on the item failed, other than for the store.
+    #[error("{0}")]
+    Service(String),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+impl From<ServiceError> for ItemError {
+    fn from(error: ServiceError) -> Self {
+        match error {
+            ServiceError::Store(error) => Self::Store(error),
+            error => Self::Service(error.to_string()),
+        }
+    }
 }
 
 /// Whether a pass goes on after a row.
@@ -115,9 +137,46 @@ enum Flow {
 /// What became of a row.
 enum Handled {
     /// The item is in Jira as it is here, apart from what Jira refused to take, if anything.
-    Pushed(Option<Skipped>),
+    Pushed {
+        /// What Jira refused to take, when the issue was written without it.
+        skipped: Option<Skipped>,
+        /// A Jira description edit that could be neither applied nor posted as a comment, for the link's last error.
+        note: Option<String>,
+    },
     /// Nothing is to be done for the item, and its row is gone.
     Dropped,
+    /// The row stays, and no attempt is counted: the item waits for a later pass (a Jira edit of its description
+    /// is held back by an agent's turn, or was just applied to the context and the next pass writes the result). The
+    /// row is dated now, so it goes behind the others.
+    Waiting,
+}
+
+/// What the push found when it looked for an edit of an issue's description made in Jira.
+#[derive(Clone, PartialEq, Eq)]
+enum JiraEdit {
+    /// No edit.
+    None,
+    /// The Jira text was written as the item's context; the next pass writes the description from it.
+    Applied,
+    /// An agent holds the item: the description isn't written, and the row stays.
+    Held,
+    /// The edit was kept as a comment, or noted with the given note when it couldn't be, and Jira's description is
+    /// overwritten.
+    Overwrite(Option<String>),
+}
+
+/// Why a Jira edit wasn't applied when the context changed in Upheap too.
+const CONTEXT_CHANGED: &str = "the context changed here too";
+
+/// What the push does about an issue's description once it has looked for an edit made in Jira.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DescriptionPlan {
+    /// Write it when it differs from what was last written.
+    IfChanged,
+    /// Don't write it, whatever it is.
+    Skip,
+    /// Write it, overwriting Jira's.
+    Force,
 }
 
 /// Fields Jira refused to take, which a write was sent again without.
@@ -211,6 +270,9 @@ struct PassLink {
     /// The last "Jira won't take …" note of the pass: a field the project's screen lacks was left out of a write that
     /// then went through. A warning, not an error: [`Pass::finish`] stores it only when no item of the heap failed.
     skip_note: Option<String>,
+    /// The last note of the pass about a Jira description edit that was overwritten without being kept as a comment.
+    /// Shown over a skip note, being the only record of that text.
+    edit_note: Option<String>,
 }
 
 /// One pass over the outbox.
@@ -324,12 +386,15 @@ impl Pass<'_> {
         }
         let (link, item_base) = (link.link.clone(), link.item_base.clone());
         match self.push_item(&item, &link, &item_base, row).await {
-            Ok(Handled::Pushed(skipped)) => {
+            Ok(Handled::Pushed { skipped, note }) => {
                 self.summary.pushed += 1;
                 self.met(item.heap_id, |met| {
                     met.pushed += 1;
                     met.handled += 1;
                 });
+                if let Some(note) = note {
+                    self.met(item.heap_id, |met| met.edit_note = Some(note));
+                }
                 if let Some(skipped) = skipped {
                     let note = format!(
                         "{}: Jira won't take {}: {}",
@@ -344,6 +409,12 @@ impl Pass<'_> {
             }
             Ok(Handled::Dropped) => {
                 self.met(item.heap_id, |met| met.handled += 1);
+                Ok(Flow::Continue)
+            }
+            Ok(Handled::Waiting) => {
+                // Behind the other rows, or a long hold would head every pass and could fill its batch.
+                store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now()).await?;
+                self.summary.left += 1;
                 Ok(Flow::Continue)
             }
             Err(ItemError::OutOfTime | ItemError::Cancelled) => Ok(Flow::Stop),
@@ -435,6 +506,7 @@ impl Pass<'_> {
                 handled: 0,
                 errored: !usable,
                 skip_note: None,
+                edit_note: None,
             }),
         );
         Ok(())
@@ -562,6 +634,8 @@ impl Pass<'_> {
     ) -> Result<Handled, ItemError> {
         let db = &self.services.db;
         let client = &self.settings.client;
+        let mut held = false;
+        let mut note = None;
         let (issue_id, current, skipped) = match store::jira_links::find_issue_link(db, item.id).await? {
             None if item.is_closed() => {
                 store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
@@ -572,13 +646,24 @@ impl Pass<'_> {
                 let wanted = self.wanted(item, link, item_base).await?;
                 let (created, skipped) = self.create_issue(item, link, wanted).await?;
                 self.in_time()?;
-                let issue = self.read(client.load_issue(&created, "status")).await?;
+                let issue = self.read(client.load_issue(&created, "status,description")).await?;
+                store::jira_links::set_text_hashes(
+                    db,
+                    item.id,
+                    &sha256_hex(&jira_text(issue.fields.description.as_ref())),
+                    &context_hash(item),
+                    self.services.now(),
+                )
+                .await?;
                 (created, issue.fields.status, skipped)
             }
             Some(issue_link) => {
                 self.in_time()?;
                 let issue = match self
-                    .read(client.load_issue(&issue_link.issue_id, "summary,status,parent,priority,duedate,labels"))
+                    .read(client.load_issue(
+                        &issue_link.issue_id,
+                        "summary,status,parent,priority,duedate,labels,description",
+                    ))
                     .await
                 {
                     Ok(issue) => issue,
@@ -592,15 +677,104 @@ impl Pass<'_> {
                     }
                     Err(error) => return Err(error),
                 };
+                let check = self.check_jira_edit(item, link, &issue_link, &issue).await?;
+                let plan = match check {
+                    JiraEdit::Applied => return Ok(Handled::Waiting),
+                    JiraEdit::None => DescriptionPlan::IfChanged,
+                    JiraEdit::Held => {
+                        held = true;
+                        DescriptionPlan::Skip
+                    }
+                    JiraEdit::Overwrite(edit_note) => {
+                        note = edit_note;
+                        DescriptionPlan::Force
+                    }
+                };
                 let wanted = self.wanted(item, link, item_base).await?;
-                let skipped = self.edit_issue(item, link, &issue_link, &issue, &wanted).await?;
+                let skipped = self.edit_issue(item, link, &issue_link, &issue, &wanted, plan).await?;
                 (issue_link.issue_id, issue.fields.status, skipped)
             }
         };
         self.move_status(item, &issue_id, current).await?;
         self.push_comments(item, &issue_id).await?;
+        if held {
+            return Ok(Handled::Waiting);
+        }
         store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
-        Ok(Handled::Pushed(skipped))
+        Ok(Handled::Pushed { skipped, note })
+    }
+
+    /// Looks for a description edited in Jira since the sync wrote it: the Jira text of `issue` hashes differently from
+    /// the one recorded. When the context is as it was at that write, the Jira text becomes the context
+    /// ([`JiraEdit::Applied`]), or waits while an agent holds the item ([`JiraEdit::Held`]). When the context changed
+    /// here too, or Jira's text can't become the context, it goes on the item as a comment and Jira's description is
+    /// overwritten ([`JiraEdit::Overwrite`]), or waits as above when the comment can't be written yet.
+    async fn check_jira_edit(
+        &self,
+        item: &Item,
+        link: &HeapLink,
+        issue_link: &IssueLink,
+        issue: &jira::Issue,
+    ) -> Result<JiraEdit, ItemError> {
+        let text = jira_text(issue.fields.description.as_ref());
+        let text_hash = sha256_hex(&text);
+        if issue_link
+            .jira_text_hash
+            .as_deref()
+            .is_none_or(|hash| hash == text_hash)
+        {
+            return Ok(JiraEdit::None);
+        }
+        let services = self.services;
+        let context = item.description.as_ref().map_or("", |context| context.as_str()).trim();
+        // Jira's text of a write may differ from the Markdown sent (`* ` lists come back as `- `), so the context is
+        // compared as it would come back too.
+        if text == context || text == jira_text(Some(&jira::markdown_to_adf(context))) {
+            // The sync's own write whose answer was lost, or an edit to what the context already says: nothing to
+            // apply. The next write records the hashes from Jira's answer.
+            let db = &services.db;
+            store::jira_links::set_text_hashes(db, item.id, &text_hash, &context_hash(item), services.now()).await?;
+            return Ok(JiraEdit::None);
+        }
+        let reason = if issue_link.context_hash.as_deref() == Some(context_hash(item).as_str()) {
+            let outcome = services
+                .apply_jira_description(
+                    link.linked_by,
+                    item.id,
+                    issue_link.context_hash.as_deref().unwrap_or_default(),
+                    &text,
+                    &text_hash,
+                )
+                .await?;
+            match outcome {
+                ApplyOutcome::Applied => return Ok(JiraEdit::Applied),
+                ApplyOutcome::Held => return Ok(JiraEdit::Held),
+                ApplyOutcome::ContextChanged => CONTEXT_CHANGED.to_owned(),
+                ApplyOutcome::Rejected(why) => why,
+            }
+        } else {
+            CONTEXT_CHANGED.to_owned()
+        };
+        let db = &services.db;
+        let outcome = services
+            .post_jira_description_conflict(link.linked_by, item.id, &issue_link.issue_key, &reason, &text)
+            .await?;
+        let note = match outcome {
+            CopyOutcome::Copied => None,
+            CopyOutcome::Held => return Ok(JiraEdit::Held),
+            CopyOutcome::Full => {
+                Some("the item has the most comments it can take; a Jira description edit wasn't posted".to_owned())
+            }
+            CopyOutcome::Rejected(why) => Some(format!("can't post a Jira description edit: {why}")),
+        };
+        let note = note.map(|note| format!("{}: {note}", issue_link.issue_key));
+        if let Some(note) = &note {
+            // Stored now too, in case the pass doesn't get as far as its end.
+            store::jira_links::record_link_error(db, link.heap_id, note).await?;
+        }
+        // So a later failed write doesn't post the comment again, and is still retried.
+        store::jira_links::set_jira_edit_seen(db, item.id, &text_hash, services.now()).await?;
+        Ok(JiraEdit::Overwrite(note))
     }
 
     /// Makes the item's issue and stores that it became it; returns the issue's ID, and what Jira refused to take if
@@ -663,6 +837,8 @@ impl Pass<'_> {
                 issue_id: created.id.clone(),
                 issue_key: created.key,
                 description_hash: Some(wanted.hash),
+                jira_text_hash: None,
+                context_hash: None,
             };
             store::jira_links::insert_issue_link(&db, item_id, &issue_link, now).await?;
             Ok::<_, ItemError>((created.id, skipped))
@@ -688,8 +864,13 @@ impl Pass<'_> {
         issue_link: &IssueLink,
         issue: &jira::Issue,
         wanted: &Wanted,
+        plan: DescriptionPlan,
     ) -> Result<Option<Skipped>, ItemError> {
-        let description_changed = issue_link.description_hash.as_deref() != Some(wanted.hash.as_str());
+        let description_changed = match plan {
+            DescriptionPlan::IfChanged => issue_link.description_hash.as_deref() != Some(wanted.hash.as_str()),
+            DescriptionPlan::Skip => false,
+            DescriptionPlan::Force => true,
+        };
         let have_labels: BTreeSet<&str> = issue.fields.labels.iter().flatten().map(String::as_str).collect();
         let want_labels: BTreeSet<&str> = wanted.labels.iter().map(String::as_str).collect();
         let edit = jira::IssueEdit {
@@ -708,8 +889,13 @@ impl Pass<'_> {
             return Ok(None);
         }
         self.in_time()?;
+        // The issue as Jira stored the description, when this edit wrote it.
+        let mut written = None;
         let skipped = match self.write(self.settings.client.edit_issue(&issue.id, &edit)).await {
-            Ok(()) => None,
+            Ok(answer) => {
+                written = answer;
+                None
+            }
             Err(error) => {
                 let refused = match &error {
                     ItemError::Jira { error, .. } => Skipped::of(error),
@@ -726,19 +912,23 @@ impl Pass<'_> {
                 };
                 if !without.is_empty() {
                     self.in_time()?;
-                    self.write(self.settings.client.edit_issue(&issue.id, &without)).await?;
+                    written = self.write(self.settings.client.edit_issue(&issue.id, &without)).await?;
                 }
                 Some(refused)
             }
         };
         if description_changed {
-            store::jira_links::set_description_hash(
-                &self.services.db,
-                item.id,
-                Some(wanted.hash.as_str()),
-                self.services.now(),
-            )
-            .await?;
+            // No description in the answer turns detection off until the next write.
+            let jira_text_hash = written
+                .as_ref()
+                .and_then(|issue| issue.fields.description.as_ref())
+                .map(|description| sha256_hex(&jira_text(Some(description))));
+            let hashes = DescriptionHashes {
+                description: &wanted.hash,
+                jira_text: jira_text_hash.as_deref(),
+                context: &context_hash(item),
+            };
+            store::jira_links::set_description_hashes(&self.services.db, item.id, hashes, self.services.now()).await?;
         }
         Ok(skipped)
     }
@@ -825,8 +1015,9 @@ impl Pass<'_> {
     }
 
     /// For each link that fared well in this pass: records the pass when an item was pushed. When no row of the heap
-    /// is left with failed attempts, stores the pass's skip note as the link's last error, or else clears a stale
-    /// error when something was pushed or dropped. A row that failed keeps its error showing over a note.
+    /// is left with failed attempts, stores the pass's edit note, or else its skip note, as the link's last error, or
+    /// else clears a stale error when something was pushed or dropped. A row that failed keeps its error showing over
+    /// a note.
     async fn finish(&self) -> Result<(), StoreError> {
         let db = &self.services.db;
         for met in self.links.values().flatten().filter(|met| !met.errored) {
@@ -836,7 +1027,7 @@ impl Pass<'_> {
             if met.handled == 0 || store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
                 continue;
             }
-            match &met.skip_note {
+            match met.edit_note.as_ref().or(met.skip_note.as_ref()) {
                 Some(note) => store::jira_links::record_link_error(db, met.link.heap_id, note).await?,
                 None => store::jira_links::clear_link_error(db, met.link.heap_id).await?,
             }
@@ -867,6 +1058,30 @@ const fn default_priority(need: Need) -> &'static str {
         Need::Expected => "Medium",
         Need::Critical => "Highest",
     }
+}
+
+/// The hash of the item's context, the empty string when it has none.
+pub(crate) fn context_hash(item: &Item) -> String {
+    sha256_hex(item.description.as_ref().map_or("", |context| context.as_str()))
+}
+
+/// The Jira text of an issue: its description as Markdown without the generated section, trimmed. Empty for none.
+pub(crate) fn jira_text(description: Option<&serde_json::Value>) -> String {
+    let markdown = description.map(jira::adf_to_markdown).unwrap_or_default();
+    cut_section(&markdown).trim().to_owned()
+}
+
+/// `markdown` up to the generated section: its last rule followed by a blank line and the section's heading line.
+/// The whole text when it has none.
+fn cut_section(markdown: &str) -> &str {
+    let marker = format!("---\n\n## {SECTION_HEADING}");
+    for (start, _) in markdown.rmatch_indices(&marker) {
+        let after = &markdown[start + marker.len()..];
+        if (start == 0 || markdown[..start].ends_with('\n')) && (after.is_empty() || after.starts_with('\n')) {
+            return &markdown[..start];
+        }
+    }
+    markdown
 }
 
 /// The description to write: the item's context, then a rule and a section generated from the item, ending in the
@@ -926,5 +1141,25 @@ mod tests {
 
         assert_eq!(summary.chars().count(), MAX_SUMMARY_CHARS);
         assert_eq!(cut_summary("short"), "short");
+    }
+
+    #[test]
+    fn the_section_is_cut_off_the_jira_text() {
+        let section = format!("---\n\n## {SECTION_HEADING}\n\n- Effort: S\n\n[Open in Upheap](https://x/h/t/h/K-1)");
+
+        assert_eq!(cut_section(&format!("Context\n\n{section}")).trim(), "Context");
+        assert_eq!(cut_section(&section), "");
+        assert_eq!(cut_section("Context only"), "Context only");
+        // A rule in the context itself, not followed by the heading, stays.
+        let context = "Above\n\n---\n\nBelow";
+        assert_eq!(cut_section(&format!("{context}\n\n{section}")).trim(), context);
+        assert_eq!(cut_section(context), context);
+        // The last section wins, and a heading line that only starts with the section's isn't it.
+        let twice = format!("A\n\n{section}\n\nB\n\n{section}");
+        assert_eq!(cut_section(&twice).trim(), format!("A\n\n{section}\n\nB"));
+        assert_eq!(
+            cut_section("A\n\n---\n\n## Synced from Upheap too"),
+            "A\n\n---\n\n## Synced from Upheap too"
+        );
     }
 }

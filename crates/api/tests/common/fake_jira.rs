@@ -1,19 +1,20 @@
 //! A fake Jira Cloud site: an axum server on a free local port that keeps issues in memory. It answers
 //! `GET /rest/api/3/myself` with the status and delay the test sets, and the issue calls the server makes: get,
 //! create, edit, the transitions to To Do, In Progress and Done (whose screen has a resolution field), the comments of an
-//! issue (one page, listed and added), and a search that finds the child issues of an epic and ignores the rest of its
-//! query. A test can
+//! issue (one page, listed and added), and a search that finds the child issues of an epic (with their descriptions)
+//! and ignores the rest of its query. An edit of the description answers with the issue when asked for it
+//! (`returnIssue`). A test can edit a description as a colleague, and make the fake normalize the ADF it stores. A test can
 //! make every issue call answer one status, take its time over creating, or refuse one issue's writes with `400`
 //! or `403`.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -106,6 +107,8 @@ struct Shared {
     create_rate_limits: AtomicU32,
     /// The fields a create or an edit that sets one of them is refused for, with `400` and Jira's field errors.
     refused_fields: Mutex<Vec<String>>,
+    /// Whether the descriptions stored are rewritten the way Jira rewrites ADF (see [`normalize`]).
+    normalizes: AtomicBool,
     issues: Mutex<Issues>,
     /// The JQL of each search, oldest first.
     searches: Mutex<Vec<String>>,
@@ -263,6 +266,41 @@ fn refused_field_answer(shared: &Shared, fields: &serde_json::Map<String, Value>
     })
 }
 
+/// An ADF document as Jira stores it: every node gets a `localId`, and runs of spaces in text are collapsed.
+fn normalize(node: &Value) -> Value {
+    let mut node = node.clone();
+    fn walk(node: &mut Value) {
+        let Some(object) = node.as_object_mut() else {
+            return;
+        };
+        if object.get("type").and_then(Value::as_str) != Some("doc") {
+            object.insert("attrs".to_owned(), json!({ "localId": "fake-local-id" }));
+        }
+        if let Some(text) = object.get("text").and_then(Value::as_str) {
+            let collapsed = text
+                .split(' ')
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            object.insert("text".to_owned(), json!(collapsed));
+        }
+        if let Some(content) = object.get_mut("content").and_then(Value::as_array_mut) {
+            content.iter_mut().for_each(walk);
+        }
+    }
+    walk(&mut node);
+    node
+}
+
+/// The description to store for `description`: as given, or normalized when the test asks for it.
+fn stored(shared: &Shared, description: &Value) -> Value {
+    if shared.normalizes.load(Ordering::SeqCst) {
+        normalize(description)
+    } else {
+        description.clone()
+    }
+}
+
 /// Sets the priority, due date and labels among `fields` on `issue`.
 fn set_listed_fields(issue: &mut FakeIssue, fields: &serde_json::Map<String, Value>) {
     for (name, value) in fields {
@@ -333,7 +371,9 @@ async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) 
     let Some(issue) = issues.by_id.get_mut(&id) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    issue.description = fields.get("description").cloned();
+    issue.description = fields
+        .get("description")
+        .map(|description| stored(&shared, description));
     set_listed_fields(issue, fields.as_object().unwrap_or(&serde_json::Map::new()));
     issue.writes += 1;
     (
@@ -343,7 +383,12 @@ async fn create_issue(State(shared): Fake, axum::Json(body): axum::Json<Value>) 
         .into_response()
 }
 
-async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
+async fn edit_issue(
+    State(shared): Fake,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
     if let Some(refused) = issue_calls_refused(&shared) {
         return refused;
     }
@@ -374,7 +419,7 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
     for (name, value) in &fields {
         match name.as_str() {
             "summary" => issue.summary = value.as_str().unwrap_or_default().to_owned(),
-            "description" => issue.description = (!value.is_null()).then(|| value.clone()),
+            "description" => issue.description = (!value.is_null()).then(|| stored(&shared, value)),
             "parent" => issue.parent = value["id"].as_str().map(str::to_owned),
             _ => {}
         }
@@ -382,6 +427,9 @@ async fn edit_issue(State(shared): Fake, Path(id): Path<String>, axum::Json(body
     set_listed_fields(issue, &fields);
     issue.edits.push(fields.keys().cloned().collect());
     issue.writes += 1;
+    if query.get("returnIssue").is_some_and(|value| value == "true") {
+        return axum::Json(issue_json(issue)).into_response();
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -508,7 +556,9 @@ async fn search_issues(State(shared): Fake, axum::Json(body): axum::Json<Value>)
     children.sort_by(|a, b| a.updated.cmp(&b.updated));
     let found: Vec<Value> = children
         .into_iter()
-        .map(|issue| json!({ "id": issue.id, "fields": { "updated": issue.updated } }))
+        .map(
+            |issue| json!({ "id": issue.id, "fields": { "updated": issue.updated, "description": issue.description } }),
+        )
         .collect();
     axum::Json(json!({ "issues": found })).into_response()
 }
@@ -713,6 +763,23 @@ impl FakeJira {
             .find_mut(key)
             .with_context(|| format!("the fake has no issue {key}"))?
             .updated = updated.to_owned();
+        Ok(())
+    }
+
+    /// Makes the fake store the descriptions it is given rewritten the way Jira may rewrite ADF: from now on.
+    pub fn normalize_descriptions(&self) {
+        self.shared.normalizes.store(true, Ordering::SeqCst);
+    }
+
+    /// Replaces the description of the issue with `key` by `markdown`, as a colleague in Jira would, and moves its
+    /// update time to now. Doesn't count as a write of the sync.
+    pub fn edit_description_by_colleague(&self, key: &str, markdown: &str) -> Result<()> {
+        let mut issues = self.shared.issues();
+        let issue = issues
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?;
+        issue.description = Some(jira::markdown_to_adf(markdown));
+        issue.updated = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string();
         Ok(())
     }
 

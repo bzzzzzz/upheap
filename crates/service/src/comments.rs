@@ -148,6 +148,48 @@ impl Services {
             Err(error) => return Ok(CopyOutcome::Rejected(error.to_string())),
         };
 
+        self.write_owner_comment(principal, item_id, body, Some(&jira_comment.id), issue_key)
+            .await
+    }
+
+    /// Writes the comment of the sync's owner (`principal`) saying that a description edited in Jira wasn't applied,
+    /// because of `reason`: "**Jira description edited** (<issue key>), not applied because <reason>:", then
+    /// `jira_text`, cut to [`CommentBody::MAX_CHARS`] characters like a copied comment. Not linked to a Jira comment.
+    /// Checked like [`Self::copy_jira_comment`], and says the same ([`CopyOutcome`]).
+    pub(crate) async fn post_jira_description_conflict(
+        &self,
+        owner: UserId,
+        item_id: ItemId,
+        issue_key: &str,
+        reason: &str,
+        jira_text: &str,
+    ) -> Result<CopyOutcome, ServiceError> {
+        let principal = Principal {
+            user_id: owner,
+            run: None,
+            review: None,
+            source: Some(AuditSource::Jira),
+        };
+        let body = format!("**Jira description edited** ({issue_key}), not applied because {reason}:\n\n{jira_text}")
+            .replace('\0', "");
+        let body = match CommentBody::parse(&cut_body(&body)) {
+            Ok(body) => body,
+            Err(error) => return Ok(CopyOutcome::Rejected(error.to_string())),
+        };
+        self.write_owner_comment(principal, item_id, body, None, issue_key)
+            .await
+    }
+
+    /// Adds `body` to `item_id` as a comment by `principal`, the sync's owner, in one transaction with its audit entry
+    /// and, when `jira_comment_id` is given, its link to that Jira comment.
+    async fn write_owner_comment(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        body: CommentBody,
+        jira_comment_id: Option<&str>,
+        issue_key: &str,
+    ) -> Result<CopyOutcome, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -172,10 +214,18 @@ impl Services {
             Err(ServiceError::Comment(CommentError::TooMany { .. })) => return Ok(CopyOutcome::Full),
             Err(error) => return Err(error),
         };
-        store::jira_comments::insert_comment_link(&txn, comment.id, &jira_comment.id, CommentDirection::FromJira, now)
+        if let Some(jira_comment_id) = jira_comment_id {
+            store::jira_comments::insert_comment_link(
+                &txn,
+                comment.id,
+                jira_comment_id,
+                CommentDirection::FromJira,
+                now,
+            )
             .await?;
+        }
         txn.commit().await.map_err(StoreError::from)?;
-        tracing::info!(item_id = %item_id, comment = comment.number.get(), %issue_key, "Jira comment copied");
+        tracing::info!(item_id = %item_id, comment = comment.number.get(), %issue_key, "Jira comment written");
         Ok(CopyOutcome::Copied)
     }
 }

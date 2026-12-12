@@ -186,8 +186,10 @@ impl Client {
         response.json().await.map_err(JiraError::Body)
     }
 
-    /// `PUT /rest/api/3/issue/{id}`: changes the fields `edit` sets and leaves the others.
-    pub async fn edit_issue(&self, id: &str, edit: &IssueEdit<'_>) -> Result<(), JiraError> {
+    /// `PUT /rest/api/3/issue/{id}`: changes the fields `edit` sets and leaves the others. When `edit` sets the
+    /// description, asks Jira to return the edited issue (`returnIssue=true`) and returns it, so the description is
+    /// seen as Jira stored it; otherwise returns `None`.
+    pub async fn edit_issue(&self, id: &str, edit: &IssueEdit<'_>) -> Result<Option<Issue>, JiraError> {
         let mut fields = serde_json::Map::new();
         if let Some(summary) = edit.summary {
             fields.insert("summary".to_owned(), json!(summary));
@@ -208,8 +210,14 @@ impl Client {
             fields.insert("labels".to_owned(), json!(labels));
         }
         let body = json!({ "fields": fields });
-        self.send(Method::PUT, &["issue", id], &[], Some(&body)).await?;
-        Ok(())
+        if edit.description.is_none() {
+            self.send(Method::PUT, &["issue", id], &[], Some(&body)).await?;
+            return Ok(None);
+        }
+        let response = self
+            .send(Method::PUT, &["issue", id], &[("returnIssue", "true")], Some(&body))
+            .await?;
+        response.json().await.map(Some).map_err(JiraError::Body)
     }
 
     /// `GET /rest/api/3/issue/{id}/transitions?expand=transitions.fields`: the moves open to the issue now, with the
@@ -273,7 +281,7 @@ impl Client {
     /// `POST /rest/api/3/search/jql`: one page of the issues `jql` finds, by ID and update time. Pass the previous page's
     /// `next_page_token` for the next one.
     pub async fn search_issues(&self, jql: &str, next_page_token: Option<&str>) -> Result<SearchPage, JiraError> {
-        let mut body = json!({ "jql": jql, "fields": ["updated"], "maxResults": 5000 });
+        let mut body = json!({ "jql": jql, "fields": ["updated", "description"], "maxResults": 5000 });
         if let Some(token) = next_page_token {
             body["nextPageToken"] = json!(token);
         }
@@ -370,6 +378,8 @@ pub struct IssueFields {
     /// `YYYY-MM-DD`.
     pub duedate: Option<String>,
     pub labels: Option<Vec<String>>,
+    /// An ADF document; `None` when it is empty or wasn't asked for.
+    pub description: Option<Value>,
 }
 
 /// Something Jira knows by name, such as a priority.
@@ -530,9 +540,16 @@ pub struct FoundIssue {
 struct FoundFields {
     #[serde(default)]
     updated: Option<String>,
+    #[serde(default)]
+    description: Option<Value>,
 }
 
 impl FoundIssue {
+    /// The description as an ADF document; `None` when it is empty.
+    pub fn description(&self) -> Option<&Value> {
+        self.fields.description.as_ref()
+    }
+
     /// When the issue was last updated, as Jira writes it (`2026-12-11T10:00:00.000+0000`); `None` when the answer
     /// had none.
     pub fn updated(&self) -> Option<&str> {

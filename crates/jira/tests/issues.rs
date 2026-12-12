@@ -132,23 +132,50 @@ async fn creates_an_issue_under_the_epic() -> Result<()> {
 async fn edits_only_the_fields_given() -> Result<()> {
     let (client, fake) = client_for(204, "").await?;
 
-    client
+    let answer = client
         .edit_issue(
             "11",
             &IssueEdit {
                 summary: Some("New"),
-                description: Some(Value::Null),
                 ..IssueEdit::default()
             },
         )
         .await?;
 
     let (method, uri, body) = only_request(&fake)?;
+    expect_that!(answer, none());
     expect_that!(method, eq(Method::PUT));
     expect_that!(uri, eq("/rest/api/3/issue/11"));
+    expect_that!(body, some(eq(&json!({ "fields": { "summary": "New" } }))));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_edit_of_the_description_returns_the_issue_as_jira_stored_it() -> Result<()> {
+    let adf = json!({ "type": "doc", "version": 1, "content": [] });
+    let answer = r#"{"id":"11","key":"PROJ-11","fields":{"description":{"type":"doc","version":1,"content":[{"type":"paragraph"}]}}}"#;
+    let (client, fake) = client_for(200, answer).await?;
+
+    let issue = client
+        .edit_issue(
+            "11",
+            &IssueEdit {
+                description: Some(adf.clone()),
+                ..IssueEdit::default()
+            },
+        )
+        .await?;
+
+    let (_, uri, body) = only_request(&fake)?;
+    expect_that!(uri, eq("/rest/api/3/issue/11?returnIssue=true"));
+    expect_that!(body, some(eq(&json!({ "fields": { "description": adf } }))));
+    let issue = issue.context("expected the issue")?;
     expect_that!(
-        body,
-        some(eq(&json!({ "fields": { "summary": "New", "description": null } })))
+        issue.fields.description,
+        some(eq(
+            &json!({ "type": "doc", "version": 1, "content": [{ "type": "paragraph" }] })
+        ))
     );
     Ok(())
 }
@@ -318,13 +345,13 @@ async fn searches_with_jql_and_follows_the_page_token() -> Result<()> {
     expect_that!(
         requests[0].2,
         some(eq(
-            &json!({ "jql": "parent = 5", "fields": ["updated"], "maxResults": 5000 })
+            &json!({ "jql": "parent = 5", "fields": ["updated", "description"], "maxResults": 5000 })
         ))
     );
     expect_that!(
         requests[1].2,
         some(eq(
-            &json!({ "jql": "parent = 5", "fields": ["updated"], "maxResults": 5000, "nextPageToken": "abc" })
+            &json!({ "jql": "parent = 5", "fields": ["updated", "description"], "maxResults": 5000, "nextPageToken": "abc" })
         ))
     );
     Ok(())

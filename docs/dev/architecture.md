@@ -852,6 +852,30 @@ outcome is `busy`. The lease ends when the job does, and ends by itself if the p
 the migration that adds the job, and the table keeps nothing else: outcomes go to the response and the log. The
 update is plain SQL, so it behaves the same on SQLite, MySQL and Postgres.
 
+## The Jira sync
+
+A heap linked to a Jira epic is mirrored by the `jira` tick job: a push, then a poll. Upheap stays where the work is
+planned, so the rules below keep either side from silently overwriting the other.
+
+1. **The outbox.** The audit insert in `crates/store` upserts the item's row in `jira_outbox` when the entry is about an
+   item whose heap is linked, in the transaction of the change, so a change is never lost and a rolled-back one is
+   never sent. A new use case can't forget it, because every change is audited. The push reads rows oldest first and
+   deletes one only if its `changed_at` is unchanged, so a change made meanwhile stays for the next tick. The job's lease
+   is the only lock.
+2. **The push writes only what differs** from what it just read from the issue, so an unchanged item makes no write.
+   The description is the exception, compared by the hash of the Markdown last written (`jira_issue_links`).
+3. **What comes back is deliberate and small:** new comments, and edits to a description. Comments are copied once,
+   linked so neither side's copy is sent back. A description edit is told from the sync's own write by the Jira text
+   (the description without the generated section) and its hash as Jira returned it after the sync's write, not as the
+   sync sent it, so Jira rewriting ADF never looks like an edit. The poll only marks the item in the outbox; the push
+   applies the rule, because it runs first in a tick and so never overwrites a Jira edit it hasn't seen. If the
+   item's context is as it was at that write, the Jira text becomes the context, as the owner marked from Jira; else
+   Upheap keeps its context, the Jira text goes on the item as a comment, and Jira is overwritten. A context write
+   waits while any agent's turn holds the item, its outbox row kept and dated again, since the sync must not fight the
+   agent; the comment waits only where any comment of the owner's would.
+4. **The sync acts as the owner**, whose access is checked on every pass, and every write it makes in Upheap is an
+   ordinary use case under the owner with the audit source `jira`.
+
 ## CLI
 
 `crates/cli` is `upheap`, another client of the API. Its conventions (command shape, output, exit codes,
