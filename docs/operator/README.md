@@ -108,5 +108,6 @@ of the people who use it. What a run can reach, and what its owner should do abo
 | See every setting and its default | [configuration.md](configuration.md) |
 | Let people sign in through Okta, Entra ID or another OpenID Connect provider, or behind a sign-on proxy, fill teams from its groups, or have it push changes over SCIM | [sign-in.md](sign-in.md) |
 | Send mail, so people reset their own passwords and confirm their addresses | [mail.md](mail.md) |
+| Run scheduled work from a tick, and give the server a Jira Cloud account so people can mirror heaps to Jira epics | [configuration.md](configuration.md), [Scheduled work](operations.md#scheduled-work) |
 | Make a reset link, give a team an admin, or become an operator with the Accounts page | [accounts.md](accounts.md) |
 | See how we run our own production on Cloud Run with Neon, as a worked example | [operations.md](operations.md) |
