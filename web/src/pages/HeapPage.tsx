@@ -630,7 +630,7 @@ function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
                 to="/teams/$team/heaps/$heap"
                 params={{ team, heap: heap.slug }}
                 aria-label={`${heap.name}, heap, ${count.map((part) => part.text).join(", ")}`}
-                className={`${rowClass} rounded-none sm:rounded-none`}
+                className={`${rowClass} focus-visible:-outline-offset-2 max-sm:rounded-none sm:rounded-none`}
               >
                 <span
                   aria-hidden="true"
