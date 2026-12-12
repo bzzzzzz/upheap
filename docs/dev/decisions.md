@@ -227,9 +227,9 @@ joined the supported databases and the CI matrix.
 **Instead of.** A machine with SQLite or MySQL on a disk, or a serverless MySQL such as TiDB or Aiven.
 
 **Consequences.** An external database and a small pool per instance; TLS at Cloud Run with no reverse proxy; no
-background work between requests, so any timer would have to be Cloud Scheduler calling an endpoint; cold starts of
-about a second. Neon's pooler runs in transaction mode, which is why the migration lock is transaction-scoped
-(decision 13). Running the suites on Postgres found four portability fixes, listed in
+background work between requests, so any timer would have to be Cloud Scheduler calling an endpoint, which is the tick
+(decision 62); cold starts of about a second. Neon's pooler runs in transaction mode, which is why the migration lock is
+transaction-scoped (decision 13). Running the suites on Postgres found four portability fixes, listed in
 [architecture.md](architecture.md#data-model). The setup is in [operations.md](../operator/operations.md).
 
 ## 22. One React app for every width
