@@ -64,6 +64,11 @@ pub struct HeapOverviewDto {
     /// Items the heap's list shows by default, before filters: open and in progress ones, as the list's
     /// `unfiltered_count` with the default view.
     pub open_count: u32,
+    /// `open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.
+    // Defaults so this client reads a server older than the total, which has none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub total_open_count: u32,
     /// The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
     // Defaults so this client reads a server older than heap trees, which has none.
     #[serde(default)]

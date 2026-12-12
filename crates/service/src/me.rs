@@ -1,7 +1,7 @@
 //! The signed-in user and what they can reach.
 
 use domain::audit::{AuditAction, AuditField, EntityType};
-use domain::heap::Heap;
+use domain::heap::{Heap, open_counts_with_below};
 use domain::team::{Role, Team};
 use domain::user::{DisplayName, ItemOpening, User};
 use domain::{HeapId, TeamId, Version};
@@ -47,6 +47,8 @@ pub struct HeapOverview {
     pub heap: Heap,
     /// Items its list shows by default, before filters: open and in progress ones.
     pub open_count: u32,
+    /// `open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.
+    pub total_open_count: u32,
 }
 
 impl Services {
@@ -69,10 +71,12 @@ impl Services {
             .map(|(team, role)| {
                 let (own, rest): (Vec<Heap>, Vec<Heap>) = heaps.drain(..).partition(|heap| heap.team_id == team.id);
                 heaps = rest;
+                let totals = open_counts_with_below(&own, &open_counts);
                 let heaps = own
                     .into_iter()
                     .map(|heap| HeapOverview {
                         open_count: open_counts.get(&heap.id).copied().unwrap_or(0),
+                        total_open_count: totals.get(&heap.id).copied().unwrap_or(0),
                         heap,
                     })
                     .collect();

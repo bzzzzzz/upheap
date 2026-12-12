@@ -17245,6 +17245,7 @@
             "type": "object",
             "required": [
               "open_count",
+              "total_open_count",
               "parent_id"
             ],
             "properties": {
@@ -17261,6 +17262,12 @@
                 ],
                 "format": "uuid",
                 "description": "The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent."
+              },
+              "total_open_count": {
+                "type": "integer",
+                "format": "int32",
+                "description": "`open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.",
+                "minimum": 0
               }
             }
           }

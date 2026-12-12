@@ -107,6 +107,7 @@ fn to_heap_overview_dto(overview: &HeapOverview) -> HeapOverviewDto {
     HeapOverviewDto {
         heap: HeapSummaryDto::from(&overview.heap),
         open_count: overview.open_count,
+        total_open_count: overview.total_open_count,
         parent_id: overview.heap.parent_id.map(|id| *id.as_uuid()),
     }
 }

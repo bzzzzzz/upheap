@@ -208,6 +208,28 @@ fn walk<'a>(start: HeapId, team_heaps: &'a [Heap], enter: &impl Fn(&Heap) -> boo
     found
 }
 
+/// For every heap of `team_heaps`, its own count from `own` (0 if missing) plus those of the active heaps below it, at
+/// every depth. Each active heap adds its count to every heap above it, so the cost is the heaps times the tree's
+/// depth ([`MAX_TREE_LEVELS`]). An archived heap adds nothing: the service keeps an active heap's parent active, so
+/// what is below an archived heap is archived too. A chain that repeats a heap ends there, as in `level`.
+pub fn open_counts_with_below(team_heaps: &[Heap], own: &HashMap<HeapId, u32>) -> HashMap<HeapId, u32> {
+    let count = |id: HeapId| own.get(&id).copied().unwrap_or(0);
+    let by_id: HashMap<HeapId, &Heap> = team_heaps.iter().map(|heap| (heap.id, heap)).collect();
+    let mut totals: HashMap<HeapId, u32> = team_heaps.iter().map(|heap| (heap.id, count(heap.id))).collect();
+    for heap in team_heaps.iter().filter(|heap| !heap.is_archived()) {
+        let mut seen = HashSet::from([heap.id]);
+        let mut parent = heap.parent_id;
+        while let Some(id) = parent
+            && seen.insert(id)
+            && let Some(total) = totals.get_mut(&id)
+        {
+            *total += count(heap.id);
+            parent = by_id.get(&id).and_then(|above| above.parent_id);
+        }
+    }
+    totals
+}
+
 /// A named place that may be useful for the heap's work, such as its repository or a dashboard: a one-line name of 1
 /// to 200 characters and an absolute `http` or `https` address, by the same rule as a run's links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,6 +429,35 @@ mod tests {
         let heaps = vec![heap(1, "A", Some(2)), heap(2, "B", Some(1))];
 
         expect_that!(ids(&descendants(id(1), &heaps)), elements_are![eq(&2)]);
+    }
+
+    #[gtest]
+    fn open_counts_with_below_add_the_active_heaps_below() {
+        // 1 > 2 > 3 > 4, 5 archived under 2 with 6 archived along with it, 7 on its own with nothing anywhere.
+        let mut heaps = vec![
+            heap(1, "Root", None),
+            heap(2, "A", Some(1)),
+            heap(3, "B", Some(2)),
+            heap(4, "C", Some(3)),
+            heap(5, "Old", Some(2)),
+            heap(6, "Under old", Some(5)),
+            heap(7, "Empty", None),
+        ];
+        heaps[4].archived_at = Some(Timestamp::from_millis(1).expect("valid"));
+        heaps[5].archived_at = Some(Timestamp::from_millis(1).expect("valid"));
+        heaps[5].archived_with_id = Some(id(5));
+        let own = HashMap::from([(id(1), 1), (id(2), 2), (id(4), 4), (id(5), 8), (id(6), 16)]);
+
+        let totals = open_counts_with_below(&heaps, &own);
+
+        // Its own and below; none of its own, items two levels down; a leaf; nothing anywhere.
+        expect_that!(totals[&id(1)], eq(7));
+        expect_that!(totals[&id(2)], eq(6));
+        expect_that!(totals[&id(3)], eq(4));
+        expect_that!(totals[&id(4)], eq(4));
+        expect_that!(totals[&id(7)], eq(0));
+        // The archived heaps add nothing above.
+        expect_that!(totals[&id(6)], eq(16));
     }
 
     #[gtest]
