@@ -101,6 +101,9 @@ async fn creates_an_issue_under_the_epic() -> Result<()> {
             parent_id: "10",
             summary: "Rotate",
             description: Some(description.clone()),
+            priority: Some("Highest"),
+            due_date: Some("2027-03-12".to_owned()),
+            labels: Some(vec!["a".to_owned(), "b-c".to_owned()]),
         })
         .await?;
 
@@ -116,6 +119,9 @@ async fn creates_an_issue_under_the_epic() -> Result<()> {
             "parent": { "id": "10" },
             "summary": "Rotate",
             "description": description,
+            "priority": { "name": "Highest" },
+            "duedate": "2027-03-12",
+            "labels": ["a", "b-c"],
         } })))
     );
     Ok(())
@@ -132,7 +138,7 @@ async fn edits_only_the_fields_given() -> Result<()> {
             &IssueEdit {
                 summary: Some("New"),
                 description: Some(Value::Null),
-                parent_id: None,
+                ..IssueEdit::default()
             },
         )
         .await?;
@@ -144,6 +150,74 @@ async fn edits_only_the_fields_given() -> Result<()> {
         body,
         some(eq(&json!({ "fields": { "summary": "New", "description": null } })))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn edits_priority_due_date_and_labels_and_clears_the_due_date() -> Result<()> {
+    let (client, fake) = client_for(204, "").await?;
+
+    client
+        .edit_issue(
+            "11",
+            &IssueEdit {
+                priority: Some("High"),
+                due_date: Some(None),
+                labels: Some(vec![]),
+                ..IssueEdit::default()
+            },
+        )
+        .await?;
+
+    let (_, _, body) = only_request(&fake)?;
+    expect_that!(
+        body,
+        some(eq(&json!({ "fields": {
+            "priority": { "name": "High" },
+            "duedate": null,
+            "labels": [],
+        } })))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_400_exposes_the_fields_it_names() -> Result<()> {
+    let body =
+        r#"{"errorMessages":[],"errors":{"priority":"Field 'priority' cannot be set.","labels":"No such field."}}"#;
+    let (client, _) = client_for(400, body).await?;
+
+    let error = client
+        .edit_issue("11", &IssueEdit::default())
+        .await
+        .err()
+        .context("expected an error")?;
+
+    expect_that!(
+        error.field_errors().keys().collect::<Vec<_>>(),
+        elements_are![eq(&"labels"), eq(&"priority")]
+    );
+    expect_that!(
+        error.to_string(),
+        contains_substring("priority: Field 'priority' cannot be set.")
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_load_reads_priority_due_date_and_labels() -> Result<()> {
+    let answer =
+        r#"{"id":"1","key":"PROJ-1","fields":{"priority":{"name":"High"},"duedate":"2027-03-12","labels":["x"]}}"#;
+    let (client, _) = client_for(200, answer).await?;
+
+    let issue = client.load_issue("PROJ-1", "priority,duedate,labels").await?;
+
+    expect_that!(issue.fields.priority.map(|p| p.name), some(eq("High")));
+    expect_that!(issue.fields.duedate, some(eq("2027-03-12")));
+    expect_that!(issue.fields.labels, some(elements_are![eq("x")]));
     Ok(())
 }
 
