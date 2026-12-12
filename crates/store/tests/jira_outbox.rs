@@ -82,6 +82,8 @@ async fn world() -> Result<World> {
         epic_id: "10001",
         project_id: "10000",
         issue_type: "Task",
+        priority_map: &BTreeMap::new(),
+        time_zone: None,
     };
     store::jira_links::upsert_heap_link(&db, &link, at(0)?).await?;
     Ok(World {
@@ -131,6 +133,7 @@ fn entry(world: &World, heap: &Heap, entity: (EntityType, Uuid), ms: i64) -> Res
         entity_id: entity.1,
         diff: serde_json::json!({}),
         run_id: None,
+        source: None,
         created_at: at(ms)?,
     })
 }
@@ -258,6 +261,8 @@ async fn an_unlinked_heap_marks_nothing_and_linking_again_revives_the_row() -> R
         epic_id: "10002",
         project_id: "10000",
         issue_type: "Bug",
+        priority_map: &BTreeMap::new(),
+        time_zone: None,
     };
     store::jira_links::upsert_heap_link(&world.db, &link, at(20)?).await?;
     insert_audit_entry(
@@ -289,6 +294,8 @@ async fn rows_of_held_heaps_are_left_out_of_the_read_and_counted() -> Result<()>
         epic_id: "10003",
         project_id: "10000",
         issue_type: "Task",
+        priority_map: &BTreeMap::new(),
+        time_zone: None,
     };
     store::jira_links::upsert_heap_link(&world.db, &link, at(0)?).await?;
     let held = insert_item(&world, &world.linked, "a1a1a").await?;

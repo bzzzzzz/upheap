@@ -13,6 +13,8 @@ pub struct Model {
     pub issue_type: String,
     pub last_pass_at: Option<i64>,
     pub last_error: Option<String>,
+    pub priority_map: Option<String>,
+    pub time_zone: Option<String>,
     pub unlinked_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,

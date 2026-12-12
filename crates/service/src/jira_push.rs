@@ -1,6 +1,6 @@
 //! The push to Jira, run by the `jira` tick job after the account check: each item that changed in a linked heap is
-//! made a child issue of the heap's epic, or brought up to date, and its status is moved to the category its state
-//! maps to.
+//! made a child issue of the heap's epic, or brought up to date (title, priority, due date, labels and a description
+//! that ends in a section generated from the item), and its status is moved to the category its state maps to.
 //!
 //! The job's lease is the only lock: no two pushes run at once, on any number of instances, so a row needs none of
 //! its own. A row is deleted only if its `changed_at` is still the value the pass read, so a change made while the
@@ -14,18 +14,23 @@
 //! link of the row it met it on, so the stall shows. It counts no attempt on that row, unless the `5xx` answered a
 //! write: a row whose own write always fails would otherwise head every pass for ever, so it counts, and leaves the
 //! pass after five. A refusal about the item itself (a `4xx`) counts an attempt and is stored on its link, and the
-//! pass goes on.
+//! pass goes on. A refusal that names only the priority, due date or labels (the project's screen lacks the field, or
+//! doesn't have the priority) isn't an item's failure: the write is sent again without them, the item counts as
+//! pushed, and the link's last error says what Jira won't take.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::HeapId;
+use domain::due::describe_due_date;
 use domain::heap::Heap;
-use domain::item::{Item, StateKind};
+use domain::item::{Item, ItemState, Need, StateKind};
 use domain::permission::Permission;
+use domain::step::StepState;
 use domain::user::Email;
+use jiff::tz::TimeZone;
 use store::StoreError;
 use store::jira_links::{HeapLink, IssueLink};
 use store::jira_outbox::OutboxRow;
@@ -46,6 +51,10 @@ const CALLS_FOR: Duration = Duration::from_secs(8);
 const CALLS_END: Duration = Duration::from_secs(18);
 /// The longest summary Jira takes, in characters.
 const MAX_SUMMARY_CHARS: usize = 255;
+/// The fields a refused write is sent again without, when they are the only ones Jira names.
+const SKIPPABLE_FIELDS: [&str; 3] = ["priority", "duedate", "labels"];
+/// The heading of the section the sync generates at the end of a description.
+const SECTION_HEADING: &str = "Synced from Upheap";
 
 /// What one pass did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,10 +108,51 @@ enum Flow {
 
 /// What became of a row.
 enum Handled {
-    /// The item is in Jira as it is here.
-    Pushed,
+    /// The item is in Jira as it is here, apart from what Jira refused to take, if anything.
+    Pushed(Option<Skipped>),
     /// Nothing is to be done for the item, and its row is gone.
     Dropped,
+}
+
+/// Fields Jira refused to take, which a write was sent again without.
+struct Skipped {
+    /// The fields, by Jira's IDs.
+    fields: Vec<String>,
+    /// Jira's messages about them.
+    messages: Vec<String>,
+}
+
+impl Skipped {
+    /// `Some` when `error` is a `400` that names fields and only among [`SKIPPABLE_FIELDS`].
+    fn of(error: &jira::JiraError) -> Option<Self> {
+        let errors = error.field_errors();
+        let only_skippable =
+            !errors.is_empty() && errors.keys().all(|field| SKIPPABLE_FIELDS.contains(&field.as_str()));
+        only_skippable.then(|| Self {
+            fields: errors.keys().cloned().collect(),
+            messages: errors.values().cloned().collect(),
+        })
+    }
+}
+
+impl Skipped {
+    fn names(&self, field: &str) -> bool {
+        self.fields.iter().any(|name| name == field)
+    }
+}
+
+/// What an item's issue should be, computed once per item and compared with what Jira has.
+struct Wanted {
+    summary: String,
+    priority: String,
+    /// `YYYY-MM-DD`, for an exact deadline.
+    due_date: Option<String>,
+    /// Sorted and without duplicates.
+    labels: Vec<String>,
+    /// The description: the context and the generated section.
+    markdown: String,
+    /// The hash of `markdown`.
+    hash: String,
 }
 
 /// The status category an item's state maps to, in Jira's words.
@@ -145,10 +195,16 @@ struct PassLink {
     link: HeapLink,
     /// Whether the owner still has access to the heap.
     usable: bool,
+    /// The address every item of the heap is under in the web app, such as `https://upheap.example/h/team/heap`;
+    /// empty when the link isn't usable.
+    item_base: String,
     pushed: u32,
     /// Rows deleted: pushed, or nothing to push.
     handled: u32,
     errored: bool,
+    /// The last "Jira won't take …" note of the pass: a field the project's screen lacks was left out of a write that
+    /// then went through. A warning, not an error: [`Pass::finish`] stores it only when no item of the heap failed.
+    skip_note: Option<String>,
 }
 
 /// One pass over the outbox.
@@ -244,14 +300,24 @@ impl Pass<'_> {
             self.summary.left += 1;
             return Ok(Flow::Continue);
         }
-        let link = link.link.clone();
-        match self.push_item(&item, &link, row).await {
-            Ok(Handled::Pushed) => {
+        let (link, item_base) = (link.link.clone(), link.item_base.clone());
+        match self.push_item(&item, &link, &item_base, row).await {
+            Ok(Handled::Pushed(skipped)) => {
                 self.summary.pushed += 1;
                 self.met(item.heap_id, |met| {
                     met.pushed += 1;
                     met.handled += 1;
                 });
+                if let Some(skipped) = skipped {
+                    let note = format!(
+                        "{}: Jira won't take {}: {}",
+                        self.name_of(&item).await?,
+                        skipped.fields.join(", "),
+                        skipped.messages.join("; ")
+                    );
+                    tracing::info!(item_id = %item.id, heap_id = %item.heap_id, %note, "left fields out of a Jira write");
+                    self.met(item.heap_id, |met| met.skip_note = Some(note));
+                }
                 Ok(Flow::Continue)
             }
             Ok(Handled::Dropped) => {
@@ -292,11 +358,7 @@ impl Pass<'_> {
         counts: bool,
     ) -> Result<(), PushError> {
         let db = &self.services.db;
-        let name = match store::jira_links::find_issue_link(db, item.id).await? {
-            Some(issue) => issue.issue_key,
-            None => item.key.to_string(),
-        };
-        let message = format!("{name}: {error}");
+        let message = format!("{}: {error}", self.name_of(item).await?);
         tracing::warn!(item_id = %item.id, heap_id = %item.heap_id, %message, "can't push an item to Jira");
         if counts {
             store::jira_outbox::record_attempt(db, item.id).await?;
@@ -304,6 +366,16 @@ impl Pass<'_> {
         store::jira_links::record_link_error(db, link.heap_id, &message).await?;
         self.met(item.heap_id, |met| met.errored = true);
         Ok(())
+    }
+
+    /// How a message about `item` names it: its issue's key, or its own key before it has an issue.
+    async fn name_of(&self, item: &Item) -> Result<String, StoreError> {
+        Ok(
+            match store::jira_links::find_issue_link(&self.services.db, item.id).await? {
+                Some(issue) => issue.issue_key,
+                None => item.key.to_string(),
+            },
+        )
     }
 
     /// The link of `heap_id`, read and checked the first time the pass meets it: `None` when the heap has none. When
@@ -324,7 +396,10 @@ impl Pass<'_> {
     async fn meet(&mut self, link: HeapLink) -> Result<(), StoreError> {
         let heap_id = link.heap_id;
         let usable = self.owner_has_access(&link).await?;
-        if !usable {
+        let mut item_base = String::new();
+        if usable {
+            item_base = self.item_base(heap_id).await?;
+        } else {
             store::jira_links::record_link_error(&self.services.db, heap_id, "the owner lost access to the heap")
                 .await?;
         }
@@ -333,12 +408,31 @@ impl Pass<'_> {
             Some(PassLink {
                 link,
                 usable,
+                item_base,
                 pushed: 0,
                 handled: 0,
                 errored: !usable,
+                skip_note: None,
             }),
         );
         Ok(())
+    }
+
+    /// The address the heap's items are under in the web app, built like the short link the CLI gives to a document.
+    async fn item_base(&self, heap_id: HeapId) -> Result<String, StoreError> {
+        let db = &self.services.db;
+        let heap = store::heaps::find_heap(db, heap_id)
+            .await?
+            .ok_or_else(|| StoreError::corrupt("jira_heap_links", &heap_id.to_string(), "the link has no heap"))?;
+        let team = store::teams::find_team(db, heap.team_id)
+            .await?
+            .ok_or_else(|| StoreError::corrupt("heaps", &heap_id.to_string(), "the heap's team is missing"))?;
+        Ok(format!(
+            "{}/h/{}/{}",
+            self.services.base_url().trim_end_matches('/'),
+            team.slug,
+            heap.slug
+        ))
     }
 
     /// The heaps met whose link can't be used this pass.
@@ -396,28 +490,73 @@ impl Pass<'_> {
         Ok(())
     }
 
+    /// What the item's issue should be, from the item, its tags and steps and the link's priority map and time zone.
+    async fn wanted(&self, item: &Item, link: &HeapLink, item_base: &str) -> Result<Wanted, StoreError> {
+        let db = &self.services.db;
+        // The name was checked when the link was stored, so one that doesn't resolve is a corrupt row.
+        let tz = match link.time_zone.as_deref() {
+            Some(name) => TimeZone::get(name).map_err(|error| {
+                StoreError::corrupt(
+                    "jira_heap_links",
+                    &link.heap_id.to_string(),
+                    format!("time_zone {name:?}: {error}"),
+                )
+            })?,
+            None => TimeZone::UTC,
+        };
+        let priority = link
+            .priority_map
+            .get(&item.need)
+            .map_or_else(|| default_priority(item.need), String::as_str)
+            .to_owned();
+        let due_date = item
+            .due
+            .filter(|due| due.firm)
+            .map(|due| due.at.to_jiff().to_zoned(tz.clone()).date().to_string());
+        let labels: BTreeSet<String> = store::tags::list_tags_in_heap(db, item.heap_id, &item.tags)
+            .await?
+            .iter()
+            .map(|tag| tag.name.as_str().split_whitespace().collect::<Vec<_>>().join("-"))
+            .collect();
+        let steps = store::steps::list_steps(db, item.id).await?;
+        let markdown = markdown(item, &steps, &tz, &format!("{item_base}/{}", item.key));
+        Ok(Wanted {
+            summary: cut_summary(item.title.as_str()).to_owned(),
+            priority,
+            due_date,
+            labels: labels.into_iter().collect(),
+            hash: sha256_hex(&markdown),
+            markdown,
+        })
+    }
+
     /// Brings the item's issue up to date, making it first if it has none, and deletes the row.
-    async fn push_item(&self, item: &Item, link: &HeapLink, row: &OutboxRow) -> Result<Handled, ItemError> {
+    async fn push_item(
+        &self,
+        item: &Item,
+        link: &HeapLink,
+        item_base: &str,
+        row: &OutboxRow,
+    ) -> Result<Handled, ItemError> {
         let db = &self.services.db;
         let client = &self.settings.client;
-        let summary = cut_summary(item.title.as_str());
-        let context = item.description.as_ref().map(|description| description.as_str());
-        let (issue_id, current) = match store::jira_links::find_issue_link(db, item.id).await? {
+        let (issue_id, current, skipped) = match store::jira_links::find_issue_link(db, item.id).await? {
             None if item.is_closed() => {
                 store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
                 return Ok(Handled::Dropped);
             }
             None => {
                 self.in_time()?;
-                let created = self.create_issue(item, link, summary, context).await?;
+                let wanted = self.wanted(item, link, item_base).await?;
+                let (created, skipped) = self.create_issue(item, link, wanted).await?;
                 self.in_time()?;
                 let issue = self.read(client.load_issue(&created, "status")).await?;
-                (created, issue.fields.status)
+                (created, issue.fields.status, skipped)
             }
             Some(issue_link) => {
                 self.in_time()?;
                 let issue = match self
-                    .read(client.load_issue(&issue_link.issue_id, "summary,status,parent"))
+                    .read(client.load_issue(&issue_link.issue_id, "summary,status,parent,priority,duedate,labels"))
                     .await
                 {
                     Ok(issue) => issue,
@@ -431,32 +570,33 @@ impl Pass<'_> {
                     }
                     Err(error) => return Err(error),
                 };
-                self.edit_issue(item, link, &issue_link, &issue, summary, context)
-                    .await?;
-                (issue_link.issue_id, issue.fields.status)
+                let wanted = self.wanted(item, link, item_base).await?;
+                let skipped = self.edit_issue(item, link, &issue_link, &issue, &wanted).await?;
+                (issue_link.issue_id, issue.fields.status, skipped)
             }
         };
         self.move_status(item, &issue_id, current).await?;
         store::jira_outbox::delete_if_unchanged(db, item.id, row.changed_at).await?;
-        Ok(Handled::Pushed)
+        Ok(Handled::Pushed(skipped))
     }
 
-    /// Makes the item's issue and stores that it became it; returns the issue's ID.
+    /// Makes the item's issue and stores that it became it; returns the issue's ID, and what Jira refused to take if
+    /// the issue was made without it.
     ///
-    /// The two steps run in a task of their own that this future only awaits. If the future is dropped between them
+    /// The steps run in a task of their own that this future only awaits. If the future is dropped between them
     /// (the job's timeout, or a caller that went away), the task still stores the link, so the next pass finds the
     /// issue and edits it instead of making a second one. The task may outlive the job's budget, though: the client
-    /// waits out up to two rate limits, so a create started just before the pass's deadline can take about 40 s. The
-    /// job therefore keeps its lease when it runs over, which ends 60 s after the budget, so no other run starts a
-    /// create for the same item meanwhile. A failure of the store itself, with the issue made, is the one case left
-    /// that makes a duplicate; the database being down at that moment is what it takes.
+    /// waits out up to two rate limits, so a create started just before the pass's deadline can take about 40 s, and
+    /// a refusal of the priority, due date or labels sends it once more. The job therefore keeps its lease when it
+    /// runs over, which ends 60 s after the budget, so no other run starts a create for the same item meanwhile. A
+    /// failure of the store itself, with the issue made, is the one case left that makes a duplicate; the database
+    /// being down at that moment is what it takes.
     async fn create_issue(
         &self,
         item: &Item,
         link: &HeapLink,
-        summary: &str,
-        context: Option<&str>,
-    ) -> Result<String, ItemError> {
+        wanted: Wanted,
+    ) -> Result<(String, Option<Skipped>), ItemError> {
         let client = Arc::clone(&self.settings.client);
         let db = self.services.db.clone();
         let now = self.services.now();
@@ -466,25 +606,43 @@ impl Pass<'_> {
             link.issue_type.clone(),
             link.epic_id.clone(),
         );
-        let (summary, context) = (summary.to_owned(), context.map(str::to_owned));
         tokio::spawn(async move {
-            let created = client
-                .create_issue(&jira::NewIssue {
-                    project_id: &project_id,
-                    issue_type: &issue_type,
-                    parent_id: &epic_id,
-                    summary: &summary,
-                    description: context.as_deref().map(jira::markdown_to_adf),
-                })
-                .await
-                .map_err(|error| ItemError::Jira { error, write: true })?;
+            let new_issue = jira::NewIssue {
+                project_id: &project_id,
+                issue_type: &issue_type,
+                parent_id: &epic_id,
+                summary: &wanted.summary,
+                description: Some(jira::markdown_to_adf(&wanted.markdown)),
+                priority: Some(&wanted.priority),
+                due_date: wanted.due_date.clone(),
+                labels: (!wanted.labels.is_empty()).then(|| wanted.labels.clone()),
+            };
+            let (created, skipped) = match client.create_issue(&new_issue).await {
+                Ok(created) => (created, None),
+                Err(error) => {
+                    let Some(skipped) = Skipped::of(&error) else {
+                        return Err(ItemError::Jira { error, write: true });
+                    };
+                    let without = jira::NewIssue {
+                        priority: new_issue.priority.filter(|_| !skipped.names("priority")),
+                        due_date: new_issue.due_date.clone().filter(|_| !skipped.names("duedate")),
+                        labels: new_issue.labels.clone().filter(|_| !skipped.names("labels")),
+                        ..new_issue
+                    };
+                    let created = client
+                        .create_issue(&without)
+                        .await
+                        .map_err(|error| ItemError::Jira { error, write: true })?;
+                    (created, Some(skipped))
+                }
+            };
             let issue_link = IssueLink {
                 issue_id: created.id.clone(),
                 issue_key: created.key,
-                description_hash: description_hash(context.as_deref()),
+                description_hash: Some(wanted.hash),
             };
             store::jira_links::insert_issue_link(&db, item_id, &issue_link, now).await?;
-            Ok::<_, ItemError>(created.id)
+            Ok::<_, ItemError>((created.id, skipped))
         })
         .await
         .map_err(|error| {
@@ -496,35 +654,70 @@ impl Pass<'_> {
         })?
     }
 
-    /// Writes what differs between the item and `issue`: the summary, the description (by the hash of the context
-    /// last written), and the parent when the heap was linked to another epic.
+    /// Writes what differs between `wanted` and `issue`: the summary, the priority, the due date, the labels (as a
+    /// set), the description (by the hash of the Markdown last written), and the parent when the heap was linked to
+    /// another epic. When Jira refuses only the priority, due date or labels, writes the rest and says what it
+    /// refused.
     async fn edit_issue(
         &self,
         item: &Item,
         link: &HeapLink,
         issue_link: &IssueLink,
         issue: &jira::Issue,
-        summary: &str,
-        context: Option<&str>,
-    ) -> Result<(), ItemError> {
-        let hash = description_hash(context);
-        let description_changed = hash != issue_link.description_hash;
+        wanted: &Wanted,
+    ) -> Result<Option<Skipped>, ItemError> {
+        let description_changed = issue_link.description_hash.as_deref() != Some(wanted.hash.as_str());
+        let have_labels: BTreeSet<&str> = issue.fields.labels.iter().flatten().map(String::as_str).collect();
+        let want_labels: BTreeSet<&str> = wanted.labels.iter().map(String::as_str).collect();
         let edit = jira::IssueEdit {
-            summary: (issue.fields.summary.as_deref() != Some(summary)).then_some(summary),
-            description: description_changed.then(|| context.map_or(serde_json::Value::Null, jira::markdown_to_adf)),
+            summary: (issue.fields.summary.as_deref() != Some(wanted.summary.as_str()))
+                .then_some(wanted.summary.as_str()),
+            description: description_changed.then(|| jira::markdown_to_adf(&wanted.markdown)),
             parent_id: (issue.fields.parent.as_ref().map(|parent| parent.id.as_str()) != Some(link.epic_id.as_str()))
                 .then_some(link.epic_id.as_str()),
+            priority: (issue.fields.priority.as_ref().map(|priority| priority.name.as_str())
+                != Some(wanted.priority.as_str()))
+            .then_some(wanted.priority.as_str()),
+            due_date: (issue.fields.duedate != wanted.due_date).then(|| wanted.due_date.clone()),
+            labels: (have_labels != want_labels).then(|| wanted.labels.clone()),
         };
         if edit.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         self.in_time()?;
-        self.write(self.settings.client.edit_issue(&issue.id, &edit)).await?;
+        let skipped = match self.write(self.settings.client.edit_issue(&issue.id, &edit)).await {
+            Ok(()) => None,
+            Err(error) => {
+                let refused = match &error {
+                    ItemError::Jira { error, .. } => Skipped::of(error),
+                    _ => None,
+                };
+                let Some(refused) = refused else {
+                    return Err(error);
+                };
+                let without = jira::IssueEdit {
+                    priority: edit.priority.filter(|_| !refused.names("priority")),
+                    due_date: edit.due_date.clone().filter(|_| !refused.names("duedate")),
+                    labels: edit.labels.clone().filter(|_| !refused.names("labels")),
+                    ..edit
+                };
+                if !without.is_empty() {
+                    self.in_time()?;
+                    self.write(self.settings.client.edit_issue(&issue.id, &without)).await?;
+                }
+                Some(refused)
+            }
+        };
         if description_changed {
-            store::jira_links::set_description_hash(&self.services.db, item.id, hash.as_deref(), self.services.now())
-                .await?;
+            store::jira_links::set_description_hash(
+                &self.services.db,
+                item.id,
+                Some(wanted.hash.as_str()),
+                self.services.now(),
+            )
+            .await?;
         }
-        Ok(())
+        Ok(skipped)
     }
 
     /// Moves the issue to a status of the category the item's state maps to, unless it is in one already. `current`
@@ -563,16 +756,21 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// For each link that fared well in this pass: records the pass when an item was pushed, and clears a stale
-    /// error when something was pushed or dropped and no row of the heap is left with failed attempts.
+    /// For each link that fared well in this pass: records the pass when an item was pushed. When no row of the heap
+    /// is left with failed attempts, stores the pass's skip note as the link's last error, or else clears a stale
+    /// error when something was pushed or dropped. A row that failed keeps its error showing over a note.
     async fn finish(&self) -> Result<(), StoreError> {
         let db = &self.services.db;
         for met in self.links.values().flatten().filter(|met| !met.errored) {
             if met.pushed > 0 {
                 store::jira_links::record_link_pass(db, met.link.heap_id, self.services.now()).await?;
             }
-            if met.handled > 0 && !store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
-                store::jira_links::clear_link_error(db, met.link.heap_id).await?;
+            if met.handled == 0 || store::jira_outbox::has_failing_rows_in_heap(db, met.link.heap_id).await? {
+                continue;
+            }
+            match &met.skip_note {
+                Some(note) => store::jira_links::record_link_error(db, met.link.heap_id, note).await?,
+                None => store::jira_links::clear_link_error(db, met.link.heap_id).await?,
             }
         }
         Ok(())
@@ -593,9 +791,59 @@ fn cut_summary(title: &str) -> &str {
     }
 }
 
-/// The SHA-256 in lowercase hex of the context Markdown written as the description; `None` for none.
-fn description_hash(context: Option<&str>) -> Option<String> {
-    context.map(sha256_hex)
+/// The Jira priority an item's need maps to when the link's priority map doesn't name one.
+const fn default_priority(need: Need) -> &'static str {
+    match need {
+        Need::Idea => "Lowest",
+        Need::NiceToHave => "Low",
+        Need::Expected => "Medium",
+        Need::Critical => "Highest",
+    }
+}
+
+/// The description to write: the item's context, then a rule and a section generated from the item, ending in the
+/// link `url` back to it. A line of the section is left out when the item has nothing for it.
+fn markdown(item: &Item, steps: &[domain::step::Step], tz: &TimeZone, url: &str) -> String {
+    let mut lines = Vec::new();
+    if let Some(effort) = item.effort {
+        lines.push(format!("- Effort: {}", effort.label()));
+    }
+    if let Some(impact) = item.impact {
+        lines.push(format!("- Impact: {}", impact.label()));
+    }
+    if let Some(due) = item.due.filter(|due| !due.firm) {
+        lines.push(format!("- Due: {}", describe_due_date(due, tz)));
+    }
+    if let ItemState::Blocked {
+        reason: Some(reason), ..
+    } = &item.state
+    {
+        lines.push(format!("- Blocked: {}", reason.as_str()));
+    }
+    if !steps.is_empty() {
+        lines.push("- Steps:".to_owned());
+        // In their order: `store::steps::list_steps` reads them by position.
+        for step in steps {
+            let title = step.title.as_str();
+            lines.push(match step.state {
+                StepState::Ticked => format!("  - \u{2611} {title}"),
+                StepState::Open => format!("  - \u{2610} {title}"),
+                StepState::Dropped => format!("  - ~~{title}~~"),
+            });
+        }
+    }
+    let mut markdown = String::new();
+    if let Some(context) = &item.description {
+        markdown.push_str(context.as_str());
+        markdown.push_str("\n\n");
+    }
+    markdown.push_str(&format!("---\n\n## {SECTION_HEADING}\n\n"));
+    if !lines.is_empty() {
+        markdown.push_str(&lines.join("\n"));
+        markdown.push_str("\n\n");
+    }
+    markdown.push_str(&format!("[Open in Upheap]({url})"));
+    markdown
 }
 
 #[cfg(test)]

@@ -1,15 +1,16 @@
 //! The Jira account the operator set the server up with: the check that its token works, and what the API shows of it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use domain::audit::{AuditAction, AuditField};
-use domain::item::StateKind;
+use domain::item::{Need, StateKind};
 use domain::jira::JiraCheckStatus;
 use domain::permission::Permission;
 use domain::user::Email;
 use domain::validation::Field;
 use domain::{Duration, HeapId, Timestamp, ValidationError};
+use jiff::tz::TimeZone;
 use serde_json::json;
 use store::jira_account::JiraAccount;
 use store::jira_links::NewHeapLink;
@@ -254,7 +255,9 @@ impl Services {
     /// pushed. The epic must exist for the server's account ([`ServiceError::JiraEpicNotFound`]) and be an epic
     /// ([`ServiceError::JiraNotAnEpic`]); any other Jira failure is [`ServiceError::JiraUnavailable`]. The issue type
     /// is checked for empty and too long ([`ValidationError`]); whether Jira knows it isn't checked here: an unknown
-    /// one shows as the first push's error. Writes a `jira_linked` entry. The view is the
+    /// one shows as the first push's error. The same holds for the names in `priority_map`, the priority names that
+    /// replace the defaults; they and the time zone (UTC when it has no IANA name) are stored on the link, and the
+    /// time zone is the one the push writes dates in. Writes a `jira_linked` entry. The view is the
     /// heap as `load_heap` shows it.
     pub async fn link_heap_to_jira_epic(
         &self,
@@ -262,6 +265,8 @@ impl Services {
         heap_id: HeapId,
         epic_key: &str,
         issue_type: Option<&str>,
+        priority_map: BTreeMap<Need, String>,
+        time_zone: &TimeZone,
     ) -> Result<HeapView, ServiceError> {
         let (settings, _) = self.authorize_jira_owner(&self.db, principal, heap_id).await?;
         let epic_key = epic_key.trim().to_uppercase();
@@ -310,6 +315,8 @@ impl Services {
             epic_id: &epic.id,
             project_id: &project.id,
             issue_type,
+            priority_map: &priority_map,
+            time_zone: time_zone.iana_name(),
         };
         store::jira_links::upsert_heap_link(&txn, &link, now).await?;
         // Linking again to what the heap is linked to changes nothing to record, but still marks the open items.

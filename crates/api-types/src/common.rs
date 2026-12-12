@@ -76,7 +76,7 @@ impl SizeDto {
 /// - `nice_to_have`: wanted, but nobody is waiting for it.
 /// - `expected`: someone is counting on it; skipping it lets them down.
 /// - `critical`: it has to happen; skipping it does real damage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = Need)]
 pub enum NeedDto {

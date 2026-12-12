@@ -1,6 +1,6 @@
 //! Reading the audit log: a heap's history and a team's history, or one entity's within them.
 
-use domain::audit::{AuditAction, EntityType};
+use domain::audit::{AuditAction, AuditSource, EntityType};
 use domain::text_diff::{DiffPiece, DiffPieceKind, WordDiff};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -315,6 +315,26 @@ pub struct AuditEntryDto {
     #[serde(default)]
     #[schema(required = true)]
     pub run: Option<AuditRunDto>,
+    /// Where the change came from: `jira` for one the Jira sync brought back; null for an ordinary change.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub source: Option<AuditSourceDto>,
+}
+
+/// Where a change came from, when not from a person or an agent in the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = AuditSource)]
+pub enum AuditSourceDto {
+    Jira,
+}
+
+impl From<AuditSource> for AuditSourceDto {
+    fn from(source: AuditSource) -> Self {
+        match source {
+            AuditSource::Jira => Self::Jira,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

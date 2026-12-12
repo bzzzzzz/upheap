@@ -378,6 +378,7 @@ impl TestApp {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
             review: None,
+            source: None,
         };
         let waiting = self.services.list_waiting_capped(principal, max_rows).await?;
         Ok((waiting.count, waiting.rows.len()))
@@ -390,6 +391,7 @@ impl TestApp {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
             review: None,
+            source: None,
         };
         let list = self
             .services
@@ -405,6 +407,7 @@ impl TestApp {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
             review: None,
+            source: None,
         };
         let found = self.services.search_items_capped(principal, text, max_rows).await?;
         Ok((found.rows.len(), found.truncated))
@@ -416,6 +419,7 @@ impl TestApp {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
             review: None,
+            source: None,
         };
         let mut pages = Vec::new();
         let mut after = None;
@@ -507,10 +511,11 @@ impl TestApp {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<TestResponse> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("time-zone", "Europe/Berlin");
+        let mut request = Request::builder().method(method).uri(path);
+        // Berlin, unless the test sends a time zone of its own.
+        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("time-zone")) {
+            request = request.header("time-zone", "Europe/Berlin");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }

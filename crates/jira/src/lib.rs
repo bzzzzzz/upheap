@@ -39,7 +39,12 @@ pub enum JiraError {
     #[error("Jira has no such resource, or the account can't see it (status 404)")]
     NotFound,
     #[error("Jira answered with status {status}{}", message_list(.messages))]
-    Status { status: u16, messages: Vec<String> },
+    Status {
+        status: u16,
+        messages: Vec<String>,
+        /// The fields Jira's answer names as wrong, by field ID, with its message for each; part of `messages`.
+        field_errors: BTreeMap<String, String>,
+    },
     #[error("can't reach Jira")]
     Transport(#[source] reqwest::Error),
     #[error("Jira's answer can't be read")]
@@ -64,6 +69,19 @@ impl JiraError {
     /// before.
     pub fn is_server_error(&self) -> bool {
         matches!(self, Self::Status { status, .. } if *status >= 500)
+    }
+
+    /// The fields a `400` names as wrong, by field ID, with Jira's message for each; empty for any other failure.
+    pub fn field_errors(&self) -> &BTreeMap<String, String> {
+        static NONE: BTreeMap<String, String> = BTreeMap::new();
+        match self {
+            Self::Status {
+                status: 400,
+                field_errors,
+                ..
+            } => field_errors,
+            _ => &NONE,
+        }
     }
 }
 
@@ -154,6 +172,15 @@ impl Client {
         if let Some(description) = &issue.description {
             fields["description"] = description.clone();
         }
+        if let Some(priority) = issue.priority {
+            fields["priority"] = json!({ "name": priority });
+        }
+        if let Some(due_date) = &issue.due_date {
+            fields["duedate"] = json!(due_date);
+        }
+        if let Some(labels) = &issue.labels {
+            fields["labels"] = json!(labels);
+        }
         let body = json!({ "fields": fields });
         let response = self.send(Method::POST, &["issue"], &[], Some(&body)).await?;
         response.json().await.map_err(JiraError::Body)
@@ -170,6 +197,15 @@ impl Client {
         }
         if let Some(parent_id) = edit.parent_id {
             fields.insert("parent".to_owned(), json!({ "id": parent_id }));
+        }
+        if let Some(priority) = edit.priority {
+            fields.insert("priority".to_owned(), json!({ "name": priority }));
+        }
+        if let Some(due_date) = &edit.due_date {
+            fields.insert("duedate".to_owned(), json!(due_date));
+        }
+        if let Some(labels) = &edit.labels {
+            fields.insert("labels".to_owned(), json!(labels));
         }
         let body = json!({ "fields": fields });
         self.send(Method::PUT, &["issue", id], &[], Some(&body)).await?;
@@ -264,13 +300,13 @@ impl Client {
                     let messages = body
                         .error_messages
                         .into_iter()
-                        .chain(
-                            body.errors
-                                .into_iter()
-                                .map(|(field, message)| format!("{field}: {message}")),
-                        )
+                        .chain(body.errors.iter().map(|(field, message)| format!("{field}: {message}")))
                         .collect();
-                    return Err(JiraError::Status { status: code, messages });
+                    return Err(JiraError::Status {
+                        status: code,
+                        messages,
+                        field_errors: body.errors,
+                    });
                 }
             }
         }
@@ -293,6 +329,16 @@ pub struct IssueFields {
     #[serde(rename = "issuetype")]
     pub issue_type: Option<IssueType>,
     pub project: Option<IssueRef>,
+    pub priority: Option<NamedRef>,
+    /// `YYYY-MM-DD`.
+    pub duedate: Option<String>,
+    pub labels: Option<Vec<String>>,
+}
+
+/// Something Jira knows by name, such as a priority.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct NamedRef {
+    pub name: String,
 }
 
 /// Another issue or a project, by ID.
@@ -334,6 +380,11 @@ pub struct NewIssue<'a> {
     pub summary: &'a str,
     /// An ADF document, or none.
     pub description: Option<Value>,
+    /// The priority's name.
+    pub priority: Option<&'a str>,
+    /// `YYYY-MM-DD`.
+    pub due_date: Option<String>,
+    pub labels: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -349,11 +400,22 @@ pub struct IssueEdit<'a> {
     /// An ADF document, or `Value::Null` to clear it.
     pub description: Option<Value>,
     pub parent_id: Option<&'a str>,
+    /// The priority's name.
+    pub priority: Option<&'a str>,
+    /// `YYYY-MM-DD`, or `Some(None)` to clear the due date.
+    pub due_date: Option<Option<String>>,
+    /// The whole set of labels, replacing the issue's.
+    pub labels: Option<Vec<String>>,
 }
 
 impl IssueEdit<'_> {
     pub fn is_empty(&self) -> bool {
-        self.summary.is_none() && self.description.is_none() && self.parent_id.is_none()
+        self.summary.is_none()
+            && self.description.is_none()
+            && self.parent_id.is_none()
+            && self.priority.is_none()
+            && self.due_date.is_none()
+            && self.labels.is_none()
     }
 }
 

@@ -81,6 +81,15 @@ coded_enum! {
 }
 
 coded_enum! {
+    /// Where a change came from, when it wasn't made by a person or an agent in the app.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum AuditSource {
+        /// Brought back by the Jira sync.
+        Jira = "jira",
+    }
+}
+
+coded_enum! {
     /// The kind of entity an audit entry is about.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum EntityType {

@@ -555,6 +555,7 @@ impl Services {
             user_id,
             run: None,
             review: None,
+            source: None,
         })
     }
 
@@ -591,6 +592,7 @@ impl Services {
                 user_id,
                 run: None,
                 review: None,
+                source: None,
             };
             let ended_sign_ins = self.end_sign_ins(&txn, user_id, None, None, now).await?;
             // Also with nothing live: an account that can't sign in keeps no item held by its agent.

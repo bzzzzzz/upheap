@@ -8894,7 +8894,7 @@
         "tags": [
           "jira"
         ],
-        "summary": "Links the heap to a Jira epic, or moves its link to another epic, and answers with the heap. The epic must exist\nfor the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a\nchild issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira\naccount belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked\nbefore are reused, not made again.",
+        "summary": "Links the heap to a Jira epic, or moves its link to another epic, and answers with the heap. The epic must exist\nfor the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a\nchild issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira\naccount belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked\nbefore are reused, not made again. Dates written to Jira (the due date, a loose due in the description) use the\nrequest's time zone, UTC when it has none.",
         "operationId": "link_heap",
         "parameters": [
           {
@@ -8916,6 +8916,18 @@
               "type": "string"
             },
             "example": "backlog"
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -15432,7 +15444,8 @@
           "entity",
           "changes",
           "diff",
-          "run"
+          "run",
+          "source"
         ],
         "properties": {
           "action": {
@@ -15486,6 +15499,17 @@
                 "description": "The run an agent made the change in; null for a person's own change."
               }
             ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AuditSource",
+                "description": "Where the change came from: `jira` for one the Jira sync brought back; null for an ordinary change."
+              }
+            ]
           }
         }
       },
@@ -15534,6 +15558,13 @@
             ]
           }
         }
+      },
+      "AuditSource": {
+        "type": "string",
+        "description": "Where a change came from, when not from a person or an agent in the app.",
+        "enum": [
+          "jira"
+        ]
       },
       "AuditTextDiff": {
         "type": "object",
@@ -19094,6 +19125,26 @@
               "null"
             ],
             "description": "The name of the issue type new child issues get; `Task` when left out. It isn't checked here: a wrong one shows\nas the first push's `last_error`."
+          },
+          "priority_map": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The Jira priority name to write for each need, replacing the default of that need (`idea` Lowest, `nice_to_have`\nLow, `expected` Medium, `critical` Highest); the needs left out keep theirs. Not checked here: a name the\nproject lacks shows as Jira's refusal in `last_error`. Linking again without it goes back to the defaults.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string",
+              "description": "How much an item is needed: what happens if it never gets done, from least to most.\n\n- `idea`: kept so it isn't forgotten; nothing is lost if it never happens.\n- `nice_to_have`: wanted, but nobody is waiting for it.\n- `expected`: someone is counting on it; skipping it lets them down.\n- `critical`: it has to happen; skipping it does real damage.",
+              "enum": [
+                "idea",
+                "nice_to_have",
+                "expected",
+                "critical"
+              ]
+            }
           }
         },
         "additionalProperties": false

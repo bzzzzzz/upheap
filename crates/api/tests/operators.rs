@@ -208,6 +208,7 @@ async fn turning_an_account_off_ends_every_sign_in_and_blocks_the_next_one() -> 
                 user_id: domain::UserId::from_uuid(bo_id.parse()?),
                 run: None,
                 review: None,
+                source: None,
             },
             None,
             50,
@@ -522,6 +523,7 @@ async fn a_reset_link_is_refused_while_only_the_provider_signs_people_in() -> Re
                 user_id: domain::UserId::from_uuid(user_id(&app, &admin).await?.parse()?),
                 run: None,
                 review: None,
+                source: None,
             },
             domain::UserId::from_uuid(bo_id.parse()?),
         )

@@ -106,6 +106,7 @@ pub(crate) async fn effective_agent_heaps(
         user_id,
         run: None,
         review: None,
+        source: None,
     };
     let mut counted = Vec::new();
     for &heap_id in stored {
@@ -835,6 +836,7 @@ impl Services {
             user_id: holder,
             run: None,
             review: None,
+            source: None,
         };
         self.take_back_turn(txn, heap, holder, turn, TakeBackWhy::AgentHeapRemoved, now)
             .await

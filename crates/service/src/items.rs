@@ -1477,6 +1477,7 @@ impl Services {
             entity_id: *item_id.as_uuid(),
             diff,
             run_id: principal.run,
+            source: principal.source,
             created_at: now,
         }
     }

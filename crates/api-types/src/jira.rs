@@ -1,8 +1,12 @@
 //! The Jira account the server is set up with (`/jira`), and a heap's link to a Jira epic.
 
+use std::collections::BTreeMap;
+
 use domain::jira::JiraCheckStatus;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::common::NeedDto;
 
 /// The Jira site the server is set up with and how its account was last checked.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -99,6 +103,11 @@ pub struct LinkJiraEpicRequestDto {
     /// as the first push's `last_error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_type: Option<String>,
+    /// The Jira priority name to write for each need, replacing the default of that need (`idea` Lowest, `nice_to_have`
+    /// Low, `expected` Medium, `critical` Highest); the needs left out keep theirs. Not checked here: a name the
+    /// project lacks shows as Jira's refusal in `last_error`. Linking again without it goes back to the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_map: Option<BTreeMap<NeedDto, String>>,
 }
 
 /// What a sync pushed.

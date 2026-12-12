@@ -896,3 +896,51 @@ async fn a_task_created_directly_says_so_in_its_creation_entry() -> Result<()> {
     expect_that!(entries[0].1["kind"], eq(&json!("task")));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn an_entry_made_for_the_jira_sync_says_so_and_an_ordinary_one_doesnt() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    let item = app.new_item(&session, &heap, json!({ "title": "Rotate keys" })).await?;
+    let id = item["id"].as_str().context("no id")?;
+    let (_, user) = team_and_user(&app, &session).await?;
+    let from_jira = service::Principal {
+        user_id: domain::UserId::from_uuid(user.parse()?),
+        run: None,
+        review: None,
+        source: Some(domain::audit::AuditSource::Jira),
+    };
+    let patch = domain::item::ItemPatch {
+        title: Some(domain::item::Title::parse("Rotate all keys")?),
+        ..domain::item::ItemPatch::default()
+    };
+    app.clock.advance(domain::Duration::from_millis(1));
+
+    // Act
+    app.services
+        .update_item(
+            from_jira,
+            domain::ItemId::from_uuid(id.parse()?),
+            patch,
+            domain::Version::new(1),
+        )
+        .await?;
+    let history = app
+        .send(
+            Method::GET,
+            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
+            Some(&session),
+            None,
+        )
+        .await?;
+
+    // Assert
+    expect_that!(history.status, eq(StatusCode::OK));
+    expect_that!(history.body["entries"][0]["action"], eq(&json!("item_updated")));
+    expect_that!(history.body["entries"][0]["source"], eq(&json!("jira")));
+    expect_that!(history.body["entries"][1]["action"], eq(&json!("item_created")));
+    expect_that!(history.body["entries"][1]["source"], eq(&Value::Null));
+    Ok(())
+}

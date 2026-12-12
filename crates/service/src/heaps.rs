@@ -904,6 +904,7 @@ impl Services {
             entity_id: *heap.id.as_uuid(),
             diff,
             run_id: None,
+            source: principal.source,
             created_at: now,
         }
     }
