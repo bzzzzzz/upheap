@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use domain::{CommentId, Timestamp};
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 use crate::StoreError;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
@@ -69,11 +69,18 @@ pub async fn list_linked_comments(
     Ok(linked)
 }
 
-/// Whether the Jira comment `jira_comment_id` has a link, in either direction.
-pub async fn has_jira_comment_link(db: &impl ConnectionTrait, jira_comment_id: &str) -> Result<bool, StoreError> {
-    Ok(jira_comment_links::Entity::find()
-        .filter(jira_comment_links::Column::JiraCommentId.eq(jira_comment_id))
-        .count(db)
-        .await?
-        > 0)
+/// Those of `jira_comment_ids` that have a link, in either direction.
+pub async fn list_linked_jira_comments(
+    db: &impl ConnectionTrait,
+    jira_comment_ids: &[String],
+) -> Result<HashSet<String>, StoreError> {
+    let mut linked = HashSet::new();
+    for chunk in jira_comment_ids.chunks(IN_LIST_CHUNK) {
+        let rows = jira_comment_links::Entity::find()
+            .filter(jira_comment_links::Column::JiraCommentId.is_in(chunk.iter().cloned()))
+            .all(db)
+            .await?;
+        linked.extend(rows.into_iter().map(|row| row.jira_comment_id));
+    }
+    Ok(linked)
 }

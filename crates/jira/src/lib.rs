@@ -270,10 +270,10 @@ impl Client {
         response.json().await.map_err(JiraError::Body)
     }
 
-    /// `POST /rest/api/3/search/jql`: one page of the issues `jql` finds, by ID and key. Pass the previous page's
+    /// `POST /rest/api/3/search/jql`: one page of the issues `jql` finds, by ID and update time. Pass the previous page's
     /// `next_page_token` for the next one.
     pub async fn search_issues(&self, jql: &str, next_page_token: Option<&str>) -> Result<SearchPage, JiraError> {
-        let mut body = json!({ "jql": jql, "fields": ["id"], "maxResults": 5000 });
+        let mut body = json!({ "jql": jql, "fields": ["updated"], "maxResults": 5000 });
         if let Some(token) = next_page_token {
             body["nextPageToken"] = json!(token);
         }
@@ -500,8 +500,9 @@ pub struct JiraComment {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Author {
-    #[serde(rename = "displayName")]
-    pub display_name: String,
+    /// Missing for some accounts (an app, a user whose name is hidden): "Unknown" then.
+    #[serde(default, rename = "displayName")]
+    pub display_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -521,5 +522,20 @@ pub struct SearchPage {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct FoundIssue {
     pub id: String,
-    pub key: String,
+    #[serde(default)]
+    fields: FoundFields,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+struct FoundFields {
+    #[serde(default)]
+    updated: Option<String>,
+}
+
+impl FoundIssue {
+    /// When the issue was last updated, as Jira writes it (`2026-12-11T10:00:00.000+0000`); `None` when the answer
+    /// had none.
+    pub fn updated(&self) -> Option<&str> {
+        self.fields.updated.as_deref()
+    }
 }
