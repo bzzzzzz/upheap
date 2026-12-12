@@ -96,6 +96,12 @@ cargo deny check advisories sources && (cd web && npm audit --omit=dev --audit-l
 CI runs the same tests with [cargo-nextest](https://nexte.st) (`.github/workflows/ci.yml`), which runs the test
 binaries in parallel. `cargo test` runs the same tests.
 
+The full `cargo test --workspace` builds about 170 test binaries and takes well over 10 minutes on a laptop. While
+working, run the tests of what you changed, such as `cargo test -p api --test jira_sync` or
+`cargo test -p service --lib`. Run the full suite once at the end, in the background with its output in a file, then
+look for `^test result` and `FAILED`. Don't start a second cargo command in the same checkout while it runs: they
+share the build lock and the CPU.
+
 End-to-end tests of the golden paths, in Chromium. Playwright builds the web app and starts the server on port 8139
 with an in-memory database:
 
