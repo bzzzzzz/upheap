@@ -339,6 +339,11 @@ and use cases. **Operations** are functions that do one job and return a result.
 7. **Focus moves after a render, never on a timer.** After a dialog, sheet, menu or form closes, move focus with
    `useFocusAfterRender` (or an effect keyed on the state that brings the target), not with `setTimeout` or a guessed
    number of animation frames: those race React Aria's own focus restore, and lose on a slow machine.
+8. **To change a shared class string, override with the same variant, not just a later class.** There is no
+   tailwind-merge, so when two utilities set the same property, their order in Tailwind's generated CSS decides,
+   not their order in `className`: `${rowClass} rounded-none` keeps `rowClass`'s `rounded-xl` below `sm`. Match
+   each variant the shared string uses (`max-sm:rounded-none sm:rounded-none`), use `!`, or give the place its own
+   class string.
 
 #### Tests
 
