@@ -88,6 +88,7 @@ mod m20270122_000082_tick_and_jira_account;
 mod m20270123_000083_jira_links;
 mod m20270124_000084_jira_fields;
 mod m20270125_000085_jira_comments;
+mod m20270126_000086_jira_description_hashes;
 
 pub struct Migrator;
 
@@ -180,6 +181,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270123_000083_jira_links::Migration),
             Box::new(m20270124_000084_jira_fields::Migration),
             Box::new(m20270125_000085_jira_comments::Migration),
+            Box::new(m20270126_000086_jira_description_hashes::Migration),
         ]
     }
 }
