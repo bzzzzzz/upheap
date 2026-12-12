@@ -1,6 +1,8 @@
 //! A fake Jira Cloud site: an axum server on a free local port that keeps issues in memory. It answers
 //! `GET /rest/api/3/myself` with the status and delay the test sets, and the issue calls the server makes: get,
-//! create, edit, and the transitions to To Do, In Progress and Done (whose screen has a resolution field). A test can
+//! create, edit, the transitions to To Do, In Progress and Done (whose screen has a resolution field), the comments of an
+//! issue (one page, listed and added), and a search that finds the child issues of an epic and ignores the rest of its
+//! query. A test can
 //! make every issue call answer one status, take its time over creating, or refuse one issue's writes with `400`
 //! or `403`.
 
@@ -27,6 +29,23 @@ pub const PROJECT_ID: &str = "10000";
 /// The issue types a site has. Creating an issue of another is refused.
 const ISSUE_TYPES: [&str; 2] = ["Task", "Bug"];
 
+/// A comment as the fake keeps it.
+#[derive(Clone, Debug)]
+pub struct FakeComment {
+    pub id: String,
+    /// The author's display name.
+    pub author: String,
+    /// The ADF document.
+    pub body: Value,
+}
+
+impl FakeComment {
+    /// The body as Markdown.
+    pub fn markdown(&self) -> String {
+        jira::adf_to_markdown(&self.body)
+    }
+}
+
 /// An issue as the fake keeps it.
 #[derive(Clone, Debug)]
 pub struct FakeIssue {
@@ -45,6 +64,10 @@ pub struct FakeIssue {
     /// `YYYY-MM-DD`.
     pub duedate: Option<String>,
     pub labels: Vec<String>,
+    pub comments: Vec<FakeComment>,
+    /// When it was last updated, as Jira writes it (`2026-12-11T10:00:00.000+0000`). Set when it is made, and by
+    /// [`FakeJira::set_updated`]; the fake doesn't move it on its own writes.
+    pub updated: String,
     pub resolution: Option<String>,
     /// How many writes it took: creating, editing and transitioning.
     pub writes: u32,
@@ -84,12 +107,15 @@ struct Shared {
     /// The fields a create or an edit that sets one of them is refused for, with `400` and Jira's field errors.
     refused_fields: Mutex<Vec<String>>,
     issues: Mutex<Issues>,
+    /// The JQL of each search, oldest first.
+    searches: Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
 struct Issues {
     by_id: BTreeMap<String, FakeIssue>,
     last_id: u32,
+    last_comment_id: u32,
 }
 
 impl Issues {
@@ -97,6 +123,20 @@ impl Issues {
         self.by_id
             .get(key_or_id)
             .or_else(|| self.by_id.values().find(|issue| issue.key == key_or_id))
+    }
+
+    /// Adds a comment to the issue with `key_or_id` and returns its ID. The caller has checked the issue exists.
+    fn push_comment(&mut self, key_or_id: &str, author: &str, body: Value) -> String {
+        self.last_comment_id += 1;
+        let id = (20_000 + self.last_comment_id).to_string();
+        if let Some(issue) = self.find_mut(key_or_id) {
+            issue.comments.push(FakeComment {
+                id: id.clone(),
+                author: author.to_owned(),
+                body,
+            });
+        }
+        id
     }
 
     fn find_mut(&mut self, key_or_id: &str) -> Option<&mut FakeIssue> {
@@ -118,6 +158,8 @@ impl Issues {
             priority: None,
             duedate: None,
             labels: Vec::new(),
+            comments: Vec::new(),
+            updated: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(),
             resolution: None,
             writes: 0,
             edits: Vec::new(),
@@ -412,6 +454,65 @@ async fn transition_issue(
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn list_comments(State(shared): Fake, Path(id): Path<String>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let issues = shared.issues();
+    let Some(issue) = issues.find(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let comments: Vec<Value> = issue
+        .comments
+        .iter()
+        .map(|comment| json!({ "id": comment.id, "author": { "displayName": comment.author }, "body": comment.body }))
+        .collect();
+    axum::Json(json!({ "comments": comments, "total": comments.len() })).into_response()
+}
+
+async fn add_comment(State(shared): Fake, Path(id): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let mut issues = shared.issues();
+    let Some(key) = issues.find(&id).map(|issue| issue.key.clone()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let created = issues.push_comment(&key, DISPLAY_NAME, body["body"].clone());
+    (StatusCode::CREATED, axum::Json(json!({ "id": created }))).into_response()
+}
+
+/// Finds the child issues of the epic named by `parent = <id>` in the query, the oldest update first, whatever else
+/// the query says (the `updated` window is ignored, so a test shows what the poll's dedup does). Answers each issue's
+/// `updated`.
+async fn search_issues(State(shared): Fake, axum::Json(body): axum::Json<Value>) -> Response {
+    if let Some(refused) = issue_calls_refused(&shared) {
+        return refused;
+    }
+    let jql = body["jql"].as_str().unwrap_or_default();
+    let parent = jql
+        .strip_prefix("parent = ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_default();
+    shared
+        .searches
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(jql.to_owned());
+    let issues = shared.issues();
+    let mut children: Vec<&FakeIssue> = issues
+        .by_id
+        .values()
+        .filter(|issue| issue.parent.as_deref() == Some(parent))
+        .collect();
+    children.sort_by(|a, b| a.updated.cmp(&b.updated));
+    let found: Vec<Value> = children
+        .into_iter()
+        .map(|issue| json!({ "id": issue.id, "fields": { "updated": issue.updated } }))
+        .collect();
+    axum::Json(json!({ "issues": found })).into_response()
+}
+
 impl FakeJira {
     pub async fn start() -> Result<Self> {
         let shared = Arc::new(Shared::default());
@@ -423,6 +524,8 @@ impl FakeJira {
                 "/rest/api/3/issue/{id}/transitions",
                 get(list_transitions).post(transition_issue),
             )
+            .route("/rest/api/3/issue/{id}/comment", get(list_comments).post(add_comment))
+            .route("/rest/api/3/search/jql", post(search_issues))
             .with_state(shared.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let site = format!("http://{}/", listener.local_addr()?);
@@ -579,6 +682,37 @@ impl FakeJira {
             .with_context(|| format!("the fake has no issue {key}"))?
             .labels
             .push(label.to_owned());
+        Ok(())
+    }
+
+    /// Adds a comment by `author` with `text` to the issue with `key`, as a colleague in Jira would.
+    pub fn add_comment_by(&self, key: &str, author: &str, text: &str) -> Result<()> {
+        let body = jira::markdown_to_adf(text);
+        let mut issues = self.shared.issues();
+        issues
+            .find(key)
+            .with_context(|| format!("the fake has no issue {key}"))?;
+        issues.push_comment(key, author, body);
+        Ok(())
+    }
+
+    /// The JQL of the last search, if there was one.
+    pub fn last_search(&self) -> Option<String> {
+        self.shared
+            .searches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .cloned()
+    }
+
+    /// Sets when the issue with `key` was last updated, as Jira writes it.
+    pub fn set_updated(&self, key: &str, updated: &str) -> Result<()> {
+        let mut issues = self.shared.issues();
+        issues
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .updated = updated.to_owned();
         Ok(())
     }
 

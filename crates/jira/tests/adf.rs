@@ -1,7 +1,7 @@
 //! Markdown to ADF: each supported construct, then nesting and the one mark rule that bites.
 
 use googletest::prelude::*;
-use jira::markdown_to_adf;
+use jira::{adf_to_markdown, markdown_to_adf};
 use serde_json::{Value, json};
 
 fn doc(content: Value) -> Value {
@@ -237,4 +237,129 @@ fn a_text_node_never_has_two_marks_of_a_type() {
             json!([{ "type": "link", "attrs": { "href": "https://example.com/page" } }])
         )]))])))
     );
+}
+
+#[gtest]
+fn reads_each_node_and_mark_as_markdown() {
+    let link = json!([{ "type": "link", "attrs": { "href": "https://example.com/x" } }]);
+    let cases = [
+        ("no content", doc(json!([])), ""),
+        (
+            "paragraphs are separated by a blank line",
+            doc(json!([
+                paragraph(json!([text("one")])),
+                paragraph(json!([text("two")]))
+            ])),
+            "one\n\ntwo",
+        ),
+        (
+            "a heading",
+            doc(json!([{ "type": "heading", "attrs": { "level": 2 }, "content": [text("Plan")] }])),
+            "## Plan",
+        ),
+        (
+            "strong, em, strike, code and a link",
+            doc(json!([paragraph(json!([
+                marked("a", json!([{ "type": "strong" }])),
+                text(" "),
+                marked("b", json!([{ "type": "em" }])),
+                text(" "),
+                marked("c", json!([{ "type": "strike" }])),
+                text(" "),
+                marked("d", json!([{ "type": "code" }])),
+                text(" "),
+                marked("e", link),
+            ]))])),
+            "**a** *b* ~~c~~ `d` [e](https://example.com/x)",
+        ),
+        (
+            "space inside a mark moves outside it",
+            doc(json!([paragraph(json!([
+                marked("bold ", json!([{ "type": "strong" }])),
+                text("x")
+            ]))])),
+            "**bold** x",
+        ),
+        (
+            "a hard break",
+            doc(json!([paragraph(
+                json!([text("a"), { "type": "hardBreak" }, text("b")])
+            )])),
+            "a  \nb",
+        ),
+        (
+            "a bullet list and an ordered list from 3",
+            doc(json!([
+                { "type": "bulletList", "content": [
+                    { "type": "listItem", "content": [paragraph(json!([text("a")]))] },
+                    { "type": "listItem", "content": [paragraph(json!([text("b")]))] },
+                ] },
+                { "type": "orderedList", "attrs": { "order": 3 }, "content": [
+                    { "type": "listItem", "content": [paragraph(json!([text("c")]))] },
+                ] },
+            ])),
+            "- a\n- b\n\n3. c",
+        ),
+        (
+            "a nested list is indented under its item",
+            doc(
+                json!([{ "type": "bulletList", "content": [{ "type": "listItem", "content": [
+                paragraph(json!([text("a")])),
+                { "type": "bulletList", "content": [
+                    { "type": "listItem", "content": [paragraph(json!([text("b")]))] },
+                ] },
+            ] }] }]),
+            ),
+            "- a\n  - b",
+        ),
+        (
+            "a code block with its language",
+            doc(json!([{
+                "type": "codeBlock",
+                "attrs": { "language": "rust" },
+                "content": [text("fn main() {}")],
+            }])),
+            "```rust\nfn main() {}\n```",
+        ),
+        (
+            "a block quote and a rule",
+            doc(json!([
+                { "type": "blockquote", "content": [paragraph(json!([text("a")])), paragraph(json!([text("b")]))] },
+                { "type": "rule" },
+            ])),
+            "> a\n>\n> b\n\n---",
+        ),
+        (
+            "a mention, an emoji and an inline card",
+            doc(json!([paragraph(json!([
+                { "type": "mention", "attrs": { "text": "@Ada" } },
+                text(" "),
+                { "type": "mention", "attrs": { "text": "Bob" } },
+                text(" "),
+                { "type": "emoji", "attrs": { "shortName": ":tada:", "text": "🎉" } },
+                { "type": "emoji", "attrs": { "shortName": ":smile:" } },
+                text(" "),
+                { "type": "inlineCard", "attrs": { "url": "https://example.com/c" } },
+            ]))])),
+            "@Ada @Bob 🎉:smile: https://example.com/c",
+        ),
+        (
+            "an unknown node is its content, or nothing",
+            doc(json!([
+                { "type": "panel", "content": [paragraph(json!([text("inside")]))] },
+                { "type": "mediaSingle" },
+            ])),
+            "inside",
+        ),
+    ];
+    for (name, adf, expected) in cases {
+        expect_that!(adf_to_markdown(&adf), eq(expected), "{name}");
+    }
+}
+
+#[gtest]
+fn reads_back_what_markdown_to_adf_writes() {
+    let markdown = "# Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n> quoted";
+
+    expect_that!(adf_to_markdown(&markdown_to_adf(markdown)), eq(markdown));
 }

@@ -102,8 +102,8 @@ scheduler's log shows it. The jobs share about 40 seconds, under Cloud Run's req
 2. For each item: reads it, creates its issue or updates it, writing only the fields that differ from what Jira
    has, so an unchanged item makes no Jira write. Then deletes the outbox row if nothing changed it meanwhile (its
    `changed_at` is compared), or counts the attempt when the push failed.
-3. For each active link, polls the epic: `parent = PROJ-12 AND updated >= "<last poll>"`, and for each issue
-   updated, brings back what is new (pieces 4 and 5).
+3. For each active link, polls the epic: `parent = PROJ-12 AND updated >= "-<N>m"`, a relative date reaching a few
+   minutes past the last poll, and for each issue updated, brings back what is new (pieces 4 and 5).
 4. Stops starting new work when its budget is spent, and leaves the rest for the next tick.
 
 Jira's `429` with `Retry-After` pauses the Jira job until then. A `401` stops the job until the next deploy or the
