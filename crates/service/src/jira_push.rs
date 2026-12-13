@@ -70,10 +70,9 @@ const MAX_SUMMARY_CHARS: usize = 255;
 /// The fields a refused write is sent again without, when they are the only ones Jira names.
 const SKIPPABLE_FIELDS: [&str; 3] = ["priority", "duedate", "labels"];
 /// The heading of the section the sync generates at the end of a description.
+const SECTION_HEADING: &str = "Synced from Upheap";
 /// The last comment on the issue of an item that moved out of a linked heap into one that isn't.
 const MOVED_OUT: &str = "Moved out of the synced heap in Upheap";
-
-const SECTION_HEADING: &str = "Synced from Upheap";
 
 /// What one pass did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -456,17 +455,13 @@ impl Pass<'_> {
         let issue = store::jira_links::find_issue_link(&self.services.db, item.id).await?;
         let from_link = self.link_of(from).await?.map(|met| met.link.clone());
         if let (Some(issue), Some(link)) = (issue, from_link) {
-            let sent = match self.in_time() {
-                Ok(()) => {
-                    self.write(
-                        self.settings
-                            .client
-                            .add_comment(&issue.issue_id, jira::markdown_to_adf(MOVED_OUT)),
-                    )
+            let client = &self.settings.client;
+            let sent = async {
+                self.in_time()?;
+                self.write(client.add_comment(&issue.issue_id, jira::markdown_to_adf(MOVED_OUT)))
                     .await
-                }
-                Err(error) => Err(error),
-            };
+            }
+            .await;
             if let Err(error) = sent {
                 return self.fail_row(item, &link, error).await;
             }
