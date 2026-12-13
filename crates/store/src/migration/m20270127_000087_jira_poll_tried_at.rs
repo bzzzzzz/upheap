@@ -1,6 +1,6 @@
-//! When a poll that did something last started on a link (`jira_heap_links.poll_tried_at`), which orders the links a poll visits. The
-//! time the polls got to (`polled_at`) can stay behind for a long while (a comment waiting on a held item), so it
-//! can't order them without the same link going first every tick.
+//! When a poll that did something last started on a link (`jira_heap_links.poll_tried_at`), which orders the links
+//! a poll visits. The time the polls got to (`polled_at`) can stay behind for a long while (a comment waiting on a
+//! held item), so it can't order them without the same link going first every tick.
 //!
 //! The column is nullable and old rows keep `NULL`: such a link is visited as one never tried.
 
