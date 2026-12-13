@@ -1,15 +1,19 @@
-import { type NavigateOptions } from "@tanstack/react-router";
+import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
+import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { ApiProblem, isNotFound, requestIdOf, type HeapRef } from "../api/client";
-import type { Item, ItemPatchRequest, RankedItem, RankedList } from "../api/schema";
+import type { HeapSummary, Item, ItemPatchRequest, RankedItem, RankedList } from "../api/schema";
 import { useUpdateItem } from "../api/queries/items";
 import { useRankedList } from "../api/queries/lists";
 import { isPrioritySort } from "../api/queries/placing";
 import { useMe } from "../api/queries/me";
+import { rowClass } from "../components/HeapSwitcher";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
+import { compactButtonClass } from "../components/buttons";
+import { HeapContextLink } from "../components/HeapContextLink";
 import {
   ComingRow,
   focusFirstRow,
@@ -19,7 +23,7 @@ import {
   type RowFilters,
 } from "../components/ItemRow";
 import { STATE_LABELS } from "../components/labels";
-import { ItemPane, useFullScreenShown } from "../components/ItemPane";
+import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { useListSearch } from "../components/listSearch";
 import { itemProblem } from "../components/itemProblems";
 import { FilterChips, ListControls, type Panel } from "../components/ListControls";
@@ -32,8 +36,10 @@ import { SelectButton, useSelectMode } from "../components/useSelectMode";
 import {
   DEFAULT_MODES,
   filterCount,
+  itemAddress,
   listQueryFor,
   matchesSearch,
+  parseItemAddress,
   pinnedTitle,
   placeOf,
   SHOWN_STATES,
@@ -49,16 +55,19 @@ import { RequestId } from "../components/RequestId";
 /**
  * The main view: what to work on, highest priority first. The server applies the view (`view`, from the URL); the
  * page only narrows it further by the search text.
- * `itemKey` is the key of the item open over the list, if any (ux.md, The item).
+ * `itemKey` is the key of the item open over the list, if any (ux.md, The item), and `itemHeap` the slug of the heap
+ * under this one that it is in, when it isn't this heap's own.
  */
 export function HeapPage({
   heap: heapRef,
   itemKey,
+  itemHeap,
   view,
   onViewChange,
 }: {
   heap: HeapRef;
   itemKey: string | undefined;
+  itemHeap: string | undefined;
   view: ListSearch;
   onViewChange: (view: ListSearch) => void;
 }) {
@@ -71,7 +80,11 @@ export function HeapPage({
   const agentConfirm = useConfirmAgentStateChange(changeState.run);
   const listPage = useMemo<NavigateOptions>(
     // Without full screen (ux.md, The item §23), which would carry on to the next item opened from the list.
-    () => ({ to: "/teams/$team/heaps/$heap", params: heapRef, search: (prev) => ({ ...prev, full: undefined }) }),
+    () => ({
+      to: "/teams/$team/heaps/$heap",
+      params: heapRef,
+      search: (prev) => ({ ...prev, full: undefined, in: undefined }),
+    }),
     [heapRef],
   );
   const closeItem = useCloseItem(listPage, itemKey);
@@ -133,22 +146,45 @@ export function HeapPage({
     return () => window.removeEventListener("keydown", onKey);
   }, [closeItem, selecting, leaveSelecting]);
 
-  const place = itemKey && list.data ? placeOf(list.data, itemKey) : undefined;
+  // The heap of the open item: this one's, or the heap under it that `in` names, which a stale `in` doesn't find.
+  const openHeapId =
+    itemHeap === undefined
+      ? list.data?.heap.id
+      : (list.data?.child_heaps.find((child) => child.slug === itemHeap)?.id ?? "");
+  const paneHeap = itemHeap === undefined ? heapRef : { team: heapRef.team, heap: itemHeap };
+  const place = itemKey && list.data ? placeOf(list.data, itemKey, openHeapId) : undefined;
   // The rows on screen, top to bottom, the reminders to come last, for the pane's ↑ ↓.
   const onScreen = list.data ? rowsOnScreen(shownSections(list.data, search)) : [];
-  const index = onScreen.findIndex((item) => item.key === itemKey);
+  const index = onScreen.findIndex((item) => item.key === itemKey && item.heap_id === openHeapId);
+  // With the items of heaps under this one in the list, keys alone don't say which item is next: addresses do.
+  const merged = (list.data?.child_heaps.length ?? 0) > 0;
+  const walkKey = (item: Item | undefined) => {
+    const slug = list.data?.child_heaps.find((child) => child.id === item?.heap_id)?.slug ?? heapRef.heap;
+    return item && (merged ? itemAddress({ team: heapRef.team, heap: slug }, item.key) : item.key);
+  };
+  const walkLink = (address: string): LinkProps => {
+    const at = parseItemAddress(address);
+    return {
+      to: "/teams/$team/heaps/$heap/items/$item",
+      params: { ...heapRef, item: at?.key ?? "" },
+      search: (prev: object) => ({ ...prev, in: at && at.heap !== heapRef.heap ? at.heap : undefined }),
+    };
+  };
   // A link to an item in a missing heap shows only the heap's not-found page.
   const pane = itemKey && closeItem && !(list.isError && isNotFound(list.error)) && (
     <ItemPane
-      heapRef={heapRef}
+      heapRef={paneHeap}
       itemKey={itemKey}
       entry={place?.entry}
       section={place?.section}
       listed={index >= 0}
-      previousKey={index > 0 ? onScreen[index - 1]?.key : undefined}
-      nextKey={index >= 0 ? onScreen[index + 1]?.key : undefined}
+      previousKey={index > 0 ? walkKey(onScreen[index - 1]) : undefined}
+      nextKey={index >= 0 ? walkKey(onScreen[index + 1]) : undefined}
+      walkLink={merged ? walkLink : undefined}
       listName={list.data?.heap.name}
-      list={isPrioritySort(view.sort) && search.trim() === "" && !list.isPlaceholderData ? list.data : undefined}
+      list={
+        isPrioritySort(view.sort) && !merged && search.trim() === "" && !list.isPlaceholderData ? list.data : undefined
+      }
       onClose={closeItem}
     />
   );
@@ -165,6 +201,7 @@ export function HeapPage({
         <ListPage
           heapRef={heapRef}
           itemKey={itemKey}
+          itemHeap={itemHeap}
           list={list}
           view={view}
           onViewChange={onViewChange}
@@ -229,7 +266,10 @@ export function useChangeState(heapRef: HeapRef, list: RankedList | undefined) {
 function nextToStart(list: RankedList, done: Item) {
   const othersInProgress = list.in_progress_count - (done.state === "in_progress" ? 1 : 0);
   if (othersInProgress > 0) return undefined;
-  return everyEntry(list).find((entry) => entry.item.id !== done.id && entry.item.state === "open")?.item;
+  // The heap's own items only: a heap under it has its own list, and the change runs in this heap.
+  return everyEntry(list).find(
+    (entry) => entry.item.id !== done.id && entry.item.state === "open" && entry.item.heap_id === list.heap.id,
+  )?.item;
 }
 
 /** Select mode as the list uses it (ux.md, The list §19). */
@@ -245,6 +285,7 @@ type SelectState = {
 function ListPage({
   heapRef,
   itemKey,
+  itemHeap,
   list,
   view,
   onViewChange,
@@ -257,6 +298,7 @@ function ListPage({
 }: {
   heapRef: HeapRef;
   itemKey: string | undefined;
+  itemHeap: string | undefined;
   list: ReturnType<typeof useRankedList>;
   view: ListSearch;
   onViewChange: (view: ListSearch) => void;
@@ -269,9 +311,14 @@ function ListPage({
   select: SelectState | undefined;
 }) {
   const { data: me } = useMe();
+  const opensFull = useOpensFullScreen();
   const team = titleTeam(me, heapRef);
   const filters = filterCount(view);
   const changed = filters > 0 || viewChanges(view).length > 0;
+  // The Show section offers the heaps under this one only where there are some, as the Heaps group does.
+  const teamHeaps = me?.teams.find((t) => t.slug === heapRef.team)?.heaps;
+  const self = teamHeaps?.find((heap) => heap.slug === heapRef.heap);
+  const hasChildren = self !== undefined && directChildren(teamHeaps, self.id).length > 0;
   if (list.isPending) {
     return <p className="py-16 text-center text-muted">Loading…</p>;
   }
@@ -286,6 +333,7 @@ function ListPage({
       panel={panel}
       onPanel={onPanel}
       extra={<SelectButton heapRef={heapRef} />}
+      hasChildren={hasChildren}
       // None while the previous view stands in for this one, so the panel never shows its counts as this view's.
       counts={
         list.data && !list.isPlaceholderData
@@ -322,19 +370,22 @@ function ListPage({
   }
 
   const { heap, hidden_count, unfiltered_count } = list.data;
+  const childHeaps = new Map(list.data.child_heaps.map((child) => [child.id, child]));
   const { pinned, ranked, blocked, coming } = shownSections(list.data, search);
   const listed = everyEntry(list.data).length;
   const shown = pinned.length + ranked.length + blocked.length + coming.length;
   const narrowed = search.trim() !== "" || filters > 0;
-  // The ranked group can be placed by hand (ux.md, The list) only in the priority sort, with nothing searched for and
-  // no selecting, by someone who can edit its items, which the server says for all of them or none.
+  // The ranked group can be placed by hand (ux.md, The list) only in the priority sort, without the items of heaps
+  // under it, with nothing searched for and no selecting, by someone who can edit items. A held item offers its reader
+  // only taking it back, and can still be placed, so some entry offering `edit` or `take_back` says they can.
   const placing =
     isPrioritySort(view.sort) &&
+    list.data.child_heaps.length === 0 &&
     search.trim() === "" &&
     !select &&
     !list.isPlaceholderData &&
     ranked.length > 1 &&
-    ranked[0]?.item.allowed_actions.includes("edit") === true;
+    ranked.some(({ item }) => item.allowed_actions.some((action) => action === "edit" || action === "take_back"));
   // The keys the hint bar shows for what's on screen (ux.md, Keyboard).
   const canChange = [...pinned, ...ranked, ...blocked].some((entry) =>
     entry.item.allowed_actions.includes("change_state"),
@@ -377,6 +428,8 @@ function ListPage({
     filters: rowFilters,
     heapRef,
     itemKey,
+    itemHeap,
+    childHeaps,
     onChangeState,
     compact: (entry: RankedItem) => pinned === true && entry.item.state === "in_progress",
     select,
@@ -390,11 +443,14 @@ function ListPage({
       {/* Room under the list, so the last row clears the hint bar and a toast over it. */}
       <div className="lg:pointer-fine:pb-12">
         <div className="flex items-center justify-between gap-4 sm:mt-6 sm:mb-4">
-          {/* On a phone the heap name is already at the top, as the heap switcher. */}
-          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight max-sm:sr-only">
-            {heap.name}
-            {team && <span className="font-normal text-muted"> · {team}</span>}
-          </h1>
+          <div className="flex min-w-0 items-center gap-1">
+            {/* On a phone the heap name is already at the top, as the heap switcher, with the context link beside it. */}
+            <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight max-sm:sr-only">
+              {heap.name}
+              {team && <span className="font-normal text-muted"> · {team}</span>}
+            </h1>
+            <HeapContextLink heapRef={heapRef} className={`${compactButtonClass.icon} max-sm:hidden`} />
+          </div>
           <AddItem heapRef={heapRef} view={view} search={search} disabled={heap.archived} />
         </div>
 
@@ -404,6 +460,7 @@ function ListPage({
             <div className="sm:hidden">{controls}</div>
             <SelectionBars
               heapRef={heapRef}
+              childHeaps={childHeaps}
               items={select.items}
               selected={select.selected}
               onSelect={select.onSelect}
@@ -434,6 +491,8 @@ function ListPage({
 
         {/* While another view loads, the previous one stays on screen, dimmed. */}
         <div aria-busy={list.isPlaceholderData} className={list.isPlaceholderData ? "opacity-60" : undefined}>
+          <HeapsUnder heapId={heap.id} team={heapRef.team} />
+
           {shown === 0 && (
             <p className="py-12 text-center text-stone-500">
               {listed === 0 && hidden_count === 0 && !narrowed
@@ -460,9 +519,10 @@ function ListPage({
                     key={item.id}
                     item={item}
                     heapRef={heapRef}
-                    selected={item.key === itemKey}
+                    selected={item.key === itemKey && childHeaps.get(item.heap_id)?.slug === itemHeap}
                     itemOpen={itemKey !== undefined}
                     filters={rowFilters}
+                    {...childRowProps(heapRef, childHeaps.get(item.heap_id), item.key, opensFull)}
                   />
                 ))}
               </ol>
@@ -550,6 +610,64 @@ export function HiddenNote({
   );
 }
 
+/**
+ * The heaps directly under this one, as a card of rows that open them (ux.md, The list). Each row has the heap's own
+ * open count and the total with everything below it. Not filtered, sorted or selectable: they are places to go, not
+ * items.
+ */
+function HeapsUnder({ heapId, team }: { heapId: string; team: string }) {
+  const { data: me } = useMe();
+  const children = directChildren(me?.teams.find((t) => t.slug === team)?.heaps, heapId);
+  if (children.length === 0) return null;
+  return (
+    <Section title="Heaps">
+      <ul className="overflow-hidden rounded-xl border border-line bg-surface">
+        {children.map((heap) => {
+          const count = heapCount(heap.open_count, heap.total_open_count);
+          return (
+            <li key={heap.id} className="border-t border-line first:border-t-0">
+              <Link
+                to="/teams/$team/heaps/$heap"
+                params={{ team, heap: heap.slug }}
+                aria-label={`${heap.name}, heap, ${count.map((part) => part.text).join(", ")}`}
+                className={`${rowClass} focus-visible:-outline-offset-2 max-sm:rounded-none sm:rounded-none`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sunken text-ink-soft"
+                >
+                  <Layers className="size-3.5" />
+                </span>
+                <span className="min-w-0 flex-1 font-medium break-words">{heap.name}</span>
+                <span className="shrink-0 text-[13px] text-muted tabular-nums">
+                  {count.map((part, i) => (
+                    <Fragment key={part.text}>
+                      {i > 0 && " · "}
+                      <span className={part.className}>{part.text}</span>
+                    </Fragment>
+                  ))}
+                </span>
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+/**
+ * The parts of a heap row's count: "3 open" when nothing is below it, "3 open · 15 in all" when items are, "12 in all"
+ * when only the heaps below have any, and a dimmed "0 open" when there are none anywhere.
+ */
+function heapCount(own: number, total: number): { text: string; className?: string }[] {
+  if (total === 0) return [{ text: "0 open", className: "text-muted/60" }];
+  if (own === 0) return [{ text: `${total} in all` }];
+  if (total === own) return [{ text: `${own} open` }];
+  return [{ text: `${own} open` }, { text: `${total} in all`, className: "text-ink-soft" }];
+}
+
 export function Section({ title, children }: { title: string | undefined; children: ReactNode }) {
   return (
     <section aria-label={title} className="mt-6">
@@ -568,10 +686,47 @@ function RankedRows({ list, placing, ...props }: ItemListProps & { list: RankedL
   return <ItemList {...props} placing={placing ? place : undefined} />;
 }
 
+/** The active heaps directly under the heap `parentId`, from a team's heaps. */
+function directChildren<H extends { parent_id?: string | null; archived: boolean }>(
+  heaps: H[] | undefined,
+  parentId: string,
+) {
+  return heaps?.filter((heap) => heap.parent_id === parentId && !heap.archived) ?? [];
+}
+
+/**
+ * What a row needs to open its item over this list, which also keeps the list's search; `opensFull` opens it full
+ * screen (ux.md, The item §23). A row of a heap under this one names that heap.
+ */
+function childRowProps(parent: HeapRef, child: HeapSummary | undefined, key: string, opensFull: boolean) {
+  const full = opensFull ? { full: 1 as const } : {};
+  return child
+    ? {
+        heapLabel: { text: child.name, heap: { team: parent.team, heap: child.slug } },
+        link: {
+          to: "/teams/$team/heaps/$heap/items/$item",
+          params: { ...parent, item: key },
+          search: (prev: object) => ({ ...prev, in: child.slug, ...full }),
+        } satisfies LinkProps,
+      }
+    : {
+        // Over a child's item, the parent's own row opens its item in the parent, not in the child `in` names.
+        link: {
+          to: "/teams/$team/heaps/$heap/items/$item",
+          params: { ...parent, item: key },
+          search: (prev: object) => ({ ...prev, in: undefined, ...full }),
+        } satisfies LinkProps,
+      };
+}
+
 type ItemListProps = {
   entries: RankedItem[];
   heapRef: HeapRef;
   itemKey: string | undefined;
+  /** The slug of the heap under this one that the open item is in, if it isn't this heap's own. */
+  itemHeap: string | undefined;
+  /** The heaps under this one whose items the list holds, by ID. */
+  childHeaps: ReadonlyMap<string, HeapSummary>;
   filters: RowFilters;
   onChangeState: ChangeState;
   compact: (entry: RankedItem) => boolean;
@@ -583,6 +738,8 @@ function ItemList({
   entries,
   heapRef,
   itemKey,
+  itemHeap,
+  childHeaps,
   filters,
   onChangeState,
   compact,
@@ -592,31 +749,48 @@ function ItemList({
   /** Set for the group whose rows can be placed by hand: the drag over the list, and what each row needs. */
   placing?: ReturnType<typeof usePlaceRows>;
 }) {
+  const opensFull = useOpensFullScreen();
   return (
     <ol
       ref={placing?.listRef}
       className={`flex flex-col ${placing ? "relative" : ""} ${placing?.active ? "select-none" : ""}`}
     >
       <AnimatePresence initial={false}>
-        {entries.map((entry, index) => (
-          <ItemRow
-            key={entry.item.id}
-            entry={entry}
-            heapRef={heapRef}
-            selected={entry.item.key === itemKey}
-            itemOpen={itemKey !== undefined}
-            compact={compact(entry)}
-            filters={filters}
-            onChangeState={onChangeState}
-            place={placing?.rowPlace(entry.item.id, index)}
-            selection={
-              select && {
-                selected: select.selected.has(entry.item.id),
-                onToggle: (range) => select.onToggle(entry.item.id, range),
-              }
-            }
-          />
-        ))}
+        {entries.map((entry, index) => {
+          const child = childHeaps.get(entry.item.heap_id);
+          const selected = entry.item.key === itemKey && child?.slug === itemHeap;
+          const selection = select && {
+            selected: select.selected.has(entry.item.id),
+            onToggle: (range: boolean) => select.onToggle(entry.item.id, range),
+          };
+          return child ? (
+            <ChildRow
+              key={entry.item.id}
+              entry={entry}
+              parent={heapRef}
+              child={child}
+              selected={selected}
+              itemOpen={itemKey !== undefined}
+              compact={compact(entry)}
+              filters={filters}
+              selection={selection}
+            />
+          ) : (
+            <ItemRow
+              key={entry.item.id}
+              entry={entry}
+              heapRef={heapRef}
+              selected={selected}
+              itemOpen={itemKey !== undefined}
+              compact={compact(entry)}
+              filters={filters}
+              {...childRowProps(heapRef, undefined, entry.item.key, opensFull)}
+              onChangeState={onChangeState}
+              place={placing?.rowPlace(entry.item.id, index)}
+              selection={selection}
+            />
+          );
+        })}
       </AnimatePresence>
       {placing?.lineY != null && (
         <li
@@ -626,5 +800,52 @@ function ItemList({
         />
       )}
     </ol>
+  );
+}
+
+/**
+ * A row of an item of a heap under this one. It changes the item's state in its own heap, so each row has its own
+ * change, and the question to take the item back from an agent, as the rows of All items do. It opens the item over
+ * this list, with the heap in `in`, and is selected in select mode like this heap's own rows. No offer to start the
+ * next item after Done: this heap's list isn't the child's.
+ */
+function ChildRow({
+  entry,
+  parent,
+  child,
+  selected,
+  itemOpen,
+  compact,
+  filters,
+  selection,
+}: {
+  entry: RankedItem;
+  parent: HeapRef;
+  child: HeapSummary;
+  selected: boolean;
+  itemOpen: boolean;
+  compact: boolean;
+  filters: RowFilters;
+  selection: ComponentProps<typeof ItemRow>["selection"];
+}) {
+  const heapRef = { team: parent.team, heap: child.slug };
+  const changeState = useChangeState(heapRef, undefined);
+  const agentConfirm = useConfirmAgentStateChange(changeState.run);
+  const opensFull = useOpensFullScreen();
+  return (
+    <>
+      <ItemRow
+        entry={entry}
+        heapRef={heapRef}
+        selected={selected}
+        itemOpen={itemOpen}
+        compact={compact}
+        filters={filters}
+        selection={selection}
+        onChangeState={agentConfirm.onChangeState}
+        {...childRowProps(parent, child, entry.item.key, opensFull)}
+      />
+      {agentConfirm.confirm}
+    </>
   );
 }

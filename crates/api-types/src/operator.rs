@@ -22,12 +22,29 @@ pub enum AccountKindDto {
 pub enum OperatorAccountActionDto {
     /// `POST .../reset-link`: a local, active account, on a server with password sign-in.
     MakeResetLink,
-    /// `POST .../deactivate`: a local, active account that isn't the caller's own.
+    /// `POST .../free-address`: a local account whose address isn't confirmed.
+    FreeAddress,
+    /// `POST .../deactivate`: an active account that isn't the caller's own: a local one, or a provider one while SCIM
+    /// isn't set up.
     Deactivate,
-    /// `POST .../reactivate`: a local account an operator turned off, not the caller's own.
+    /// `POST .../reactivate`: an account an operator turned off, not the caller's own.
     Reactivate,
+    /// `POST .../end-sign-ins`: every account but the caller's own.
+    EndSignIns,
     /// `GET .../history`: every account.
     History,
+}
+
+/// Whether an account's address was checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = OperatorAddressState)]
+pub enum OperatorAddressStateDto {
+    Confirmed,
+    /// Waiting for its owner to open the mailed link.
+    Unconfirmed,
+    /// A local account's address on a server without mail, where no address is ever checked.
+    NotVerified,
 }
 
 /// An account in the operator's list.
@@ -39,9 +56,8 @@ pub struct OperatorAccountDto {
     pub display_name: String,
     pub email: String,
     pub kind: AccountKindDto,
-    /// Whether the address is confirmed.
-    pub confirmed: bool,
-    /// Whether an operator turned a local account off, or the provider turned a provider account off.
+    pub address: OperatorAddressStateDto,
+    /// Whether an operator turned the account off, or the provider turned a provider account off over SCIM.
     pub deactivated: bool,
     /// Whether the account is an operator.
     pub operator: bool,
@@ -74,6 +90,14 @@ pub struct SignInsToEndDto {
 pub struct AccountDeactivatedDto {
     /// How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 for an account that was off
     /// already.
+    pub ended_sign_ins: u32,
+}
+
+/// What ending an account's sign-ins did.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AccountSignInsEnded)]
+pub struct AccountSignInsEndedDto {
+    /// How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 when none was open.
     pub ended_sign_ins: u32,
 }
 

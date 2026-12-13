@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+pub mod fake_jira;
 pub mod oidc;
 
 use anyhow::{Context, Result};
@@ -106,6 +107,8 @@ pub struct TestResponse {
     /// The `Retry-After` header, in seconds.
     pub retry_after: Option<String>,
     pub headers: axum::http::HeaderMap,
+    /// The body as it came, which is all there is of an image.
+    pub raw: Vec<u8>,
 }
 
 /// The settings every test server shares, whether registration is open or not.
@@ -116,10 +119,13 @@ fn test_settings(allow_registration: bool) -> Settings {
         session_ttl: Duration::from_days(30),
         sign_in_limit: SignInLimit::DEFAULT,
         oidc: None,
+        proxy_auth: None,
         group_teams: GroupTeams::default(),
         scim: None,
         operator_contact: None,
         base_url: "https://upheap.example".to_owned(),
+        documents: service::DocumentLimits::default(),
+        ..Settings::default()
     }
 }
 
@@ -138,12 +144,48 @@ impl TestApp {
 
     /// [`TestApp::start`], with item keys drawn from `random`.
     pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
+        Self::start_with(
+            random,
+            domain::item::MAX_HEAP_OPEN_ITEMS,
+            service::across_heaps::MAX_HEAPS_PER_REQUEST,
+        )
+        .await
+    }
+
+    /// [`TestApp::start`], with a heap capped at `max_open_items` non-closed items.
+    pub async fn start_with_max_open_items(max_open_items: usize) -> Result<Self> {
+        Self::start_with(
+            Arc::new(SystemRandom),
+            max_open_items,
+            service::across_heaps::MAX_HEAPS_PER_REQUEST,
+        )
+        .await
+    }
+
+    /// [`TestApp::start`], with a request ranking at most `max_heaps_per_request` heaps.
+    pub async fn start_with_max_heaps_per_request(max_heaps_per_request: usize) -> Result<Self> {
+        Self::start_with(
+            Arc::new(SystemRandom),
+            domain::item::MAX_HEAP_OPEN_ITEMS,
+            max_heaps_per_request,
+        )
+        .await
+    }
+
+    async fn start_with(
+        random: Arc<dyn RandomSource>,
+        max_open_items: usize,
+        max_heaps_per_request: usize,
+    ) -> Result<Self> {
         init_tracing();
         let db = store::testing::fresh_database().await?;
         let clock = Arc::new(ManualClock::new(
             Timestamp::from_millis(START).context("start in range")?,
         ));
-        let services = Services::new(db.clone(), clock.clone(), test_settings(true)).with_random(random);
+        let services = Services::new(db.clone(), clock.clone(), test_settings(true))
+            .with_random(random)
+            .with_max_open_items(max_open_items)
+            .with_max_heaps_per_request(max_heaps_per_request);
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),
@@ -166,6 +208,54 @@ impl TestApp {
     pub fn with_oidc(&self, oidc: service::oidc::OidcSettings) -> TestApp {
         self.with_settings(Settings {
             oidc: Some(oidc),
+            ..test_settings(false)
+        })
+    }
+
+    /// [`TestApp::with_oidc`], with web sessions that last `session_ttl`.
+    pub fn with_oidc_and_session_ttl(&self, oidc: service::oidc::OidcSettings, session_ttl: Duration) -> TestApp {
+        self.with_settings(Settings {
+            oidc: Some(oidc),
+            session_ttl,
+            ..test_settings(false)
+        })
+    }
+
+    /// The same server with registration closed, passwords off and `proxy` as the sign-on proxy: a second router over
+    /// the same database and clock.
+    pub fn with_proxy(&self, proxy: service::proxy_auth::ProxyAuth) -> TestApp {
+        self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            ..test_settings(false)
+        })
+    }
+
+    /// [`TestApp::with_proxy`], with each team slug of `mapping` managed by the groups beside it. The teams must exist.
+    pub async fn with_proxy_groups(
+        &self,
+        proxy: service::proxy_auth::ProxyAuth,
+        mapping: &[(&str, &[&str])],
+    ) -> Result<TestApp> {
+        let configured: Vec<(String, Vec<String>)> = mapping
+            .iter()
+            .map(|(slug, groups)| ((*slug).to_owned(), groups.iter().map(|g| (*g).to_owned()).collect()))
+            .collect();
+        let group_teams = service::group_teams::resolve_group_teams(&self.db, &configured).await?;
+        Ok(self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            group_teams,
+            ..test_settings(false)
+        }))
+    }
+
+    /// [`TestApp::with_proxy`], with the provider's SCIM client let in by `scim_token`.
+    pub fn with_proxy_scim(&self, proxy: service::proxy_auth::ProxyAuth, scim_token: &str) -> TestApp {
+        self.with_settings(Settings {
+            proxy_auth: Some(proxy),
+            password_sign_in: false,
+            scim: Some(service::scim::ScimSettings::new(scim_token, oidc::APP_URL)),
             ..test_settings(false)
         })
     }
@@ -212,8 +302,23 @@ impl TestApp {
     /// The same server, with mail set up: a second router over the same database and clock, whose mail is written
     /// as files to `dir` (see [`wait_for_mails`]).
     pub fn with_mail(&self, dir: &std::path::Path) -> Result<TestApp> {
+        self.with_mail_and(dir, test_settings(true))
+    }
+
+    /// [`TestApp::with_mail`], with passwords on beside `oidc` as the provider.
+    pub fn with_mail_and_oidc(&self, dir: &std::path::Path, oidc: service::oidc::OidcSettings) -> Result<TestApp> {
+        self.with_mail_and(
+            dir,
+            Settings {
+                oidc: Some(oidc),
+                ..test_settings(true)
+            },
+        )
+    }
+
+    fn with_mail_and(&self, dir: &std::path::Path, settings: Settings) -> Result<TestApp> {
         let mailer = mail::Mailer::new(&format!("file://{}", dir.display()), "Upheap <upheap@example.com>")?;
-        let services = Services::new(self.db.clone(), self.clock.clone(), test_settings(true))
+        let services = Services::new(self.db.clone(), self.clock.clone(), settings)
             .with_mail(Arc::new(mailer), MAIL_BASE_URL.to_owned());
         Ok(TestApp {
             router: api::router(AppState {
@@ -223,6 +328,16 @@ impl TestApp {
             services,
             clock: self.clock.clone(),
             db: self.db.clone(),
+        })
+    }
+
+    /// The same server with the scheduled tick: its endpoint when `token` is given, and the Jira account check when
+    /// `jira` is.
+    pub fn with_tick(&self, token: Option<&str>, jira: Option<service::jira::JiraSettings>) -> TestApp {
+        self.with_settings(Settings {
+            tick: token.map(service::tick::TickSettings::new),
+            jira,
+            ..test_settings(true)
         })
     }
 
@@ -239,12 +354,31 @@ impl TestApp {
         }
     }
 
+    /// The same server reached over plain HTTP: a second router over the same database and clock, whose cookies are
+    /// neither `Secure` nor `__Host-` prefixed.
+    pub fn with_plain_http(&self) -> TestApp {
+        TestApp {
+            router: api::router(AppState {
+                services: self.services.clone(),
+                cookies: CookieSettings {
+                    secure: false,
+                    ..test_cookies()
+                },
+            }),
+            services: self.services.clone(),
+            clock: self.clock.clone(),
+            db: self.db.clone(),
+        }
+    }
+
     /// How many questions wait for the user with `user_id`, and how many rows the list holds when it is capped at
     /// `max_rows`, which the cap's real size makes too many questions to make in a test.
     pub async fn waiting_capped(&self, user_id: &str, max_rows: usize) -> Result<(u32, usize)> {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
+            source: None,
         };
         let waiting = self.services.list_waiting_capped(principal, max_rows).await?;
         Ok((waiting.count, waiting.rows.len()))
@@ -256,6 +390,8 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
+            source: None,
         };
         let list = self
             .services
@@ -270,20 +406,11 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
+            source: None,
         };
         let found = self.services.search_items_capped(principal, text, max_rows).await?;
         Ok((found.rows.len(), found.truncated))
-    }
-
-    /// How many decisions wait for the user with `user_id`, and how many rows the list holds when it is capped at
-    /// `max_rows`, which the cap's real size makes too many items to make in a test.
-    pub async fn decisions_capped(&self, user_id: &str, max_rows: usize) -> Result<(u32, usize)> {
-        let principal = service::Principal {
-            user_id: UserId::from_uuid(user_id.parse()?),
-            run: None,
-        };
-        let decisions = self.services.list_decisions_capped(principal, max_rows).await?;
-        Ok((decisions.count, decisions.rows.len()))
     }
 
     /// The runs of the user's history, newest first, read `page_size` at a time: the run IDs of each page.
@@ -291,6 +418,8 @@ impl TestApp {
         let principal = service::Principal {
             user_id: UserId::from_uuid(user_id.parse()?),
             run: None,
+            review: None,
+            source: None,
         };
         let mut pages = Vec::new();
         let mut after = None;
@@ -314,6 +443,33 @@ impl TestApp {
             .await?
             .context("no run row")?;
         Ok(row.try_get("", "reached")?)
+    }
+
+    /// The agent the run `run_id` was claimed by, as stored.
+    pub async fn run_agent_id(&self, run_id: &str) -> Result<Option<String>> {
+        let id: uuid::Uuid = run_id.parse()?;
+        let sql = format!("SELECT agent_id FROM item_runs WHERE id = '{id}'");
+        let row = self
+            .db
+            .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
+            .await?
+            .context("no run row")?;
+        Ok(row.try_get("", "agent_id")?)
+    }
+
+    /// The database's backend, for a test that only means something on MySQL or Postgres.
+    pub fn backend(&self) -> store::DbBackend {
+        self.db.get_database_backend()
+    }
+
+    /// Opens a transaction that holds the heap `heap_id`'s lock, as a write in it does, until it is dropped or
+    /// ended. On SQLite the whole database locks instead, so a test that waits on it runs on MySQL or Postgres only.
+    pub async fn hold_heap_lock(&self, heap_id: &str) -> Result<store::DatabaseTransaction> {
+        use store::TransactionTrait;
+        let txn = self.db.begin().await?;
+        let id = domain::HeapId::from_uuid(heap_id.parse()?);
+        store::heaps::lock_heap(&txn, id).await?.context("no heap")?;
+        Ok(txn)
     }
 
     /// Moves the end of the run `run_id` to `ended_at` (UTC milliseconds), so a test can put it long ago.
@@ -355,15 +511,16 @@ impl TestApp {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<TestResponse> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("time-zone", "Europe/Berlin");
+        let mut request = Request::builder().method(method).uri(path);
+        // Berlin, unless the test sends a time zone of its own.
+        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("time-zone")) {
+            request = request.header("time-zone", "Europe/Berlin");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
         if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("heap_session={session}"));
+            request = request.header(header::COOKIE, format!("__Host-heap_session={session}"));
         }
         let request = match body {
             Some(body) => request
@@ -372,6 +529,28 @@ impl TestApp {
             None => request.body(Body::empty())?,
         };
         self.dispatch(request).await
+    }
+
+    /// Sends `bytes` as the body of the request, as an upload does: `application/octet-stream`, with the CSRF header.
+    pub async fn send_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        session: Option<&str>,
+        bytes: Vec<u8>,
+        headers: &[(&str, &str)],
+    ) -> Result<TestResponse> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/octet-stream");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(session) = session {
+            request = request.header(header::COOKIE, format!("__Host-heap_session={session}"));
+        }
+        self.dispatch(request.body(Body::from(bytes))?).await
     }
 
     /// Posts `form` to `path` as `application/x-www-form-urlencoded`, as an OAuth client does: no cookie and no CSRF
@@ -397,6 +576,7 @@ impl TestApp {
             .headers()
             .get(header::SET_COOKIE)
             .and_then(|v| v.to_str().ok())
+            .map(|v| v.strip_prefix("__Host-").unwrap_or(v))
             .and_then(|v| v.strip_prefix("heap_session="))
             .and_then(|v| v.split(';').next())
             .filter(|v| !v.is_empty())
@@ -408,7 +588,11 @@ impl TestApp {
             .map(str::to_owned);
         let headers = response.headers().clone();
         let bytes = response.into_body().collect().await?.to_bytes();
-        let body = if bytes.is_empty() {
+        let is_raw = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("image/") || v.starts_with("text/html"));
+        let body = if bytes.is_empty() || is_raw {
             Value::Null
         } else {
             serde_json::from_slice(&bytes)?
@@ -419,6 +603,7 @@ impl TestApp {
             session_cookie,
             retry_after,
             headers,
+            raw: bytes.to_vec(),
         })
     }
 
@@ -552,6 +737,19 @@ impl TestApp {
         .await
     }
 
+    /// Refreshes the CLI's sign-in with `refresh_token`.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<TestResponse> {
+        self.post_form(
+            "/api/v1/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+                ("client_id", CLI_CLIENT),
+            ],
+        )
+        .await
+    }
+
     /// Signs the CLI in as the user of `session` and returns its access and refresh tokens.
     pub async fn sign_in_cli(&self, session: &str) -> Result<(String, String)> {
         let code = self.approve_cli(session).await?;
@@ -621,6 +819,23 @@ impl TestApp {
         Ok((team_id, heap_id))
     }
 
+    /// Makes a heap called `name` in the team of the heap `beside`, with no parent given so it sits under the team's
+    /// root, and returns its ID. The root itself can't be renamed or archived, so tests that do that use one of these.
+    pub async fn child_heap(&self, session: &str, beside: &str, name: &str) -> Result<String> {
+        let url = self.heap_url(beside).await?;
+        let team = url.split("/heaps/").next().context("heap url")?;
+        let heap = self
+            .send(
+                Method::POST,
+                &format!("{team}/heaps"),
+                Some(session),
+                Some(serde_json::json!({ "name": name })),
+            )
+            .await?;
+        anyhow::ensure!(heap.status == StatusCode::CREATED, "create heap failed: {}", heap.body);
+        Ok(heap.body["id"].as_str().context("heap has no id")?.to_owned())
+    }
+
     /// `PUT …/priority` on the heap with `heap_id`, as the user of `session`.
     pub async fn set_priority(&self, session: &str, heap_id: &str, priority: i64) -> Result<TestResponse> {
         let path = format!("{}/priority", self.heap_url(heap_id).await?);
@@ -642,6 +857,18 @@ impl TestApp {
     /// `DELETE …/default` on the heap with `heap_id`, as the user of `session`.
     pub async fn clear_default(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
         let path = format!("{}/default", self.heap_url(heap_id).await?);
+        self.send(Method::DELETE, &path, Some(session), None).await
+    }
+
+    /// `PUT …/agent` on the heap with `heap_id`, as the user of `session`.
+    pub async fn accept_heap(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
+        let path = format!("{}/agent", self.heap_url(heap_id).await?);
+        self.send(Method::PUT, &path, Some(session), None).await
+    }
+
+    /// `DELETE …/agent` on the heap with `heap_id`, as the user of `session`.
+    pub async fn leave_heap(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
+        let path = format!("{}/agent", self.heap_url(heap_id).await?);
         self.send(Method::DELETE, &path, Some(session), None).await
     }
 
@@ -724,6 +951,28 @@ impl TestApp {
         store::teams::insert_membership(&self.db, &membership)
             .await
             .context("add member")?;
+        Ok(())
+    }
+
+    /// Gives the member `user_id` of `team_id` `role` straight in the database.
+    pub async fn set_member_role(&self, team_id: &str, user_id: &str, role: Role) -> Result<()> {
+        let (team, user): (uuid::Uuid, uuid::Uuid) = (team_id.parse()?, user_id.parse()?);
+        self.db
+            .execute_unprepared(&format!(
+                "UPDATE team_members SET role = '{}' WHERE team_id = '{team}' AND user_id = '{user}'",
+                role.code()
+            ))
+            .await
+            .context("set member role")?;
+        Ok(())
+    }
+
+    /// Takes the lease on the tick job `name` for an hour, as a run of it in another process would.
+    pub async fn hold_tick_job(&self, name: &str) -> Result<()> {
+        let held = store::tick_jobs::take_lease(&self.db, name, self.clock.now(), domain::Duration::from_minutes(60))
+            .await
+            .context("take the lease")?;
+        anyhow::ensure!(held, "the lease of {name} is held already");
         Ok(())
     }
 
@@ -818,6 +1067,27 @@ impl TestApp {
         Ok(())
     }
 
+    /// Takes the password of the user `user_id` away, as for an account a provider sign-in made, which never had one.
+    pub async fn remove_password(&self, user_id: &str) -> Result<()> {
+        let id: uuid::Uuid = user_id.parse()?;
+        self.db
+            .execute_unprepared(&format!("DELETE FROM password_credentials WHERE user_id = '{id}'"))
+            .await?;
+        Ok(())
+    }
+
+    /// How many password reset links the user `user_id` has, in any state.
+    pub async fn reset_link_count(&self, user_id: &str) -> Result<i64> {
+        let id: uuid::Uuid = user_id.parse()?;
+        let sql = format!("SELECT COUNT(*) AS n FROM password_reset_links WHERE user_id = '{id}'");
+        let row = self
+            .db
+            .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
+            .await?
+            .context("no count row")?;
+        Ok(row.try_get("", "n")?)
+    }
+
     /// A new password reset link for the account `login` names, as the operator's command makes it, and returns its
     /// token: the last part of the link.
     pub async fn make_reset_link(&self, login: &str) -> Result<String> {
@@ -910,4 +1180,28 @@ pub fn username_for(email: &str) -> String {
             }
         })
         .collect()
+}
+
+pub const ROUNDS: u32 = 50;
+
+/// Runs `sign_in` and `deactivate` at once, one of them started a little later. Over the rounds the delay moves from
+/// the sign-in to the deactivation, so the deactivation lands at each point of the sign-in's work rather than always
+/// at the same one.
+pub async fn race<A: Future, B: Future>(round: u32, sign_in: A, deactivate: B) -> (A::Output, B::Output) {
+    let step = std::time::Duration::from_micros(400);
+    let (sign_in_waits, deactivation_waits) = if round < ROUNDS / 2 {
+        (step * (ROUNDS / 2 - round), std::time::Duration::ZERO)
+    } else {
+        (std::time::Duration::ZERO, step * (round - ROUNDS / 2))
+    };
+    tokio::join!(
+        async {
+            tokio::time::sleep(sign_in_waits).await;
+            sign_in.await
+        },
+        async {
+            tokio::time::sleep(deactivation_waits).await;
+            deactivate.await
+        }
+    )
 }

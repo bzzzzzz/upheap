@@ -1,0 +1,43 @@
+# Checks the Rust and npm dependencies for known advisories every day, and by hand from the Actions tab. Scheduled
+# rather than part of CI, so a new advisory doesn't block unrelated merges. A failed run is the alert: GitHub mails it
+# to whoever last changed the schedule here.
+#
+# Rust: cargo-deny's advisories (RustSec, including unmaintained and yanked crates) and sources (crates.io only), with
+# the ignores and their reasons in deny.toml. Dependabot alerts read GitHub's advisory database, which doesn't mirror
+# all of RustSec. npm: `npm audit` over the web app's runtime packages, reading only the lockfile, from moderate up.
+# npm advisories come from GitHub's database, so Dependabot alerts show the low ones too; leaving them out here keeps
+# the run green until something that matters arrives.
+
+name: Advisories
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: cargo deny
+        run: cargo deny --locked check advisories sources
+
+  npm:
+    name: npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: npm audit
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=moderate

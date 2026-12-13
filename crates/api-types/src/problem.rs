@@ -23,10 +23,11 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
     /// The key of the item the error is about, when it is one other than the item asked for: the item a run holds,
-    /// for `run_wrong_item`.
+    /// for `run_wrong_item`; the held item, for `item_held`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_key: Option<String>,
-    /// The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits.
+    /// The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review
+    /// may give, for `review_need_above_run_item`: the need of the run's item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highest: Option<String>,
     /// The heap tags a team tag write would merge, for `tag_merge_unconfirmed`: repeat the write with `token` as
@@ -37,6 +38,10 @@ pub struct Problem {
     /// write with `token` as `confirm_reach` to go on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_merge_reach: Option<ParameterMergeReachDto>,
+    /// The active heaps under the heap, at every depth, for `heap_has_descendants`: repeat the archive with
+    /// `with_descendants=true` to archive them with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descendants: Option<Vec<HeapSummaryDto>>,
     /// Why a token was revoked, on `token_revoked`, when the server knows: `password_changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<RevokeReasonDto>,

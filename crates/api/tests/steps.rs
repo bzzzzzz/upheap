@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -866,5 +866,70 @@ async fn steps_on_a_note_are_refused_and_nothing_is_added() -> Result<()> {
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(refused.body["code"], eq(&json!("steps_need_task")));
     expect_that!(list.body["ranked"], eq(&json!([])));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_edit_in_a_run_records_its_writer_and_run_and_a_tick_keeps_them() -> Result<()> {
+    // Arrange: Ada adds a step, then sends the task to her agent and claims it in a run.
+    let (app, session, heap, key) = task().await?;
+    let added = add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let ada = added.body["steps"][0]["created_by"]["id"].clone();
+    app.accept_heap(&session, &heap).await?;
+    let sent = app
+        .send(
+            Method::POST,
+            &format!("{}/turn", item_path(&heap, &key, &app).await?),
+            Some(&session),
+            Some(json!({ "reach": "one" })),
+        )
+        .await?;
+    assert_that!(sent.status, eq(StatusCode::CREATED));
+    let heap_ref = app
+        .heap_url(&heap)
+        .await?
+        .strip_prefix("/api/v1/teams/")
+        .context("heap url")?
+        .replace("/heaps/", "/");
+    let claimed = app
+        .send(
+            Method::POST,
+            "/api/v1/work/runs",
+            Some(&session),
+            Some(json!({ "heaps": [heap_ref] })),
+        )
+        .await?;
+    assert_that!(claimed.status, eq(StatusCode::CREATED));
+    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
+    let step = format!("{}/steps/1", item_path(&heap, &key, &app).await?);
+    // Act
+    let edited = app
+        .send_with(
+            Method::PATCH,
+            &step,
+            Some(&session),
+            Some(json!({ "title": "Uno" })),
+            &[CSRF, ("if-match", "1"), ("upheap-run", &run)],
+        )
+        .await?;
+    let ticked = edit(
+        &app,
+        &session,
+        &heap,
+        &key,
+        "1",
+        &json!(2),
+        json!({ "state": "ticked" }),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(added.body["steps"][0]["edited_by"], eq(&Value::Null));
+    expect_that!(edited.status, eq(StatusCode::OK));
+    expect_that!(edited.body["steps"][0]["edited_by"]["id"], eq(&ada));
+    expect_that!(edited.body["steps"][0]["edited_run_id"], eq(&json!(run)));
+    expect_that!(ticked.body["steps"][0]["state"], eq(&json!("ticked")));
+    expect_that!(ticked.body["steps"][0]["edited_run_id"], eq(&json!(run)));
     Ok(())
 }

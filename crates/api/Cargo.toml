@@ -12,13 +12,14 @@ api-types.workspace = true
 axum.workspace = true
 domain.workspace = true
 form_urlencoded.workspace = true
+http-body-util.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
 tokio.workspace = true
 tower.workspace = true
-tower-http = { workspace = true, features = ["timeout", "trace"] }
+tower-http = { workspace = true, features = ["set-header", "timeout", "trace"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
@@ -26,12 +27,15 @@ uuid.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+# The OIDC tests edit the sign-in cookie, which is base64url JSON.
+base64.workspace = true
 # The OIDC tests serve a fake provider with `axum::serve`.
 axum = { workspace = true, features = ["http1", "tokio"] }
 chrono.workspace = true
 domain.workspace = true
 googletest.workspace = true
-http-body-util.workspace = true
+# The tick tests' fake Jira site builds the client the server would.
+jira.workspace = true
 mail.workspace = true
 openidconnect.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
@@ -39,6 +43,7 @@ tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 store = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

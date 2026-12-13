@@ -154,6 +154,7 @@ async fn members_see_content_changes_and_admins_see_configuration_and_membership
             eq(&"user_updated"),
             eq(&"heap_created"),
             eq(&"member_added"),
+            eq(&"heap_created"),
             eq(&"team_created")
         ]
     );
@@ -228,7 +229,8 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
 async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (session, root) = app.register("ada@example.test").await?;
+    let heap = app.child_heap(&session, &root, "Notes").await?;
     let (team, _) = team_and_user(&app, &session).await?;
     app.new_item(&session, &heap, json!({ "title": "Item" })).await?;
     let current = app
@@ -260,7 +262,7 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
     expect_that!(heap_history.body["entries"][0]["entity"]["label"], eq(&json!("Work")));
     expect_that!(
         heap_history.body["entries"][0]["changes"],
-        eq(&json!([{ "field": "name", "label": "Name", "before": "Personal", "after": "Work", "text_diff": null }]))
+        eq(&json!([{ "field": "name", "label": "Name", "before": "Notes", "after": "Work", "text_diff": null }]))
     );
     Ok(())
 }
@@ -623,6 +625,7 @@ async fn membership_heap_and_view_entries_read_as_sentences() -> Result<()> {
             eq("Ada added member Bob"),
             eq("Ada created heap Shared"),
             eq("Ada joined the team"),
+            eq("Ada created heap Shared"),
             eq("Ada created team Shared"),
         ]
     );
@@ -821,9 +824,9 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
     let (_, member_id) = team_and_user(&app, &member).await?;
     app.add_member(&team, &member_id, Role::Member).await?;
     let path = app.heap_url(&heap).await?;
-    let current = app.send(Method::GET, &path, Some(&member), None).await?;
+    let current = app.send(Method::GET, &path, Some(&admin), None).await?;
     app.patch(
-        &member,
+        &admin,
         &path,
         &current.body["version"],
         json!({ "context": "Docs in the wiki" }),
@@ -891,5 +894,53 @@ async fn a_task_created_directly_says_so_in_its_creation_entry() -> Result<()> {
     // Assert
     expect_that!(entries[0].0, eq("item_created"));
     expect_that!(entries[0].1["kind"], eq(&json!("task")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_entry_made_for_the_jira_sync_says_so_and_an_ordinary_one_doesnt() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    let item = app.new_item(&session, &heap, json!({ "title": "Rotate keys" })).await?;
+    let id = item["id"].as_str().context("no id")?;
+    let (_, user) = team_and_user(&app, &session).await?;
+    let from_jira = service::Principal {
+        user_id: domain::UserId::from_uuid(user.parse()?),
+        run: None,
+        review: None,
+        source: Some(domain::audit::AuditSource::Jira),
+    };
+    let patch = domain::item::ItemPatch {
+        title: Some(domain::item::Title::parse("Rotate all keys")?),
+        ..domain::item::ItemPatch::default()
+    };
+    app.clock.advance(domain::Duration::from_millis(1));
+
+    // Act
+    app.services
+        .update_item(
+            from_jira,
+            domain::ItemId::from_uuid(id.parse()?),
+            patch,
+            domain::Version::new(1),
+        )
+        .await?;
+    let history = app
+        .send(
+            Method::GET,
+            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
+            Some(&session),
+            None,
+        )
+        .await?;
+
+    // Assert
+    expect_that!(history.status, eq(StatusCode::OK));
+    expect_that!(history.body["entries"][0]["action"], eq(&json!("item_updated")));
+    expect_that!(history.body["entries"][0]["source"], eq(&json!("jira")));
+    expect_that!(history.body["entries"][1]["action"], eq(&json!("item_created")));
+    expect_that!(history.body["entries"][1]["source"], eq(&Value::Null));
     Ok(())
 }

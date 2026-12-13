@@ -6,7 +6,7 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use common::oidc::{self, Claims, FakeProvider};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, ROUNDS, TestApp, TestResponse, race};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -112,15 +112,16 @@ fn sam() -> Claims {
     Claims::verified("subject-sam", "sam@example.test", "Sam Doe").with_claim("groups", json!([]))
 }
 
-/// Starts a sign-in at the provider and returns the callback's answer after it vouched for `claims`, and the state.
+/// Starts a sign-in at the provider and returns the callback's answer after it vouched for `claims`, and the sign-in
+/// cookie.
 async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> {
-    let (code, state) = start_sign_in(h, claims).await?;
-    let answered = callback(h, &code, &state).await?;
-    Ok((answered, state))
+    let (code, state, cookie) = start_sign_in(h, claims).await?;
+    let answered = callback(h, &code, &state, &cookie).await?;
+    Ok((answered, cookie))
 }
 
-/// Starts a sign-in at the provider and returns the code it gave for `claims`, and the state.
-async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String)> {
+/// Starts a sign-in at the provider and returns the code it gave for `claims`, the state and the sign-in cookie.
+async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String, String)> {
     let start = h
         .app
         .send_with(Method::GET, "/api/v1/auth/oidc/start", None, None, &[])
@@ -128,18 +129,20 @@ async fn start_sign_in(h: &Harness, claims: Claims) -> Result<(String, String)> 
     let location = start.headers.get(header::LOCATION).context("no Location")?.to_str()?;
     let request = oidc::parse_authorization(location)?;
     let code = h.provider.code_for(&request, claims);
-    Ok((code, request.state))
+    let cookie = oidc::oidc_cookie(&start.headers).context("no sign-in cookie")?;
+    Ok((code, request.state, cookie))
 }
 
-/// The provider's redirect back to the callback with `code` and `state`, from the browser that started the sign-in.
-async fn callback(h: &Harness, code: &str, state: &str) -> Result<TestResponse> {
+/// The provider's redirect back to the callback with `code` and `state`, from the browser that started the sign-in,
+/// with its `cookie`.
+async fn callback(h: &Harness, code: &str, state: &str, cookie: &str) -> Result<TestResponse> {
     h.app
         .send_with(
             Method::GET,
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={state}"))],
+            &[("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await
 }
@@ -151,21 +154,21 @@ async fn first_sign_in(h: &Harness, claims: Claims) -> Result<String> {
 
 /// A first sign-in through the username step, registering `username`. Returns their session.
 async fn first_sign_in_as(h: &Harness, claims: Claims, username: &str) -> Result<String> {
-    let (_, state) = sign_in(h, claims).await?;
-    let registered = register(h, &state, username).await?;
+    let (_, cookie) = sign_in(h, claims).await?;
+    let registered = register(h, &cookie, username).await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
     registered.session_cookie.context("no session cookie")
 }
 
-/// The username step of the sign-in `state` names, from the browser that started it, registering `username`.
-async fn register(h: &Harness, state: &str, username: &str) -> Result<TestResponse> {
+/// The username step of the sign-in `cookie` belongs to, registering `username`.
+async fn register(h: &Harness, cookie: &str, username: &str) -> Result<TestResponse> {
     h.app
         .send_with(
             Method::POST,
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": username })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={state}"))],
+            &[CSRF, ("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await
 }
@@ -640,13 +643,13 @@ async fn a_group_matches_by_its_external_id_and_unmapped_groups_and_unlinked_peo
 #[gtest]
 #[tokio::test]
 async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_new_ones() -> Result<()> {
-    // Arrange: Sam has a password, and is in Ops through a pushed group, with a session, a CLI sign-in and a
+    // Arrange: Sam has a password, set while the server had no provider, and is in Ops through a pushed group, with a session, a CLI sign-in and a
     // personal token.
     let h = harness().await?;
     first_sign_in(&h, sam()).await?;
-    let link = h.app.make_reset_link("sam").await?;
-    let set_password = h
-        .app
+    let without_provider = h.app.with_registration_closed();
+    let link = without_provider.make_reset_link("sam").await?;
+    let set_password = without_provider
         .send(
             Method::POST,
             &format!("/api/v1/password-resets/{link}"),
@@ -717,8 +720,8 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
     let deactivations = provider_actions(h.app.audit_entries(&user_id).await?, "account_deactivated");
     expect_that!(deactivations, elements_are![eq(&json!({ "ended_sign_ins": 3 }))]);
 
-    // A provider sign-in is sent back to the sign-in page, told why, with no session, and so is a password reset
-    // refused, which then changes nothing.
+    // A provider sign-in is sent back to the sign-in page, told why, with no session, a password reset is refused and
+    // changes nothing, and the password from before is refused as a wrong one.
     let (refused, _) = sign_in(&h, sam()).await?;
     expect_that!(refused.status, eq(StatusCode::SEE_OTHER));
     expect_that!(
@@ -737,10 +740,10 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
         .get_all(header::SET_COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .filter(|value| value.starts_with("upheap_oidc="))
+        .filter(|value| value.starts_with("__Host-upheap_oidc="))
         .collect();
     expect_that!(state_cookies, elements_are![contains_substring("Max-Age=0")]);
-    let link = h.app.make_reset_link("sam").await?;
+    let link = h.app.with_registration_closed().make_reset_link("sam").await?;
     let reset = h
         .app
         .send(
@@ -750,8 +753,8 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
             Some(json!({ "password": "another long password" })),
         )
         .await?;
-    expect_that!(reset.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(reset.body["code"], eq(&json!("account_deactivated")));
+    expect_that!(reset.status, eq(StatusCode::CONFLICT));
+    expect_that!(reset.body["code"], eq(&json!("account_provider_managed")));
     expect_that!(reset.session_cookie, none());
     let password_sign_in = h
         .app
@@ -762,8 +765,8 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
             Some(json!({ "login": "sam", "password": "sam has a long password" })),
         )
         .await?;
-    expect_that!(password_sign_in.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(password_sign_in.body["code"], eq(&json!("account_deactivated")));
+    expect_that!(password_sign_in.status, eq(StatusCode::UNAUTHORIZED));
+    expect_that!(password_sign_in.body["code"], eq(&json!("invalid_credentials")));
 
     // Reactivated, the provider sign-in works and the groups come back.
     patch(
@@ -796,6 +799,71 @@ async fn deactivating_a_linked_person_ends_their_teams_and_sign_ins_and_refuses_
             "Turned off by your sign-in provider. 3 sign-ins ended."
         ])
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_deactivation_sent_as_a_string_or_with_the_schema_in_its_path_ends_the_sign_ins() -> Result<()> {
+    // Microsoft Entra sends "False", a string, unless its tenant URL opts in to booleans.
+    let deactivations = [
+        json!([{ "op": "Replace", "path": "active", "value": "False" }]),
+        json!([{ "op": "replace", "path": "urn:ietf:params:scim:schemas:core:2.0:User:active", "value": false }]),
+    ];
+    for operations in deactivations {
+        // Arrange
+        let h = harness().await?;
+        let session = first_sign_in(&h, sam()).await?;
+        let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+
+        // Act
+        let deactivated = patch(&h, &format!("/scim/v2/Users/{scim_sam}"), operations.clone()).await?;
+
+        // Assert
+        expect_that!(deactivated.status, eq(StatusCode::OK), "{operations}");
+        expect_that!(deactivated.body["active"], eq(&json!(false)), "{operations}");
+        expect_that!(
+            me(&h.app, &session).await?.status,
+            eq(StatusCode::UNAUTHORIZED),
+            "{operations}"
+        );
+    }
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_deactivation_on_an_unknown_path_or_with_an_unreadable_value_is_refused_and_changes_nothing() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let session = first_sign_in(&h, sam()).await?;
+    let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+
+    // Act
+    let refused = patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{
+            "op": "replace",
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:active",
+            "value": false,
+        }]),
+    )
+    .await?;
+
+    let not_a_boolean = patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{ "op": "replace", "path": "active", "value": "no" }]),
+    )
+    .await?;
+
+    // Assert: the provider is told, rather than answered as if it were done.
+    expect_that!(refused.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(refused.body["scimType"], eq(&json!("invalidPath")));
+    expect_that!(not_a_boolean.status, eq(StatusCode::BAD_REQUEST));
+    expect_that!(not_a_boolean.body["scimType"], eq(&json!("invalidValue")));
+    expect_that!(me(&h.app, &session).await?.status, eq(StatusCode::OK));
     Ok(())
 }
 
@@ -1110,30 +1178,6 @@ async fn two_deactivations_at_once_of_a_persons_last_two_records_end_their_sign_
 
 /// How many times a sign-in races a deactivation. Only MySQL and Postgres race; in-memory SQLite has one connection,
 /// so there the two take turns.
-const ROUNDS: u32 = 50;
-
-/// Runs `sign_in` and `deactivate` at once, one of them started a little later. Over the rounds the delay moves from
-/// the sign-in to the deactivation, so the deactivation lands at each point of the sign-in's work rather than always
-/// at the same one.
-async fn race<A: Future, B: Future>(round: u32, sign_in: A, deactivate: B) -> (A::Output, B::Output) {
-    let step = std::time::Duration::from_micros(400);
-    let (sign_in_waits, deactivation_waits) = if round < ROUNDS / 2 {
-        (step * (ROUNDS / 2 - round), std::time::Duration::ZERO)
-    } else {
-        (std::time::Duration::ZERO, step * (round - ROUNDS / 2))
-    };
-    tokio::join!(
-        async {
-            tokio::time::sleep(sign_in_waits).await;
-            sign_in.await
-        },
-        async {
-            tokio::time::sleep(deactivation_waits).await;
-            deactivate.await
-        }
-    )
-}
-
 #[gtest]
 #[tokio::test]
 async fn a_provider_sign_in_during_the_deactivation_of_the_last_record_is_refused_or_ended() -> Result<()> {
@@ -1147,12 +1191,12 @@ async fn a_provider_sign_in_during_the_deactivation_of_the_last_record_is_refuse
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
         let first = first_sign_in_as(&h, claims.clone(), &format!("person{round}")).await?;
         let user_id = user_id_of(&me(&h.app, &first).await?)?;
-        let (code, state) = start_sign_in(&h, claims).await?;
+        let (code, state, cookie) = start_sign_in(&h, claims).await?;
         let off = json!([{ "op": "replace", "value": { "active": false } }]);
 
         // Act
         let path = format!("/scim/v2/Users/{record}");
-        let (signed_in, deactivated) = race(round, callback(&h, &code, &state), patch(&h, &path, off)).await;
+        let (signed_in, deactivated) = race(round, callback(&h, &code, &state, &cookie), patch(&h, &path, off)).await;
         let (signed_in, deactivated) = (signed_in?, deactivated?);
         let left_signed_in = match &signed_in.session_cookie {
             Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
@@ -1183,13 +1227,13 @@ async fn a_first_provider_sign_in_during_the_deactivation_of_the_record_is_refus
         let email = format!("person{round}@example.test");
         let record = push_user(&h, &email, Some(&subject), true).await?;
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let (_, state) = sign_in(&h, claims).await?;
+        let (_, cookie) = sign_in(&h, claims).await?;
         let off = json!([{ "op": "replace", "value": { "active": false } }]);
 
         // Act
         let path = format!("/scim/v2/Users/{record}");
         let username = format!("person{round}");
-        let (registered, deactivated) = race(round, register(&h, &state, &username), patch(&h, &path, off)).await;
+        let (registered, deactivated) = race(round, register(&h, &cookie, &username), patch(&h, &path, off)).await;
         let (registered, deactivated) = (registered?, deactivated?);
         let left_signed_in = match &registered.session_cookie {
             Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
@@ -1218,7 +1262,7 @@ async fn a_first_provider_sign_in_during_the_creation_of_an_inactive_record_is_r
         let subject = format!("subject-{round}");
         let email = format!("person{round}@example.test");
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let (_, state) = sign_in(&h, claims).await?;
+        let (_, cookie) = sign_in(&h, claims).await?;
         let inactive = json!({
             "schemas": [USER_SCHEMA], "userName": email, "externalId": subject, "active": false
         });
@@ -1227,7 +1271,7 @@ async fn a_first_provider_sign_in_during_the_creation_of_an_inactive_record_is_r
         let username = format!("person{round}");
         let (registered, created) = race(
             round,
-            register(&h, &state, &username),
+            register(&h, &cookie, &username),
             scim(&h, Method::POST, "/scim/v2/Users", Some(inactive)),
         )
         .await;
@@ -1261,13 +1305,13 @@ async fn a_first_provider_sign_in_while_an_inactive_record_moves_onto_the_person
         let email = format!("person{round}@example.test");
         let record = push_user(&h, &email, Some(&format!("elsewhere-{round}")), false).await?;
         let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let (_, state) = sign_in(&h, claims).await?;
+        let (_, cookie) = sign_in(&h, claims).await?;
         let moved = json!([{ "op": "replace", "path": "externalId", "value": subject }]);
 
         // Act
         let path = format!("/scim/v2/Users/{record}");
         let username = format!("person{round}");
-        let (registered, patched) = race(round, register(&h, &state, &username), patch(&h, &path, moved)).await;
+        let (registered, patched) = race(round, register(&h, &cookie, &username), patch(&h, &path, moved)).await;
         let (registered, patched) = (registered?, patched?);
         let left_signed_in = match &registered.session_cookie {
             Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
@@ -1283,61 +1327,6 @@ async fn a_first_provider_sign_in_while_an_inactive_record_moves_onto_the_person
             registered.body
         );
         expect_that!(left_signed_in, eq(false), "round {round}");
-    }
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_password_sign_in_during_the_deactivation_of_the_last_record_is_refused_or_ended() -> Result<()> {
-    // Arrange: no group-managed team, so only the personal team's lock can put the two in turn.
-    let h = harness_with(&[]).await?;
-    for round in 0..ROUNDS {
-        let subject = format!("subject-{round}");
-        let email = format!("person{round}@example.test");
-        let username = format!("person{round}");
-        let record = push_user(&h, &email, Some(&subject), true).await?;
-        let claims = Claims::verified(&subject, &email, "Person").with_claim("groups", json!([]));
-        let first = first_sign_in_as(&h, claims, &username).await?;
-        let user_id = user_id_of(&me(&h.app, &first).await?)?;
-        let link = h.app.make_reset_link(&username).await?;
-        let set_password = h
-            .app
-            .send(
-                Method::POST,
-                &format!("/api/v1/password-resets/{link}"),
-                None,
-                Some(json!({ "password": "a long enough password" })),
-            )
-            .await?;
-        assert_eq!(set_password.status, StatusCode::OK, "{}", set_password.body);
-        let off = json!([{ "op": "replace", "value": { "active": false } }]);
-        let login = json!({ "login": username, "password": "a long enough password" });
-
-        // Act
-        let path = format!("/scim/v2/Users/{record}");
-        let password_sign_in = h.app.send(Method::POST, "/api/v1/auth/login", None, Some(login));
-        let (signed_in, deactivated) = race(round, password_sign_in, patch(&h, &path, off)).await;
-        let (signed_in, deactivated) = (signed_in?, deactivated?);
-        let left_signed_in = match &signed_in.session_cookie {
-            Some(session) => me(&h.app, session).await?.status == StatusCode::OK,
-            None => false,
-        };
-
-        // Assert
-        expect_that!(deactivated.status, eq(StatusCode::OK), "{}", deactivated.body);
-        expect_that!(
-            signed_in.status,
-            any![eq(StatusCode::OK), eq(StatusCode::FORBIDDEN)],
-            "{}",
-            signed_in.body
-        );
-        expect_that!(left_signed_in, eq(false), "round {round}");
-        expect_that!(
-            provider_entries(&h, &user_id).await?,
-            elements_are![eq("account_deactivated")],
-            "round {round}"
-        );
     }
     Ok(())
 }
@@ -1603,5 +1592,114 @@ async fn renaming_a_group_from_one_teams_name_to_anothers_moves_its_members() ->
     expect_that!(renamed.status, eq(StatusCode::OK));
     expect_that!(in_team(&after, "eng"), eq(false));
     expect_that!(in_team(&after, "ops"), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn deactivating_a_linked_person_takes_back_their_turns_and_empties_their_agent_heaps() -> Result<()> {
+    // Arrange: Sam is in Ops through a pushed group, and their agent holds an item in a heap of Ops.
+    let h = harness().await?;
+    let session = first_sign_in(&h, sam()).await?;
+    let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+    push_group(&h, "engineering", &[&scim_sam]).await?;
+    let user_id = user_id_of(&me(&h.app, &session).await?)?;
+    let made = h
+        .app
+        .send(
+            Method::POST,
+            "/api/v1/teams/ops/heaps",
+            Some(&h.ana),
+            Some(json!({ "name": "Work" })),
+        )
+        .await?;
+    let heap = made.body["id"].as_str().context("no heap id")?.to_owned();
+    let accepted = h.app.accept_heap(&session, &heap).await?;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    let item = h
+        .app
+        .create_item(
+            &session,
+            &heap,
+            json!({ "title": "Rotate the certs", "send": { "reach": "one" } }),
+        )
+        .await?;
+    assert_eq!(item.status, StatusCode::CREATED, "{}", item.body);
+    let item_url = h.app.item_url(item.body["id"].as_str().context("no item id")?).await?;
+
+    // Act
+    let deactivated = patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{ "op": "replace", "value": { "active": false } }]),
+    )
+    .await?;
+    let read = h.app.send(Method::GET, &item_url, Some(&h.ana), None).await?;
+    let entries = h.app.audit_entries(&user_id).await?;
+
+    // Assert
+    expect_that!(deactivated.status, eq(StatusCode::OK));
+    expect_that!(read.body["turn"], eq(&Value::Null));
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, _)| action == "agent_heap_removed")
+            .count(),
+        eq(1)
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn deactivating_a_linked_person_cancels_their_working_email_change_link() -> Result<()> {
+    // Arrange: Sam has a password, set while the server had no provider, and asked, on a server with mail, to change the address.
+    let h = harness().await?;
+    first_sign_in(&h, sam()).await?;
+    let without_provider = h.app.with_registration_closed();
+    let link = without_provider.make_reset_link("sam").await?;
+    let password = "sam has a long password";
+    let set_password = without_provider
+        .send(
+            Method::POST,
+            &format!("/api/v1/password-resets/{link}"),
+            None,
+            Some(json!({ "password": password })),
+        )
+        .await?;
+    let session = set_password.session_cookie.context("no session")?;
+    let dir = tempfile::tempdir()?;
+    let with_mail = h.app.with_mail(dir.path())?;
+    let asked = with_mail
+        .send(
+            Method::POST,
+            "/api/v1/me/email-changes",
+            Some(&session),
+            Some(json!({ "email": "taker@example.test", "current_password": password })),
+        )
+        .await?;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    let mail = &common::wait_for_mails(dir.path(), 1).await?[0];
+    let (_, after) = mail.split_once("/change-email/").context("no link in the mail")?;
+    let token: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let scim_sam = push_user(&h, "sam@example.test", Some("subject-sam"), true).await?;
+
+    // Act
+    patch(
+        &h,
+        &format!("/scim/v2/Users/{scim_sam}"),
+        json!([{ "op": "replace", "value": { "active": false } }]),
+    )
+    .await?;
+    let applied = with_mail
+        .send(Method::POST, &format!("/api/v1/email-changes/{token}"), None, None)
+        .await?;
+
+    // Assert
+    expect_that!(applied.status, eq(StatusCode::CONFLICT));
+    expect_that!(applied.body["code"], eq(&json!("email_change_cancelled")));
     Ok(())
 }

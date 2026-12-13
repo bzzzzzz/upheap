@@ -1,7 +1,7 @@
 //! Heaps and their ranking policy.
 
 use domain::handle::Handle;
-use domain::heap::{Heap, HeapPolicy};
+use domain::heap::{Heap, HeapLink, HeapPolicy};
 use domain::parameter::Weight;
 use domain::text::{Context, Name};
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
@@ -31,10 +31,13 @@ pub async fn insert_heap(db: &impl ConnectionTrait, heap: &Heap, created_at: Tim
         tags_weight: Set(weight_to_db(heap.policy.tags_weight)),
         tag_order: Set(tag_order_to_db(&heap.tag_order)),
         context: Set(heap.context.as_ref().map(|c| c.as_str().to_owned())),
+        links: Set(links_to_db(&heap.links)),
         agents_prepare: Set(heap.agents_prepare),
         origin_id: Set(heap.origin_id.map(|origin| id_to_db(origin.as_uuid()))),
         created_at: Set(created_at.as_millis()),
         archived_at: Set(heap.archived_at.map(Timestamp::as_millis)),
+        parent_id: Set(heap.parent_id.map(|id| id_to_db(id.as_uuid()))),
+        archived_with_id: Set(heap.archived_with_id.map(|id| id_to_db(id.as_uuid()))),
     };
     heaps::Entity::insert(row).exec_without_returning(db).await?;
     Ok(())
@@ -75,6 +78,16 @@ pub async fn find_heap_by_slug(
     row.map(to_heap).transpose()
 }
 
+/// The team's root heap, the one with no parent, or `None` if the team has none.
+pub async fn find_root_heap(db: &impl ConnectionTrait, team_id: TeamId) -> Result<Option<Heap>, StoreError> {
+    let row = heaps::Entity::find()
+        .filter(heaps::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+        .filter(heaps::Column::ParentId.is_null())
+        .one(db)
+        .await?;
+    row.map(to_heap).transpose()
+}
+
 /// Reads the heap and locks its row until the transaction ends, so writes that must see the whole heap at once, such
 /// as the blocking-cycle check, run one at a time per heap.
 ///
@@ -105,7 +118,7 @@ pub async fn lock_heap_shared(db: &impl ConnectionTrait, id: HeapId) -> Result<O
     row.map(to_heap).transpose()
 }
 
-/// Writes the slug, name, context, prepare setting, weights and archive time if the stored row still has version `expected`, and
+/// Writes the slug, name, context, links, prepare setting, weights, parent and archive state if the stored row still has version `expected`, and
 /// returns the heap with its new version. Returns `None` when the stored version differs, and fails with
 /// [`StoreError::Duplicate`] when another heap of the team has the slug.
 pub async fn update_heap(
@@ -128,8 +141,11 @@ pub async fn update_heap(
         tags_weight: Set(weight_to_db(saved.policy.tags_weight)),
         tag_order: Set(tag_order_to_db(&saved.tag_order)),
         context: Set(saved.context.as_ref().map(|c| c.as_str().to_owned())),
+        links: Set(links_to_db(&saved.links)),
         agents_prepare: Set(saved.agents_prepare),
         archived_at: Set(saved.archived_at.map(Timestamp::as_millis)),
+        parent_id: Set(saved.parent_id.map(|id| id_to_db(id.as_uuid()))),
+        archived_with_id: Set(saved.archived_with_id.map(|id| id_to_db(id.as_uuid()))),
         version: Set(version_to_db(saved.version, TABLE, &id)?),
         ..Default::default()
     };
@@ -218,6 +234,7 @@ fn to_heap(row: heaps::Model) -> Result<Heap, StoreError> {
             Some(raw) => Context::parse(raw).map_err(|e| read.corrupt(e.to_string()))?,
             None => None,
         },
+        links: links_from_db(&read, row.links.as_deref())?,
         agents_prepare: row.agents_prepare,
         origin_id: row
             .origin_id
@@ -225,6 +242,16 @@ fn to_heap(row: heaps::Model) -> Result<Heap, StoreError> {
             .map(|raw| read.uuid(raw).map(ItemId::from_uuid))
             .transpose()?,
         archived_at: read.optional_timestamp(row.archived_at)?,
+        parent_id: row
+            .parent_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(HeapId::from_uuid))
+            .transpose()?,
+        archived_with_id: row
+            .archived_with_id
+            .as_deref()
+            .map(|raw| read.uuid(raw).map(HeapId::from_uuid))
+            .transpose()?,
         version: read.version(row.version)?,
     })
 }
@@ -245,6 +272,35 @@ fn tag_order_from_db(read: &RowReader<'_>, raw: Option<&str>) -> Result<Vec<TagI
     let ids: Vec<String> =
         serde_json::from_str(raw).map_err(|e| read.corrupt(format!("tag order is not a list: {e}")))?;
     ids.iter().map(|id| read.uuid(id).map(TagId::from_uuid)).collect()
+}
+
+/// The column's value for `links`: `NULL` for none, otherwise a JSON list of `{"name", "url"}`.
+fn links_to_db(links: &[HeapLink]) -> Option<String> {
+    if links.is_empty() {
+        return None;
+    }
+    let stored: Vec<serde_json::Value> = links
+        .iter()
+        .map(|link| serde_json::json!({ "name": link.name(), "url": link.url() }))
+        .collect();
+    Some(serde_json::Value::Array(stored).to_string())
+}
+
+fn links_from_db(read: &RowReader<'_>, raw: Option<&str>) -> Result<Vec<HeapLink>, StoreError> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        name: String,
+        url: String,
+    }
+    let stored: Vec<Stored> =
+        serde_json::from_str(raw).map_err(|e| read.corrupt(format!("links are not a list: {e}")))?;
+    stored
+        .iter()
+        .map(|link| HeapLink::parse(&link.name, &link.url).map_err(|e| read.corrupt(e.to_string())))
+        .collect()
 }
 
 fn weight_to_db(weight: Weight) -> i32 {

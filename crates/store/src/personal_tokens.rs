@@ -6,12 +6,12 @@
 use domain::oauth::RevokeReason;
 use domain::personal_token::LAST_USED_PRECISION;
 use domain::{PersonalTokenId, Timestamp, UserId};
-use sea_orm::sea_query::Condition;
+use sea_orm::sea_query::{Condition, Query};
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db, revoke_reason_to_db};
-use crate::entities::personal_tokens;
+use crate::entities::{personal_tokens, user_identities};
 use crate::oauth::TokenRevocation;
 
 const TABLE: &str = "personal_tokens";
@@ -143,6 +143,28 @@ pub async fn revoke_user_personal_tokens(
         )
         .filter(personal_tokens::Column::UserId.eq(id_to_db(user_id.as_uuid())))
         .filter(is_live(now))
+        .exec(db)
+        .await?;
+    Ok(result.rows_affected)
+}
+
+/// Gives every live token that never expires, of a user with an identity at `provider`, the end `expires_at`, and
+/// returns how many it changed. One statement, so a second run changes none.
+pub async fn cap_never_expiring_personal_tokens(
+    db: &impl ConnectionTrait,
+    provider: &str,
+    expires_at: Timestamp,
+) -> Result<u64, StoreError> {
+    let with_identity = Query::select()
+        .column(user_identities::Column::UserId)
+        .from(user_identities::Entity)
+        .and_where(user_identities::Column::Provider.eq(provider))
+        .to_owned();
+    let result = personal_tokens::Entity::update_many()
+        .col_expr(personal_tokens::Column::ExpiresAt, expires_at.as_millis().into())
+        .filter(personal_tokens::Column::RevokedAt.is_null())
+        .filter(personal_tokens::Column::ExpiresAt.is_null())
+        .filter(personal_tokens::Column::UserId.in_subquery(with_identity))
         .exec(db)
         .await?;
     Ok(result.rows_affected)

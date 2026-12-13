@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use crate::comment::CommentNumber;
 use crate::handle::{Handle, ItemKey};
 use crate::heap::Heap;
 use crate::ids::coded_enum;
@@ -13,10 +14,19 @@ use crate::item::{Item, Kind, Need, Stage};
 use crate::text::parse_required;
 use crate::turn::Goal;
 use crate::validation::Field;
-use crate::{Duration, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
+use crate::{AgentId, Duration, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
 
 /// How long a run may go without being heard from, by a heartbeat or a write, before it lapses.
 pub const CLAIM_LAPSE: Duration = Duration::from_minutes(30);
+
+/// How long after a run ended its review may start.
+pub const REVIEW_START_WINDOW: Duration = Duration::from_hours(1);
+
+/// How long after a review started it may still add items.
+pub const REVIEW_GRANT: Duration = Duration::from_minutes(30);
+
+/// Most links a review carries.
+pub const REVIEW_MAX_LINKS: usize = 3;
 
 /// How many runs in a row a turn may fail before it is stuck.
 pub const STUCK_AFTER: u32 = 3;
@@ -106,7 +116,8 @@ impl RunResult {
     }
 }
 
-/// A link a run reached with: an absolute `http` or `https` address of up to 2,000 characters.
+/// A link a run reached with: an absolute `http` or `https` address of up to 2,000 characters, with no `@` before the
+/// host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunLink(String);
 
@@ -121,6 +132,24 @@ impl RunLink {
 
     /// [`Self::parse`] for a link that is another field, such as a review's: the same rule, reported against `field`.
     pub fn parse_as(raw: &str, field: Field) -> Result<Self, ValidationError> {
+        Self::check(raw, field, true)
+    }
+
+    /// A link read back from storage, reported against `field`: every rule of [`Self::parse_as`] but the one on `@` in
+    /// the address's authority, which links stored before it may break. Whoever uses such a link applies the rule.
+    pub fn from_stored(raw: &str, field: Field) -> Result<Self, ValidationError> {
+        Self::check(raw, field, false)
+    }
+
+    /// [`Self::parse_as`] that lets an `@` in the authority through, for a link the person writes for people to
+    /// open, such as a heap's clone address with a user name in it. Never for a link an agent hands to a tool.
+    pub(crate) fn parse_with_userinfo(raw: &str, field: Field) -> Result<Self, ValidationError> {
+        Self::check(raw, field, false)
+    }
+
+    /// `refuse_userinfo`: whether an `@` in the authority refuses the link. `https://github.com@evil.example/...` reads
+    /// as github.com and goes to evil.example.
+    fn check(raw: &str, field: Field, refuse_userinfo: bool) -> Result<Self, ValidationError> {
         let text = parse_required(raw, field, Self::MAX_CHARS)?;
         let lowered = text.to_ascii_lowercase();
         let rest = lowered
@@ -128,8 +157,9 @@ impl RunLink {
             .or_else(|| lowered.strip_prefix("http://"))
             .ok_or(ValidationError::FieldInvalid { field })?;
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let clean = !host.is_empty() && !text.chars().any(|c| c.is_whitespace() || c.is_control());
-        if !clean {
+        let userinfo = refuse_userinfo && host.contains('@');
+        let dirty = text.chars().any(|c| c.is_whitespace() || c.is_control());
+        if host.is_empty() || userinfo || dirty {
             return Err(ValidationError::FieldInvalid { field });
         }
         Ok(Self(text))
@@ -149,7 +179,7 @@ impl RunLink {
 }
 
 /// A pull request a run watches: a [`RunLink`] whose path is `/<owner>/<repo>/pull/<number>`, with one trailing `/`
-/// allowed. The host is any: `gh` decides whether it can read it.
+/// allowed. The host is any: `gh` decides whether it can read it. No `@` before the host, as for a [`RunLink`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequestLink {
     link: RunLink,
@@ -158,7 +188,16 @@ pub struct PullRequestLink {
 
 impl PullRequestLink {
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        let link = RunLink::parse_as(raw, Field::Url)?;
+        Self::from_link(RunLink::parse_as(raw, Field::Url)?)
+    }
+
+    /// An address read back from storage: [`Self::parse`] without the rule on `@` in the authority
+    /// ([`RunLink::from_stored`]).
+    pub fn from_stored(raw: &str) -> Result<Self, ValidationError> {
+        Self::from_link(RunLink::from_stored(raw, Field::Url)?)
+    }
+
+    fn from_link(link: RunLink) -> Result<Self, ValidationError> {
         let after_scheme = link.as_str().split_once("://").map_or("", |(_, rest)| rest);
         let path = after_scheme.split_once('/').map_or("", |(_, path)| path);
         let path = path.strip_suffix('/').unwrap_or(path);
@@ -203,6 +242,32 @@ pub struct RunEnded {
     pub reached: Option<RunReached>,
     /// Why it failed. Set exactly when it ended as [`RunEnd::Failed`].
     pub failure: Option<String>,
+    /// When the usage limit the run stopped at resets, as the loop reported. Set only for a run that ended as
+    /// [`RunEnd::Limited`]; `None` when not said, and for runs before it was kept.
+    pub limit_resets_at: Option<Timestamp>,
+    /// Which window that limit is (such as `five_hour`), as the loop reported. Same cases as `limit_resets_at`.
+    pub limit_window: Option<String>,
+}
+
+/// A review of a run that ended: a short second pass that may add items linked to the run (architecture.md, Data
+/// model, Runs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunReview {
+    pub started_at: Timestamp,
+    /// `None` until the review is finished.
+    pub ended_at: Option<Timestamp>,
+    /// What the review cost, in millionths of a US dollar.
+    pub cost_micro_usd: Option<i64>,
+    pub model: Option<String>,
+    pub failure: Option<String>,
+    pub links: Vec<RunLink>,
+}
+
+impl RunReview {
+    /// Whether the review may still add items at `now`: not finished, and started less than [`REVIEW_GRANT`] ago.
+    pub fn grants_at(&self, now: Timestamp) -> bool {
+        self.ended_at.is_none() && now.since(self.started_at) < REVIEW_GRANT
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +293,13 @@ pub struct Run {
     /// The agent tool that ran it and the model it used. Set by `finish`; `None` when not recorded.
     pub tool: Option<String>,
     pub model: Option<String>,
+    /// The agent that claimed the run, when the claim named one.
+    pub agent_id: Option<AgentId>,
+    /// The highest number among its item's comments the run has been shown: those there at claim, and those the
+    /// run was given since (architecture.md, Data model, Runs).
+    pub comments_shown: u32,
+    /// The run's review, once one started. `None` before.
+    pub review: Option<RunReview>,
 }
 
 impl Run {
@@ -247,6 +319,9 @@ impl Run {
             tool_ended_at: None,
             tool: None,
             model: None,
+            agent_id: None,
+            comments_shown: 0,
+            review: None,
         }
     }
 
@@ -258,6 +333,36 @@ impl Run {
     /// Whether the run has not ended but has gone quiet for [`CLAIM_LAPSE`]. It counts as ended, failed.
     pub fn is_lapsed(&self, now: Timestamp) -> bool {
         self.ended.is_none() && !self.is_live(now)
+    }
+
+    /// Checks that a review may start at `now`: the run ended, no more than [`REVIEW_START_WINDOW`] ago, and has no
+    /// review yet.
+    pub fn check_review_start(&self, now: Timestamp) -> Result<(), RunError> {
+        let ended = self.ended.as_ref().ok_or(RunError::NotEnded)?;
+        if now.since(ended.at) > REVIEW_START_WINDOW {
+            return Err(RunError::ReviewTooLate);
+        }
+        if self.review.is_some() {
+            return Err(RunError::ReviewStarted);
+        }
+        Ok(())
+    }
+
+    /// Checks that the run's review may still add items at `now`; a run with no review, or a finished one, or one
+    /// past its [`REVIEW_GRANT`], is [`RunError::ReviewOver`].
+    pub fn check_review_grant(&self, now: Timestamp) -> Result<(), RunError> {
+        match &self.review {
+            Some(review) if review.grants_at(now) => Ok(()),
+            _ => Err(RunError::ReviewOver),
+        }
+    }
+
+    /// The run's review, when it has one that isn't finished; otherwise [`RunError::ReviewOver`].
+    pub fn open_review(&self) -> Result<&RunReview, RunError> {
+        match &self.review {
+            Some(review) if review.ended_at.is_none() => Ok(review),
+            _ => Err(RunError::ReviewOver),
+        }
     }
 
     /// This run ended as `end` at `at`.
@@ -278,9 +383,28 @@ impl Run {
                 links,
                 reached: None,
                 failure,
+                limit_resets_at: None,
+                limit_window: None,
             }),
             ..self.clone()
         }
+    }
+
+    /// This run ended as [`RunEnd::Limited`] at `at`, with when the usage limit resets and which window it is, as the loop
+    /// reported. Only a limited run keeps them.
+    #[must_use]
+    pub fn ended_limited(
+        &self,
+        at: Timestamp,
+        limit_resets_at: Option<Timestamp>,
+        limit_window: Option<String>,
+    ) -> Self {
+        let mut limited = self.ended_as(RunEnd::Limited, at, None, Vec::new(), None);
+        if let Some(ended) = limited.ended.as_mut() {
+            ended.limit_resets_at = limit_resets_at;
+            ended.limit_window = limit_window;
+        }
+        limited
     }
 
     /// This run, which has ended as reached, recording what it `reached`.
@@ -302,6 +426,18 @@ pub enum RunError {
     /// The run has ended or lapsed, or its turn is no longer open.
     #[error("This run is over.")]
     Over,
+    /// A review started on a run that hasn't ended.
+    #[error("This run hasn't ended: a review starts after it.")]
+    NotEnded,
+    /// A review started more than [`REVIEW_START_WINDOW`] after the run ended.
+    #[error("A run is reviewed within an hour of its end.")]
+    ReviewTooLate,
+    /// A review started on a run that has one.
+    #[error("This run already has a review.")]
+    ReviewStarted,
+    /// A write in a review that hasn't started, has finished, or ran past its grant.
+    #[error("This review is over.")]
+    ReviewOver,
     /// A write in a run names an item other than the run's.
     #[error("This run is for item {key}.")]
     WrongItem { key: ItemKey },
@@ -314,6 +450,34 @@ pub enum RunError {
     /// A write only the person makes, tried inside a run.
     #[error("{0}")]
     Forbidden(RunForbidden),
+    /// The person commented while the run worked, and the run ends before it has seen the comment. The comments are
+    /// marked shown by the same refusal, so the run's next try goes through.
+    #[error("{0}")]
+    UnshownComments(UnshownComments),
+}
+
+/// The person's comments a run is shown with the refusal of an end write, as text any client prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnshownComments {
+    pub key: ItemKey,
+    /// Each comment's number, its author's name and its body.
+    pub comments: Vec<(CommentNumber, String, String)>,
+}
+
+impl fmt::Display for UnshownComments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The comments come first and the instruction last, so a client that appends to the last line (the CLI adds the
+        // error code) leaves a comment's body alone.
+        for (number, author, body) in &self.comments {
+            write!(
+                f,
+                "New comment from {author} while you work ({}.c{number}):\n{body}\n\n",
+                self.key
+            )?;
+        }
+        f.write_str("The person commented while this run worked. Act on it, then run the command again.")?;
+        Ok(())
+    }
 }
 
 /// What a run is refused, and the message it gets.
@@ -331,6 +495,8 @@ pub enum RunForbidden {
     AddSent,
     /// A task made in a split with a need above the note's.
     NeedAboveOrigin { highest: Need },
+    /// An item a review adds with a need above its run's item's.
+    NeedAboveRunItem { highest: Need },
     /// A block on an item that no run of this turn made from the run's item.
     BlockerNotMade,
 }
@@ -348,6 +514,11 @@ impl fmt::Display for RunForbidden {
             Self::NeedAboveOrigin { highest } => write!(
                 f,
                 "An agent never gives a need above the note's, which is {}.",
+                highest.code()
+            ),
+            Self::NeedAboveRunItem { highest } => write!(
+                f,
+                "A review never gives a need above its run's item's, which is {}.",
                 highest.code()
             ),
             Self::BlockerNotMade => f.write_str("An agent sets blocks only among the items it made in this turn."),
@@ -524,6 +695,29 @@ pub fn check_tool_times(started: Option<Timestamp>, ended: Option<Timestamp>) ->
     }
 }
 
+/// A usage limit's window as words, with the limit: `five_hour` reads "5-hour usage limit", `seven_day` and its
+/// per-model forms (`seven_day_opus`) read "weekly usage limit", and any other or none just "usage limit".
+pub fn describe_limit_window(window: Option<&str>) -> &'static str {
+    match window {
+        Some("five_hour") => "5-hour usage limit",
+        Some(window) if window.starts_with("seven_day") => "weekly usage limit",
+        _ => "usage limit",
+    }
+}
+
+/// Until when a usage limit holds the agent whose run it stopped at `at`: its reset time, while that is still ahead
+/// of `as_of` and the agent hasn't claimed since. The hold lives only in the running loop, so a restarted loop, or a
+/// second one on the same host, may claim before the reset; that claim, after the limited run's own, ends it here.
+/// `None` when no reset time is known.
+pub fn limit_held_until(
+    at: Timestamp,
+    resets_at: Option<Timestamp>,
+    last_claim_at: Option<Timestamp>,
+    as_of: Timestamp,
+) -> Option<Timestamp> {
+    resets_at.filter(|resets_at| *resets_at > as_of && last_claim_at.is_none_or(|claim| claim <= at))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -539,6 +733,27 @@ mod tests {
 
     fn at(minutes: i64) -> Timestamp {
         Timestamp::from_millis(Duration::from_minutes(minutes).as_millis()).expect("in range")
+    }
+
+    #[gtest]
+    fn a_limit_window_reads_as_words() {
+        expect_that!(describe_limit_window(Some("five_hour")), eq("5-hour usage limit"));
+        expect_that!(describe_limit_window(Some("seven_day")), eq("weekly usage limit"));
+        expect_that!(describe_limit_window(Some("seven_day_opus")), eq("weekly usage limit"));
+        expect_that!(describe_limit_window(Some("overage")), eq("usage limit"));
+        expect_that!(describe_limit_window(None), eq("usage limit"));
+    }
+
+    #[gtest]
+    fn a_limit_holds_until_its_reset_unless_the_agent_claimed_since() {
+        // Stopped at minute 10, resets at minute 60.
+        expect_that!(
+            limit_held_until(at(10), Some(at(60)), Some(at(5)), at(30)),
+            some(eq(at(60)))
+        );
+        expect_that!(limit_held_until(at(10), Some(at(60)), Some(at(5)), at(60)), none());
+        expect_that!(limit_held_until(at(10), Some(at(60)), Some(at(20)), at(30)), none());
+        expect_that!(limit_held_until(at(10), None, Some(at(5)), at(30)), none());
     }
 
     fn item() -> Item {
@@ -841,10 +1056,13 @@ mod tests {
             name: Name::parse("Blog move").expect("valid"),
             policy: HeapPolicy::default(),
             context: context.map(|text| Context::parse(text).expect("valid").expect("some")),
+            links: Vec::new(),
             tag_order: Vec::new(),
             agents_prepare: false,
             origin_id: Some(ItemId::from_uuid(Uuid::from_u128(3))),
             archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         }
     }
@@ -932,5 +1150,38 @@ mod tests {
                 err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
             );
         }
+    }
+
+    #[gtest]
+    fn a_link_with_an_at_sign_in_its_authority_is_refused_unless_read_from_storage() {
+        let sneaky = "https://github.com@evil.example/o/r/pull/1";
+        expect_that!(
+            RunLink::parse(sneaky),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Links }))
+        );
+        expect_that!(
+            PullRequestLink::parse(sneaky),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
+        );
+        expect_that!(RunLink::parse("https://example.com/@user"), ok(anything()));
+        expect_that!(RunLink::parse("https://example.com/p?to=a@b#@"), ok(anything()));
+        expect_that!(RunLink::from_stored(sneaky, Field::Links), ok(anything()));
+        expect_that!(
+            PullRequestLink::from_stored(sneaky).map(|link| link.number()),
+            ok(eq(&1))
+        );
+        expect_that!(
+            PullRequestLink::from_stored("https://github.com@evil.example/o/r/issues/1"),
+            err(eq(&ValidationError::FieldInvalid { field: Field::Url }))
+        );
+    }
+
+    #[gtest]
+    fn a_heap_link_may_carry_a_user_name() {
+        let link = crate::heap::HeapLink::parse("Repository", "https://sam@bitbucket.org/acme/app");
+        expect_that!(
+            link.map(|link| link.url().to_owned()),
+            ok(eq("https://sam@bitbucket.org/acme/app"))
+        );
     }
 }

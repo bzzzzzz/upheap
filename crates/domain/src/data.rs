@@ -43,7 +43,10 @@ pub struct RunRow {
     pub started_at: Timestamp,
     /// `None` while the run hasn't ended.
     pub end: Option<RunEnd>,
+    /// What the run itself cost; `None` when it reported no cost.
     pub cost_micro_usd: Option<i64>,
+    /// What the run's review cost; `None` when it had none or reported no cost.
+    pub review_cost_micro_usd: Option<i64>,
 }
 
 /// An item that was closed, as the figures count it.
@@ -164,6 +167,8 @@ impl Buckets {
         for run in runs {
             if let Some(index) = self.index_of(run.started_at) {
                 let bucket = &mut figures[index];
+                // A review's cost adds to the spend, but a run that reported no cost of its own still counts as one.
+                bucket.spend_micro_usd += run.review_cost_micro_usd.unwrap_or(0);
                 if let Some(cost) = run.cost_micro_usd {
                     bucket.spend_micro_usd += cost;
                 } else if run.end.is_some() {
@@ -262,6 +267,7 @@ mod tests {
             started_at,
             end,
             cost_micro_usd: cost,
+            review_cost_micro_usd: None,
         }
     }
 
@@ -363,6 +369,12 @@ mod tests {
             run(day, Some(RunEnd::HandedBack), Some(0)),
             run(day, Some(RunEnd::Limited), Some(0)),
             run(day, None, None),
+            // A failed run that reported no cost, reviewed for 0.09: the review adds to the spend, the run still
+            // counts as one without a cost.
+            RunRow {
+                review_cost_micro_usd: Some(90_000),
+                ..run(day, Some(RunEnd::Failed), None)
+            },
         ];
 
         let figures = Buckets::new(now, &utc(), Period::Days7)
@@ -370,15 +382,16 @@ mod tests {
             .count(&runs, &[], &[]);
 
         let today = figures.buckets[6].figures;
-        expect_that!(today.spend_micro_usd, eq(1_750_000));
-        // The asked and taken-back runs ended without a cost; the running one hasn't had the chance to report.
-        expect_that!(today.runs_without_cost, eq(2));
+        expect_that!(today.spend_micro_usd, eq(1_840_000));
+        // The asked, taken-back and reviewed failed runs ended without a cost; the running one hasn't had the chance
+        // to report.
+        expect_that!(today.runs_without_cost, eq(3));
         expect_that!(
             today.runs,
             eq(RunCounts {
                 reached: 1,
                 asked: 1,
-                failed: 1,
+                failed: 2,
                 other: 4
             })
         );

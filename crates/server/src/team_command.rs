@@ -194,6 +194,8 @@ mod tests {
         let sam = Principal {
             user_id: ids[0],
             run: None,
+            review: None,
+            source: None,
         };
         let team = services
             .create_team(sam, Name::parse("Ops")?, Some(Handle::parse("ops", Field::Slug)?))

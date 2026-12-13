@@ -3,13 +3,13 @@
 //! Session tokens are 256-bit random values. The client holds the token; the database holds only its SHA-256,
 //! so a leaked database can't be used to sign in.
 
-use std::sync::LazyLock;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, LazyLock};
 
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use domain::Timestamp;
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
 use domain::heap::Heap;
@@ -18,13 +18,16 @@ use domain::team::Team;
 use domain::text::Name;
 use domain::user::{DisplayName, Email, User, validate_new_password};
 use domain::validation::{Field, ValidationError};
+use domain::{Duration, Timestamp};
 use rand::RngCore;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use store::{StoreError, TransactionTrait};
+use tokio::sync::Semaphore;
 
-use crate::email_confirmation::Registered;
-use crate::{Principal, ServiceError, Services};
+use crate::email_confirmation::{Registered, taken_address_mail};
+use crate::handles::free_username;
+use crate::{MailSettings, Principal, ServiceError, Services};
 
 /// A session token as sent to the client. Never log it.
 #[derive(Clone, PartialEq, Eq)]
@@ -118,18 +121,22 @@ pub(crate) fn validate_registration(registration: Registration<'_>) -> Result<Va
     })
 }
 
-/// Hashes the password of a checked registration. Costly (argon2), so it runs off the async threads and callers do
-/// it as late as they can.
-pub(crate) async fn hash_registration(valid: ValidRegistration) -> Result<NewAccount, ServiceError> {
-    let password = valid.password;
-    let password_hash = run_blocking(move || hash_password(&password)).await?;
-    Ok(NewAccount {
-        email: valid.email,
-        username: valid.username,
-        display_name: valid.display_name,
-        team_name: valid.team_name,
-        password_hash,
-    })
+impl Services {
+    /// Hashes the password of a checked registration. Costly (argon2), so it runs off the async threads and callers
+    /// do it as late as they can.
+    pub(crate) async fn hash_registration(&self, valid: ValidRegistration) -> Result<NewAccount, ServiceError> {
+        let password = valid.password;
+        let password_hash = self
+            .run_blocking(&self.hash_permits, move || hash_password(&password))
+            .await?;
+        Ok(NewAccount {
+            email: valid.email,
+            username: valid.username,
+            display_name: valid.display_name,
+            team_name: valid.team_name,
+            password_hash,
+        })
+    }
 }
 
 /// What a person typed to name an account: an email address, or a username.
@@ -151,12 +158,12 @@ impl Login {
         }
     }
 
-    /// What sign-in attempts at this name are counted under when no account has it: the address, or `@` and the
-    /// username, which no address can be.
-    fn unknown_key(&self) -> String {
+    /// What sign-in attempts at this name are counted under, whether an account has it or not: the address, or `@`
+    /// and the username, which no address can be.
+    fn attempts_key(&self) -> String {
         match self {
-            Self::Email(email) => email.as_str().to_owned(),
-            Self::Username(username) => format!("@{}", username.as_str()),
+            Self::Email(email) => sha256_hex(email.as_str()),
+            Self::Username(username) => sha256_hex(&format!("@{}", username.as_str())),
         }
     }
 }
@@ -172,15 +179,27 @@ impl Services {
     /// The team is named after the user and takes their username as its slug, and the user is its admin. Its first
     /// heap is `personal`.
     ///
-    /// Unlike every other path that mails, registration has no count: the server has no client to key one by, and a cap
-    /// for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
+    /// With mail set up, a taken address answers as a free one does ([`Registered::ConfirmationSent`] with the
+    /// owner), makes nothing, and mails the owner a notice, so registering reveals nothing about addresses
+    /// ([`Services::answer_taken_address`]). A taken username still fails with [`ServiceError::HandleTaken`], and a
+    /// taken address with no mail set up with [`ServiceError::EmailTaken`].
+    ///
+    /// Unlike every other path that mails, registering a free address has no count: the server has no client to key one
+    /// by, and a cap for the whole server would let anyone stop all sign-ups. Operators limit it at the reverse proxy, or close
     /// registration (docs/operator/mail.md).
     pub async fn register(&self, registration: Registration<'_>) -> Result<Registered, ServiceError> {
         self.ensure_password_sign_in()?;
         if !self.settings.allow_registration {
             return Err(ServiceError::RegistrationClosed);
         }
-        let account = hash_registration(validate_registration(registration)?).await?;
+        let account = self.hash_registration(validate_registration(registration)?).await?;
+
+        if let Some(mail) = &self.mail
+            && let Some(owner) = store::users::find_user_by_email(&self.db, &account.email).await?
+        {
+            let owner = self.answer_taken_address(mail, owner, &account.username).await?;
+            return Ok(Registered::ConfirmationSent(owner));
+        }
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
@@ -190,14 +209,86 @@ impl Services {
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%user_id, team_id = %team.id, heap_id = %heap.id, "user registered");
+        if self.mail.is_some() {
+            self.delete_ended_unconfirmed_accounts().await;
+        }
         Ok(self.registered(access))
+    }
+
+    /// Handles a registration whose address belongs to `owner`, on a server with mail set up, and returns the owner,
+    /// so the caller answers as it would for a free address ([`Registered::ConfirmationSent`]). Mails the owner a
+    /// notice and makes nothing. The notices are counted per address with the sign-in limit's numbers, one count for
+    /// every way to register, so repeating this can't flood the owner; past the limit the answer is the same and no
+    /// mail goes, so the count reveals nothing either. Fails with [`ServiceError::HandleTaken`] when `username` is
+    /// taken, as a free address would.
+    pub(crate) async fn answer_taken_address(
+        &self,
+        mail: &MailSettings,
+        owner: User,
+        username: &Handle,
+    ) -> Result<User, ServiceError> {
+        if store::teams::find_team_by_slug(&self.db, username).await?.is_some() {
+            return Err(ServiceError::HandleTaken {
+                field: Field::Username,
+                hint: free_username(&self.db, username).await?,
+            });
+        }
+        match self
+            .count_sign_in_attempt(&sha256_hex(&format!("taken-registration:{}", owner.email.as_str())))
+            .await
+        {
+            Ok(()) => {
+                self.send_later(mail, taken_address_mail(&owner, mail), owner.id, "registration attempt");
+                tracing::info!(user_id = %owner.id, "registration with a taken address; owner mailed");
+            }
+            Err(ServiceError::TooManySignInAttempts { .. }) => {
+                tracing::info!(user_id = %owner.id, "registration with a taken address; mail limit reached");
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(owner)
+    }
+
+    /// Housekeeping after a registration made an account: deletes up to 10 accounts that never confirmed their
+    /// address and whose links have ended (`store::unconfirmed_accounts`), each in its own transaction. A failure
+    /// is logged and never fails the registration.
+    async fn delete_ended_unconfirmed_accounts(&self) {
+        const BATCH: u64 = 10;
+        let candidates =
+            match store::unconfirmed_accounts::list_ended_unconfirmed_accounts(&self.db, self.now(), BATCH).await {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    tracing::warn!(?error, "can't list unconfirmed accounts to delete");
+                    return;
+                }
+            };
+        for (user_id, team_id) in candidates {
+            if let Err(error) = self.delete_unconfirmed_account(user_id, team_id).await {
+                tracing::warn!(%user_id, ?error, "can't delete unconfirmed account");
+            }
+        }
+    }
+
+    async fn delete_unconfirmed_account(
+        &self,
+        user_id: domain::UserId,
+        team_id: domain::TeamId,
+    ) -> Result<(), StoreError> {
+        let txn = self.db.begin().await?;
+        let deleted =
+            store::unconfirmed_accounts::delete_unconfirmed_account(&txn, user_id, team_id, self.now()).await?;
+        txn.commit().await?;
+        if deleted {
+            tracing::info!(%user_id, "unconfirmed account deleted");
+        }
+        Ok(())
     }
 
     /// Signs in with email and password.
     ///
     /// Unknown emails and wrong passwords fail the same way, after the same amount of work. Attempts are limited
-    /// per email address (`domain::sign_in`): one past the limit fails with
-    /// [`ServiceError::TooManySignInAttempts`] before the password is checked. An empty email or password fails
+    /// per email address and per username, each with its own count (`domain::sign_in`): one past the limit fails
+    /// with [`ServiceError::TooManySignInAttempts`] before the password is checked. An empty email or password fails
     /// with [`ValidationError::Empty`] before anything is counted, so a form sent before a password manager filled
     /// it doesn't use up an attempt.
     ///
@@ -220,8 +311,7 @@ impl Services {
             self.mail_new_confirmation_link(mail, &user).await?;
             return Err(ServiceError::EmailNotConfirmed);
         }
-        // The personal team's lock puts the session in turn with a provider deactivating the person, as for a
-        // provider sign-in.
+        // The personal team's lock puts the session in turn with an operator turning the account off.
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         store::teams::lock_team(&txn, personal_team).await?;
@@ -232,35 +322,53 @@ impl Services {
         if let Err(error) = store::sign_in_attempts::clear_sign_in_attempts(&self.db, &attempts_key).await {
             tracing::warn!(?error, "can't clear sign-in attempts");
         }
+        self.delete_expired_sessions().await;
         tracing::info!(user_id = %grant.user.id, "user signed in");
         Ok(grant)
     }
 
-    /// Finds the account `login` names, counts the attempt under the account's key and checks the password, for a
-    /// sign-in or a call that takes the same credentials. Returns the account and its attempts key.
+    /// Finds the account `login` names, counts the attempt under the key of the name typed and checks the password,
+    /// for a sign-in or a call that takes the same credentials. Returns the account and the key it was counted under.
     ///
     /// Unknown logins and wrong passwords fail the same way, with [`ServiceError::InvalidCredentials`], after the
-    /// same amount of work, and the attempt stays counted. One past the limit fails with
-    /// [`ServiceError::TooManySignInAttempts`] before the password is checked.
+    /// same amount of work, and the attempt stays counted. So does the right password of a provider account
+    /// ([`Services::is_provider_account`]), which has no password in Upheap but may still have one stored. One past
+    /// the limit fails with [`ServiceError::TooManySignInAttempts`] before the password is checked. A login that can't
+    /// name an account fails at once, without the work. If the server is too busy to check the password it fails with
+    /// [`ServiceError::Busy`], and the attempt stays counted.
     pub(crate) async fn verify_login(&self, login: &str, password: &str) -> Result<(User, String), ServiceError> {
         let (user, attempts_key) = self.find_sign_in_user(login).await?;
-        if let Some(key) = &attempts_key {
-            self.count_sign_in_attempt(key).await?;
-        }
+        let Some(attempts_key) = attempts_key else {
+            tracing::info!("sign-in rejected");
+            return Err(ServiceError::InvalidCredentials);
+        };
+        self.count_sign_in_attempt(&attempts_key).await?;
         let stored_hash = match &user {
             Some(user) => store::users::find_password_hash(&self.db, user.id).await?,
             None => None,
         };
         let known = stored_hash.is_some();
-        let hash = stored_hash
-            .or_else(|| DUMMY_HASH.clone())
-            .ok_or_else(|| ServiceError::PasswordHashing("no dummy hash".into()))?;
         let password = password.to_owned();
-        let verified = run_blocking(move || Ok(verify_password(&password, &hash))).await?;
+        // The dummy hash is made on first use, so that is inside the limit too.
+        let verified = self
+            .run_blocking(&self.hash_permits, move || {
+                let hash = stored_hash
+                    .or_else(|| DUMMY_HASH.clone())
+                    .ok_or_else(|| ServiceError::PasswordHashing("no dummy hash".into()))?;
+                Ok(verify_password(&password, &hash))
+            })
+            .await?;
 
-        match (user.filter(|_| known && verified), attempts_key) {
-            (Some(user), Some(key)) => Ok((user, key)),
-            _ => {
+        // A provider account may still have a password stored: from before resets refused provider accounts, or from
+        // a time another issuer was configured. Checked after the hash, so a wrong password takes the same path
+        // either way, and the answer is a wrong password's.
+        let user = match user.filter(|_| known && verified) {
+            Some(user) if self.is_provider_account(user.id).await? => None,
+            user => user,
+        };
+        match user {
+            Some(user) => Ok((user, attempts_key)),
+            None => {
                 tracing::info!("sign-in rejected");
                 Err(ServiceError::InvalidCredentials)
             }
@@ -268,19 +376,16 @@ impl Services {
     }
 
     /// The account `login` names, by email address when it has an `@` (a username can't) and by username otherwise,
-    /// and the key its attempts are counted under. An account's attempts count under its email address whichever way
-    /// it's named, so switching between the two gets no more tries. A name no account has is counted too, under the
-    /// address or `@` and the username, which no address can be; one that can't be an address or username at all
-    /// can't have an account, so it isn't.
+    /// and the key its attempts are counted under: the address, or `@` and the username, which no address can be.
+    /// The key is the same whether an account has the name or not, so a refusal reveals nothing about accounts; an
+    /// account's address and its username are counted apart. One that can't be an address or username at all can't
+    /// have an account, so it isn't counted or checked.
     async fn find_sign_in_user(&self, login: &str) -> Result<(Option<User>, Option<String>), ServiceError> {
         let Some(login) = Login::parse(login) else {
             return Ok((None, None));
         };
         let user = self.find_user_by_login(&login).await?;
-        let key = user
-            .as_ref()
-            .map_or_else(|| login.unknown_key(), |user| user.email.as_str().to_owned());
-        Ok((user, Some(sha256_hex(&key))))
+        Ok((user, Some(login.attempts_key())))
     }
 
     /// The account `login` names, if there is one.
@@ -331,10 +436,10 @@ impl Services {
     /// Changes the caller's password, ends their other sign-ins and records it, in one transaction.
     ///
     /// `session` is the caller's own web session. It is replaced: every session of the user is deleted, that one
-    /// included, and a new one is opened in the same transaction, so a copy of the old cookie stops working too.
-    /// Every token family of theirs is revoked, so nothing signed in with the old password keeps working. Their
-    /// working password reset link is cancelled, so a copy of it can't be used to undo the change. The new
-    /// password may equal the current one: that ends the other sign-ins all the same.
+    /// included, and a new one is opened in the same transaction, so a copy of the old cookie stops working too. Every
+    /// token family of theirs is revoked, so nothing signed in with the old password keeps working. Their working
+    /// password reset, email change and confirmation links are cancelled, so a copy of one can't be used to undo the
+    /// change. The new password may equal the current one: that ends the other sign-ins all the same.
     ///
     /// Empty or unacceptable input fails with [`ValidationError`] before anything is counted. Then the attempt is
     /// counted per session (`domain::sign_in`, the same limit as sign-in), and one past the limit fails with
@@ -375,13 +480,20 @@ impl Services {
             .ok_or(ServiceError::WrongPassword)?;
         let current = current.to_owned();
         let verified_hash = stored_hash.clone();
-        if !run_blocking(move || Ok(verify_password(&current, &verified_hash))).await? {
+        if !self
+            .run_blocking(&self.hash_permits, move || {
+                Ok(verify_password(&current, &verified_hash))
+            })
+            .await?
+        {
             self.add_to_sign_in_count(&account_key).await?;
             tracing::info!(user_id = %user.id, "password change rejected");
             return Err(ServiceError::WrongPassword);
         }
         let new = new.to_owned();
-        let new_hash = run_blocking(move || hash_password(&new)).await?;
+        let new_hash = self
+            .run_blocking(&self.hash_permits, move || hash_password(&new))
+            .await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();
@@ -406,6 +518,7 @@ impl Services {
             .await?;
         let session = self.open_session(&txn, user.clone(), now, None).await?;
         store::password_resets::cancel_working_reset_links(&txn, user.id, now).await?;
+        crate::email_change::cancel_address_links(&txn, user.id, now).await?;
         let entry = self.team_audit_entry(
             principal,
             personal_team,
@@ -438,24 +551,71 @@ impl Services {
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
         self.ensure_not_local_user_while_passwords_off(user_id).await?;
-        Ok(Principal { user_id, run: None })
+        Ok(Principal {
+            user_id,
+            run: None,
+            review: None,
+            source: None,
+        })
     }
 
-    /// While passwords are off, ends every sign-in of every local user in one transaction: their web sessions,
-    /// OAuth token families and live personal tokens. Passwords stay, so turning passwords back on lets them sign in
-    /// again. Returns how many sessions, families and tokens ended, and 0 when passwords are on. The server runs it
-    /// at startup; a sign-in that slips in later (an older instance still running) is refused by the auth check.
+    /// While passwords are off, ends every sign-in of every local user (not a [provider
+    /// account](Services::is_provider_account), so also one whose identity is at an issuer no longer configured) in
+    /// one transaction, as [`Services::end_sign_ins`] does. Passwords stay, so turning passwords back on lets them
+    /// sign in again. Each account that had a live sign-in gets an entry in its account history, made by `startup`;
+    /// one with nothing live gets none, so a restart records nothing new. The open turns each local user's agent holds
+    /// are taken back too, as [`Services::end_account_sign_ins`] does, also for a user with nothing live. Returns how
+    /// many live sign-ins ended, and 0 when passwords are on. The server runs it at startup; a sign-in that slips in
+    /// later (an older instance still running) is refused by the auth check.
     pub async fn end_local_sign_ins(&self) -> Result<u64, ServiceError> {
         if self.settings.password_sign_in {
             return Ok(0);
         }
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let issuer = self.identity_issuer();
+        // An issuer edited by mistake (a trailing slash, another realm path) makes every provider account another
+        // issuer's, and ends all their sign-ins. Say so, so the operator can spot it.
+        let other_issuer_accounts = store::identities::count_users_only_at_other_providers(&txn, issuer).await?;
+        if other_issuer_accounts > 0 {
+            tracing::warn!(
+                accounts = other_issuer_accounts,
+                issuer = issuer.unwrap_or("none"),
+                "ending the sign-ins of accounts whose identities are all at another issuer; if that's unintended, \
+                 check the configured issuer for a typo"
+            );
+        }
         let mut ended = 0;
-        for user_id in store::identities::list_users_without_identity(&txn).await? {
-            ended += store::sessions::delete_user_sessions(&txn, user_id).await?;
-            ended += store::oauth::revoke_user_token_families(&txn, user_id, None, now).await?;
-            ended += store::personal_tokens::revoke_user_personal_tokens(&txn, user_id, None, now).await?;
+        for user_id in store::identities::list_users_without_identity_at(&txn, issuer).await? {
+            // The server has no account of its own, so the person is the actor, as for the server's shell.
+            let actor = Principal {
+                user_id,
+                run: None,
+                review: None,
+                source: None,
+            };
+            let ended_sign_ins = self.end_sign_ins(&txn, user_id, None, None, now).await?;
+            // Also with nothing live: an account that can't sign in keeps no item held by its agent.
+            self.take_back_open_turns(&txn, user_id, None, actor, now).await?;
+            if ended_sign_ins == 0 {
+                continue;
+            }
+            ended += u64::from(ended_sign_ins);
+            let user = store::users::find_user(&txn, user_id)
+                .await?
+                .ok_or_else(|| StoreError::corrupt("users", &user_id.to_string(), "listed user is missing"))?;
+            let personal_team = self.load_personal_team(&txn, &user).await?;
+            let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "startup" });
+            self.record_account_change(
+                &txn,
+                actor,
+                user_id,
+                personal_team,
+                AuditAction::AccountSignInsEnded,
+                diff,
+                now,
+            )
+            .await?;
         }
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(ended, "local sign-ins ended");
@@ -529,6 +689,15 @@ impl Services {
         Ok(u32::try_from(ended).unwrap_or(u32::MAX))
     }
 
+    /// Housekeeping after a sign-in: deletes a few sessions that have expired, and with them the ID tokens they kept.
+    /// A few per sign-in keep up with the sessions sign-ins open. A failure is logged and never fails the sign-in.
+    pub(crate) async fn delete_expired_sessions(&self) {
+        const BATCH: u64 = 10;
+        if let Err(error) = store::sessions::delete_expired_sessions(&self.db, self.now(), BATCH).await {
+            tracing::warn!(?error, "can't delete expired sessions");
+        }
+    }
+
     /// Opens a session for the user, the one place every sign-in, registration and password reset does. Refuses with
     /// [`ServiceError::AccountDeactivated`] when the provider has deactivated the person (see [`crate::scim`]), and with
     /// [`ServiceError::AccountTurnedOff`] when an operator has turned the account off. Sets the user's last sign-in.
@@ -589,11 +758,130 @@ pub(crate) fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
-/// Runs CPU-heavy work (argon2) off the async workers.
-pub(crate) async fn run_blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
-) -> Result<T, ServiceError> {
-    tokio::task::spawn_blocking(work)
+/// How long a request waits for a permit. Well under the 30 s request timeout, and long enough to ride out a
+/// burst.
+const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// What `Retry-After` says when no permit came: as long as the wait.
+const HASH_RETRY_AFTER: Duration = Duration::from_millis(5_000);
+
+/// The permits for password hashes running at once in this process, `limit` of them. Each hash takes about 19 MiB.
+pub(crate) fn hash_permits(limit: NonZeroUsize) -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(limit.get()))
+}
+
+impl Services {
+    /// Runs CPU-heavy work off the async workers, one of at most `permits` at a time. Waits up
+    /// to [`HASH_WAIT`] for its turn, and fails with [`ServiceError::Busy`] when it doesn't come.
+    ///
+    /// The permit is taken here and moves into the blocking task, so a request dropped while the work runs doesn't
+    /// free it early.
+    pub(crate) async fn run_blocking<T: Send + 'static>(
+        &self,
+        permits: &Arc<Semaphore>,
+        work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
+    ) -> Result<T, ServiceError> {
+        let permit = tokio::time::timeout(HASH_WAIT, Arc::clone(permits).acquire_owned())
+            .await
+            .map_err(|_| ServiceError::Busy {
+                retry_after: HASH_RETRY_AFTER,
+            })?
+            .map_err(|e| ServiceError::PasswordHashing(e.to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        })
         .await
-        .map_err(|e| ServiceError::PasswordHashing(e.to_string()))?
+        .map_err(|e| ServiceError::BlockingTask(e.to_string()))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration as StdDuration;
+
+    use googletest::prelude::*;
+
+    use crate::{ManualClock, Settings};
+
+    use super::*;
+
+    /// Services that allow one hash at a time, with time paused from then on, so waiting for a permit takes no
+    /// real time. The database is opened first, while time still runs.
+    async fn one_at_a_time() -> std::result::Result<Services, Box<dyn std::error::Error>> {
+        let db = store::connect("sqlite::memory:", 1).await?;
+        let settings = Settings {
+            password_hash_limit: NonZeroUsize::MIN,
+            ..Settings::default()
+        };
+        let services = Services::new(db, Arc::new(ManualClock::new(Timestamp::EPOCH)), settings);
+        tokio::time::pause();
+        Ok(services)
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn one_permit_runs_one_hash_at_a_time() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        // Arrange
+        let services = one_at_a_time().await?;
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+
+        // Act
+        let jobs: Vec<_> = (0..4)
+            .map(|_| {
+                let services = services.clone();
+                let (running, most) = (running.clone(), most.clone());
+                tokio::spawn(async move {
+                    services
+                        .run_blocking(&services.hash_permits, move || {
+                            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(now, Ordering::SeqCst);
+                            std::thread::sleep(StdDuration::from_millis(50));
+                            running.fetch_sub(1, Ordering::SeqCst);
+                            Ok(())
+                        })
+                        .await
+                })
+            })
+            .collect();
+        for job in jobs {
+            job.await??;
+        }
+
+        // Assert
+        expect_that!(most.load(Ordering::SeqCst), eq(1));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn no_permit_in_time_is_busy() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        // Arrange
+        let services = one_at_a_time().await?;
+        let _held = Arc::clone(&services.hash_permits).acquire_owned().await?;
+
+        // Act
+        let result = services.run_blocking(&services.hash_permits, || Ok(())).await;
+
+        // Assert
+        expect_that!(result, err(matches_pattern!(ServiceError::Busy { .. })));
+        Ok(())
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_login_that_names_no_account_fails_without_a_hash() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        // Arrange
+        let services = one_at_a_time().await?;
+        let _held = Arc::clone(&services.hash_permits).acquire_owned().await?;
+
+        // Act
+        let result = services.sign_in("a b", "pw").await;
+
+        // Assert
+        expect_that!(result, err(matches_pattern!(ServiceError::InvalidCredentials)));
+        Ok(())
+    }
 }

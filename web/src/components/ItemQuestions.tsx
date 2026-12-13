@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button, Checkbox, CheckboxGroup, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
 
@@ -30,18 +31,19 @@ export const pickClass = `group flex min-h-9 items-center gap-2 text-base ${focu
 export const pickBoxClass =
   "flex size-5 shrink-0 items-center justify-center border border-line-strong bg-surface group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent group-data-[selected]:border-ink group-data-[selected]:bg-ink";
 
-const isClosedMeanwhile = (error: Error) => error instanceof ApiProblem && error.code === "item_closed";
+export const isClosedMeanwhile = (error: Error) => error instanceof ApiProblem && error.code === "item_closed";
 
 /** The id of a question's short text, which its controls are described by. */
 const textId = (itemId: string, question: Question) => `question-text-${itemId}-${question.number}`;
 
 /** The replies that mean the question is answered already, so the item is fetched again and the row leaves. */
-const isAnsweredMeanwhile = (error: Error) =>
+export const isAnsweredMeanwhile = (error: Error) =>
   error instanceof ApiProblem && (error.code === "version_conflict" || error.code === "question_answered");
 
 /** "Question", "Question · pick any" or "Request": what the question is. */
 export function kindWord(question: Question) {
   if (question.kind === "review") return `Review, round ${question.review?.round ?? 1}`;
+  if (question.kind === "document_review") return `Document review, round ${question.review?.round ?? 1}`;
   if (question.kind === "done_proposal") return "Ready to close";
   return `${question.kind === "request" ? "Request" : "Question"}${question.many ? " · pick any" : ""}`;
 }
@@ -76,6 +78,31 @@ function ReviewLink({ question }: { question: Question }) {
   );
 }
 
+/** `d1` as the document's segment of its page's address. */
+const documentSegment = (number: number) => `d${number}`;
+
+/**
+ * The document a question points at, as `k3x9a.d1` linking to its page; a document review also names the version it
+ * asks about, as `k3x9a.d1 · v2`.
+ */
+function DocumentLink({ heapRef, itemKey, question }: { heapRef: HeapRef; itemKey: string; question: Question }) {
+  const document = question.document;
+  if (!document) return null;
+  return (
+    <p className="text-sm break-words">
+      <Link
+        to="/teams/$team/heaps/$heap/items/$item/$document"
+        params={{ ...heapRef, item: itemKey, document: documentSegment(document.number) }}
+        search={document.version ? { v: document.version } : {}}
+        className="font-mono text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      >
+        {itemKey}.{documentSegment(document.number)}
+      </Link>
+      {document.version ? <span className="font-mono text-muted"> · v{document.version}</span> : null}
+    </p>
+  );
+}
+
 /** A button that folds `children` open under it. */
 function Disclosure({ label, children }: { label: string; children: ReactNode }) {
   const [shown, setShown] = useState(false);
@@ -103,13 +130,17 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
  * row that sits away from its item, is folded under the details, or alone as "Context" when there are none.
  */
 function QuestionHead({
+  heapRef,
   itemId,
+  itemKey,
   line,
   question,
   context,
   summary,
 }: {
+  heapRef: HeapRef;
   itemId: string;
+  itemKey: string;
   line: ReactNode;
   question: Question;
   context?: ReactNode;
@@ -137,6 +168,7 @@ function QuestionHead({
         <LinkedText text={question.text} />
       </p>
       <ReviewLink question={question} />
+      <DocumentLink heapRef={heapRef} itemKey={itemKey} question={question} />
       {question.kind === "done_proposal" && summary && <p className="text-xs text-muted">{summary}</p>}
       {folded}
     </>
@@ -482,8 +514,27 @@ export function QuestionRow({
 
   return (
     <li data-item={item.id} data-question={question.number} className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
-      <QuestionHead itemId={item.id} line={line} question={question} context={context} summary={summary} />
-      {canReply && (
+      <QuestionHead
+        heapRef={heapRef}
+        itemId={item.id}
+        itemKey={item.key}
+        line={line}
+        question={question}
+        context={context}
+        summary={summary}
+      />
+      {question.kind === "document_review" && question.document && (
+        <Link
+          to="/teams/$team/heaps/$heap/items/$item/$document"
+          params={{ ...heapRef, item: item.key, document: documentSegment(question.document.number) }}
+          search={question.document.version ? { v: question.document.version } : {}}
+          aria-describedby={textId(item.id, question)}
+          className={`${compactButtonClass.primary} ${focusClass} self-start max-sm:w-full`}
+        >
+          Open document
+        </Link>
+      )}
+      {canReply && question.kind !== "document_review" && (
         <ReplyControls
           describedBy={textId(item.id, question)}
           question={question}
@@ -702,7 +753,9 @@ function AnsweredRow({
   const reply = useReplyToQuestion(heapRef, item.key);
   const focusAfterRender = useFocusAfterRender();
   const row = useRef<HTMLLIElement>(null);
-  const canChange = question.state === "answered" && question.allowed_actions.includes("reply");
+  // A document review is answered on its document's page only.
+  const canChange =
+    question.state === "answered" && question.kind !== "document_review" && question.allowed_actions.includes("reply");
 
   const open = () => {
     reply.reset();
@@ -728,7 +781,9 @@ function AnsweredRow({
   return (
     <li ref={row} tabIndex={-1} className="flex flex-col gap-1 py-3 outline-none first:pt-1 last:pb-1">
       <QuestionHead
+        heapRef={heapRef}
         itemId={item.id}
+        itemKey={item.key}
         line={<p className="text-xs text-muted">{kindLine(item, question)}</p>}
         question={question}
       />

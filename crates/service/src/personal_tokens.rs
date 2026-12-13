@@ -5,7 +5,9 @@
 //! secret, the database only its SHA-256. It is shown once, in the answer to making it.
 
 use domain::oauth::DeviceName;
-use domain::personal_token::{LAST_USED_PRECISION, PERSONAL_TOKEN_PREFIX, TokenExpiry, TokenState};
+use domain::personal_token::{
+    LAST_USED_PRECISION, MAX_LIVE_PERSONAL_TOKENS, PERSONAL_TOKEN_PREFIX, TokenExpiry, TokenState,
+};
 use domain::{PersonalTokenId, Timestamp, ValidationError};
 
 use crate::auth::{SessionToken, random_token, sha256_hex};
@@ -45,17 +47,29 @@ pub struct MadePersonalToken {
 }
 
 impl Services {
+    /// The expiries the caller may pick for a new personal token ([`TokenExpiry::offered`]).
+    pub async fn offered_token_expiries(&self, principal: Principal) -> Result<&'static [TokenExpiry], ServiceError> {
+        Ok(TokenExpiry::offered(self.is_provider_account(principal.user_id).await?))
+    }
+
     /// Makes a personal token for the caller, good for `expiry` from now. The caller's `session` is checked again
     /// in the transaction that inserts the token, after the personal team is locked as a password change locks it,
-    /// so a token can't be made with a session that change has ended. Fails with
-    /// [`ServiceError::Unauthenticated`] when the session is gone.
+    /// so a token can't be made with a session that change has ended. Fails with [`ServiceError::TooManyPersonalTokens`]
+    /// when the caller has [`MAX_LIVE_PERSONAL_TOKENS`] live tokens at the time (revoked and expired ones don't
+    /// count), and with
+    /// [`ServiceError::Unauthenticated`] when the session is gone, and with [`ServiceError::TokenExpiryNotOffered`]
+    /// when a provider account asks for a token that never expires. Behind a sign-on proxy there is no session
+    /// (`None`), and the account is checked for deactivation instead.
     pub async fn make_personal_token(
         &self,
         principal: Principal,
-        session: &SessionToken,
+        session: Option<&SessionToken>,
         name: &DeviceName,
         expiry: TokenExpiry,
     ) -> Result<MadePersonalToken, ServiceError> {
+        if !self.offered_token_expiries(principal).await?.contains(&expiry) {
+            return Err(ServiceError::TokenExpiryNotOffered);
+        }
         let now = self.now();
         let expires_at = expiry
             .duration()
@@ -72,11 +86,23 @@ impl Services {
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         store::teams::lock_team(&txn, personal_team).await?;
-        if store::sessions::find_session_user(&txn, &session.to_hash(), now)
-            .await?
-            .is_none()
+        match session {
+            Some(session) => {
+                if store::sessions::find_session_user(&txn, &session.to_hash(), now)
+                    .await?
+                    .is_none()
+                {
+                    return Err(ServiceError::Unauthenticated);
+                }
+            }
+            None => self.refuse_deactivated(&txn, principal.user_id).await?,
+        }
+        if store::personal_tokens::count_live_personal_tokens(&txn, principal.user_id, now).await?
+            >= MAX_LIVE_PERSONAL_TOKENS
         {
-            return Err(ServiceError::Unauthenticated);
+            return Err(ServiceError::TooManyPersonalTokens {
+                max: MAX_LIVE_PERSONAL_TOKENS,
+            });
         }
         store::personal_tokens::insert_personal_token(
             &txn,
@@ -108,6 +134,25 @@ impl Services {
     pub async fn list_personal_tokens(&self, principal: Principal) -> Result<Vec<PersonalToken>, ServiceError> {
         let tokens = store::personal_tokens::list_live_personal_tokens(&self.db, principal.user_id, self.now()).await?;
         Ok(tokens.into_iter().map(PersonalToken::from).collect())
+    }
+
+    /// Gives every live personal token that never expires, of an account with an identity at the configured
+    /// provider, an end a year from now: such tokens were made before a provider account could no longer make them,
+    /// and would outlive the person's removal there. Returns how many it changed, and 0 when no provider is
+    /// configured. The server runs it at startup.
+    pub async fn cap_provider_personal_tokens(&self) -> Result<u64, ServiceError> {
+        let Some(issuer) = self.identity_issuer() else {
+            return Ok(0);
+        };
+        let ends_at = TokenExpiry::Year1
+            .duration()
+            .and_then(|lifetime| self.now().checked_add(lifetime))
+            .ok_or(ServiceError::Invalid(ValidationError::TimestampOutOfRange))?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let capped = store::personal_tokens::cap_never_expiring_personal_tokens(&txn, issuer, ends_at).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(capped, "provider personal tokens capped");
+        Ok(capped)
     }
 
     /// Revokes one of the caller's tokens. Succeeds when it was revoked or expired already. Fails with
@@ -152,6 +197,8 @@ impl Services {
         Ok(Principal {
             user_id: token.user_id,
             run: None,
+            review: None,
+            source: None,
         })
     }
 }

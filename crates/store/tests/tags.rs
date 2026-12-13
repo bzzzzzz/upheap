@@ -34,10 +34,13 @@ async fn heap_in_new_database() -> Result<(DatabaseConnection, HeapId)> {
         name: Name::parse("Heap")?,
         policy: HeapPolicy::default(),
         context: None,
+        links: Vec::new(),
         tag_order: Vec::new(),
         agents_prepare: false,
         origin_id: None,
         archived_at: None,
+        parent_id: None,
+        archived_with_id: None,
         version: Version::INITIAL,
     };
     store::heaps::insert_heap(&db, &heap, now).await?;

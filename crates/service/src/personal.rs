@@ -70,9 +70,12 @@ impl Services {
             policy: HeapPolicy::default(),
             tag_order: Vec::new(),
             context: None,
+            links: Vec::new(),
             agents_prepare: false,
             origin_id: None,
             archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         };
 
@@ -104,6 +107,7 @@ impl Services {
             entity_id,
             diff,
             run_id: None,
+            source: None,
             created_at: now,
         };
         let entries = [

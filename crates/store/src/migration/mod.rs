@@ -60,6 +60,35 @@ mod m20261225_000054_operators;
 mod m20261226_000055_item_placement;
 mod m20261227_000056_comment_runs;
 mod m20261228_000057_default_heap;
+mod m20261229_000058_agent_heaps;
+mod m20261230_000059_heap_parents;
+mod m20261231_000060_take_back_unrecorded_turns;
+mod m20270101_000061_documents;
+mod m20270102_000062_document_comments;
+mod m20270103_000063_document_images;
+mod m20270104_000064_question_documents;
+mod m20270105_000065_team_root_heaps;
+mod m20270106_000066_agents;
+mod m20270107_000067_agent_removed_at;
+mod m20270108_000068_item_opening;
+mod m20270109_000069_heap_links;
+mod m20270110_000070_run_comments_shown;
+mod m20270111_000071_users_unconfirmed_since_index;
+mod m20270112_000072_identity_synced_issued_at;
+mod m20270113_000073_step_authors;
+mod m20270114_000074_step_editors;
+mod m20270115_000075_audit_log_actor_index;
+mod m20270116_000076_team_add_blocks;
+mod m20270117_000077_oauth_signed_in_at;
+mod m20270118_000078_revoke_links_older_than_removals;
+mod m20270119_000079_notifications;
+mod m20270120_000080_run_review;
+mod m20270121_000081_run_limits;
+mod m20270122_000082_tick_and_jira_account;
+mod m20270123_000083_jira_links;
+mod m20270124_000084_jira_fields;
+mod m20270125_000085_jira_comments;
+mod m20270126_000086_jira_description_hashes;
 
 pub struct Migrator;
 
@@ -124,6 +153,35 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_000055_item_placement::Migration),
             Box::new(m20261227_000056_comment_runs::Migration),
             Box::new(m20261228_000057_default_heap::Migration),
+            Box::new(m20261229_000058_agent_heaps::Migration),
+            Box::new(m20261230_000059_heap_parents::Migration),
+            Box::new(m20261231_000060_take_back_unrecorded_turns::Migration),
+            Box::new(m20270101_000061_documents::Migration),
+            Box::new(m20270102_000062_document_comments::Migration),
+            Box::new(m20270103_000063_document_images::Migration),
+            Box::new(m20270104_000064_question_documents::Migration),
+            Box::new(m20270105_000065_team_root_heaps::Migration),
+            Box::new(m20270106_000066_agents::Migration),
+            Box::new(m20270107_000067_agent_removed_at::Migration),
+            Box::new(m20270108_000068_item_opening::Migration),
+            Box::new(m20270109_000069_heap_links::Migration),
+            Box::new(m20270110_000070_run_comments_shown::Migration),
+            Box::new(m20270111_000071_users_unconfirmed_since_index::Migration),
+            Box::new(m20270112_000072_identity_synced_issued_at::Migration),
+            Box::new(m20270113_000073_step_authors::Migration),
+            Box::new(m20270114_000074_step_editors::Migration),
+            Box::new(m20270115_000075_audit_log_actor_index::Migration),
+            Box::new(m20270116_000076_team_add_blocks::Migration),
+            Box::new(m20270117_000077_oauth_signed_in_at::Migration),
+            Box::new(m20270118_000078_revoke_links_older_than_removals::Migration),
+            Box::new(m20270119_000079_notifications::Migration),
+            Box::new(m20270120_000080_run_review::Migration),
+            Box::new(m20270121_000081_run_limits::Migration),
+            Box::new(m20270122_000082_tick_and_jira_account::Migration),
+            Box::new(m20270123_000083_jira_links::Migration),
+            Box::new(m20270124_000084_jira_fields::Migration),
+            Box::new(m20270125_000085_jira_comments::Migration),
+            Box::new(m20270126_000086_jira_description_hashes::Migration),
         ]
     }
 }

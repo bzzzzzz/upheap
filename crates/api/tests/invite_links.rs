@@ -836,12 +836,13 @@ async fn a_person_removed_after_the_link_was_made_cannot_join_through_it() -> Re
     let admitted = join_through(&setup, &thursday, Some(&sam)).await?;
 
     // Assert
+    expect_that!(opened.body["state"], eq(&json!("revoked")));
     expect_that!(
         opened.body["viewer"],
-        eq(&json!({ "status": "removed", "team_slug": null }))
+        eq(&json!({ "status": "not_member", "team_slug": null }))
     );
-    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(refused.body["code"], eq(&json!("removed_from_team")));
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(refused.body["code"], eq(&json!("invite_link_revoked")));
     expect_that!(admitted.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -923,6 +924,31 @@ async fn a_direct_add_of_a_removed_person_still_works() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_member_who_joined_through_a_link_is_not_added_and_their_email_shows() -> Result<()> {
+    // Arrange
+    let setup = setup().await?;
+    let token = new_token(&setup).await?;
+    let (sam, sam_id) = newcomer(&setup, "sam@example.test", "Sam").await?;
+
+    // Act
+    join_through(&setup, &token, Some(&sam)).await?;
+    let team = setup
+        .app
+        .send(Method::GET, &setup.team_url, Some(&setup.ana), None)
+        .await?;
+
+    // Assert
+    let sam_entry = team.body["members"]
+        .as_array()
+        .and_then(|members| members.iter().find(|m| m["user_id"] == sam_id.as_str()))
+        .context("Sam is not in the team")?;
+    expect_that!(sam_entry["added"], eq(&json!(false)));
+    expect_that!(sam_entry["email"], eq(&json!("sam@example.test")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn joining_needs_a_browser_session_and_opening_takes_either() -> Result<()> {
     // Arrange
     let setup = setup().await?;
@@ -984,12 +1010,15 @@ async fn an_expired_session_opens_the_link_as_signed_out() -> Result<()> {
 async fn joining_or_creating_an_account_is_offered_only_to_whoever_the_link_admits() -> Result<()> {
     // Arrange
     let setup = setup().await?;
-    let token = new_token(&setup).await?;
+    let older = new_token(&setup).await?;
     let (sam, _) = newcomer(&setup, "sam@example.test", "Sam").await?;
     let (mia, _) = join(&setup, "mia@example.test", "Mia", Role::Member).await?;
     let (ben, ben_id) = join(&setup, "ben@example.test", "Ben", Role::Member).await?;
     setup.app.clock.advance(Duration::from_days(1));
+    // Removing Ben revokes the older link, which he can no longer use.
     remove(&setup, &ben_id).await?;
+    setup.app.clock.advance(Duration::from_days(1));
+    let token = new_token(&setup).await?;
     let revoked = make(&setup, &setup.ana).await?;
     let revoked_token = revoked.body["token"].as_str().context("no token")?.to_owned();
     revoke(&setup, &setup.ana, &id_of(&revoked.body)?).await?;
@@ -998,7 +1027,7 @@ async fn joining_or_creating_an_account_is_offered_only_to_whoever_the_link_admi
     let outsider = open(&setup, &token, Some(&sam)).await?;
     let signed_out = open(&setup, &token, None).await?;
     let member = open(&setup, &token, Some(&mia)).await?;
-    let removed = open(&setup, &token, Some(&ben)).await?;
+    let removed = open(&setup, &older, Some(&ben)).await?;
     let after_revoking = open(&setup, &revoked_token, Some(&sam)).await?;
     let signed_out_after_revoking = open(&setup, &revoked_token, None).await?;
     setup.app.clock.advance(Duration::from_days(7));

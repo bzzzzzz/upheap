@@ -1,7 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { AskQuestionRequest, Item, Question, QuestionReplyRequest, Waiting } from "../schema";
-import { rankedKey, closedKey, itemKey, waitingKey, acrossHeapsKey, acrossClosedKey, invalidateCounts } from "./keys";
+import {
+  everyRankedKey,
+  closedKey,
+  itemKey,
+  waitingKey,
+  acrossHeapsKey,
+  acrossClosedKey,
+  invalidateCounts,
+  writeSavedItem,
+} from "./keys";
 
 /**
  * Asks a question or a request on the item `itemId` (its key). Not optimistic: the item the server returns, with the
@@ -19,14 +28,12 @@ export function useAskQuestion(heap: HeapRef, itemId: string) {
           body,
         }),
       ),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
-    },
+    onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: itemKey(heap, itemId) });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: rankedKey(heap) });
+      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void invalidateCounts(queryClient);
     },
@@ -66,13 +73,14 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
         }),
       );
     },
-    onSuccess: (saved, { question }) => {
-      queryClient.setQueryData(itemKey(heap, saved.key), saved);
+    onSuccess: async (saved, { question }) => {
+      await writeSavedItem(queryClient, heap, saved);
       // The Waiting page's row leaves and its count drops at once; the refetch below confirms them.
       queryClient.setQueryData<Waiting>(
         waitingKey,
         (waiting) =>
           waiting && {
+            ...waiting,
             // An answered question has no row there: changing its reply leaves the count alone.
             count: question.state === "open" ? Math.max(0, waiting.count - 1) : waiting.count,
             rows: waiting.rows.filter((row) => !(row.item.id === saved.id && row.question?.number === question.number)),
@@ -87,7 +95,7 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
     // The lists say which items wait for you, and Waiting for me what does. A reply that closed the item (Close as done)
     // moves it into the closed list.
     onSettled: (saved) => {
-      void queryClient.invalidateQueries({ queryKey: rankedKey(heap) });
+      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
       void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void invalidateCounts(queryClient);
       if (saved && (saved.state === "done" || saved.state === "wont_do")) {

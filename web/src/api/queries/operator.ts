@@ -44,7 +44,7 @@ export function useSignInsToEnd() {
   });
 }
 
-/** Turns a local account off. Repeating it is harmless: an account that is off answers 0 sign-ins ended. */
+/** Turns an account off. Repeating it is harmless: an account that is off answers 0 sign-ins ended. */
 export function useDeactivateAccount() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -56,7 +56,35 @@ export function useDeactivateAccount() {
   });
 }
 
-/** Turns a local account back on. Repeating it is harmless. */
+/** Takes the address off an unconfirmed local account. Repeating it is harmless while the account is unconfirmed. */
+export function useFreeAddress() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (account: OperatorAccount) =>
+      ensureOk(
+        await api.POST("/api/v1/operator/accounts/{user_id}/free-address", {
+          params: { path: { user_id: account.id } },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: accountsKey }),
+  });
+}
+
+/** Ends every sign-in of an account, which stays on. Repeating it is harmless: it answers how many ended this time. */
+export function useEndSignIns() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (account: OperatorAccount) =>
+      unwrap(
+        await api.POST("/api/v1/operator/accounts/{user_id}/end-sign-ins", {
+          params: { path: { user_id: account.id } },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: accountsKey }),
+  });
+}
+
+/** Turns an account back on. Repeating it is harmless. */
 export function useReactivateAccount() {
   const queryClient = useQueryClient();
   return useMutation({

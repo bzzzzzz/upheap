@@ -2,6 +2,7 @@
 // and members.
 import type { APIRequestContext, Browser, Page, TestInfo } from "@playwright/test";
 
+import { watchCsp } from "./csp";
 import { addItem, createTeam, expect, expectFitsWidth, isPhone, PASSWORD, test, uniqueUser } from "./fixtures";
 
 /** Registers someone else, in a request context of their own so the page stays signed in as itself. */
@@ -79,7 +80,7 @@ test("a team is created with or without a link name, and a taken one is said und
 
   // The rows say the role, members and heaps.
   const acme = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Open Acme" }) });
-  await expect(acme).toContainText("Admin · 1 member · 0 heaps");
+  await expect(acme).toContainText("Admin · 1 member · 1 heap");
   const personal = page.getByRole("listitem").filter({ hasText: "Only you" });
   await expect(personal).toContainText("Only you · 1 heap");
 });
@@ -143,7 +144,7 @@ test("the counts come from the server: open items per heap, members per team", a
   await expect(page.getByRole("heading", { name: "Members · 2" })).toBeVisible();
   await page.goto("/teams");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Open Counting" }) });
-  await expect(row).toContainText("Admin · 2 members · 1 heap");
+  await expect(row).toContainText("Admin · 2 members · 2 heaps");
 });
 
 test("a member is added from the search with the keyboard, and removing one says what happens", async ({
@@ -187,7 +188,26 @@ test("a member is added from the search with the keyboard, and removing one says
   await expect(page.getByText("No one matches.")).toBeVisible();
   await search.fill("");
 
-  const question = "Remove Sam Ortiz from Acme? They lose access to Launch. Their items stay.";
+  // Sam was added by an admin and hasn't acted yet: the row says so, and why, in text that touch, keyboard and screen
+  // readers reach too. The member who made the team isn't marked.
+  const why = "Added by an admin. Hasn't acted in the team yet.";
+  if (isPhone(page)) {
+    await expect(members(page).getByRole("listitem").filter({ hasText: "Sam Ortiz" })).toContainText("Member · added");
+    await members(page).getByRole("button", { name: "Actions for Sam Ortiz" }).click();
+    const sheet = page.getByRole("dialog", { name: "Sam Ortiz" });
+    await expect(sheet.getByText(why)).toBeVisible();
+    await expect(sheet).toHaveAccessibleDescription(why);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+  } else {
+    const samRow = members(page).getByRole("listitem").filter({ hasText: "Sam Ortiz" });
+    await expect(samRow.getByText(why)).toBeVisible();
+    await expect(samRow.getByText("Added", { exact: true })).toHaveAccessibleDescription(why);
+  }
+  await expect(members(page).getByText(why)).toHaveCount(isPhone(page) ? 0 : 1);
+
+  const question =
+    "Remove Sam Ortiz from Acme? They lose access to Acme and Launch. Their items stay. Acme's invite links stop working.";
   if (isPhone(page)) {
     // On a phone the row's actions are in a sheet, which asks there.
     await members(page).getByRole("button", { name: "Actions for Sam Ortiz" }).click();
@@ -332,16 +352,7 @@ test("leaving asks first, and the last admin is told why they can't", async ({ p
   await createTeam(page, "Rota");
   await expect(page.getByText("You are the only admin, so you can't leave until someone else is one.")).toBeVisible();
   await addMember(page, grace.username);
-  if (isPhone(page)) {
-    await members(page).getByRole("button", { name: "Actions for Grace Hopper" }).click();
-    await page.getByRole("dialog", { name: "Grace Hopper" }).getByRole("button", { name: "Make admin" }).click();
-  } else {
-    await members(page)
-      .getByRole("listitem")
-      .filter({ hasText: "Grace Hopper" })
-      .getByRole("button", { name: "Make admin" })
-      .click();
-  }
+  await makeAdmin(page, "Grace Hopper");
 
   const leave = page.getByRole("button", { name: "Leave team" });
   await leave.click();
@@ -352,6 +363,88 @@ test("leaving asks first, and the last admin is told why they can't", async ({ p
   await page.getByRole("button", { name: "Leave", exact: true }).click();
   await expect(page).toHaveURL(/\/teams$/);
   await expect(page.getByRole("link", { name: "Open Rota" })).toHaveCount(0);
+});
+
+/** Makes the member `name` an admin of the team the page shows, from the member list. */
+async function makeAdmin(page: Page, name: string) {
+  if (isPhone(page)) {
+    await members(page)
+      .getByRole("button", { name: `Actions for ${name}` })
+      .click();
+    await page.getByRole("dialog", { name }).getByRole("button", { name: "Make admin" }).click();
+  } else {
+    await members(page)
+      .getByRole("listitem")
+      .filter({ hasText: name })
+      .getByRole("button", { name: "Make admin" })
+      .click();
+  }
+  await expect(members(page).getByRole("listitem").filter({ hasText: name })).toContainText("Admin");
+}
+
+const apiHeaders = { "x-csrf-protection": "1" };
+
+test("leaving with the block keeps the team from adding you, until you lift it in Account", async ({
+  page,
+  request,
+}) => {
+  const grace = await registerOther(request, "Grace Hopper");
+  await createTeam(page, "Rota");
+  const slug = new URL(page.url()).pathname.split("/").pop();
+  await addMember(page, grace.username);
+  await makeAdmin(page, "Grace Hopper");
+
+  const me = await (await page.request.get("/api/v1/me")).json();
+  const found = await request.get(`/api/v1/users?query=${encodeURIComponent(me.user.username)}`);
+  const userId = (await found.json()).users[0].id;
+  const addMe = () => request.post(`/api/v1/teams/${slug}/members`, { headers: apiHeaders, data: { user_id: userId } });
+
+  await page.getByRole("button", { name: "Leave team" }).click();
+  const confirm = page.getByRole("group", { name: "Leave team" });
+  const block = confirm.getByRole("checkbox", { name: "Don't let this team add me again", exact: true });
+  await expect(block).not.toBeChecked();
+  await expect(block).toHaveAccessibleDescription(/Its admins can't add you back/);
+  // Ticked, then cancelled: the next confirm starts unticked.
+  await block.check();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Leave team" }).click();
+  await expect(block).not.toBeChecked();
+  await block.check();
+  await confirm.getByRole("button", { name: "Leave", exact: true }).click();
+  await expect(page).toHaveURL(/\/teams$/);
+
+  await page.goto("/account");
+  const card = page.getByRole("region", { name: "Teams you blocked" });
+  await expect(card.getByRole("listitem").filter({ hasText: "Rota" })).toContainText("Blocked");
+  const refused = await addMe();
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).code).toBe("user_not_addable");
+
+  await card.getByRole("button", { name: "Unblock Rota" }).click();
+  await expect(card.getByRole("status")).toHaveText("Unblocked Rota. Its admins can add you again.");
+  await expect(card.getByRole("heading", { name: "Teams you blocked" })).toBeFocused();
+  await expect(card.getByRole("listitem")).toHaveCount(0);
+  expect((await addMe()).ok()).toBe(true);
+});
+
+test("an admin trying to add someone who blocked the team is told they can't be added", async ({ page, request }) => {
+  const grace = await registerOther(request, "Grace Hopper");
+  await createTeam(page, "Rota");
+  const slug = new URL(page.url()).pathname.split("/").pop();
+  await addMember(page, grace.username);
+  const left = await request.post(`/api/v1/teams/${slug}/leave`, { headers: apiHeaders, data: { block_adds: true } });
+  expect(left.ok()).toBe(true);
+  // The page still lists her as a member.
+  await page.reload();
+
+  await memberSearch(page).fill(grace.username);
+  if (isPhone(page)) {
+    await page.getByRole("option", { name: new RegExp(`@${grace.username}`) }).click();
+  } else {
+    await expect(page.getByRole("option", { selected: true })).toContainText(`@${grace.username}`);
+    await memberSearch(page).press("Enter");
+  }
+  await expect(page.getByText("This person can't be added to this team.")).toBeVisible();
 });
 
 test("giving up your own admin role asks first", async ({ page, request }) => {
@@ -498,7 +591,11 @@ test("an admin makes, copies and revokes an invite link", async ({ page, context
   await expect(page.getByText("You revoked Tester's invite link")).toBeVisible();
 });
 
-test("a member sees no invite links, and Activity says who joined through one", async ({ page, browser }, testInfo) => {
+test("a member sees no invite links, and Activity says who joined through one", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   await createTeam(page, "Door");
   const teamPath = new URL(page.url()).pathname;
   await inviteLinkButton(page).click();
@@ -506,6 +603,7 @@ test("a member sees no invite links, and Activity says who joined through one", 
 
   // Someone else joins through the link, in a context of their own.
   const other = await browser.newContext(testInfo.project.use);
+  watchCsp(other, cspViolations);
   try {
     const user = uniqueUser();
     const registered = await other.request.post("/api/v1/auth/register", {

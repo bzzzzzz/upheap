@@ -9,12 +9,14 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::item::Stage;
-use domain::run::{Run, RunEnd, RunEnded, RunLink, RunReached, RunResult};
+use domain::run::{Run, RunEnd, RunEnded, RunLink, RunReached, RunResult, RunReview};
 use domain::turn::Goal;
-use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
+use domain::validation::Field;
+use domain::{AgentId, HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveValue::{NotSet, Set},
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 
 use crate::StoreError;
@@ -145,6 +147,8 @@ pub async fn end_run(db: &impl ConnectionTrait, run: &Run) -> Result<bool, Store
             links: Set(links),
             reached: Set(ended.reached.map(|reached| reached.code().to_owned())),
             failure: Set(ended.failure.clone()),
+            limit_resets_at: Set(ended.limit_resets_at.map(Timestamp::as_millis)),
+            limit_window: Set(ended.limit_window.clone()),
             ..Default::default()
         })
         .filter(item_runs::Column::Id.eq(id_to_db(run.id.as_uuid())))
@@ -152,6 +156,39 @@ pub async fn end_run(db: &impl ConnectionTrait, run: &Run) -> Result<bool, Store
         .exec(db)
         .await?;
     Ok(result.rows_affected == 1)
+}
+
+/// Writes that the review of the run `id` started at `at`. The caller holds the lock of the run's heap and has checked
+/// that the run has no review, so racing starts are serialized and the second sees the first.
+pub async fn start_review(db: &impl ConnectionTrait, id: RunId, at: Timestamp) -> Result<(), StoreError> {
+    item_runs::Entity::update_many()
+        .set(item_runs::ActiveModel {
+            review_started_at: Set(Some(at.as_millis())),
+            ..Default::default()
+        })
+        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Writes how the review of the run `id` finished: `review` has its end, cost, model, failure and links. The caller
+/// holds the lock of the run's heap and has checked that the review isn't finished.
+pub async fn finish_review(db: &impl ConnectionTrait, id: RunId, review: &RunReview) -> Result<(), StoreError> {
+    let links = (!review.links.is_empty()).then(|| links_to_db(&review.links));
+    item_runs::Entity::update_many()
+        .set(item_runs::ActiveModel {
+            review_ended_at: Set(review.ended_at.map(Timestamp::as_millis)),
+            review_cost_micro_usd: Set(review.cost_micro_usd),
+            review_model: Set(review.model.clone()),
+            review_failure: Set(review.failure.clone()),
+            review_links: Set(links),
+            ..Default::default()
+        })
+        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 /// Sets the cost of the run `id`, if it has none. Returns whether it set it: `false` means the cost was already set.
@@ -283,13 +320,14 @@ struct RunWithGoal {
     goal: String,
 }
 
-/// Up to `limit` runs that ended as reached on or after `since`, on the items of `heap_ids`, each with the goal of
-/// its turn, newest first (by end, then id), starting after `after`. Each comes with how it ended, which a run that
+/// Up to `limit` runs that ended as reached on or after `since`, on turns `holder` opened, on the items of `heap_ids`,
+/// each with the goal of its turn, newest first (by end, then id), starting after `after`. Each comes with how it ended, which a run that
 /// ended as reached always has. Runs of `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each as far as
 /// `limit`, and merged.
 pub async fn list_reached_runs_in_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
+    holder: UserId,
     since: Timestamp,
     after: Option<ReachedCursor>,
     limit: u64,
@@ -314,6 +352,7 @@ pub async fn list_reached_runs_in_heaps(
             )
             .column_as(item_turns::Column::Goal, "goal")
             .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
+            .filter(item_turns::Column::OpenedBy.eq(id_to_db(holder.as_uuid())))
             .filter(item_runs::Column::EndKind.eq(RunEnd::Reached.code()))
             .filter(item_runs::Column::EndedAt.gte(since.as_millis()));
         if let Some(cursor) = after {
@@ -353,29 +392,6 @@ pub async fn list_reached_runs_in_heaps(
     Ok(found)
 }
 
-/// The runs that ended as reached among the turns `turn_ids`, in one query per [`IN_LIST_CHUNK`] turns, oldest end
-/// first.
-pub async fn list_reached_runs_for_turns(
-    db: &impl ConnectionTrait,
-    turn_ids: &[TurnId],
-) -> Result<Vec<Run>, StoreError> {
-    let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut runs = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_runs::Entity::find()
-            .filter(item_runs::Column::TurnId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_runs::Column::EndKind.eq(RunEnd::Reached.code()))
-            .order_by_asc(item_runs::Column::EndedAt)
-            .order_by_asc(item_runs::Column::Id)
-            .all(db)
-            .await?;
-        for row in rows {
-            runs.push(to_run(row)?);
-        }
-    }
-    Ok(runs)
-}
-
 /// Records that the run `id` was heard from at `heard_at`, if it has not ended and not been heard from later.
 pub async fn touch_run(db: &impl ConnectionTrait, id: RunId, heard_at: domain::Timestamp) -> Result<(), StoreError> {
     item_runs::Entity::update_many()
@@ -386,6 +402,19 @@ pub async fn touch_run(db: &impl ConnectionTrait, id: RunId, heard_at: domain::T
         .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
         .filter(item_runs::Column::EndedAt.is_null())
         .filter(item_runs::Column::HeardAt.lt(heard_at.as_millis()))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Sets the highest comment number the run `id` has been shown.
+pub async fn set_run_comments_shown(db: &impl ConnectionTrait, id: RunId, number: u32) -> Result<(), StoreError> {
+    item_runs::Entity::update_many()
+        .set(item_runs::ActiveModel {
+            comments_shown: Set(i32::try_from(number).unwrap_or(i32::MAX)),
+            ..Default::default()
+        })
+        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
         .exec(db)
         .await?;
     Ok(())
@@ -514,9 +543,50 @@ pub async fn turns_last_limited(db: &impl ConnectionTrait, turn_ids: &[TurnId]) 
     Ok(limited)
 }
 
+/// The run of each of `agent_ids` that ended as limited last (by `ended_at`, ties by larger id), with how it ended.
+/// Agents with none are left out. One query for all: a person has at most [`domain::agent::MAX_AGENTS`] agents, so the
+/// list needs no chunking. It reads every limited run of those agents and keeps the last of each in memory: limited
+/// runs are rare (one each time an account hits its limit), so that stays small; if it grows, move the choice into the
+/// query.
+pub async fn last_limited_runs(
+    db: &impl ConnectionTrait,
+    agent_ids: &[AgentId],
+) -> Result<HashMap<AgentId, (Run, RunEnded)>, StoreError> {
+    let ids: Vec<String> = agent_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let rows = item_runs::Entity::find()
+        .filter(item_runs::Column::AgentId.is_in(ids.iter().map(String::as_str)))
+        .filter(item_runs::Column::EndKind.eq(RunEnd::Limited.code()))
+        .order_by_asc(item_runs::Column::EndedAt)
+        .order_by_asc(item_runs::Column::Id)
+        .all(db)
+        .await?;
+    // Ascending, so the last run of an agent wins.
+    let mut last = HashMap::new();
+    for row in rows {
+        let run = to_run(row)?;
+        if let (Some(agent), Some(ended)) = (run.agent_id, run.ended.clone()) {
+            last.insert(agent, (run, ended));
+        }
+    }
+    Ok(last)
+}
+
 fn links_to_db(links: &[RunLink]) -> String {
     let links: Vec<&str> = links.iter().map(RunLink::as_str).collect();
     serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_owned())
+}
+
+fn links_from_db(read: &RowReader<'_>, raw: Option<&str>) -> Result<Vec<RunLink>, StoreError> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let links: Vec<String> =
+        serde_json::from_str(raw).map_err(|e| read.corrupt(format!("links are not a list: {e}")))?;
+    links
+        .iter()
+        .map(|link| RunLink::from_stored(link, Field::Links))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| read.corrupt(e.to_string()))
 }
 
 fn to_row(run: &Run) -> item_runs::ActiveModel {
@@ -535,11 +605,33 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
         links: Set(ended.and_then(|ended| (!ended.links.is_empty()).then(|| links_to_db(&ended.links)))),
         reached: Set(ended.and_then(|ended| ended.reached.map(|reached| reached.code().to_owned()))),
         failure: Set(ended.and_then(|ended| ended.failure.clone())),
+        // Left out of the insert when there is none, so a run still goes into a database from before the limits.
+        limit_resets_at: ended
+            .and_then(|ended| ended.limit_resets_at)
+            .map_or(NotSet, |at| Set(Some(at.as_millis()))),
+        limit_window: ended
+            .and_then(|ended| ended.limit_window.clone())
+            .map_or(NotSet, |window| Set(Some(window))),
         cost_micro_usd: Set(run.cost_micro_usd),
         tool_started_at: Set(run.tool_started_at.map(Timestamp::as_millis)),
         tool_ended_at: Set(run.tool_ended_at.map(Timestamp::as_millis)),
         agent_tool: Set(run.tool.clone()),
         agent_model: Set(run.model.clone()),
+        // Left out of the insert when there is none, so a run still goes into a database from before agents.
+        agent_id: run.agent_id.map_or(NotSet, |id| Set(Some(id_to_db(id.as_uuid())))),
+        // Left out of the insert when it is 0, the column's default, for the same reason.
+        comments_shown: if run.comments_shown == 0 {
+            NotSet
+        } else {
+            Set(i32::try_from(run.comments_shown).unwrap_or(i32::MAX))
+        },
+        // A review starts on a run that is stored, so an insert has none.
+        review_started_at: NotSet,
+        review_ended_at: NotSet,
+        review_cost_micro_usd: NotSet,
+        review_model: NotSet,
+        review_failure: NotSet,
+        review_links: NotSet,
     }
 }
 
@@ -557,14 +649,7 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
                 Some(raw) => Some(RunResult::parse(raw).map_err(|e| read.corrupt(e.to_string()))?),
                 None => None,
             };
-            let links = match row.links.as_deref() {
-                Some(raw) => {
-                    let links: Vec<String> =
-                        serde_json::from_str(raw).map_err(|e| read.corrupt(format!("links are not a list: {e}")))?;
-                    RunLink::parse_all(&links).map_err(|e| read.corrupt(e.to_string()))?
-                }
-                None => Vec::new(),
-            };
+            let links = links_from_db(&read, row.links.as_deref())?;
             let reached = row
                 .reached
                 .as_deref()
@@ -579,10 +664,25 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
                 result,
                 links,
                 failure: row.failure.clone(),
+                limit_resets_at: row.limit_resets_at.map(|at| read.timestamp(at)).transpose()?,
+                limit_window: row.limit_window.clone(),
             })
         }
         _ => return Err(read.corrupt("ended_at and end_kind disagree".to_owned())),
     };
+    let review = row
+        .review_started_at
+        .map(|started_at| {
+            Ok::<_, StoreError>(RunReview {
+                started_at: read.timestamp(started_at)?,
+                ended_at: row.review_ended_at.map(|at| read.timestamp(at)).transpose()?,
+                cost_micro_usd: row.review_cost_micro_usd,
+                model: row.review_model.clone(),
+                failure: row.review_failure.clone(),
+                links: links_from_db(&read, row.review_links.as_deref())?,
+            })
+        })
+        .transpose()?;
     Ok(Run {
         id: RunId::from_uuid(read.uuid(&row.id)?),
         item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
@@ -597,5 +697,13 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
         tool_ended_at: row.tool_ended_at.map(|at| read.timestamp(at)).transpose()?,
         tool: row.agent_tool,
         model: row.agent_model,
+        agent_id: row
+            .agent_id
+            .as_deref()
+            .map(|id| read.uuid(id).map(AgentId::from_uuid))
+            .transpose()?,
+        comments_shown: u32::try_from(row.comments_shown)
+            .map_err(|_| read.corrupt(format!("comments_shown {} is negative", row.comments_shown)))?,
+        review,
     })
 }

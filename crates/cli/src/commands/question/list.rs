@@ -7,15 +7,20 @@
 //! them, and another counts the rest, which the web app's Waiting for me page shows. The default heap
 //! is not applied: the point is the view across heaps. `--json` prints the server's body, so `--heap`, which filters
 //! it here, doesn't go with it.
+//!
+//! Human output ends with one more `GET /me/notifications`: a line with how many are new, if any. An older server
+//! without the route (`404`) gives no line.
 
-use api_types::common::QuestionDto;
+use api_types::common::{QuestionDto, QuestionKindDto};
 use api_types::me::MeDto;
+use api_types::notifications::NotificationsDto;
 use api_types::waiting::{ItemHeapDto, WaitingDto, WaitingRowDto, WaitingRowKindDto};
 use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::commands::item::show::question_kind_text;
+use crate::commands::heap_api::is_not_found;
+use crate::commands::item::show::{document_line, question_kind_text};
 use crate::lookup::{HeapName, resolve_heap};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
@@ -68,6 +73,15 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
         }
         return Ok(());
     }
+    // Fetched before anything is printed, so a failure doesn't follow a full list.
+    let notifications = match client
+        .get::<NotificationsDto>(&["me", "notifications"], NO_QUERY, &token)
+        .await
+    {
+        Ok(fetched) => fetched.value.unacknowledged,
+        Err(err) if is_not_found(&err) => 0,
+        Err(err) => return Err(err.into()),
+    };
     if rows.is_empty() {
         let what = if others == 0 {
             "Nothing waits"
@@ -87,8 +101,15 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
             name(&row.heap, &row.item.key, question),
             question_kind_text(question)
         ))?;
-        if let Some(review) = &question.review {
+        if let Some(review) = question
+            .review
+            .as_ref()
+            .filter(|_| question.kind != QuestionKindDto::DocumentReview)
+        {
             out.line(&format!("  {}", review.link))?;
+        }
+        if let Some(line) = document_line(&row.item.key, question) {
+            out.line(&format!("  {line}"))?;
         }
         out.line(&format!("  {}", question.text.replace('\t', "    ")))?;
         out.line(&format!("  {}", how_to_reply(question)))?;
@@ -129,6 +150,11 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
             waiting.value.count
         ))?;
     }
+    match notifications {
+        0 => {}
+        1 => out.line("1 new notification: upheap notification list")?,
+        count => out.line(&format!("{count} new notifications: upheap notification list"))?,
+    }
     Ok(())
 }
 
@@ -138,6 +164,9 @@ fn name(heap: &ItemHeapDto, key: &str, question: &QuestionDto) -> String {
 }
 
 fn how_to_reply(question: &QuestionDto) -> String {
+    if let (QuestionKindDto::DocumentReview, Some(review)) = (question.kind, &question.review) {
+        return format!("Answer on the document's page: {}", review.link);
+    }
     if question.choices.is_empty() {
         return "Free text: reply with --comment".to_owned();
     }

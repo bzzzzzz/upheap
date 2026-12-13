@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::text::parse_required;
+use crate::text::parse_name;
 use crate::validation::{Field, ValidationError};
 use crate::{HeapId, OptionId, ParameterId, TagId, TeamId, Timestamp, Version};
 
@@ -28,7 +28,7 @@ impl ParameterName {
     pub const MAX_CHARS: usize = 50;
 
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::Name, Self::MAX_CHARS).map(Self)
+        parse_name(raw, Field::Name, Self::MAX_CHARS).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
@@ -49,7 +49,7 @@ impl OptionLabel {
     pub const MAX_CHARS: usize = 50;
 
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::Label, Self::MAX_CHARS).map(Self)
+        parse_name(raw, Field::Label, Self::MAX_CHARS).map(Self)
     }
 
     pub fn as_str(&self) -> &str {

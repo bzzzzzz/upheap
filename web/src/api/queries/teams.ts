@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, ensureOk, unwrap } from "../client";
-import type { DataDays, Role, Team } from "../schema";
+import type { DataDays, Role, Team, TeamAddBlock } from "../schema";
 import {
   apiKey,
+  teamBlocksKey,
   rankedKey,
   closedKey,
   tagsKey,
@@ -13,6 +14,7 @@ import {
   heapRecordKeys,
   invalidateMe,
   invalidateTeam,
+  notificationsKey,
 } from "./keys";
 
 /** The team whose slug is `team`. */
@@ -119,9 +121,14 @@ export function useLeaveTeam(team: Team) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
-    mutationFn: async () =>
-      ensureOk(await api.POST("/api/v1/teams/{team}/leave", { params: { path: { team: team.slug } } })),
-    onSuccess: async () => {
+    mutationFn: async (blockAdds: boolean) =>
+      ensureOk(
+        await api.POST("/api/v1/teams/{team}/leave", {
+          params: { path: { team: team.slug } },
+          body: { block_adds: blockAdds },
+        }),
+      ),
+    onSuccess: async (_, blockAdds) => {
       // In place of the team's page, so Back doesn't lead to a team the user is no longer in.
       await navigate({ to: "/teams", replace: true });
       for (const queryKey of teamKeys(team.slug)) queryClient.removeQueries({ queryKey });
@@ -138,7 +145,32 @@ export function useLeaveTeam(team: Team) {
         }
       }
       await invalidateMe(queryClient);
+      await queryClient.invalidateQueries({ queryKey: notificationsKey });
+      if (blockAdds) await queryClient.invalidateQueries({ queryKey: teamBlocksKey });
     },
+  });
+}
+
+/** The teams the signed-in user left and blocked from adding them again, newest first. Only Account asks. */
+export function useTeamBlocks() {
+  return useQuery({
+    queryKey: teamBlocksKey,
+    queryFn: async () => unwrap(await api.GET("/api/v1/me/team-blocks")).blocks,
+    staleTime: 30_000,
+  });
+}
+
+/** Lifts a block, so the team's admins can add the user again. Lifting one that's gone already succeeds. */
+export function useLiftTeamBlock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (block: TeamAddBlock) =>
+      ensureOk(await api.DELETE("/api/v1/me/team-blocks/{team}", { params: { path: { team: block.team.id } } })),
+    onSuccess: (_, block) =>
+      queryClient.setQueryData<TeamAddBlock[]>(teamBlocksKey, (list) =>
+        list?.filter((other) => other.team.id !== block.team.id),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: teamBlocksKey }),
   });
 }
 
@@ -154,8 +186,8 @@ export function isUserQuery(query: string): boolean {
 }
 
 /**
- * Users with a word of their name starting with `query`, or whose email starts with it once it has an `@` and part of
- * the domain. Runs once `query` has the 3 characters the server needs.
+ * Users with a word of their name starting with `query`, or whose email is `query` in full. Runs once `query` has
+ * the 3 characters the server needs.
  */
 export function useFindUsers(query: string) {
   const text = query.trim();

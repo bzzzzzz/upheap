@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use domain::audit::AuditField;
 use domain::comment::Comment;
+use domain::document::{Document, DocumentComment, DocumentVersion, VersionNumber};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Due, Item, Kind, Placement, PlacementDirection, Stage};
 use domain::list_view::ListView;
@@ -153,6 +154,12 @@ pub(crate) fn describe_new_question(question: &Question) -> Value {
         fields.insert(AuditField::QuestionPiece.code().into(), json!(review.piece.as_str()));
         fields.insert(AuditField::QuestionRound.code().into(), json!(review.round));
     }
+    if let Some(document) = question.document {
+        fields.insert(AuditField::Document.code().into(), json!(document.number.get()));
+        if let Some(version) = document.version {
+            fields.insert(AuditField::DocumentVersion.code().into(), json!(version.get()));
+        }
+    }
     Value::Object(fields)
 }
 
@@ -162,6 +169,33 @@ pub(crate) fn describe_new_comment(comment: &Comment) -> Value {
         AuditField::Comment.code(): comment.number.get(),
         AuditField::CommentText.code(): comment.body.as_str(),
     })
+}
+
+/// A newly published version of a document, for its `document_published` entry: the document's number, the version's
+/// number and its title.
+pub(crate) fn describe_new_document_version(document: &Document, version: &DocumentVersion) -> Value {
+    json!({
+        AuditField::Document.code(): document.number.get(),
+        AuditField::DocumentVersion.code(): version.number.get(),
+        AuditField::Title.code(): version.title.as_str(),
+    })
+}
+
+/// A newly added comment on a document, for its `document_comment_added` entry: the document's number, the comment's
+/// number, the version it was made on, and the block's key, left out for a comment on the whole document.
+pub(crate) fn describe_new_document_comment(
+    document: &Document,
+    comment: &DocumentComment,
+    version: VersionNumber,
+) -> Value {
+    let mut fields = Map::new();
+    fields.insert(AuditField::Document.code().into(), json!(document.number.get()));
+    fields.insert(AuditField::Comment.code().into(), json!(comment.number.get()));
+    fields.insert(AuditField::DocumentVersion.code().into(), json!(version.get()));
+    if let Some(block) = &comment.block {
+        fields.insert(AuditField::Key.code().into(), json!(block.as_str()));
+    }
+    Value::Object(fields)
 }
 
 /// The labels `question`'s reply picked, joined, and its comment, each `None` when there is none.
@@ -509,6 +543,7 @@ fn list_view_fields(view: &ListView) -> Value {
         "blocked": view.blocked.code(),
         "blocked_layout": view.blocked_layout.code(),
         "reminders": view.reminders.code(),
+        "children": view.children.code(),
         "sort": view.sort.code(),
         "sort_parameter": view.sort.parameter().map(|id| id.to_string()),
         "tag": tags,

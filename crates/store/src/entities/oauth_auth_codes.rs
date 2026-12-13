@@ -11,6 +11,7 @@ pub struct Model {
     pub redirect_uri: String,
     pub code_challenge: String,
     pub created_at: i64,
+    pub signed_in_at: i64,
     pub expires_at: i64,
     pub used_at: Option<i64>,
     pub family_id: Option<String>,

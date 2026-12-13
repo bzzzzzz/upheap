@@ -98,7 +98,6 @@ export function StatusLine({
             <Link
               to="/teams/$team/heaps/$heap/items/$item"
               params={{ ...blockerHeap, item: blocker.key }}
-              search={true}
               {...overList(blockerHeap, blocker.key)}
               // In place of this item, so Back still closes the pane rather than walking back through the blockers.
               replace
@@ -146,8 +145,8 @@ export function StatusLine({
 }
 
 /**
- * Says the item was put in its place by hand, with Reset for someone who can edit it (ux.md, The item). Reset takes the
- * placing away and offers Undo, which puts the item next to the row it had above it (below it, when it was first)
+ * Says the item was put in its place by hand, with Reset for someone who can edit it or take it back (ux.md, The
+ * item). Reset takes the placing away and offers Undo, which puts the item next to the row it had above it (below it, when it was first)
  * in the ranked group on screen; with the item not in that group, there is no Undo.
  */
 function PlacedLine({
@@ -178,7 +177,7 @@ function PlacedLine({
   return (
     <p className="flex items-center gap-2 text-sm text-muted">
       {item.placement === "up" ? "Moved up in the list" : "Moved down in the list"}
-      {item.allowed_actions.includes("edit") && (
+      {(item.allowed_actions.includes("edit") || item.allowed_actions.includes("take_back")) && (
         <button type="button" onClick={onReset} className={compactButtonClass.quiet}>
           Reset
         </button>

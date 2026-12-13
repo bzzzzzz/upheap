@@ -47,6 +47,9 @@ pub enum CliError {
     /// The item a command named has no question by the number it gave.
     #[error("no question `{name}` in {heap}")]
     NoSuchQuestion { name: String, heap: String },
+    /// The item a command named has no document, or no version of it, by the number it gave.
+    #[error("no document `{name}` in {heap}")]
+    NoSuchDocument { name: String, heap: String },
     /// A question that, by the item just read, takes no reply from this command: it was withdrawn, or it is answered
     /// already with another reply.
     #[error("{}", .refusal.message(.name))]
@@ -58,6 +61,15 @@ pub enum CliError {
         name: String,
         #[source]
         source: ClientError,
+    },
+    /// The server refused a send because the person's agent doesn't take work from the item's heap. Carries the heap
+    /// as `team/heap` and the command that goes on. `refused` isn't called `source`, so the message doesn't repeat
+    /// the problem's title.
+    #[error("your agent doesn't take work from {heap} (heap_not_agents)")]
+    HeapNotAgents {
+        heap: String,
+        hint: String,
+        refused: ClientError,
     },
     /// The server refused a team tag write or a parameter merge, and the CLI has more to say than the refusal's title:
     /// what a merge would take in with the command that confirms it, or the heaps a run wasn't given. `lines` are the
@@ -98,9 +110,21 @@ pub enum CliError {
     TokenStore(#[from] TokenStoreError),
     #[error("can't write the output")]
     Output(#[from] std::io::Error),
+    /// `work run` couldn't make the random marker that fences the server's text in a brief.
+    #[error("couldn't make a random marker for the run's brief")]
+    NoMarker(#[source] getrandom::Error),
     /// A `/work` route answered `404`: an older server without the `/work` routes.
     #[error("This server doesn't run agents.")]
     NoAgents,
+    /// An agent heaps route answered `404` for a heap found among the caller's: a server older than agent heaps.
+    #[error("This server doesn't keep agent heaps yet: it needs upgrading.")]
+    NoAgentHeaps,
+    /// `GET /jira` answered `404`: the operator didn't set the server up with a Jira account.
+    #[error("this server has no Jira sync")]
+    NoJiraSync,
+    /// A heap a `jira unlink` or `jira sync` names has no Jira epic linked.
+    #[error("{heap} isn't linked to a Jira epic")]
+    NotLinkedToJira { heap: String },
     /// A command that told of its failures itself, such as `item move` with several items, and only has the exit code
     /// of the first left to give.
     #[error("some of the items weren't moved")]
@@ -109,6 +133,9 @@ pub enum CliError {
     /// from another server), or the server lacks the `/work` routes.
     #[error("no run {run} on this server, or it doesn't run agents")]
     NoSuchRun { run: String },
+    /// The server doesn't have the notification a command named.
+    #[error("no notification {id} of yours")]
+    NoSuchNotification { id: String },
 }
 
 /// Why a question takes no reply.
@@ -145,22 +172,33 @@ impl CliError {
             Self::Setting(_) | Self::Usage(_) => 2,
             Self::NoSuchStep { .. }
             | Self::NoSuchQuestion { .. }
+            | Self::NoSuchDocument { .. }
             | Self::NoAgents
+            | Self::NoAgentHeaps
+            | Self::NoJiraSync
+            | Self::NotLinkedToJira { .. }
             | Self::NoSuchRun { .. }
+            | Self::NoSuchNotification { .. }
             | Self::SignInEnded { .. } => 4,
             Self::Lookup(
                 LookupError::MalformedHeap { .. }
                 | LookupError::MalformedItem { .. }
                 | LookupError::MalformedStep { .. }
-                | LookupError::MalformedQuestion { .. },
+                | LookupError::MalformedQuestion { .. }
+                | LookupError::MalformedDocument { .. },
             ) => 2,
             Self::Lookup(
                 LookupError::UnknownHeap { .. }
+                | LookupError::ParentInOtherTeam { .. }
+                | LookupError::RootHasNoParent { .. }
+                | LookupError::RootNotArchived { .. }
+                | LookupError::NoTopLevel { .. }
                 | LookupError::UnknownDueChoice { .. }
                 | LookupError::AmbiguousHeap { .. }
                 | LookupError::NoPersonalTeam
                 | LookupError::UnknownTag { .. }
                 | LookupError::UnknownView { .. }
+                | LookupError::UnknownLink { .. }
                 | LookupError::AmbiguousView { .. }
                 | LookupError::UnknownParameter { .. }
                 | LookupError::UnknownOption { .. }
@@ -170,17 +208,25 @@ impl CliError {
             ) => 3,
             Self::QuestionRefused { .. } => 3,
             Self::Auth(AuthError::NotSignedIn { .. } | AuthError::PasswordChanged { .. }) => 4,
+            Self::Auth(AuthError::ProviderEndpoint { .. } | AuthError::IssuerChanged { .. }) => 3,
             Self::Auth(AuthError::Store(_) | AuthError::Lock { .. } | AuthError::RefreshNotKept(_)) => 6,
+            Self::Auth(
+                AuthError::ProviderIncomplete { .. }
+                | AuthError::ProviderUnreadable
+                | AuthError::ProxyRefused { .. }
+                | AuthError::NoDeviceFlow { .. },
+            ) => 4,
             Self::Auth(AuthError::Client(err) | AuthError::Revoke(err))
             | Self::Client(err)
             | Self::NoSuchItem { source: err, .. }
             | Self::ItemRefused { source: err, .. }
-            | Self::WriteRefused { source: err, .. } => client_exit_code(err),
+            | Self::WriteRefused { source: err, .. }
+            | Self::HeapNotAgents { refused: err, .. } => client_exit_code(err),
             Self::Login(LoginError::Loopback(LoopbackError::Bind(_))) => 6,
             Self::Login(LoginError::Loopback(LoopbackError::TimedOut(_)) | LoginError::Cancelled) => 4,
-            Self::Login(LoginError::Refused { .. }) => 4,
+            Self::Login(LoginError::Refused { .. } | LoginError::DeviceCodeExpired) => 4,
             Self::Login(LoginError::Random(_) | LoginError::NoCode) => 1,
-            Self::Output(_) => 1,
+            Self::Output(_) | Self::NoMarker(_) => 1,
             Self::Reported { exit_code } => *exit_code,
         }
     }
@@ -215,20 +261,37 @@ impl CliError {
         }
     }
 
+    /// This failure as not being signed in to `server` when the server is behind a sign-on proxy and the proxy
+    /// refused the request ([`ClientError::is_proxy_refusal`]). The tokens are kept: the person signs in again.
+    pub(crate) fn refused_by_proxy(self, server: Option<String>) -> Self {
+        match (server, self) {
+            (Some(server), Self::Client(err)) if err.is_proxy_refusal() => {
+                Self::Auth(AuthError::NotSignedIn { server })
+            }
+            (_, other) => other,
+        }
+    }
+
     /// What to tell the user: the message, the error's causes, and a hint at the next step when there's an obvious one.
     pub fn to_message(&self) -> Vec<String> {
         self.to_message_in(false)
     }
 
-    /// [`to_message`](Self::to_message) for a command run inside a run (`UPHEAP_RUN` is set), whose hints are about
-    /// what an agent does next.
+    /// [`to_message`](Self::to_message) for a command run inside a run or a run's review (`UPHEAP_RUN` or
+    /// `UPHEAP_REVIEW` is set), whose hints are about what an agent does next.
     pub fn to_message_in(&self, in_run: bool) -> Vec<String> {
         match self {
             Self::Reported { .. } => return Vec::new(),
             Self::WriteRefused { lines, .. } => return lines.clone(),
             _ => {}
         }
-        let mut lines = vec![format!("error: {}", self.with_causes())];
+        // A title can span lines (a refused document names each broken chart on its own line), and printing a line
+        // break would make it a replacement character, so each line is a message of its own.
+        let mut lines: Vec<String> = self
+            .with_causes()
+            .lines()
+            .map(|line| format!("error: {line}"))
+            .collect();
         if let Some(problem) = self.problem()
             && problem.status >= 500
             && let Some(request_id) = &problem.request_id
@@ -262,6 +325,10 @@ impl CliError {
             }
             | Self::WriteRefused {
                 source: ClientError::Problem { body, .. },
+                ..
+            }
+            | Self::HeapNotAgents {
+                refused: ClientError::Problem { body, .. },
                 ..
             }
             | Self::Auth(
@@ -299,12 +366,21 @@ impl CliError {
                 source: ClientError::Problem { problem, .. },
                 ..
             }
+            | Self::HeapNotAgents {
+                refused: ClientError::Problem { problem, .. },
+                ..
+            }
             | Self::Auth(
                 AuthError::Client(ClientError::Problem { problem, .. })
                 | AuthError::Revoke(ClientError::Problem { problem, .. }),
             ) => Some(problem),
             _ => None,
         }
+    }
+
+    /// Whether a sign-on proxy refused the request this error comes from (see [`ClientError::is_proxy_refusal`]).
+    pub(crate) fn is_proxy_refusal(&self) -> bool {
+        self.client_error().is_some_and(ClientError::is_proxy_refusal)
     }
 
     /// The client error this error carries, if any.
@@ -316,6 +392,7 @@ impl CliError {
             | Self::ItemRefused { source: err, .. }
             | Self::WriteRefused { source: err, .. }
             | Self::EnvTokenRefused { refused: err }
+            | Self::HeapNotAgents { refused: err, .. }
             | Self::SignInEnded { refused: err, .. } => Some(err),
             _ => None,
         }
@@ -323,6 +400,37 @@ impl CliError {
 
     fn hint(&self, in_run: bool) -> Option<String> {
         let status = self.problem().map(|problem| problem.status);
+        if self
+            .problem()
+            .is_some_and(|problem| problem.code == "proxy_account_needed")
+        {
+            return Some("open the server in a browser once to pick a username, then try again".to_owned());
+        }
+        if self.problem().is_some_and(|problem| problem.code == "html_too_large") {
+            return Some("split it into smaller html blocks, or make its data: images smaller".to_owned());
+        }
+        if self.problem().is_some_and(|problem| problem.code == "missing_image") {
+            return Some(
+                "where the source names the image by its address, put the image's file path back in its place, so \
+                 upheap uploads it; then publish again"
+                    .to_owned(),
+            );
+        }
+        if let Some(problem) = self.problem()
+            && !in_run
+            && problem.code == "item_held"
+            && let Some(key) = &problem.item_key
+        {
+            return Some(format!("upheap item take-back {key}"));
+        }
+        if let Some(problem) = self.problem()
+            && problem.code == "item_changed"
+            && let Some(changed_at) = &problem.hint
+        {
+            return Some(format!(
+                "read the item with `upheap item show`, then run the same command again with --changed-at {changed_at}"
+            ));
+        }
         if let Some(hint) = self.problem().and_then(run_hint) {
             return Some(hint);
         }
@@ -367,6 +475,11 @@ impl CliError {
                 Some("check that `--instructions` names a text file you can read".to_owned())
             }
             (Self::Auth(AuthError::RefreshNotKept(_)), _) => Some("sign in again with `upheap auth login`".to_owned()),
+            (Self::Auth(AuthError::ProxyRefused { .. }), _) => Some(
+                "ask whoever runs the proxy to accept the identity provider's tokens in the headers the CLI sends; \
+                 `upheap auth login --help` lists the flags that name them"
+                    .to_owned(),
+            ),
             (Self::Config(ConfigError::Parse { .. }), _) => {
                 Some("if a newer `upheap` wrote it, upgrade this one; otherwise fix or remove the file".to_owned())
             }
@@ -385,6 +498,12 @@ impl CliError {
                 }),
                 _,
             ) => Some(format!("add it with `{}`", tag_add_command(name, heap))),
+            (Self::HeapNotAgents { hint, .. }, _) => Some(hint.clone()),
+            (Self::NotLinkedToJira { heap }, _) => Some(format!("link it with `upheap jira link {heap} <EPIC-KEY>`")),
+            (Self::NoJiraSync, _) => Some("the operator turns it on with the UPHEAP_JIRA_* settings".to_owned()),
+            (Self::NoSuchNotification { .. }, _) => {
+                Some("`upheap notification list` lists your notifications".to_owned())
+            }
             (Self::NoSuchItem { .. }, _) => Some("`upheap item list` lists the heap's items".to_owned()),
             (Self::NoSuchStep { name, .. }, _) => Some(format!(
                 "`upheap item show {}` lists the item's steps",
@@ -393,6 +512,10 @@ impl CliError {
             (Self::NoSuchQuestion { name, .. }, _) => Some(format!(
                 "`upheap item show {}` lists its questions",
                 name.rsplit_once(".q").map_or(name.as_str(), |(item, _)| item)
+            )),
+            (Self::NoSuchDocument { name, .. }, _) => Some(format!(
+                "`upheap doc list {}` lists its documents",
+                name.rsplit_once(".d").map_or(name.as_str(), |(item, _)| item)
             )),
             (_, Some(404)) => Some("`upheap heap list` lists the heaps you can use".to_owned()),
             (Self::ItemRefused { name, .. }, _) => match self.problem().map(|problem| problem.code.as_str()) {
@@ -463,6 +586,10 @@ fn run_hint(problem: &api_types::problem::Problem) -> Option<String> {
             Some(highest) => format!("Give --need {highest} or lower."),
             None => "Give --need at or below the note's.".to_owned(),
         }),
+        "review_need_above_run_item" => problem
+            .highest
+            .as_ref()
+            .map(|highest| format!("Give --need {highest} or lower.")),
         "run_blocker_not_made" => Some("Block only on a task you made from this item in this turn.".to_owned()),
         "nothing_made" => Some(
             "Make the tasks first: upheap item add \"<title>\" --task --from <key> --need <need> --age keep|new"
@@ -503,7 +630,10 @@ pub(crate) fn shell_quoted(text: &str) -> String {
 
 fn client_exit_code(err: &ClientError) -> u8 {
     match err {
-        ClientError::Setup(_) => 6,
+        ClientError::Setup(_)
+        | ClientError::ClientCertificate { .. }
+        | ClientError::ClientIdentity { .. }
+        | ClientError::BadHeader { .. } => 6,
         ClientError::Unreachable { .. } => 5,
         ClientError::Redirected { .. } => 2,
         // Refused because of the run, not the caller: a rule to read, not a missing permission.
@@ -519,6 +649,7 @@ fn client_exit_code(err: &ClientError) -> u8 {
                     | "run_add_needs_context"
                     | "run_add_sent"
                     | "run_need_above_origin"
+                    | "review_need_above_run_item"
                     | "run_blocker_not_made"
             ) =>
         {
@@ -560,6 +691,7 @@ mod tests {
                 highest: None,
                 merge_reach: None,
                 parameter_merge_reach: None,
+                descendants: None,
                 reason: None,
                 request_id: None,
             }),
@@ -611,6 +743,64 @@ mod tests {
             name: "k3x9a".to_owned(),
             source: problem(status, code),
         }
+    }
+
+    #[gtest]
+    fn a_send_refused_as_changed_says_to_read_the_item_and_repeat_with_the_new_changed_at() {
+        let ClientError::Problem { mut problem, body } = problem(409, "item_changed") else {
+            unreachable!()
+        };
+        problem.hint = Some("1798804800000".to_owned());
+        let error = CliError::Client(ClientError::Problem { problem, body });
+
+        expect_that!(
+            error.to_message().last(),
+            some(eq(
+                "hint: read the item with `upheap item show`, then run the same command again with --changed-at 1798804800000"
+            ))
+        );
+    }
+
+    #[gtest]
+    fn a_too_large_html_block_gets_a_hint() {
+        let error = refused(422, "html_too_large");
+
+        expect_that!(
+            error.to_message().last(),
+            some(eq(
+                "hint: split it into smaller html blocks, or make its data: images smaller"
+            ))
+        );
+    }
+
+    #[gtest]
+    fn a_missing_image_says_to_put_the_file_path_back() {
+        let error = refused(422, "missing_image");
+
+        expect_that!(
+            error.to_message().last(),
+            some(eq(
+                "hint: where the source names the image by its address, put the image's file path back in its place, \
+                 so upheap uploads it; then publish again"
+            ))
+        );
+    }
+
+    #[gtest]
+    fn a_title_of_two_lines_is_two_error_lines() {
+        let ClientError::Problem { mut problem, body } = problem(422, "invalid_document") else {
+            unreachable!()
+        };
+        problem.title = "chart 1 is wrong\nchart 2 is wrong".to_owned();
+        let error = CliError::Client(ClientError::Problem { problem, body });
+
+        expect_that!(
+            error.to_message(),
+            elements_are![
+                eq("error: chart 1 is wrong"),
+                eq("error: chart 2 is wrong (invalid_document)")
+            ]
+        );
     }
 
     #[gtest]
@@ -780,11 +970,34 @@ mod tests {
     }
 
     #[gtest]
+    fn a_server_without_agent_heaps_is_exit_4() {
+        expect_that!(CliError::NoAgentHeaps.exit_code(), eq(4));
+        expect_that!(
+            CliError::NoAgentHeaps.to_message(),
+            elements_are![eq(
+                "error: This server doesn't keep agent heaps yet: it needs upgrading."
+            )]
+        );
+    }
+
+    #[gtest]
     fn a_server_without_agents_is_exit_4() {
         expect_that!(CliError::NoAgents.exit_code(), eq(4));
         expect_that!(
             CliError::NoAgents.to_message(),
             elements_are![eq("error: This server doesn't run agents.")]
+        );
+    }
+
+    #[gtest]
+    fn a_server_without_jira_sync_is_exit_4_with_a_hint() {
+        expect_that!(CliError::NoJiraSync.exit_code(), eq(4));
+        expect_that!(
+            CliError::NoJiraSync.to_message(),
+            elements_are![
+                eq("error: this server has no Jira sync"),
+                eq("hint: the operator turns it on with the UPHEAP_JIRA_* settings")
+            ]
         );
     }
 

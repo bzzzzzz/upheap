@@ -426,6 +426,7 @@ impl Services {
                 entity_id: *item.id.as_uuid(),
                 diff,
                 run_id: None,
+                source: principal.source,
                 created_at: now,
             };
             store::audit::insert_audit_entry(txn, &entry).await?;
@@ -523,6 +524,7 @@ impl Services {
             entity_id: *tag.id.as_uuid(),
             diff,
             run_id: None,
+            source: principal.source,
             created_at: now,
         }
     }

@@ -41,12 +41,22 @@ const ITEMS = "/api/v1/teams/{team}/heaps/{heap}/items";
  */
 export const heapPath = (heap: HeapRef): HeapRef => ({ team: heap.team, heap: heap.heap });
 
+/** The heaps in `heaps`, each once, as paths. */
+export const distinctHeaps = (heaps: HeapRef[]) => [
+  ...new Map(heaps.map((heap) => [`${heap.team}/${heap.heap}`, heapPath(heap)])).values(),
+];
+
 /** Every non-closed item, unfiltered: what an item can be blocked by, whatever the list view shows. */
 export const EVERY_NON_CLOSED_ITEM: ListViewQuery = { open: "shown", in_progress: "shown", blocked: "shown" };
 
 // Heaps and teams are cached by their slugs, as their paths name them; a new slug is a new path, and the app moves
 // there. Every list query of a heap sits under `apiKey(ITEMS, { path: heap })`, so one invalidation covers them all.
 export const rankedKey = (heap: HeapRef) => apiKey(ITEMS, { path: heapPath(heap) });
+/**
+ * Every heap's lists, by prefix: a list can hold the items of the heaps under its heap, so a change to an item stales
+ * the lists of other heaps too.
+ */
+export const everyRankedKey = apiKey(ITEMS);
 export const rankedViewKey = (heap: HeapRef, view: ListViewQuery) =>
   apiKey(ITEMS, { path: heapPath(heap), query: view });
 // The marker keeps the candidates apart from a list view whose query is `EVERY_NON_CLOSED_ITEM`, which would share
@@ -68,12 +78,14 @@ export const teamParametersKey = (team: string) => apiKey("/api/v1/teams/{team}/
 export const inviteLinksKey = (team: string) => apiKey("/api/v1/teams/{team}/invite-links", { path: { team } });
 export const heapKey = (heap: HeapRef) => apiKey("/api/v1/teams/{team}/heaps/{heap}", { path: heapPath(heap) });
 export const waitingKey = apiKey("/api/v1/me/waiting");
-export const decisionsKey = apiKey("/api/v1/me/decisions");
+export const notificationsKey = apiKey("/api/v1/me/notifications");
 /** Every view of the list across heaps, by prefix. */
 export const acrossHeapsKey = apiKey("/api/v1/me/items");
 /** The closed items across heaps, of every team and of each one, by prefix. */
 export const acrossClosedKey = apiKey("/api/v1/me/items/closed");
 export const meKey = apiKey("/api/v1/me");
+export const agentHeapsKey = apiKey("/api/v1/me/agent-heaps");
+export const agentsKey = apiKey("/api/v1/me/agents");
 /** Every cached item, in every heap. */
 export const everyItemKey = apiKey("/api/v1/teams/{team}/heaps/{heap}/items/{item}");
 
@@ -122,33 +134,37 @@ export function heapRecordKeys(heap: { team: string; heap?: string }) {
  */
 export const POLL_INTERVAL = 30_000;
 
-export function invalidateHeap(queryClient: QueryClient, heap: HeapRef) {
-  return Promise.all([
-    // Every view of the list, by prefix.
-    queryClient.invalidateQueries({ queryKey: rankedKey(heap) }),
-    queryClient.invalidateQueries({ queryKey: acrossHeapsKey }),
-    queryClient.invalidateQueries({ queryKey: closedKey(heap) }),
-    queryClient.invalidateQueries({ queryKey: acrossClosedKey }),
-    // Any open item may show a changed blocker or tag, so every cached item is refetched.
-    queryClient.invalidateQueries({ queryKey: everyItemKey }),
+export async function invalidateHeap(queryClient: QueryClient, heap: HeapRef) {
+  // Every view of every list, by prefix, and any open item, which may show a changed blocker or tag.
+  const keys = [everyRankedKey, acrossHeapsKey, closedKey(heap), acrossClosedKey, everyItemKey];
+  // A query on its first load isn't fetched again when invalidated: TanStack Query keeps the fetch under way, which
+  // may have left before this write and come back without it, as when an item is added before the list has loaded.
+  // Cancelling that load first makes the invalidation start a new one. A query with data is cancelled and fetched
+  // again by the invalidation itself.
+  await Promise.all(
+    keys.map((queryKey) =>
+      queryClient.cancelQueries({
+        queryKey,
+        predicate: (query) => query.state.data === undefined && query.state.fetchStatus === "fetching",
+      }),
+    ),
+  );
+  await Promise.all([
+    ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
     invalidateCounts(queryClient),
   ]);
 }
 
 /**
- * The counts the navigation shows on every page, what waits for the person and the heaps' open counts in `/me`, and
- * the Agents page's Your decision. Every write to an item, a question, a step or a turn fetches all three again, rather
- * than each write naming the ones it can move: a reply can close its item, a new kind or date can make an item a
- * reminder to come, sending an item on takes it off Your decision, and a count missed is a number that stays wrong
- * until the next poll. Waiting for me and Your decision are waited for, as their pages show the rows; `/me` isn't, so
- * no write waits for the whole of it.
+ * The counts the navigation shows on every page: what waits for the person, and the heaps' open counts in `/me`. Every
+ * write to an item, a question, a step or a turn fetches both again, rather than each write naming the ones it can
+ * move: a reply can close its item, a new kind or date can make an item a reminder to come, and a count missed is a
+ * number that stays wrong until the next poll. Waiting for me is waited for, as its page shows the rows; `/me` isn't,
+ * so no write waits for the whole of it.
  */
 export function invalidateCounts(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: meKey });
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: waitingKey }),
-    queryClient.invalidateQueries({ queryKey: decisionsKey }),
-  ]);
+  return queryClient.invalidateQueries({ queryKey: waitingKey });
 }
 
 /**
@@ -207,6 +223,9 @@ export function invalidateTeamParameters(queryClient: QueryClient, team: string,
   ]);
 }
 
+/** The teams the person blocked from adding them. Leaving with a block and joining through an invite link change it. */
+export const teamBlocksKey = apiKey("/api/v1/me/team-blocks");
+
 /** `/me` and what waits for the person, which counts the heaps they are in. */
 export function invalidateMe(queryClient: QueryClient) {
   return Promise.all([
@@ -216,14 +235,29 @@ export function invalidateMe(queryClient: QueryClient) {
 }
 
 /**
- * Puts the item a turn write answered with into the heap's cached lists, so a row shows the turn, or its end, as soon as
- * the write lands rather than when the refetch after it does: until then the row would still offer to send. Only the
- * ranked lists are changed; the blocker candidates share their key's prefix with another shape.
+ * Writes the item a write answered with into its cache, in `heap`. A fetch of the item still on its way, such as the
+ * one a document comment or an earlier write starts, may have read it before this write and would put the old item
+ * back after it, so those fetches are cancelled first. One of them may instead have read a change someone made after
+ * this write, so when one was cancelled the item is fetched again, by a fetch that can only read it after the write.
  */
-export function replaceListedItem(queryClient: QueryClient, heap: HeapRef, saved: Item) {
+export async function writeSavedItem(queryClient: QueryClient, heap: HeapRef, saved: Item) {
+  const queryKey = itemKey(heap, saved.key);
+  const fetching = queryClient.isFetching({ queryKey }) > 0;
+  await queryClient.cancelQueries({ queryKey });
+  queryClient.setQueryData(queryKey, saved);
+  if (fetching) void queryClient.invalidateQueries({ queryKey });
+}
+
+/**
+ * Puts the item a turn write answered with into every cached heap list (a heap's list can hold a child's rows), so a
+ * row shows the turn, or its end, as soon as the write lands rather than when the refetch after it does: until then the
+ * row would still offer to send. Only the ranked lists are changed; the blocker candidates share their key's prefix
+ * with another shape.
+ */
+export function replaceListedItem(queryClient: QueryClient, saved: Item) {
   const swap = (entries: RankedList["ranked"]) =>
     entries.map((entry) => (entry.item.id === saved.id ? { ...entry, item: saved } : entry));
-  queryClient.setQueriesData<RankedList>({ queryKey: rankedKey(heap) }, (list) =>
+  queryClient.setQueriesData<RankedList>({ queryKey: everyRankedKey }, (list) =>
     list && "pinned" in list
       ? { ...list, pinned: swap(list.pinned), ranked: swap(list.ranked), blocked: swap(list.blocked) }
       : list,

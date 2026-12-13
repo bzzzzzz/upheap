@@ -199,6 +199,8 @@ impl Services {
             Principal {
                 user_id: user.id,
                 run: None,
+                review: None,
+                source: None,
             },
             personal_team,
             AuditAction::EmailChanged,
@@ -269,6 +271,8 @@ impl Services {
                 Principal {
                     user_id: user.id,
                     run: None,
+                    review: None,
+                    source: None,
                 },
                 personal_team,
                 AuditAction::EmailConfirmed,
@@ -294,10 +298,11 @@ impl Services {
         Ok(session)
     }
 
-    /// Confirms the address of the account `login` names: an email address when it has an `@`, a username
-    /// otherwise. The operator runs it on the server, which is the permission, and it needs no mail. The entry is in
-    /// the user's personal team with the user as its actor, since an entry needs an account as its actor and the
-    /// operator has none; its diff says who confirmed. An address already confirmed writes nothing.
+    /// Confirms the address of the account `login` names: an email address when it has an `@`, a username otherwise.
+    /// The operator runs it on the server, which is the permission, and it needs no mail. The entry is in the user's
+    /// personal team with the user as its actor, since an entry needs an account as its actor and the operator has
+    /// none; its diff says who confirmed. The working confirmation link is cancelled, since it would sign its holder
+    /// in. An address already confirmed writes nothing.
     ///
     /// Fails with [`ServiceError::NotFound`] when no account has that name.
     pub async fn confirm_email_by_operator(&self, login: &str) -> Result<OperatorConfirmed, ServiceError> {
@@ -312,10 +317,14 @@ impl Services {
             txn.rollback().await.map_err(StoreError::from)?;
             return Ok(OperatorConfirmed::AlreadyConfirmed(user));
         }
+        // A link still working would sign its holder in.
+        store::email_confirmations::cancel_working_confirmation_links(&txn, user.id, now).await?;
         let entry = self.team_audit_entry(
             Principal {
                 user_id: user.id,
                 run: None,
+                review: None,
+                source: None,
             },
             personal_team,
             AuditAction::EmailConfirmed,
@@ -361,6 +370,20 @@ async fn make_confirmation_link(
 
 fn corrupt_link(user_id: UserId, problem: &'static str) -> StoreError {
     StoreError::corrupt("email_confirmation_links", &user_id.to_string(), problem)
+}
+
+/// The mail to the owner of an address someone tried to register with: it holds no link that does anything.
+pub(crate) fn taken_address_mail(owner: &User, mail: &MailSettings) -> Mail {
+    Mail {
+        to: owner.email.as_str().to_owned(),
+        subject: "Someone tried to sign up with your Upheap address".to_owned(),
+        body: format!(
+            "Someone tried to make a new account on {host} with this address. It already belongs to your account, @{username}, so no new account was made.\n\nTo sign in, go to {base_url}/login. If you forgot your password, choose Forgot your password? there.\n\nIf it wasn't you, ignore this mail. Nothing has changed.\n",
+            host = mail.host(),
+            username = owner.username,
+            base_url = mail.base_url,
+        ),
+    }
 }
 
 /// The mail with the confirmation link in it, to the account's address.

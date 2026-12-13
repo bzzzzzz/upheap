@@ -3,8 +3,8 @@
 mod common;
 
 use anyhow::{Context, Result};
-use cli::{StoredTokens, TokenStore};
-use common::{ConsentBrowser, TestCli, TestServer, TestUser};
+use cli::{SignIn, StoredTokens, TokenStore};
+use common::{ConsentBrowser, OtherServer, TestCli, TestServer, TestUser};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -136,7 +136,7 @@ async fn a_stale_access_token_is_refreshed_and_the_rotated_tokens_are_kept() -> 
         access_expires_at: 0,
         ..first.clone()
     };
-    cli.tokens.save(&server.url, &stale)?;
+    cli.tokens.save(&server.url, &SignIn::Upheap(stale))?;
 
     // Act
     let heaps = cli.run(&["heap", "list", "--quiet"]).await;
@@ -183,14 +183,14 @@ async fn a_refused_refresh_token_is_forgotten_and_reported_as_not_signed_in() ->
     let cli = TestCli::signed_in(&server, &ada).await?;
     let stored = cli.stored(&server)?.context("signed in")?;
     let other = TestCli::new(&server)?;
-    other.tokens.save(&server.url, &stored)?;
+    other.tokens.save(&server.url, &SignIn::Upheap(stored.clone()))?;
     expect_that!(other.run(&["auth", "logout"]).await.exited(0), eq(true));
     cli.tokens.save(
         &server.url,
-        &StoredTokens {
+        &SignIn::Upheap(StoredTokens {
             access_expires_at: 0,
             ..stored
-        },
+        }),
     )?;
 
     // Act
@@ -239,10 +239,10 @@ async fn a_password_change_is_reported_when_the_refresh_is_refused() -> Result<(
     let stored = cli.stored(&server)?.context("signed in")?;
     cli.tokens.save(
         &server.url,
-        &StoredTokens {
+        &SignIn::Upheap(StoredTokens {
             access_expires_at: 0,
             ..stored
-        },
+        }),
     )?;
     change_password(&server, &ada).await?;
 
@@ -366,10 +366,10 @@ async fn two_commands_refreshing_at_once_dont_sign_the_user_out() -> Result<()> 
     let stored = cli.stored(&server)?.context("signed in")?;
     cli.tokens.save(
         &server.url,
-        &StoredTokens {
+        &SignIn::Upheap(StoredTokens {
             access_expires_at: 0,
             ..stored
-        },
+        }),
     )?;
 
     // Act
@@ -474,7 +474,8 @@ async fn logout_keeps_a_sign_in_the_server_couldnt_end_and_local_forgets_it() ->
     let mut cli = TestCli::new(&server)?;
     let gone = "http://127.0.0.1:1";
     cli.env.server = Some(gone.to_owned());
-    cli.tokens.save(gone, &server.sign_in_cli(&ada).await?)?;
+    cli.tokens
+        .save(gone, &SignIn::Upheap(server.sign_in_cli(&ada).await?))?;
 
     // Act
     let refused = cli.run(&["auth", "logout"]).await;
@@ -616,11 +617,11 @@ async fn a_redirect_is_refused_and_nothing_goes_where_it_points() -> Result<()> 
     // A stale access token, so the first request is the refresh: a form carrying the refresh token.
     cli.tokens.save(
         &redirecting_url,
-        &StoredTokens {
+        &SignIn::Upheap(StoredTokens {
             refresh_token: "a refresh token".to_owned(),
             access_token: "an access token".to_owned(),
             access_expires_at: 0,
-        },
+        }),
     )?;
 
     // Act
@@ -684,10 +685,10 @@ async fn a_refresh_that_cant_be_kept_is_ended_on_the_server() -> Result<()> {
     let stored = cli.stored(&server)?.context("signed in")?;
     cli.tokens.save(
         &server.url,
-        &StoredTokens {
+        &SignIn::Upheap(StoredTokens {
             access_expires_at: 0,
             ..stored
-        },
+        }),
     )?;
     cli.tokens.refuse_saves();
 
@@ -735,5 +736,51 @@ async fn a_re_login_that_fails_leaves_the_earlier_sign_in_working() -> Result<()
     }
     expect_that!(server.me_status(&earlier.access_token).await?, eq(200));
     expect_that!(refresh_works(&server, &earlier.refresh_token).await?, eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn inside_a_review_a_flag_naming_another_server_is_refused_before_any_request() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    cli.env.review = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
+    let other = OtherServer::listen()?;
+
+    // Act
+    let listed = cli
+        .run(&["item", "list", "--heap", "ada/personal", "--server", &other.url])
+        .await;
+
+    // Assert
+    expect_that!(listed.exited(2), eq(true));
+    expect_that!(listed.stderr, contains_substring("isn't this run's server"));
+    expect_that!(other.was_reached(), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn inside_a_run_a_flag_naming_another_server_is_refused_before_any_request() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    cli.env.run = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
+    let other = OtherServer::listen()?;
+
+    // Act
+    let listed = cli
+        .run(&["item", "list", "--heap", "ada/personal", "--server", &other.url])
+        .await;
+    let login = cli.run(&["auth", "login", "--server", &other.url]).await;
+
+    // Assert
+    expect_that!(listed.exited(2), eq(true));
+    expect_that!(listed.stderr, contains_substring("isn't this run's server"));
+    expect_that!(login.exited(2), eq(true));
+    expect_that!(other.was_reached(), eq(false));
     Ok(())
 }

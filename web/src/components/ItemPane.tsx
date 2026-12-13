@@ -20,8 +20,10 @@ import { itemProblem } from "./itemProblems";
 import { ItemActions } from "./ItemMore";
 import { SplitNoteDialog } from "./SplitNote";
 import { ItemComments } from "./ItemComments";
+import { ItemDocuments } from "./ItemDocuments";
 import { ItemBecame } from "./ItemBecame";
 import { ItemQuestions, useItemWaits, WaitsForYou } from "./ItemQuestions";
+import { HeldBanner } from "./ItemTurn";
 import { ItemRuns } from "./ItemRuns";
 import { ItemSteps } from "./ItemSteps";
 import { StatusLine } from "./ItemStatus";
@@ -337,6 +339,16 @@ export function useFullScreenShown() {
 }
 
 /**
+ * Whether an item opened from a list opens full screen: the person's "Open items" setting says so, and the screen isn't
+ * a phone, where an item is always a sheet (ux.md, The item §23). Nothing is built until `me` has loaded.
+ */
+export function useOpensFullScreen() {
+  const { data: me } = useMe();
+  const phone = useMedia(PHONE);
+  return me?.item_opening === "full_screen" && !phone;
+}
+
+/**
  * Whether the open item is full screen, which the location's `full=1` says, and the way in and out of it (ux.md, The
  * item). Going in is a history entry of its own, marked `fullBack`, so leaving by Escape or ⤡ goes back to the pane;
  * an item reached by a full link or a reload has no such entry, so leaving replaces it with the pane's address. The
@@ -543,11 +555,12 @@ function ItemFields({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-start gap-2">
-          {/* Keyed by the saved text, so a save from elsewhere shows up here. Labelled by attribute, as a wrapping label
-            would take the text typed in as part of its own. */}
+          {/* Keyed by the saved text, so a save from elsewhere shows up here, and by whether it can be edited, so text a
+            refused save left behind goes once the item turns read-only (held by someone else's agent meanwhile).
+            Labelled by attribute, as a wrapping label would take the text typed in as part of its own. */}
           <textarea
             aria-label="Title"
-            key={item.title}
+            key={`${canEdit}:${item.title}`}
             defaultValue={item.title}
             disabled={!canEdit}
             rows={1}
@@ -579,6 +592,8 @@ function ItemFields({
         />
       </div>
 
+      <HeldBanner heapRef={heapRef} item={item} onTakenBack={focusMore} />
+
       <WaitsForYou heapRef={heapRef} item={item} waits={waits} />
 
       <ItemFieldList heapRef={heapRef} item={item} entry={entry} canEdit={canEdit} save={save} />
@@ -594,6 +609,8 @@ function ItemFields({
       <ContextDraft.Provider value={setFlushDraft}>
         <ItemContext item={item} canEdit={canEdit} onSave={saveContext} />
       </ContextDraft.Provider>
+
+      <ItemDocuments heapRef={heapRef} item={item} />
 
       <ItemComments heapRef={heapRef} item={item} />
 
@@ -722,7 +739,6 @@ function ItemFrom({ item }: { item: Item }) {
       <Link
         to="/teams/$team/heaps/$heap/items/$item"
         params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
-        search={true}
         {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
         className="text-accent-ink underline"
       >

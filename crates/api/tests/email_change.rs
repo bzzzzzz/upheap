@@ -311,7 +311,9 @@ async fn a_newer_ask_cancels_the_earlier_link() -> Result<()> {
     expect_that!(problem_code(&first_applied), eq("email_change_cancelled"));
     expect_that!(
         first_applied.body["title"],
-        eq(&json!("This link no longer works: a newer one was asked for."))
+        eq(&json!(
+            "This link no longer works: a newer one was asked for, or the account changed since."
+        ))
     );
     expect_that!(second_applied.status, eq(StatusCode::OK));
     Ok(())
@@ -481,5 +483,105 @@ async fn the_history_lists_the_ask_and_the_change() -> Result<()> {
             eq(&"Address change to grace@example.test asked. A link was mailed there.")
         ]
     );
+    Ok(())
+}
+
+/// Applies the link and reads the address the account has after, through a session `signed_in` opens.
+async fn applied_then_address(app: &TestApp, token: &str, signed_in: &TestResponse) -> Result<(TestResponse, Value)> {
+    let applied = apply(app, token).await?;
+    let cookie = signed_in.session_cookie.clone().context("no session cookie")?;
+    let current = me(app, &cookie).await?;
+    Ok((applied, current.body["user"]["email"].clone()))
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_password_reset_cancels_a_working_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, session) = start(dir.path()).await?;
+    ask_as(&app, &session, NEW_EMAIL, PASSWORD).await?;
+    let token = token_in(&common::wait_for_mails(dir.path(), 1).await?[0])?;
+    let reset_token = app.make_reset_link("ada").await?;
+
+    // Act
+    let reset = app
+        .send(
+            Method::POST,
+            &format!("/api/v1/password-resets/{reset_token}"),
+            None,
+            Some(json!({ "password": "another long password" })),
+        )
+        .await?;
+    let (applied, address) = applied_then_address(&app, &token, &reset).await?;
+
+    // Assert
+    expect_that!(reset.status, eq(StatusCode::OK), "{}", reset.body);
+    expect_that!(applied.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&applied), eq("email_change_cancelled"));
+    expect_that!(address, eq(&json!(EMAIL)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_password_change_cancels_a_working_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, session) = start(dir.path()).await?;
+    ask_as(&app, &session, NEW_EMAIL, PASSWORD).await?;
+    let token = token_in(&common::wait_for_mails(dir.path(), 1).await?[0])?;
+
+    // Act
+    let changed = app
+        .send(
+            Method::POST,
+            "/api/v1/me/password",
+            Some(&session),
+            Some(json!({ "current_password": PASSWORD, "password": "another long password" })),
+        )
+        .await?;
+    let (applied, address) = applied_then_address(&app, &token, &changed).await?;
+
+    // Assert
+    expect_that!(changed.status, eq(StatusCode::OK), "{}", changed.body);
+    expect_that!(applied.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&applied), eq("email_change_cancelled"));
+    expect_that!(address, eq(&json!(EMAIL)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn turning_the_account_off_and_on_cancels_a_working_link() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, session, plain) = start_with_plain(dir.path()).await?;
+    let ada_id = me(&app, &session).await?.body["user"]["id"]
+        .as_str()
+        .context("no user id")?
+        .to_owned();
+    let (operator, _) = plain.register("bo@example.test").await?;
+    app.services.grant_operator("bo").await?;
+    ask_as(&app, &session, NEW_EMAIL, PASSWORD).await?;
+    let token = token_in(&common::wait_for_mails(dir.path(), 1).await?[0])?;
+    let base = format!("/api/v1/operator/accounts/{ada_id}");
+
+    // Act
+    let off = app
+        .send(Method::POST, &format!("{base}/deactivate"), Some(&operator), None)
+        .await?;
+    let on = app
+        .send(Method::POST, &format!("{base}/reactivate"), Some(&operator), None)
+        .await?;
+    let signed_in = sign_in(&app, "ada").await?;
+    let (applied, address) = applied_then_address(&app, &token, &signed_in).await?;
+
+    // Assert
+    expect_that!(off.status, eq(StatusCode::OK), "{}", off.body);
+    expect_that!(on.status, eq(StatusCode::NO_CONTENT));
+    expect_that!(applied.status, eq(StatusCode::CONFLICT));
+    expect_that!(problem_code(&applied), eq("email_change_cancelled"));
+    expect_that!(address, eq(&json!(EMAIL)));
     Ok(())
 }

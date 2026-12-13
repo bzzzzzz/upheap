@@ -1,5 +1,6 @@
-//! The operator role and what an operator does about accounts: list them, turn a local one off and on, make a
-//! reset link for one and read an account's history (architecture.md, Authentication and authorization).
+//! The operator role and what an operator does about accounts: list them, turn a local one off and on, end any one's
+//! sign-ins, make a reset link for one and read an account's history (architecture.md, Authentication and
+//! authorization).
 //!
 //! An account is an operator when `users.operator_since` is set, read on every call, so taking the role away takes
 //! effect on the person's next request. Only the server's shell grants or removes it; nothing here takes a caller
@@ -38,12 +39,27 @@ pub enum AccountKind {
 pub enum AccountAction {
     /// Make a reset link: a local, active account, on a server with password sign-in.
     MakeResetLink,
-    /// Turn it off: a local, active account that isn't the operator's own.
+    /// Take its address off: a local account whose address isn't confirmed.
+    FreeAddress,
+    /// Turn it off: an active account that isn't the operator's own: a local one, or a provider one while SCIM
+    /// isn't set up.
     Deactivate,
-    /// Turn it back on: a local account an operator turned off, not the operator's own.
+    /// Turn it back on: an account an operator turned off, not the operator's own.
     Reactivate,
+    /// End every sign-in it has: every account but the operator's own.
+    EndSignIns,
     /// Read its history: every account.
     History,
+}
+
+/// Whether an account's address was checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressState {
+    Confirmed,
+    /// Waiting for its owner to open the mailed link.
+    Unconfirmed,
+    /// A local account's address on a server without mail, where no address is ever checked.
+    NotVerified,
 }
 
 /// An account as an operator sees it in the list.
@@ -51,7 +67,7 @@ pub enum AccountAction {
 pub struct Account {
     pub user: User,
     pub kind: AccountKind,
-    pub confirmed: bool,
+    pub address: AddressState,
     /// An operator turned a local account off, or the provider turned a provider account off over SCIM.
     pub deactivated: bool,
     pub operator: bool,
@@ -118,6 +134,8 @@ impl Services {
             Operator::Server => Principal {
                 user_id: target,
                 run: None,
+                review: None,
+                source: None,
             },
         }
     }
@@ -133,8 +151,8 @@ impl Services {
     /// isn't paged; the provider's pushes are read in one query.
     pub async fn list_accounts(&self, by: Operator) -> Result<Vec<Account>, ServiceError> {
         self.authorize_operator(by).await?;
-        let identities = match &self.settings.oidc {
-            Some(oidc) => store::identities::list_identity_subjects(&self.db, oidc.issuer()).await?,
+        let identities = match self.identity_issuer() {
+            Some(issuer) => store::identities::list_identity_subjects(&self.db, issuer).await?,
             None => Default::default(),
         };
         let provider_inactive = if self.settings.scim.is_some() {
@@ -153,20 +171,35 @@ impl Services {
             };
             let own = matches!(by, Operator::Account(principal) if principal.user_id == record.user.id);
             let mut allowed_actions = Vec::new();
-            if kind == AccountKind::Local && !own {
+            if !own {
                 if record.turned_off {
                     allowed_actions.push(AccountAction::Reactivate);
-                } else {
+                } else if kind == AccountKind::Local {
                     if self.settings.password_sign_in {
                         allowed_actions.push(AccountAction::MakeResetLink);
                     }
                     allowed_actions.push(AccountAction::Deactivate);
+                } else if self.settings.scim.is_none() {
+                    allowed_actions.push(AccountAction::Deactivate);
                 }
             }
+            if record.unconfirmed && kind == AccountKind::Local {
+                allowed_actions.push(AccountAction::FreeAddress);
+            }
+            if !own {
+                allowed_actions.push(AccountAction::EndSignIns);
+            }
             allowed_actions.push(AccountAction::History);
+            let address = if record.unconfirmed {
+                AddressState::Unconfirmed
+            } else if kind == AccountKind::Local && !self.has_mail() {
+                AddressState::NotVerified
+            } else {
+                AddressState::Confirmed
+            };
             accounts.push(Account {
                 kind,
-                confirmed: !record.unconfirmed,
+                address,
                 deactivated: record.turned_off || provider_off,
                 allowed_actions,
                 operator: record.operator,
@@ -177,7 +210,7 @@ impl Services {
         Ok(accounts)
     }
 
-    /// How many live sign-ins and personal tokens turning the account off would end.
+    /// How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end.
     pub async fn count_sign_ins_to_end(
         &self,
         principal: Principal,
@@ -199,20 +232,21 @@ impl Services {
         })
     }
 
-    /// Turns a local account off: it can't sign in, and every sign-in it has ends, in one transaction with the entry
-    /// that records it. The account, its items, teams and memberships stay. An account that is off already answers
+    /// Turns an account off: it can't sign in, every sign-in it has ends, and its working email change and
+    /// confirmation links are cancelled, so none works once it is back on, in one transaction with the entry that
+    /// records it. The account, its items, teams and memberships stay. An account that is off already answers
     /// [`Deactivation::AlreadyOff`] and records nothing.
     ///
-    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account, whose state the provider owns, and
-    /// with [`ServiceError::OwnAccount`] for an operator's own account, which would lock them out. The shell can turn
-    /// off any local account.
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account while SCIM is set up, whose state the
+    /// provider then owns, and with [`ServiceError::OwnAccount`] for an operator's own account, which would lock them
+    /// out. The shell can turn off any account SCIM doesn't manage.
     pub async fn deactivate_account(&self, by: Operator, user_id: UserId) -> Result<Deactivation, ServiceError> {
         self.authorize_operator(by).await?;
         if matches!(by, Operator::Account(principal) if principal.user_id == user_id) {
             return Err(ServiceError::OwnAccount);
         }
         let user = self.find_account(user_id).await?;
-        self.refuse_provider_account(user.id).await?;
+        self.refuse_scim_managed_account(user.id).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();
@@ -223,6 +257,9 @@ impl Services {
             return Ok(Deactivation::AlreadyOff);
         }
         let ended_sign_ins = self.end_sign_ins(&txn, user.id, None, None, now).await?;
+        crate::email_change::cancel_address_links(&txn, user.id, now).await?;
+        self.release_lost_access(&txn, user.id, None, Self::actor_of(by, user.id), now)
+            .await?;
         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "operator" });
         self.record_account_change(
             &txn,
@@ -240,14 +277,52 @@ impl Services {
         Ok(Deactivation::Ended(ended_sign_ins))
     }
 
-    /// Turns a local account back on. Nothing else is restored: the sign-ins that ended stay ended. An account that
-    /// isn't off answers [`Applied::Unchanged`] and records nothing.
+    /// Ends every web session, OAuth sign-in and personal token of the account, local or provider, and takes back the
+    /// open turns its agent holds (its agent heaps stay), in one transaction with the entry that records it, which is
+    /// written even when nothing was open. The account stays on, and the person can sign in again. Answers how many
+    /// ended.
     ///
-    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account.
+    /// Fails with [`ServiceError::OwnAccount`] for an operator's own account, which would sign them out of the page
+    /// they act from. The shell can end any account's sign-ins.
+    pub async fn end_account_sign_ins(&self, by: Operator, user_id: UserId) -> Result<u32, ServiceError> {
+        self.authorize_operator(by).await?;
+        if matches!(by, Operator::Account(principal) if principal.user_id == user_id) {
+            return Err(ServiceError::OwnAccount);
+        }
+        let user = self.find_account(user_id).await?;
+        let personal_team = self.load_personal_team(&self.db, &user).await?;
+
+        let now = self.now();
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        // The personal team first: sign-ins open a session under its lock.
+        store::teams::lock_team(&txn, personal_team).await?;
+        let ended_sign_ins = self.end_sign_ins(&txn, user.id, None, None, now).await?;
+        self.take_back_open_turns(&txn, user.id, None, Self::actor_of(by, user.id), now)
+            .await?;
+        let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins, AuditField::MadeBy.code(): "operator" });
+        self.record_account_change(
+            &txn,
+            Self::actor_of(by, user.id),
+            user.id,
+            personal_team,
+            AuditAction::AccountSignInsEnded,
+            diff,
+            now,
+        )
+        .await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(user_id = %user.id, ended_sign_ins, "sign-ins ended by an operator");
+        Ok(ended_sign_ins)
+    }
+
+    /// Turns an account back on, a provider account too, also while SCIM is set up: only an operator turns an account
+    /// off, and the provider's own deactivation is kept in its SCIM records, which this leaves alone. Nothing else is
+    /// restored: the sign-ins that ended stay ended. An account that isn't off answers [`Applied::Unchanged`] and
+    /// records nothing.
     pub async fn reactivate_account(&self, by: Operator, user_id: UserId) -> Result<Applied, ServiceError> {
         self.authorize_operator(by).await?;
         let user = self.find_account(user_id).await?;
-        self.refuse_provider_account(user.id).await?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
 
         let now = self.now();
@@ -270,6 +345,52 @@ impl Services {
 
         tracing::info!(user_id = %user.id, "account turned back on by an operator");
         Ok(Applied::Changed)
+    }
+
+    /// Takes the address off a local account whose address isn't confirmed, in one transaction with the entry that
+    /// records it: the address becomes `<user id>@freed.invalid`, a placeholder that is no mailbox, so the person it
+    /// was typed for can sign in with it at the provider. The account keeps its data and stays unconfirmed, and its
+    /// working mailed links are cancelled, since the confirmation link went to that person's mailbox. Answers the
+    /// account as it was.
+    ///
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account, and with
+    /// [`ServiceError::AddressConfirmed`] for an address that is confirmed: whoever confirmed it owns it.
+    pub async fn free_account_address(&self, by: Operator, user_id: UserId) -> Result<User, ServiceError> {
+        self.authorize_operator(by).await?;
+        let user = self.find_account(user_id).await?;
+        self.refuse_provider_account(user.id).await?;
+        let personal_team = self.load_personal_team(&self.db, &user).await?;
+        let freed = domain::user::Email::parse(&format!("{}@freed.invalid", user.id.as_uuid().simple()))?;
+
+        let now = self.now();
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        store::teams::lock_team(&txn, personal_team).await?;
+        // Read again under the lock: the owner may have corrected the address on the Check your mail card since.
+        let user = store::users::find_user(&txn, user.id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        if !store::users::set_unconfirmed_email(&txn, user.id, &freed).await? {
+            return Err(ServiceError::AddressConfirmed);
+        }
+        crate::email_change::cancel_address_links(&txn, user.id, now).await?;
+        let diff = json!({
+            AuditField::Email.code(): { "before": user.email.as_str(), "after": freed.as_str() },
+            AuditField::MadeBy.code(): "operator",
+        });
+        self.record_account_change(
+            &txn,
+            Self::actor_of(by, user.id),
+            user.id,
+            personal_team,
+            AuditAction::EmailChanged,
+            diff,
+            now,
+        )
+        .await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(user_id = %user.id, "address freed by an operator");
+        Ok(user)
     }
 
     /// Makes a reset link for the account `user_id`, as [`Services::create_password_reset_link`] does, with the
@@ -343,21 +464,6 @@ impl Services {
         store::users::find_user(&self.db, user_id)
             .await?
             .ok_or(ServiceError::NotFound)
-    }
-
-    /// Fails with [`ServiceError::AccountProviderManaged`] for an account with an identity at the configured
-    /// provider.
-    async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
-        let Some(oidc) = &self.settings.oidc else {
-            return Ok(());
-        };
-        if store::identities::find_identity_subject(&self.db, oidc.issuer(), user_id)
-            .await?
-            .is_some()
-        {
-            return Err(ServiceError::AccountProviderManaged);
-        }
-        Ok(())
     }
 }
 

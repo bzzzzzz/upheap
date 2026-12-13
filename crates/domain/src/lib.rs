@@ -3,18 +3,26 @@
 //! Nothing in this crate does IO, reads the clock or uses randomness. Time is always passed in, so every
 //! result is reproducible.
 
+pub mod agent;
 pub mod audit;
+mod chart;
 pub mod comment;
 pub mod data;
+pub mod document;
+pub mod document_diff;
+pub mod document_image;
 pub mod due;
 pub mod email_change;
 pub mod handle;
 pub mod heap;
+pub mod html_tail;
 pub mod ids;
 pub mod invite_link;
 pub mod item;
 pub mod item_move;
+pub mod jira;
 pub mod list_view;
+pub mod notification;
 pub mod oauth;
 pub mod oidc;
 pub mod parameter;
@@ -37,8 +45,9 @@ pub mod user;
 pub mod validation;
 
 pub use ids::{
-    CommentId, HeapId, InviteLinkId, ItemId, OptionId, ParameterId, PersonalTokenId, QuestionId, RunId, SavedViewId,
-    StepId, TagId, TeamId, TokenFamilyId, TurnId, UserId,
+    AgentId, CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, InviteLinkId, ItemId, NotificationId,
+    OptionId, ParameterId, PersonalTokenId, QuestionId, RunId, SavedViewId, StepId, TagId, TeamId, TokenFamilyId,
+    TurnId, UserId,
 };
 pub use time::{Duration, Timestamp};
 pub use validation::ValidationError;

@@ -1,9 +1,22 @@
 // What the golden-path tests share: a fresh heap per test, and ways to find and add items as a user would.
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
+
+import { expect, test as base } from "./csp";
 
 type Size = "S" | "M" | "L" | "XL";
 
 export const test = base.extend<{ heapPath: string }>({
+  /**
+   * The emulated tablet and phone report a touch point but have no on-screen keyboard. On a touch device React Aria
+   * keeps a dialog or popover clipped away until the keyboard its text field may open has opened, and with none to
+   * come it waits its whole timeout (600 ms), so the first click into each overlay found only `<body>` and backed off.
+   * No touch point tells it there is no keyboard to wait for. Nothing else reads it: React Aria's iPad check wants more
+   * than one, the app goes by `(pointer: coarse)`, and touch events come from `hasTouch`.
+   */
+  context: async ({ context }, use) => {
+    await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => 0 }));
+    await use(context);
+  },
   /**
    * Opens a heap of the test's own: a new account's personal heap, which registering through the API signs the page
    * in to (the sign-up form has its own test). So tests can run in parallel. Automatic, so a test that doesn't need
@@ -14,7 +27,10 @@ export const test = base.extend<{ heapPath: string }>({
       await registerThroughApi(page);
       await page.goto("./");
       await expect(page).toHaveURL(HEAP_URL);
-      await use(new URL(page.url()).pathname);
+      const heapPath = new URL(page.url()).pathname;
+      // A send is refused in a heap outside the account's agent heaps, so the test's own heap is among them.
+      await addToAgentHeaps(page, heapPath);
+      await use(heapPath);
     },
     { auto: true },
   ],
@@ -394,6 +410,27 @@ export async function addHeaps(page: Page, names: string[]) {
   await expect(page).toHaveURL(HEAP_URL);
 }
 
+/**
+ * Makes a heap called `name` under the root heap of the team the page is on, among the account's agent heaps, opens it
+ * and returns its path. For tests that rename or archive the heap, which the team's root heap can't be.
+ */
+export async function openChildHeap(page: Page, name = "Work") {
+  const start = new URL(page.url()).pathname;
+  const team = /\/teams\/([^/]+)\//.exec(start)?.[1];
+  if (!team) throw new Error(`not on a heap: ${start}`);
+  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
+    headers: { "x-csrf-protection": "1" },
+    data: { name },
+  });
+  expect(created.status()).toBe(201);
+  const heap: { slug: string } = await created.json();
+  const path = `/teams/${team}/heaps/${heap.slug}`;
+  await addToAgentHeaps(page, path);
+  await page.goto(path);
+  await expect(page).toHaveURL(HEAP_URL);
+  return path;
+}
+
 /** Creates a team from the Teams page and waits for its page. */
 export async function createTeam(page: Page, name: string, linkName?: string) {
   await page.goto("/teams");
@@ -417,6 +454,12 @@ export async function heapTagOnNewItem(page: Page, path: string, title: string, 
 }
 
 const apiHeaders = { "x-csrf-protection": "1" };
+
+/** Adds the heap to the account's agent heaps, so a claim that names it finds the turns the account sent there. */
+export async function addToAgentHeaps(page: Page, heapPath: string) {
+  const added = await page.request.put(`/api/v1${heapPath}/agent`, { headers: apiHeaders });
+  expect(added.status()).toBe(200);
+}
 
 /** Adds a note through the API and returns its key and its address in the API. */
 export async function seed(page: Page, heapPath: string, title: string, sendToAgent = false) {

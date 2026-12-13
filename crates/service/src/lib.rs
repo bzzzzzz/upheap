@@ -6,12 +6,16 @@
 mod access;
 pub mod account_history;
 pub mod across_heaps;
+pub mod agent_heaps;
 pub mod agents;
 mod audit;
 pub mod audit_log;
 pub mod auth;
 mod clock;
 pub mod comments;
+mod diff_budget;
+pub mod document_comments;
+pub mod documents;
 pub mod email_change;
 pub mod email_confirmation;
 mod error;
@@ -20,8 +24,12 @@ pub mod group_teams;
 pub mod handles;
 pub mod heaps;
 pub mod items;
+pub mod jira;
+mod jira_poll;
+mod jira_push;
 pub mod me;
-mod moves;
+pub mod moves;
+pub mod notifications;
 pub mod oauth;
 pub mod oidc;
 pub mod operators;
@@ -30,6 +38,7 @@ pub mod password_reset;
 mod personal;
 pub mod personal_tokens;
 mod placing;
+pub mod proxy_auth;
 pub mod questions;
 mod random;
 pub mod saved_views;
@@ -39,6 +48,7 @@ mod splitting;
 pub mod steps;
 pub mod tags;
 pub mod teams;
+pub mod tick;
 pub mod turns;
 pub mod users;
 pub mod waiting;
@@ -46,6 +56,9 @@ pub mod work;
 
 use std::sync::{Arc, Mutex};
 
+use across_heaps::MAX_HEAPS_PER_REQUEST;
+use domain::audit::AuditSource;
+use domain::item::MAX_HEAP_OPEN_ITEMS;
 use domain::sign_in::SignInLimit;
 use domain::{Duration, RunId, Timestamp, UserId};
 use store::DatabaseConnection;
@@ -63,6 +76,12 @@ pub struct Principal {
     /// The run the request is made in, when an agent makes it (the `Upheap-Run` header). Only the API sets it; a
     /// write made in a run is held to what a run may do (architecture.md, Data model, Runs).
     pub run: Option<RunId>,
+    /// The run whose review the request is made in (the `Upheap-Review` header). Only the API sets it; the run stays
+    /// `None`, so nothing that reads `run` changes meaning (architecture.md, Data model, Runs).
+    pub review: Option<RunId>,
+    /// Where the change came from when the Jira sync makes it for the owner; recorded on the audit entries it writes.
+    /// Only the sync sets it.
+    pub source: Option<AuditSource>,
 }
 
 /// Deployment settings the use cases depend on. All of them are about accounts.
@@ -78,20 +97,55 @@ pub struct Settings {
     pub sign_in_limit: SignInLimit,
     /// The OpenID Connect provider people may sign in through, if the operator set one.
     pub oidc: Option<oidc::OidcSettings>,
+    /// The sign-on proxy whose header signs people in, if the operator set one. Excludes [`Settings::oidc`].
+    pub proxy_auth: Option<proxy_auth::ProxyAuth>,
     /// The teams whose members come from the provider's groups. Empty when none is mapped.
     pub group_teams: group_teams::GroupTeams,
-    /// The provider's SCIM access, if the operator set a token. Needs [`Settings::oidc`].
+    /// The provider's SCIM access, if the operator set a token. Needs [`Settings::oidc`] or [`Settings::proxy_auth`].
     pub scim: Option<scim::ScimSettings>,
+    /// The scheduler's access to the tick, if the operator set a token.
+    pub tick: Option<tick::TickSettings>,
+    /// The Jira account the server checks, if the operator set one.
+    pub jira: Option<jira::JiraSettings>,
     /// Who to ask, shown where the web app or a mail says to ask whoever runs the server.
     pub operator_contact: Option<String>,
     /// `BASE_URL`, without a trailing slash: the address links the server shows start with, such as the reset link
     /// an operator makes.
     pub base_url: String,
+    /// The limits on a document's images.
+    pub documents: DocumentLimits,
+    /// The most password hashes run at once. Memory is about this times 19 MiB.
+    pub password_hash_limit: std::num::NonZeroUsize,
+}
+
+/// What a document's images may be, set by the operator.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentLimits {
+    /// The most bytes an uploaded image may have.
+    pub image_max_bytes: u64,
+    /// The most distinct images one version of a document may reference.
+    pub max_images: u32,
+    /// The most images one item may store, whether a version names them or not.
+    pub item_max_images: u32,
+    /// The most bytes the images of one item may take together.
+    pub item_images_max_bytes: u64,
+}
+
+impl Default for DocumentLimits {
+    /// 5 MiB an image, 20 images a version, 100 images and 100 MiB an item.
+    fn default() -> Self {
+        Self {
+            image_max_bytes: 5 * 1024 * 1024,
+            max_images: 20,
+            item_max_images: 100,
+            item_images_max_bytes: 100 * 1024 * 1024,
+        }
+    }
 }
 
 impl Default for Settings {
-    /// Registration closed, 30-day sessions, the default sign-in limit, no provider, no group-managed team, no SCIM and
-    /// `http://localhost:8080` as the base URL.
+    /// Registration closed, 30-day sessions, the default sign-in limit, no provider or proxy, no group-managed team, no SCIM, no tick, no Jira,
+    /// `http://localhost:8080` as the base URL, and as many password hashes at once as the process has CPUs.
     fn default() -> Self {
         Self {
             allow_registration: false,
@@ -99,10 +153,15 @@ impl Default for Settings {
             session_ttl: Duration::from_days(30),
             sign_in_limit: SignInLimit::DEFAULT,
             oidc: None,
+            proxy_auth: None,
             group_teams: group_teams::GroupTeams::default(),
             scim: None,
+            tick: None,
+            jira: None,
             operator_contact: None,
             base_url: "http://localhost:8080".to_owned(),
+            documents: DocumentLimits::default(),
+            password_hash_limit: std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
         }
     }
 }
@@ -131,22 +190,39 @@ pub struct Services {
     clock: Arc<dyn Clock>,
     /// Randomness for item keys.
     random: Arc<dyn RandomSource>,
+    /// The most non-closed items a heap may hold.
+    max_open_items: usize,
+    /// The most heaps one request ranks.
+    max_heaps_per_request: usize,
     settings: Arc<Settings>,
     /// Where mail goes, when the server has mail set up.
     mail: Option<Arc<MailSettings>>,
     /// Counts IDs made in the same millisecond, so they still sort in the order they were made.
     id_context: Arc<Mutex<uuid::ContextV7>>,
+    /// Bounds the password hashes running at once.
+    hash_permits: Arc<tokio::sync::Semaphore>,
+    /// Bounds the document diffs running at once. A diff can take its whole budget, so half the cores leave the rest
+    /// serving.
+    diff_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl Services {
     pub fn new(db: DatabaseConnection, clock: Arc<dyn Clock>, settings: Settings) -> Self {
+        let hash_permits = auth::hash_permits(settings.password_hash_limit);
+        let diff_permits = Arc::new(tokio::sync::Semaphore::new(
+            (std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get) / 2).max(1),
+        ));
         Self {
             db,
             clock,
             random: Arc::new(SystemRandom),
+            max_open_items: MAX_HEAP_OPEN_ITEMS,
+            max_heaps_per_request: MAX_HEAPS_PER_REQUEST,
             settings: Arc::new(settings),
             mail: None,
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
+            hash_permits,
+            diff_permits,
         }
     }
 
@@ -154,6 +230,22 @@ impl Services {
     #[must_use]
     pub fn with_random(mut self, random: Arc<dyn RandomSource>) -> Self {
         self.random = random;
+        self
+    }
+
+    /// Caps a heap at `n` non-closed items in place of [`MAX_HEAP_OPEN_ITEMS`], so the cap can be tested without
+    /// making that many items.
+    #[must_use]
+    pub fn with_max_open_items(mut self, n: usize) -> Self {
+        self.max_open_items = n;
+        self
+    }
+
+    /// Caps the heaps one request ranks at `n` in place of [`MAX_HEAPS_PER_REQUEST`], so the cap can be tested without
+    /// making that many heaps.
+    #[must_use]
+    pub fn with_max_heaps_per_request(mut self, n: usize) -> Self {
+        self.max_heaps_per_request = n;
         self
     }
 
@@ -202,9 +294,60 @@ impl Services {
         self.settings.operator_contact.as_deref()
     }
 
+    /// The limits on a document's images.
+    pub fn document_limits(&self) -> DocumentLimits {
+        self.settings.documents
+    }
+
     /// The address links the server shows start with: `BASE_URL`, without a trailing slash.
     pub fn base_url(&self) -> &str {
         &self.settings.base_url
+    }
+
+    /// The issuer accounts are keyed by: the OpenID Connect provider's, else the sign-on proxy's. The configuration
+    /// allows only one of them.
+    pub fn identity_issuer(&self) -> Option<&str> {
+        match (&self.settings.oidc, &self.settings.proxy_auth) {
+            (Some(oidc), _) => Some(oidc.issuer()),
+            (None, proxy) => proxy.as_ref().map(proxy_auth::ProxyAuth::issuer),
+        }
+    }
+
+    /// Whether the user has an identity at the configured issuer, which makes theirs a provider account: the provider
+    /// owns its state, and it has no password in Upheap. No account is one when no provider is configured.
+    pub(crate) async fn is_provider_account(&self, user_id: UserId) -> Result<bool, ServiceError> {
+        self.is_provider_account_in(&self.db, user_id).await
+    }
+
+    /// [`Services::is_provider_account`], read through `db`: a transaction's own connection, for one.
+    pub(crate) async fn is_provider_account_in(
+        &self,
+        db: &impl store::ConnectionTrait,
+        user_id: UserId,
+    ) -> Result<bool, ServiceError> {
+        let Some(issuer) = self.identity_issuer() else {
+            return Ok(false);
+        };
+        Ok(store::identities::find_identity_subject(db, issuer, user_id)
+            .await?
+            .is_some())
+    }
+
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account ([`Services::is_provider_account`]).
+    pub(crate) async fn refuse_provider_account(&self, user_id: UserId) -> Result<(), ServiceError> {
+        if self.is_provider_account(user_id).await? {
+            return Err(ServiceError::AccountProviderManaged);
+        }
+        Ok(())
+    }
+
+    /// Fails with [`ServiceError::AccountProviderManaged`] for a provider account while SCIM is set up, when the
+    /// provider's pushes own whether the person is on.
+    pub(crate) async fn refuse_scim_managed_account(&self, user_id: UserId) -> Result<(), ServiceError> {
+        if self.settings.scim.is_some() && self.is_provider_account(user_id).await? {
+            return Err(ServiceError::AccountProviderManaged);
+        }
+        Ok(())
     }
 
     /// Refuses with [`ServiceError::PasswordSignInOff`] when the provider is the only way in.
@@ -217,15 +360,16 @@ impl Services {
             .oidc
             .as_ref()
             .map(|oidc| oidc.label().to_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| "single sign-on".to_owned());
         Err(ServiceError::PasswordSignInOff { label })
     }
 
-    /// Fails with [`ServiceError::Unauthenticated`] for a local user (one with no identity at the provider) while
-    /// passwords are off. Sign-ins that an older instance made, or that slipped in after startup ended them, stop
-    /// working here.
+    /// Fails with [`ServiceError::Unauthenticated`] for a local user (not a [provider
+    /// account](Services::is_provider_account)) while passwords are off. Sign-ins that an older instance made, that
+    /// slipped in after startup ended them, or of an account whose identity is at an issuer no longer configured,
+    /// stop working here.
     pub(crate) async fn ensure_not_local_user_while_passwords_off(&self, user_id: UserId) -> Result<(), ServiceError> {
-        if !self.settings.password_sign_in && !store::identities::has_identity(&self.db, user_id).await? {
+        if !self.settings.password_sign_in && !self.is_provider_account(user_id).await? {
             return Err(ServiceError::Unauthenticated);
         }
         Ok(())

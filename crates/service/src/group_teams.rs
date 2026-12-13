@@ -143,7 +143,12 @@ impl Services {
         let Groups::Known(groups) = groups else {
             return Ok(());
         };
-        let principal = Principal { user_id, run: None };
+        let principal = Principal {
+            user_id,
+            run: None,
+            review: None,
+            source: None,
+        };
         for (team_id, mapped) in self.settings.group_teams.iter() {
             if teams.is_some_and(|teams| !teams.contains(&team_id)) {
                 continue;
@@ -166,6 +171,8 @@ impl Services {
                 }
                 (true, Some(member)) => {
                     store::teams::delete_membership(txn, team_id, user_id).await?;
+                    self.release_lost_access(txn, user_id, Some(team_id), principal, now)
+                        .await?;
                     let mut mapped: Vec<&String> = mapped.iter().collect();
                     mapped.sort();
                     let diff = json!({
@@ -327,6 +334,8 @@ mod tests {
                 Principal {
                     user_id: sam.user.id,
                     run: None,
+                    review: None,
+                    source: None,
                 },
                 domain::text::Name::parse("Ops")?,
                 Some(Handle::parse("ops", Field::Slug)?),
@@ -396,6 +405,8 @@ mod tests {
             people.push(Principal {
                 user_id: grant.user.id,
                 run: None,
+                review: None,
+                source: None,
             });
         }
         let (sam, alex) = (people[0], people[1]);

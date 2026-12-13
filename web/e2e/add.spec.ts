@@ -133,6 +133,35 @@ test("the next item can be typed and added while the list catches up", async ({ 
   await expect(row(page, "Call Sam")).toBeVisible();
 });
 
+test("an item added before the list has loaded is on the list once it loads", async ({ page, heapPath }) => {
+  // Only the phone's tabs offer Add while the list loads; elsewhere it's in the list's header.
+  test.skip(!isPhone(page), "Add is in the list's header, which shows once the list has loaded");
+  // The list's first fetch is answered only once the add is saved, as on a slow connection: read before the add, its
+  // answer comes after it, without the item.
+  const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
+  let saved = () => {};
+  const isSaved = new Promise<void>((resolve) => (saved = resolve));
+  let first = true;
+  await page.route(items, async (route) => {
+    if (route.request().method() !== "GET" || !first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    await isSaved;
+    // The page may have given up on it by now.
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await page.goto(heapPath);
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  const dialog = addDialog(page);
+  await dialog.getByLabel("Title").fill("Buy milk");
+  await dialog.getByRole("radiogroup", { name: "Need" }).getByRole("radio", { name: "Expected", exact: true }).click();
+  const added = page.waitForResponse((r) => items.test(r.url()) && r.request().method() === "POST");
+  await dialog.getByLabel("Title").press("Enter");
+  expect((await added).status()).toBe(201);
+  saved();
+  await expect(row(page, "Buy milk")).toBeVisible();
+});
+
 test("an add on its way is no draft to discard, and what's changed meanwhile stays", async ({ page }) => {
   const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
   // The server takes its time to take each item.
@@ -361,6 +390,54 @@ test("a parameter the filters pick one option of starts with it, under More fiel
   await dialog.getByLabel("Title").press("Enter");
   await expect(row(page, "Renew the contract")).toContainText("Customer: Enterprise");
   await expect(page.getByRole("status").filter({ hasText: "Added “Renew the contract” at #1." })).toBeVisible();
+});
+
+test("a parameter no tag suggests is added through Add parameter; a linked one comes with its tag", async ({
+  page,
+}) => {
+  await addParameter(page, "Energy", 50, ["Low", "High"]);
+  await page.getByRole("combobox", { name: "Tags that suggest Energy" }).fill("errand");
+  await page.getByRole("option", { name: "Create heap tag “errand”" }).click();
+  await expect(page.getByText("No tags suggest Energy yet.")).toHaveCount(0);
+  await addParameter(page, "Client", 50, ["Acme", "Globex"]);
+  await goTo(page, "Open");
+
+  await openAdd(page);
+  const dialog = addDialog(page);
+  const phone = isPhone(page);
+  await fillIn(page, "Order the parts");
+  if (phone) await dialog.getByRole("button", { name: "More fields" }).click();
+  const energy = dialog.getByRole("radiogroup", { name: "Energy" });
+  const client = dialog.getByRole("radiogroup", { name: "Client" });
+  await expect(energy).toHaveCount(0);
+  await expect(client).toHaveCount(0);
+
+  // The tag brings its parameter forward; Add parameter offers the one no tag suggests, and only that one.
+  if (phone) await dialog.getByRole("button", { name: "+ Tag" }).click();
+  const tagScope = phone ? page.getByRole("dialog", { name: "Tags", exact: true }) : dialog;
+  await tagScope.getByLabel("Add a tag").fill("errand");
+  await (phone ? tagScope : page).getByRole("option", { name: "errand", exact: true }).click();
+  if (phone) await tagScope.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(energy).toBeVisible();
+  await dialog.getByRole("button", { name: "Add parameter" }).click();
+  const menu = page.getByRole("menu", { name: "Add parameter" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["Client"]);
+  await menu.getByRole("menuitem", { name: "Client" }).click();
+  // Focus goes into the picker just added.
+  await expect(client.getByRole("radio", { name: "Acme", exact: true })).toBeFocused();
+  // Nothing is left to add, so the button goes.
+  await expect(dialog.getByRole("button", { name: "Add parameter" })).toHaveCount(0);
+
+  // A picked parameter stays with the tag removed; the linked one with no value goes.
+  await dialog.getByRole("button", { name: "Remove tag errand" }).click();
+  await expect(energy).toHaveCount(0);
+  await client.getByRole("radio", { name: "Globex", exact: true }).click();
+  // With Add another, the form goes back to how it started: the picked parameter goes, and Add parameter is back.
+  await dialog.getByLabel("Add another").check();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(row(page, "Order the parts")).toContainText("Client: Globex");
+  await expect(client).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Add parameter" })).toBeVisible();
 });
 
 test("the message names the group the item went into when something is pinned", async ({ page }) => {

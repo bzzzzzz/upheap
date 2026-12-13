@@ -18,7 +18,7 @@ use crate::common::{
     DueInputDto, HeapSummaryDto, ItemDto, ItemRefDto, KindDto, NeedDto, RankedItemDto, SizeDto, StageDto, StateDto,
     double_option, never_null, non_null,
 };
-use crate::list_view::{BlockedLayoutDto, ListViewInputDto, RemindersModeDto, SortDto, StateModeDto};
+use crate::list_view::{BlockedLayoutDto, ChildrenModeDto, ListViewInputDto, RemindersModeDto, SortDto, StateModeDto};
 use crate::problem::Problem;
 use crate::steps::NewStepDto;
 use crate::turns::{AgentStateDto, GoalDto, SendToAgentDto};
@@ -41,6 +41,9 @@ pub struct RankedQuery {
     pub blocked_layout: Option<BlockedLayoutDto>,
     /// Whether the response lists the heap's reminders to come in `reminders`. Defaults to `hidden`.
     pub reminders: Option<RemindersModeDto>,
+    /// Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your
+    /// heap priorities: `off` or `direct`. Defaults to `off`.
+    pub children: Option<ChildrenModeDto>,
     /// What each group is sorted by. Ties keep priority order. Defaults to `priority`.
     pub sort: Option<SortDto>,
     /// The parameter to sort by, a parameter of the same heap. Send it exactly when `sort` is `parameter`.
@@ -122,6 +125,7 @@ impl RankedQuery {
             blocked: self.blocked,
             blocked_layout: self.blocked_layout,
             reminders: self.reminders,
+            children: self.children,
             sort: self.sort,
             sort_parameter: self.sort_parameter,
             tag: self.tag.clone(),
@@ -248,6 +252,7 @@ impl AcrossHeapsQuery {
             blocked: self.blocked,
             blocked_layout: self.blocked_layout,
             reminders: None,
+            children: None,
             sort: None,
             sort_parameter: None,
             tag: self.tag.clone(),
@@ -281,6 +286,12 @@ pub struct AcrossHeapsListDto {
     pub hidden_count: u32,
     /// How many items are in progress, summed over the heaps listed, whatever the view and its filters leave out.
     pub in_progress_count: u32,
+    /// How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub heaps_left_out: u32,
 }
 
 /// A row of the list across heaps.
@@ -381,6 +392,11 @@ pub struct RankedListDto {
     #[serde(default)]
     #[schema(required = true)]
     pub reminders: Vec<ItemDto>,
+    /// The heaps directly under this one whose items the list includes, when `children` is `direct`; empty
+    /// otherwise. A row whose `item.heap_id` isn't `heap.id` is from the child with that ID.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub child_heaps: Vec<HeapSummaryDto>,
     /// How many items the filters keep but are left out because their state is hidden.
     pub hidden_count: u32,
     /// How many items the view would list without its filters (`tag`, `need`, `effort`, `impact`, `param`): the "14" in
@@ -388,6 +404,12 @@ pub struct RankedListDto {
     pub unfiltered_count: u32,
     /// How many of the heap's items are in progress, whatever the view and its filters leave out.
     pub in_progress_count: u32,
+    /// How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub heaps_left_out: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
@@ -876,7 +898,13 @@ pub struct ItemNotMovedDto {
 pub struct ItemsMovedDto {
     /// The items that moved, in the order of the request.
     pub moved: Vec<ItemDto>,
-    /// The items that didn't, in the order of the request.
+    /// The items that were in the target heap already, as they are, in the order of the request. Nothing changed for
+    /// them.
+    // Defaults so this client reads a server older than this list, which answers those items in `moved`.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub unchanged: Vec<ItemDto>,
+    /// The items that didn't move, in the order of the request.
     pub not_moved: Vec<ItemNotMovedDto>,
 }
 

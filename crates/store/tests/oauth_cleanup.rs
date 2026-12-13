@@ -50,7 +50,16 @@ impl Fixture {
     /// A family made at hour 0, revoked at `revoked_at` hours when given.
     async fn family(&self, revoked_at: Option<i64>) -> Result<TokenFamilyId> {
         let id = TokenFamilyId::from_uuid(Uuid::now_v7());
-        store::oauth::insert_token_family(&self.db, id, self.user_id, "upheap-cli", None, at(MADE_AT)?).await?;
+        store::oauth::insert_token_family(
+            &self.db,
+            id,
+            self.user_id,
+            "upheap-cli",
+            None,
+            at(MADE_AT)?,
+            at(MADE_AT)?,
+        )
+        .await?;
         if let Some(hours) = revoked_at {
             store::oauth::revoke_token_family(&self.db, id, at(hours)?).await?;
         }
@@ -111,6 +120,7 @@ impl Fixture {
                 redirect_uri: "http://127.0.0.1:1/callback",
                 code_challenge: &challenge,
                 created_at: at(MADE_AT)?,
+                signed_in_at: at(MADE_AT)?,
                 expires_at: at(expires_at)?,
             },
         )

@@ -1,7 +1,8 @@
 //! The signed-in user, their teams and heaps.
 
 use domain::personal_token::TokenExpiry;
-use domain::user::User;
+use domain::user::{ItemOpening, User};
+use domain::validation::{Field, ValidationError};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -63,6 +64,16 @@ pub struct HeapOverviewDto {
     /// Items the heap's list shows by default, before filters: open and in progress ones, as the list's
     /// `unfiltered_count` with the default view.
     pub open_count: u32,
+    /// `open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.
+    // Defaults so this client reads a server older than the total, which has none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub total_open_count: u32,
+    /// The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
+    // Defaults so this client reads a server older than heap trees, which has none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<Uuid>,
 }
 
 /// An action the caller can take on their account.
@@ -70,7 +81,7 @@ pub struct HeapOverviewDto {
 #[serde(rename_all = "snake_case")]
 #[schema(as = MeAction)]
 pub enum MeActionDto {
-    /// End the session.
+    /// End the session or, behind a sign-on proxy, go to its sign-out.
     SignOut,
     /// Start a new team.
     CreateTeam,
@@ -140,6 +151,8 @@ pub enum AccountEventKindDto {
     AccountDeactivated,
     /// The sign-in provider, or an operator, turned the account back on.
     AccountReactivated,
+    /// An operator ended every sign-in of the account; it stays on.
+    AccountSignInsEnded,
     /// The user changed their own priority for a heap.
     HeapPriorityChanged,
     /// The user asked to change their address, and a link was mailed to the new one.
@@ -152,6 +165,10 @@ pub enum AccountEventKindDto {
     OperatorGranted,
     /// The server's shell took the operator role from the account.
     OperatorRemoved,
+    /// The user set, changed or cleared their default heap.
+    DefaultHeapChanged,
+    /// The user changed how items open from a list.
+    ItemOpeningChanged,
     /// A kind this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
     /// schema.
     #[serde(other, skip_serializing)]
@@ -263,6 +280,17 @@ impl From<PersonalTokenExpiryDto> for TokenExpiry {
     }
 }
 
+impl From<TokenExpiry> for PersonalTokenExpiryDto {
+    fn from(expiry: TokenExpiry) -> Self {
+        match expiry {
+            TokenExpiry::Days30 => Self::Days30,
+            TokenExpiry::Days90 => Self::Days90,
+            TokenExpiry::Year1 => Self::Year1,
+            TokenExpiry::Never => Self::Never,
+        }
+    }
+}
+
 /// What the signed-in user gives to make a personal token.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = PersonalTokenMake)]
@@ -289,6 +317,37 @@ pub struct PersonalTokenMadeDto {
 #[schema(as = PersonalTokenList)]
 pub struct PersonalTokenListDto {
     pub tokens: Vec<PersonalTokenDto>,
+    /// The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that
+    /// signs in through the provider, whose tokens must expire.
+    pub expiries: Vec<PersonalTokenExpiryDto>,
+}
+
+/// A team the caller blocked from adding them.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = TeamAddBlock)]
+pub struct TeamAddBlockDto {
+    pub team: TeamRefDto,
+    /// UTC milliseconds.
+    pub created_at: i64,
+    /// When, as a date in the client's time zone (`Time-Zone` header).
+    pub created_label: String,
+}
+
+/// A team by its handles.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = TeamRef)]
+pub struct TeamRefDto {
+    pub id: Uuid,
+    /// The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`.
+    pub slug: String,
+    pub name: String,
+}
+
+/// The teams the caller blocked from adding them, newest first.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = TeamAddBlockList)]
+pub struct TeamAddBlockListDto {
+    pub blocks: Vec<TeamAddBlockDto>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -310,6 +369,60 @@ pub struct MeDto {
     #[serde(default)]
     #[schema(required = true)]
     pub default_heap: Option<Uuid>,
+    /// How the user opens an item from a list on a tablet or a wide screen: beside the list, or full screen. Set with
+    /// `PUT /me/item-opening`.
+    // Defaults so this client reads a server older than this setting, which has none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub item_opening: ItemOpeningDto,
+}
+
+/// How an item opens from a list on a tablet or a wide screen. A phone always shows it as a sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ItemOpening)]
+pub enum ItemOpeningDto {
+    /// In the pane beside the list.
+    #[default]
+    Pane,
+    /// Full screen.
+    FullScreen,
+    /// A way this client doesn't know: one the server added later. Only read, never sent, so it isn't in the API's
+    /// schema.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl From<ItemOpening> for ItemOpeningDto {
+    fn from(item_opening: ItemOpening) -> Self {
+        match item_opening {
+            ItemOpening::Pane => Self::Pane,
+            ItemOpening::FullScreen => Self::FullScreen,
+        }
+    }
+}
+
+impl TryFrom<ItemOpeningDto> for ItemOpening {
+    type Error = ValidationError;
+
+    /// Fails on a way this server doesn't know, which a request can carry.
+    fn try_from(item_opening: ItemOpeningDto) -> Result<Self, Self::Error> {
+        match item_opening {
+            ItemOpeningDto::Pane => Ok(Self::Pane),
+            ItemOpeningDto::FullScreen => Ok(Self::FullScreen),
+            ItemOpeningDto::Unknown => Err(ValidationError::ValueUnknown {
+                field: Field::ItemOpening,
+            }),
+        }
+    }
+}
+
+/// What the signed-in user sets to change how items open.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ItemOpeningRequest)]
+#[serde(deny_unknown_fields)]
+pub struct ItemOpeningPutDto {
+    pub item_opening: ItemOpeningDto,
 }
 
 #[derive(Deserialize, ToSchema)]

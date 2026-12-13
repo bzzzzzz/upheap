@@ -2,9 +2,12 @@
 //!
 //! Each lookup checks the caller is a member of the team first, and answers [`ServiceError::NotFound`] otherwise, as
 //! for a handle nobody has, so handles can't be probed. The use case the caller then runs by ID checks its own
-//! permission as usual.
+//! permission as usual; only naming a member checks it first, before the username (see
+//! [`Services::resolve_member`]).
 
 use domain::handle::{Handle, ItemKey};
+use domain::permission::Permission;
+use domain::team::Membership;
 use domain::text::Name;
 use domain::validation::Field;
 use domain::{HeapId, ItemId, TeamId, UserId};
@@ -64,7 +67,9 @@ impl Services {
             .ok_or(ServiceError::NotFound)
     }
 
-    /// The team `team` and the user with `username`, who needn't be a member. Fails with
+    /// The team `team` and the user with `username`, who needn't be a member. Only team management names members,
+    /// so the caller's [`Permission::ManageTeam`] is checked before the username: a member who may not manage the
+    /// team gets [`ServiceError::Forbidden`] for any username, and can't learn which ones exist. Fails with
     /// [`ServiceError::NotFound`] unless the caller is a member of the team, or when there is no such user.
     pub async fn resolve_member(
         &self,
@@ -72,7 +77,11 @@ impl Services {
         team: &Handle,
         username: &Handle,
     ) -> Result<(TeamId, UserId), ServiceError> {
-        let team_id = resolve_team(&self.db, principal, team).await?;
+        let membership = find_membership(&self.db, principal, team).await?;
+        if !Permission::ManageTeam.is_granted_to(membership.role) {
+            return Err(ServiceError::Forbidden(Permission::ManageTeam));
+        }
+        let team_id = membership.team_id;
         let user = store::users::find_user_by_username(&self.db, username)
             .await?
             .ok_or(ServiceError::NotFound)?;
@@ -81,13 +90,21 @@ impl Services {
 }
 
 async fn resolve_team(db: &impl ConnectionTrait, principal: Principal, slug: &Handle) -> Result<TeamId, ServiceError> {
+    Ok(find_membership(db, principal, slug).await?.team_id)
+}
+
+/// The caller's membership of the team with `slug`, or [`ServiceError::NotFound`] when they have none.
+async fn find_membership(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    slug: &Handle,
+) -> Result<Membership, ServiceError> {
     let team = store::teams::find_team_by_slug(db, slug)
         .await?
         .ok_or(ServiceError::NotFound)?;
     store::teams::find_membership(db, team.id, principal.user_id)
         .await?
-        .ok_or(ServiceError::NotFound)?;
-    Ok(team.id)
+        .ok_or(ServiceError::NotFound)
 }
 
 /// A free slug for a new team called `name`: made from the name, with the first of `-2`, `-3`… that no team or

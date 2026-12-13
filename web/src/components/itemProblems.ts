@@ -20,7 +20,7 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   too_many_comments: "An item has at most 200 comments.",
   question_answered: "Someone else replied to this question meanwhile.",
   question_withdrawn: "This question was withdrawn.",
-  turn_item_blocked: "This item is blocked. Unblock it before sending it to an agent.",
+  heap_not_agents: "Your agent doesn't take work from this heap.",
   turn_open: "Someone already sent this to an agent.",
   turn_not_stuck: "Someone else changed this meanwhile.",
   nothing_to_redo: "The agent's work changed meanwhile: there's nothing to send back.",
@@ -31,6 +31,12 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   reopen_window_expired: "This item was closed more than a week ago, so it can't be reopened.",
 };
 
-/** What to tell the user about a failed change to an item. */
+/**
+ * What to tell the user about a failed change to an item. A write refused because someone else's agent holds the item
+ * (`item_held`) names them from the server's title ("Ben's agent has this item"), which the code alone can't; the
+ * write's own refetch then shows the item as held.
+ */
 export const itemProblem = (error: Error) =>
-  (error instanceof ApiProblem && PROBLEM_MESSAGES[error.code]) || error.message;
+  error instanceof ApiProblem && error.code === "item_held"
+    ? `${error.message}.`
+    : (error instanceof ApiProblem && PROBLEM_MESSAGES[error.code]) || error.message;

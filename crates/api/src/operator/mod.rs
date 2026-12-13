@@ -1,11 +1,13 @@
-//! What an operator does about accounts: list them, turn a local one off and on, make a reset link and read an
-//! account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the pages don't
-//! show that operators exist (architecture.md, Authentication and authorization).
+//! What an operator does about accounts: list them, turn a local one off and on, end any one's sign-ins, make a reset
+//! link and read an account's history. Every endpoint answers `404 not_found` to a caller who isn't an operator, so the
+//! pages don't show that operators exist (architecture.md, Authentication and authorization). The writes take the
+//! session alone, never a bearer token: a reset link is a credential for someone else's account, so a token left in CI
+//! or held by an agent can't make one.
 
 use api_types::me::{AccountHistoryDto, AccountHistoryQueryDto};
 use api_types::operator::{
-    AccountDeactivatedDto, AccountKindDto, OperatorAccountActionDto, OperatorAccountDto, OperatorAccountListDto,
-    OperatorResetLinkDto, SignInsToEndDto,
+    AccountDeactivatedDto, AccountKindDto, AccountSignInsEndedDto, OperatorAccountActionDto, OperatorAccountDto,
+    OperatorAccountListDto, OperatorAddressStateDto, OperatorResetLinkDto, SignInsToEndDto,
 };
 use axum::Json;
 use axum::extract::State;
@@ -14,7 +16,7 @@ use domain::UserId;
 use domain::due::describe_ago;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
-use service::operators::{Account, AccountAction, AccountKind, Deactivation, Operator};
+use service::operators::{Account, AccountAction, AccountKind, AddressState, Deactivation, Operator};
 use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -22,7 +24,7 @@ use uuid::Uuid;
 
 use crate::audit::parse_cursor;
 use crate::error::Problem;
-use crate::extract::{ApiPath, ApiQuery, ClientTimeZone, CurrentUser, TimeZoneHeader};
+use crate::extract::{ApiPath, ApiQuery, ClientTimeZone, CurrentUser, SessionUser, TimeZoneHeader};
 use crate::me::history::to_account_history_dto;
 use crate::{ApiError, AppState};
 
@@ -32,7 +34,9 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(count_sign_ins))
         .routes(routes!(deactivate_account))
         .routes(routes!(reactivate_account))
+        .routes(routes!(end_account_sign_ins))
         .routes(routes!(make_reset_link))
+        .routes(routes!(free_address))
         .routes(routes!(get_account_history))
 }
 
@@ -54,7 +58,11 @@ fn to_account_dto(account: Account, as_of: domain::Timestamp, tz: &TimeZone) -> 
             AccountKind::Local => AccountKindDto::Local,
             AccountKind::Provider => AccountKindDto::Provider,
         },
-        confirmed: account.confirmed,
+        address: match account.address {
+            AddressState::Confirmed => OperatorAddressStateDto::Confirmed,
+            AddressState::Unconfirmed => OperatorAddressStateDto::Unconfirmed,
+            AddressState::NotVerified => OperatorAddressStateDto::NotVerified,
+        },
         deactivated: account.deactivated,
         operator: account.operator,
         last_sign_in_at: account.last_sign_in_at.map(domain::Timestamp::as_millis),
@@ -66,7 +74,9 @@ fn to_account_dto(account: Account, as_of: domain::Timestamp, tz: &TimeZone) -> 
                 AccountAction::MakeResetLink => OperatorAccountActionDto::MakeResetLink,
                 AccountAction::Deactivate => OperatorAccountActionDto::Deactivate,
                 AccountAction::Reactivate => OperatorAccountActionDto::Reactivate,
+                AccountAction::EndSignIns => OperatorAccountActionDto::EndSignIns,
                 AccountAction::History => OperatorAccountActionDto::History,
+                AccountAction::FreeAddress => OperatorAccountActionDto::FreeAddress,
             })
             .collect(),
     }
@@ -95,8 +105,8 @@ async fn list_accounts(
     }))
 }
 
-/// How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For
-/// operators only.
+/// How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so
+/// before asking. For operators only.
 #[utoipa::path(get, path = "/operator/accounts/{user_id}/sign-ins", tag = "operator", security(("session" = [])),
     params(AccountParams),
     responses(
@@ -119,7 +129,7 @@ async fn count_sign_ins(
     }))
 }
 
-/// Turns a local account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
+/// Turns an account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
 /// personal tokens). Its items, teams and memberships stay. An account that is off already answers with
 /// `ended_sign_ins` 0 and records nothing. For operators only.
 #[utoipa::path(post, path = "/operator/accounts/{user_id}/deactivate", tag = "operator", security(("session" = [])),
@@ -128,11 +138,11 @@ async fn count_sign_ins(
         (status = 200, body = AccountDeactivatedDto),
         (status = 401, description = "`unauthenticated`", body = Problem),
         (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
-        (status = 409, description = "`account_provider_managed`: the sign-in provider owns the account's state; `own_account`: the caller's own account", body = Problem),
+        (status = 409, description = "`account_provider_managed`: the account signs in through the provider and SCIM is set up; `own_account`: the caller's own account", body = Problem),
     ))]
 async fn deactivate_account(
     State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
+    SessionUser(principal, _): SessionUser,
     ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
 ) -> Result<Json<AccountDeactivatedDto>, ApiError> {
     let done = state
@@ -147,19 +157,40 @@ async fn deactivate_account(
     }))
 }
 
-/// Turns a local account back on. The sign-ins that ended stay ended. An account that isn't off answers `204` and
-/// records nothing. For operators only.
+/// Ends every sign-in of any account, local or provider: web sessions, sign-ins of clients and personal tokens. The
+/// account stays on and the person can sign in again. Records an entry even when none was open. For operators only.
+#[utoipa::path(post, path = "/operator/accounts/{user_id}/end-sign-ins", tag = "operator", security(("session" = [])),
+    params(AccountParams),
+    responses(
+        (status = 200, body = AccountSignInsEndedDto),
+        (status = 401, description = "`unauthenticated`", body = Problem),
+        (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
+        (status = 409, description = "`own_account`: the caller's own account", body = Problem),
+    ))]
+async fn end_account_sign_ins(
+    State(state): State<AppState>,
+    SessionUser(principal, _): SessionUser,
+    ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
+) -> Result<Json<AccountSignInsEndedDto>, ApiError> {
+    let ended_sign_ins = state
+        .services
+        .end_account_sign_ins(Operator::Account(principal), UserId::from_uuid(user_id))
+        .await?;
+    Ok(Json(AccountSignInsEndedDto { ended_sign_ins }))
+}
+
+/// Turns an account back on, a provider account too. The sign-ins that ended stay ended. An account that isn't off
+/// answers `204` and records nothing. For operators only.
 #[utoipa::path(post, path = "/operator/accounts/{user_id}/reactivate", tag = "operator", security(("session" = [])),
     params(AccountParams),
     responses(
         (status = 204, description = "Turned back on, or wasn't off"),
         (status = 401, description = "`unauthenticated`", body = Problem),
         (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
-        (status = 409, description = "`account_provider_managed`: the sign-in provider owns the account's state", body = Problem),
     ))]
 async fn reactivate_account(
     State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
+    SessionUser(principal, _): SessionUser,
     ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
 ) -> Result<StatusCode, ApiError> {
     state
@@ -182,7 +213,7 @@ async fn reactivate_account(
     ))]
 async fn make_reset_link(
     State(state): State<AppState>,
-    CurrentUser(principal): CurrentUser,
+    SessionUser(principal, _): SessionUser,
     ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
 ) -> Result<Json<OperatorResetLinkDto>, ApiError> {
     let made = state
@@ -193,6 +224,29 @@ async fn make_reset_link(
         url: format!("{}/reset/{}", state.services.base_url(), made.token.expose()),
         expires_at: made.expires_at.as_millis(),
     }))
+}
+
+/// Takes the address off a local account whose address isn't confirmed, so its owner can sign in with it at the
+/// provider. The address becomes a placeholder, the account's mailed links are cancelled, and the account keeps its
+/// data and stays unconfirmed. For operators only.
+#[utoipa::path(post, path = "/operator/accounts/{user_id}/free-address", tag = "operator", security(("session" = [])),
+    params(AccountParams),
+    responses(
+        (status = 204, description = "The address is freed"),
+        (status = 401, description = "`unauthenticated`", body = Problem),
+        (status = 404, description = "The caller isn't an operator, or there is no such account", body = Problem),
+        (status = 409, description = "`address_confirmed`: whoever confirmed it owns it; `account_provider_managed`: the sign-in provider owns the account", body = Problem),
+    ))]
+async fn free_address(
+    State(state): State<AppState>,
+    SessionUser(principal, _): SessionUser,
+    ApiPath(AccountParams { user_id }): ApiPath<AccountParams>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .services
+        .free_account_address(Operator::Account(principal), UserId::from_uuid(user_id))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The account's history, newest first, as the person's own (`/me/history`) but worded for an operator: who turned

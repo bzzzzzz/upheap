@@ -4,10 +4,10 @@
 //!
 //! A session opened through an OpenID Connect provider may keep the raw ID token, which signing out sends back to the
 //! provider as a hint. It can't sign anyone in to Upheap, so it is stored as it is. It stays on the row until sign-out
-//! or until the user's sessions are ended; an expired session's row is never swept, and keeps it.
+//! or until the user's sessions are ended, or until the row is swept after it expired, whichever comes first.
 
 use domain::{Timestamp, UserId};
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
@@ -32,12 +32,31 @@ pub async fn insert_session(
     Ok(())
 }
 
+/// A session that has not expired.
+#[derive(Debug)]
+pub struct LiveSession {
+    pub user_id: UserId,
+    /// When the session was opened: when the person last signed in, through the provider for a provider account.
+    pub created_at: Timestamp,
+}
+
 /// The user a session belongs to, or `None` if there is no such session or it expired before `now`.
 pub async fn find_session_user(
     db: &impl ConnectionTrait,
     token_hash: &str,
     now: Timestamp,
 ) -> Result<Option<UserId>, StoreError> {
+    Ok(find_live_session(db, token_hash, now)
+        .await?
+        .map(|session| session.user_id))
+}
+
+/// The session with this token hash, or `None` if there is no such session or it expired before `now`.
+pub async fn find_live_session(
+    db: &impl ConnectionTrait,
+    token_hash: &str,
+    now: Timestamp,
+) -> Result<Option<LiveSession>, StoreError> {
     let row = sessions::Entity::find_by_id(token_hash.to_owned())
         .filter(sessions::Column::ExpiresAt.gt(now.as_millis()))
         .one(db)
@@ -50,7 +69,10 @@ pub async fn find_session_user(
         table: "sessions",
         id: &row.user_id,
     };
-    Ok(Some(UserId::from_uuid(read.uuid(&row.user_id)?)))
+    Ok(Some(LiveSession {
+        user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
+        created_at: read.timestamp(row.created_at)?,
+    }))
 }
 
 /// How many of the user's sessions are still live at `now`.
@@ -102,4 +124,30 @@ pub async fn delete_session(db: &impl ConnectionTrait, token_hash: &str) -> Resu
     };
     sessions::Entity::delete_by_id(token_hash.to_owned()).exec(db).await?;
     Ok(row.id_token)
+}
+
+/// Deletes up to `batch` sessions that expired by `now`, with the ID tokens they kept, and returns how many.
+///
+/// The keys are read first and then deleted, as for provider sign-ins, so the delete locks rows by key. With no index
+/// on `sessions.expires_at` the read scans the table while fewer than `batch` rows have expired; there is about a row
+/// per sign-in in a session's lifetime, so that stays small.
+pub async fn delete_expired_sessions(db: &impl ConnectionTrait, now: Timestamp, batch: u64) -> Result<u64, StoreError> {
+    let expired = sessions::Column::ExpiresAt.lte(now.as_millis());
+    let keys: Vec<String> = sessions::Entity::find()
+        .select_only()
+        .column(sessions::Column::TokenHash)
+        .filter(expired.clone())
+        .limit(batch)
+        .into_tuple()
+        .all(db)
+        .await?;
+    if keys.is_empty() {
+        return Ok(0);
+    }
+    let result = sessions::Entity::delete_many()
+        .filter(sessions::Column::TokenHash.is_in(keys))
+        .filter(expired)
+        .exec(db)
+        .await?;
+    Ok(result.rows_affected)
 }

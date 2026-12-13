@@ -22,16 +22,17 @@ pub struct EditArgs {
     /// The item: its key, team/heap/key, or a link to it
     #[arg(value_name = "ITEM")]
     pub item: String,
-    /// A new title
+    /// A new title, 1 to 300 characters
     #[arg(long, value_name = "TEXT")]
     pub title: Option<String>,
     /// How much it's needed: idea, nice_to_have, expected, critical
     #[arg(long, value_name = "NEED", value_parser = parse_api_value::<NeedDto>)]
     pub need: Option<NeedDto>,
-    /// A new context for the item (its description). `-` reads all of stdin. For longer text, use --context-file
+    /// A new context for the item (its description), up to 20,000 characters. `-` reads all of stdin.
+    /// For longer text, use --context-file
     #[arg(long, value_name = "TEXT", conflicts_with_all = ["no_description", "context_file"])]
     pub description: Option<String>,
-    /// The item's context, read from this file, or from stdin for `-`
+    /// The item's context, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE", conflicts_with = "no_description")]
     pub context_file: Option<String>,
     /// How far it's been prepared: as_written, with_context, defined. Only a task can be defined

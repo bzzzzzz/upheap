@@ -114,7 +114,7 @@ export function AuditEntryRow({
             who={own ? "Your agent" : `${entry.actor.display_name}'s agent`}
           />
         ) : (
-          <span className="font-medium">{actor}</span>
+          <span className="font-medium">{entry.source === "jira" ? `${actor}, from Jira` : actor}</span>
         )}{" "}
         {entry.phrase}
         {showEntity && entry.names_entity && <span className="font-medium"> {entry.entity.label}</span>}
@@ -169,7 +169,6 @@ export function AgentMark({
       to="/teams/$team/heaps/$heap/items/$item"
       params={{ team, heap, item }}
       hash={`run-${runId}`}
-      search={true}
       replace={itemOpen}
       {...overList({ team, heap }, item)}
       // A fresh value on each click makes each one a new location, which the item's Runs section acts on.

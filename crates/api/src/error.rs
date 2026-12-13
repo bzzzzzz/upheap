@@ -3,6 +3,7 @@
 //! Every [`ServiceError`] variant is matched exhaustively, so a new variant doesn't compile until it has a
 //! status and a code. Clients branch on `code`, never on `title` or `detail`.
 
+use api_types::common::HeapSummaryDto;
 use api_types::oauth::RevokeReasonDto;
 use api_types::problem::{MergeReachDto, ParameterMergeReachDto};
 use axum::Json;
@@ -12,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use domain::ValidationError;
 use domain::comment::CommentError;
 use domain::email_change::EmailChangeLinkError;
+use domain::heap::HeapParentError;
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
 use domain::oauth::AuthorizationError;
@@ -21,7 +23,7 @@ use domain::question::QuestionError;
 use domain::ranking::PlaceError;
 use domain::run::{RunError, RunForbidden};
 use domain::step::StepError;
-use domain::team::TeamError;
+use domain::team::{Role, TeamError};
 use domain::turn::TurnError;
 use domain::validation::Field;
 use service::ServiceError;
@@ -48,7 +50,11 @@ pub enum ApiError {
     CsrfHeaderMissing,
     /// The `Authorization` header holds no bearer token, or one that is unknown, expired or revoked.
     BearerRejected,
+    /// Behind a sign-on proxy, the request has no header with the person's ID token, or one that isn't text.
+    ProxyAuthMissing,
     NoSuchRoute,
+    /// An uploaded image is over the operator's limit.
+    ImageTooLarge,
     /// A state the code should never reach, such as a value it built that a header can't carry. Answers `internal`;
     /// the reason is logged, not sent.
     Internal(&'static str),
@@ -109,6 +115,7 @@ struct Classified {
     highest: Option<String>,
     merge_reach: Option<MergeReachDto>,
     parameter_merge_reach: Option<ParameterMergeReachDto>,
+    descendants: Option<Vec<HeapSummaryDto>>,
     /// Why a token was revoked, on `token_revoked`.
     reason: Option<RevokeReasonDto>,
     category: Category,
@@ -125,6 +132,7 @@ fn classify(err: &ApiError) -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category,
     };
@@ -152,7 +160,22 @@ fn classify(err: &ApiError) -> Classified {
             "The access token is invalid, expired or revoked",
             Category::Permission,
         ),
+        ApiError::ProxyAuthMissing => simple(
+            StatusCode::UNAUTHORIZED,
+            "proxy_auth_missing",
+            "The sign-on proxy sent no ID token",
+            Category::Permission,
+        ),
         ApiError::NoSuchRoute => simple(StatusCode::NOT_FOUND, "not_found", "Not found", Category::Permission),
+        ApiError::ImageTooLarge => Classified {
+            field: Some(Field::Image.as_str()),
+            ..simple(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "image_too_large",
+                "The image is larger than this server takes",
+                Category::Caller,
+            )
+        },
         ApiError::Internal(_) => unexpected(),
         ApiError::Service(err) => classify_service(err),
     }
@@ -169,12 +192,18 @@ fn classify_service(err: &ServiceError) -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category,
     };
     match err {
         ServiceError::Invalid(invalid) => classify_validation(invalid),
         ServiceError::NotFound => simple(StatusCode::NOT_FOUND, "not_found", Category::Permission),
+        // Every member holds the other permissions, so a refusal is for one only an admin holds: say so.
+        ServiceError::Forbidden(permission) if !permission.is_granted_to(Role::Member) => Classified {
+            title: "Only an admin of the team can do this".to_owned(),
+            ..simple(StatusCode::FORBIDDEN, "forbidden", Category::Permission)
+        },
         ServiceError::Forbidden(_) => simple(StatusCode::FORBIDDEN, "forbidden", Category::Permission),
         ServiceError::Unauthenticated => simple(StatusCode::UNAUTHORIZED, "unauthenticated", Category::Permission),
         ServiceError::TokenRevoked { reason } => Classified {
@@ -191,7 +220,18 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::AccountProviderManaged => {
             simple(StatusCode::CONFLICT, "account_provider_managed", Category::Conflict)
         }
+        ServiceError::AddressConfirmed => simple(StatusCode::CONFLICT, "address_confirmed", Category::Conflict),
         ServiceError::OwnAccount => simple(StatusCode::CONFLICT, "own_account", Category::Conflict),
+        ServiceError::ProxyAuthInvalid => simple(StatusCode::UNAUTHORIZED, "proxy_auth_invalid", Category::Permission),
+        ServiceError::ProxyAccountNeeded => {
+            simple(StatusCode::UNAUTHORIZED, "proxy_account_needed", Category::Permission)
+        }
+        ServiceError::ProxyIssuerUnavailable => simple(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "proxy_issuer_unavailable",
+            Category::Dependency,
+        ),
+        ServiceError::ProxySignInRefused(reason) => simple(StatusCode::FORBIDDEN, reason.code(), Category::Permission),
         ServiceError::EmailNotConfirmed => simple(StatusCode::FORBIDDEN, "email_not_confirmed", Category::Permission),
         ServiceError::InvalidCredentials => {
             simple(StatusCode::UNAUTHORIZED, "invalid_credentials", Category::Permission)
@@ -205,6 +245,7 @@ fn classify_service(err: &ServiceError) -> Classified {
         | ServiceError::TooManyAddressChanges { .. } => {
             simple(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", Category::Permission)
         }
+        ServiceError::Busy { .. } => simple(StatusCode::SERVICE_UNAVAILABLE, "busy", Category::Dependency),
         ServiceError::EmailTaken => Classified {
             field: Some(Field::Email.as_str()),
             ..simple(StatusCode::CONFLICT, "email_taken", Category::Conflict)
@@ -222,6 +263,53 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::FORBIDDEN, "password_sign_in_off", Category::Permission)
         }
         ServiceError::HeapArchived { .. } => simple(StatusCode::CONFLICT, "heap_archived", Category::Conflict),
+        ServiceError::HeapNotAgents { .. } => simple(StatusCode::CONFLICT, "heap_not_agents", Category::Conflict),
+        ServiceError::ItemHeld { key, .. } => Classified {
+            item_key: Some(key.to_string()),
+            ..simple(StatusCode::CONFLICT, "item_held", Category::Conflict)
+        },
+        ServiceError::ItemChanged { changed_at, .. } => Classified {
+            field: Some("changed_at"),
+            hint: Some(changed_at.as_millis().to_string()),
+            ..simple(StatusCode::CONFLICT, "item_changed", Category::Conflict)
+        },
+        ServiceError::HeapParent(HeapParentError::Archived) => {
+            simple(StatusCode::CONFLICT, "parent_archived", Category::Conflict)
+        }
+        ServiceError::HeapParent(HeapParentError::Cycle) => {
+            simple(StatusCode::CONFLICT, "parent_cycle", Category::Conflict)
+        }
+        ServiceError::HeapParent(HeapParentError::TooDeep) => {
+            simple(StatusCode::CONFLICT, "heap_tree_too_deep", Category::Conflict)
+        }
+        ServiceError::TooManyHeaps => simple(StatusCode::CONFLICT, "too_many_heaps", Category::Conflict),
+        ServiceError::TooManyDocuments => simple(StatusCode::CONFLICT, "too_many_documents", Category::Conflict),
+        ServiceError::TooManyVersions => simple(StatusCode::CONFLICT, "too_many_versions", Category::Conflict),
+        ServiceError::TooManyItemImages { .. } => {
+            simple(StatusCode::CONFLICT, "too_many_item_images", Category::Conflict)
+        }
+        ServiceError::ItemImagesTooLarge { .. } => {
+            simple(StatusCode::CONFLICT, "item_images_too_large", Category::Conflict)
+        }
+        ServiceError::TooManyPersonalTokens { .. } => {
+            simple(StatusCode::CONFLICT, "too_many_personal_tokens", Category::Conflict)
+        }
+        ServiceError::TooManyAgents { .. } => simple(StatusCode::CONFLICT, "too_many_agents", Category::Conflict),
+        ServiceError::TokenExpiryNotOffered => simple(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "token_expiry_not_offered",
+            Category::Caller,
+        ),
+        ServiceError::HeapFull => simple(StatusCode::CONFLICT, "heap_full", Category::Conflict),
+        ServiceError::HeapParent(HeapParentError::Missing) => {
+            simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)
+        }
+        ServiceError::RootHeapFixed => simple(StatusCode::CONFLICT, "root_heap_fixed", Category::Conflict),
+        ServiceError::HeapHasDescendants { heaps } => Classified {
+            descendants: Some(heaps.iter().map(HeapSummaryDto::from).collect()),
+            ..simple(StatusCode::CONFLICT, "heap_has_descendants", Category::Conflict)
+        },
+        ServiceError::HeapParentArchived => simple(StatusCode::CONFLICT, "unarchive_parent_first", Category::Conflict),
         ServiceError::VersionConflict { .. } => simple(StatusCode::CONFLICT, "version_conflict", Category::Conflict),
         ServiceError::Item(ItemError::Closed { .. }) => simple(StatusCode::CONFLICT, "item_closed", Category::Conflict),
         ServiceError::Item(ItemError::ReopenWindowExpired { .. }) => {
@@ -314,15 +402,23 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::Turn(TurnError::NeedsNoteOrTask { .. }) => {
             simple(StatusCode::CONFLICT, "turn_needs_note_or_task", Category::Conflict)
         }
-        ServiceError::Turn(TurnError::Blocked { .. }) => {
-            simple(StatusCode::CONFLICT, "turn_item_blocked", Category::Conflict)
-        }
         ServiceError::Turn(TurnError::NothingToRedo { .. }) => {
             simple(StatusCode::CONFLICT, "nothing_to_redo", Category::Conflict)
         }
         ServiceError::Run(RunError::Over) => simple(StatusCode::CONFLICT, "run_over", Category::Conflict),
+        ServiceError::Run(RunError::NotEnded) => simple(StatusCode::CONFLICT, "run_not_ended", Category::Conflict),
+        ServiceError::Run(RunError::ReviewTooLate) => {
+            simple(StatusCode::CONFLICT, "review_too_late", Category::Conflict)
+        }
+        ServiceError::Run(RunError::ReviewStarted) => {
+            simple(StatusCode::CONFLICT, "review_started", Category::Conflict)
+        }
+        ServiceError::Run(RunError::ReviewOver) => simple(StatusCode::CONFLICT, "review_over", Category::Conflict),
         ServiceError::Run(RunError::WatchWhileAsking) => {
             simple(StatusCode::CONFLICT, "watch_while_asking", Category::Conflict)
+        }
+        ServiceError::Run(RunError::UnshownComments(_)) => {
+            simple(StatusCode::CONFLICT, "unshown_comments", Category::Conflict)
         }
         ServiceError::WatchOver => simple(StatusCode::CONFLICT, "watch_over", Category::Conflict),
         ServiceError::Run(RunError::CostRecorded) => {
@@ -353,6 +449,15 @@ fn classify_service(err: &ServiceError) -> Classified {
             highest: Some(highest.code().to_owned()),
             field: Some("need"),
             ..simple(StatusCode::FORBIDDEN, "run_need_above_origin", Category::Permission)
+        },
+        ServiceError::Run(RunError::Forbidden(RunForbidden::NeedAboveRunItem { highest })) => Classified {
+            highest: Some(highest.code().to_owned()),
+            field: Some("need"),
+            ..simple(
+                StatusCode::FORBIDDEN,
+                "review_need_above_run_item",
+                Category::Permission,
+            )
         },
         ServiceError::Run(RunError::Forbidden(RunForbidden::BlockerNotMade)) => Classified {
             field: Some("blocked_by"),
@@ -390,6 +495,9 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::Place(PlaceError::ItemNotRanked) => {
             simple(StatusCode::CONFLICT, "item_not_ranked", Category::Conflict)
         }
+        ServiceError::Place(PlaceError::OutOfRange) => {
+            simple(StatusCode::CONFLICT, "placement_out_of_range", Category::Conflict)
+        }
         ServiceError::MoveTargetNotFound { .. } => Classified {
             field: Some("heap_id"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "heap_not_in_team", Category::Caller)
@@ -418,9 +526,6 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::InviteLink(InviteLinkError::Revoked { .. }) => {
             simple(StatusCode::CONFLICT, "invite_link_revoked", Category::Conflict)
         }
-        ServiceError::InviteLink(InviteLinkError::RemovedSinceMade { .. }) => {
-            simple(StatusCode::FORBIDDEN, "removed_from_team", Category::Permission)
-        }
         ServiceError::ResetLink(ResetLinkError::Used) => {
             simple(StatusCode::CONFLICT, "reset_link_used", Category::Conflict)
         }
@@ -448,6 +553,15 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::ConfirmationLink(EmailChangeLinkError::Ended) => {
             simple(StatusCode::CONFLICT, "confirmation_link_ended", Category::Conflict)
         }
+        ServiceError::UserUnconfirmed { .. } => Classified {
+            field: Some("user_id"),
+            ..simple(StatusCode::CONFLICT, "user_unconfirmed", Category::Conflict)
+        },
+        // Says nothing of why: the person may have blocked the team.
+        ServiceError::UserNotAddable { .. } => Classified {
+            title: "This person can't be added to this team.".to_owned(),
+            ..simple(StatusCode::CONFLICT, "user_not_addable", Category::Conflict)
+        },
         ServiceError::UserNotFound { .. } => Classified {
             field: Some("user_id"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "user_not_found", Category::Caller)
@@ -485,7 +599,22 @@ fn classify_service(err: &ServiceError) -> Classified {
             field: Some("param"),
             ..simple(StatusCode::UNPROCESSABLE_ENTITY, "option_not_in_team", Category::Caller)
         },
-        ServiceError::PasswordHashing(_) | ServiceError::RandomSource(_) => unexpected(),
+        ServiceError::JiraEpicNotFound { .. } => simple(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "jira_epic_not_found",
+            Category::Caller,
+        ),
+        ServiceError::JiraNotAnEpic { .. } => {
+            simple(StatusCode::UNPROCESSABLE_ENTITY, "jira_not_an_epic", Category::Caller)
+        }
+        ServiceError::JiraUnavailable { .. } => {
+            simple(StatusCode::BAD_GATEWAY, "jira_unavailable", Category::Dependency)
+        }
+        ServiceError::JiraNotLinked => simple(StatusCode::NOT_FOUND, "jira_not_linked", Category::Caller),
+        ServiceError::JiraSyncRunning => simple(StatusCode::CONFLICT, "jira_sync_running", Category::Conflict),
+        ServiceError::PasswordHashing(_) | ServiceError::BlockingTask(_) | ServiceError::RandomSource(_) => {
+            unexpected()
+        }
         ServiceError::Store(store) => match StoreErrorKind::of(store) {
             StoreErrorKind::Unavailable => Classified {
                 status: StatusCode::SERVICE_UNAVAILABLE,
@@ -497,6 +626,7 @@ fn classify_service(err: &ServiceError) -> Classified {
                 highest: None,
                 merge_reach: None,
                 parameter_merge_reach: None,
+                descendants: None,
                 reason: None,
                 category: Category::Dependency,
             },
@@ -581,7 +711,9 @@ fn classify_validation(err: &ValidationError) -> Classified {
     };
     let (code, field) = match err {
         ValidationError::Empty { field } => ("field_empty", Some(field.as_str())),
-        ValidationError::TooLong { field, .. } => ("field_too_long", Some(field.as_str())),
+        ValidationError::TooLong { field, .. } | ValidationError::TooManyBytes { field, .. } => {
+            ("field_too_long", Some(field.as_str()))
+        }
         ValidationError::TooShort { field, .. } => ("field_too_short", Some(field.as_str())),
         ValidationError::EmailInvalid => ("email_invalid", Some(Field::Email.as_str())),
         ValidationError::PasswordTooShort { .. } => ("password_too_short", Some(Field::Password.as_str())),
@@ -596,16 +728,26 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::DuplicateParameter => ("duplicate_parameter", Some("parameters")),
         ValidationError::TagLinkedAndUnlinked => ("tag_linked_and_unlinked", Some("link")),
         ValidationError::DuplicateTag => ("duplicate_tag", Some("tag_order")),
+        ValidationError::DuplicateLinkName => ("duplicate_link_name", Some("links")),
         ValidationError::LimitOutOfRange { .. } => ("limit_out_of_range", Some("limit")),
         ValidationError::SortParameterMismatch => ("sort_parameter_mismatch", Some("sort_parameter")),
         ValidationError::ValueUnknown { field } => ("value_unknown", Some(field.as_str())),
         ValidationError::FieldInvalid { field } => ("invalid_fields", Some(field.as_str())),
+        ValidationError::FromNotOlder => ("invalid_fields", Some(Field::From.as_str())),
         ValidationError::HandleInvalid { field, .. } => ("invalid_handle", Some(field.as_str())),
         ValidationError::ItemKeyInvalid => ("invalid_item_key", None),
         ValidationError::MultipleLines { field } => ("field_not_single_line", Some(field.as_str())),
         ValidationError::ChoiceCount { .. } => ("choice_count_invalid", Some(Field::Choices.as_str())),
         ValidationError::ChoiceDuplicate => ("choice_duplicate", Some(Field::Choices.as_str())),
         ValidationError::NotAllowed { field } => ("field_not_allowed", Some(field.as_str())),
+        ValidationError::UnsupportedImage => ("unsupported_image", Some(Field::Image.as_str())),
+        ValidationError::TooManyImages { .. } => ("too_many_images", Some(Field::Source.as_str())),
+        ValidationError::MissingImages { .. } => ("missing_image", Some(Field::Source.as_str())),
+        ValidationError::TooManyBlocks { .. } => ("too_many_blocks", Some(Field::Source.as_str())),
+        ValidationError::ChartInvalid { .. } => ("chart_invalid", Some(Field::Source.as_str())),
+        ValidationError::HtmlTooLarge { .. } => ("html_too_large", Some(Field::Source.as_str())),
+        ValidationError::UnknownVersion => ("unknown_version", Some(Field::Version.as_str())),
+        ValidationError::UnknownBlock => ("unknown_block", Some(Field::Block.as_str())),
         ValidationError::PickOutOfRange
         | ValidationError::PickRepeated
         | ValidationError::PickNone
@@ -621,6 +763,7 @@ fn classify_validation(err: &ValidationError) -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category: Category::Caller,
     }
@@ -637,6 +780,7 @@ fn unexpected() -> Classified {
         highest: None,
         merge_reach: None,
         parameter_merge_reach: None,
+        descendants: None,
         reason: None,
         category: Category::Unexpected,
     }
@@ -670,6 +814,7 @@ pub(crate) fn problem_of(err: &ApiError) -> (StatusCode, Problem) {
         highest: classified.highest,
         merge_reach: classified.merge_reach,
         parameter_merge_reach: classified.parameter_merge_reach,
+        descendants: classified.descendants,
         reason: classified.reason,
         request_id,
     };
@@ -694,7 +839,8 @@ impl IntoResponse for ApiError {
         if let ApiError::Service(
             ServiceError::TooManySignInAttempts { retry_after }
             | ServiceError::TooManyResetRequests { retry_after }
-            | ServiceError::TooManyAddressChanges { retry_after },
+            | ServiceError::TooManyAddressChanges { retry_after }
+            | ServiceError::Busy { retry_after },
         ) = &self
         {
             response

@@ -29,11 +29,14 @@ pub use crate::agent::{
     Access, AgentTools, Interrupt, ListenForInterrupts, PullRequestError, PullRequests, SystemTools, Tool, ToolError,
     ToolReport, ToolStart, UsageLimit, WorkDeps,
 };
-pub use crate::auth::{KeychainStore, MemoryTokenStore, StoredTokens, TokenStore, TokenStoreError};
+pub use crate::auth::{
+    KeychainStore, MemoryTokenStore, ProviderTokens, SignIn, StoredTokens, TokenStore, TokenStoreError,
+};
 pub use crate::client::HttpClients;
-use crate::client::{ApiClient, ClientError};
+use crate::client::{ApiClient, ClientError, ClientIdentity, Credential};
 use crate::commands::{SharedArgs, UsageError};
-use crate::config::{ConfigError, ConfigFile, SettingError};
+use crate::config::{ConfigError, ConfigFile, ServerSettings, SettingError};
+pub use crate::config::{create_private_dir, open_private_log};
 pub use crate::error::CliError;
 use crate::output::{Mode, Output};
 
@@ -67,6 +70,8 @@ pub struct Environment {
     pub heap: Option<String>,
     /// `UPHEAP_RUN`: the run an agent writes in. Sent as `Upheap-Run` with every request.
     pub run: Option<String>,
+    /// `UPHEAP_REVIEW`: the run whose review an agent writes in. Sent as `Upheap-Review` with every request.
+    pub review: Option<String>,
     /// `UPHEAP_TOKEN`, trimmed: a personal token, which every command but `auth login` and `auth logout` then uses
     /// instead of the keychain sign-in.
     pub token: Option<String>,
@@ -81,6 +86,9 @@ pub struct Environment {
     pub config_dir: Option<PathBuf>,
     /// The machine's hostname, which names the sign-in. `None` when it can't be read, and the sign-in has no name.
     pub hostname: Option<String>,
+    /// The current directory at startup. In a run, file flags and a document's images read only under it. `None`
+    /// when it can't be read, and a run then reads no file but stdin.
+    pub working_dir: Option<PathBuf>,
     /// When the command started.
     pub now: jiff::Timestamp,
 }
@@ -107,6 +115,7 @@ impl Environment {
             server: var("UPHEAP_SERVER"),
             heap: var("UPHEAP_HEAP"),
             run: var("UPHEAP_RUN"),
+            review: var("UPHEAP_REVIEW"),
             token: var("UPHEAP_TOKEN")
                 .map(|token| token.trim().to_owned())
                 .filter(|token| !token.is_empty()),
@@ -116,6 +125,7 @@ impl Environment {
             time_zone: jiff::tz::TimeZone::system().iana_name().map(str::to_owned),
             config_dir: dirs::config_dir().map(|dir| dir.join("upheap")),
             hostname: whoami::hostname().ok(),
+            working_dir: std::env::current_dir().ok(),
             now: jiff::Timestamp::now(),
         }
     }
@@ -147,6 +157,7 @@ impl Deps {
         UPHEAP_SERVER  The server's address\n  \
         UPHEAP_HEAP    The heap to work in\n  \
         UPHEAP_RUN     The run an agent writes in\n  \
+        UPHEAP_REVIEW  The run whose review an agent writes in\n  \
         UPHEAP_TOKEN   A personal token made on the web app's Account page; when set, every command but\n                 \
         `auth login` and `auth logout` uses it instead of the keychain sign-in, and never opens a browser"
 )]
@@ -169,6 +180,9 @@ enum Command {
     /// Comments on an item
     #[command(subcommand)]
     Comment(CommentCommand),
+    /// Documents on an item: publish, revise and read
+    #[command(subcommand)]
+    Doc(DocCommand),
     /// Tags in a heap
     #[command(subcommand)]
     Tag(TagCommand),
@@ -181,6 +195,15 @@ enum Command {
     /// Your heaps, and the default one
     #[command(subcommand)]
     Heap(HeapCommand),
+    /// Teams you belong to: leaving one, and the teams you blocked from adding you
+    #[command(subcommand)]
+    Team(TeamCommand),
+    /// Your notifications, such as an admin adding you to a team
+    #[command(subcommand)]
+    Notification(NotificationCommand),
+    /// The server's Jira account, and mirroring a heap to a Jira epic
+    #[command(subcommand)]
+    Jira(JiraCommand),
     /// Signing in and out
     #[command(subcommand)]
     Auth(AuthCommand),
@@ -257,9 +280,13 @@ enum QuestionCommand {
     /// Ask the person to review work at a link, as an agent doing a task; it is replied to with Approved or Changes
     /// asked
     Review(commands::question::ask::ReviewArgs),
+    /// Ask the person to review a document's latest version, as an agent doing a task; they answer on the
+    /// document's page with Approve or Request changes and comments
+    DocReview(commands::question::ask::DocReviewArgs),
     /// Propose closing a task as done, as an agent doing it; the person replies Close as done or Not yet
     ProposeDone(commands::question::ask::ProposeDoneArgs),
-    /// Reply to a question, a request, a review or a done proposal on an item, or change the reply of an answered one
+    /// Reply to a question, a request, a review, a document review or a done proposal on an item, or change the
+    /// reply of an answered one
     Reply(commands::question::reply::ReplyArgs),
 }
 
@@ -269,6 +296,26 @@ enum CommentCommand {
     Add(commands::comment::add::AddArgs),
     /// The comments on an item, oldest first
     List(commands::comment::list::ListArgs),
+}
+
+#[derive(Subcommand)]
+enum DocCommand {
+    /// Publish a document on an item, as its version 1, and print its link
+    Add(commands::doc::add::AddArgs),
+    /// Publish the next version of a document, and print its link
+    Revise(commands::doc::revise::ReviseArgs),
+    /// Read a version of a document: the latest unless --version says
+    Show(commands::doc::show::ShowArgs),
+    /// What changed between two versions of a document: the latest and the one before unless --from and --to say
+    Diff(commands::doc::diff::DiffArgs),
+    /// The documents on an item. A comment counts as new when it came after the latest version was published
+    List(commands::doc::list::ListArgs),
+    /// The comments on a document, in threads
+    Comments(commands::doc::comments::CommentsArgs),
+    /// Comment on a document, on one of its blocks or on the whole of it
+    Comment(commands::doc::comment::CommentArgs),
+    /// Reply in the thread of a comment on a document
+    Reply(commands::doc::reply::ReplyArgs),
 }
 
 #[derive(Subcommand)]
@@ -324,6 +371,12 @@ enum WorkCommand {
     Log(commands::work::log::LogArgs),
     /// Take the next item and start a run on it
     Claim(commands::work::claim::ClaimArgs),
+    /// The heaps this host takes work from
+    Heaps(commands::work::heaps::HeapsListArgs),
+    /// Add a heap to the heaps this host takes work from
+    Accept(commands::work::heaps::AcceptArgs),
+    /// Take a heap out of the heaps this host takes work from
+    Leave(commands::work::heaps::LeaveArgs),
     /// Work the queue: claim an item, start an agent tool on it, record how the run ended, and go on
     Run(commands::work::run::RunArgs),
     /// Say the run reached the turn's goal (needs UPHEAP_RUN)
@@ -334,6 +387,40 @@ enum WorkCommand {
     Watch(commands::work::watch::WatchArgs),
     /// End the run and record what it cost (needs UPHEAP_RUN)
     Finish(commands::work::finish::FinishArgs),
+    /// Start the review of a run that ended: a short second pass that may add items linked to it
+    ReviewStart(commands::work::review_start::ReviewStartArgs),
+    /// Finish the review of a run, and record what it cost and left
+    ReviewFinish(commands::work::review_finish::ReviewFinishArgs),
+}
+
+#[derive(Subcommand)]
+enum TeamCommand {
+    /// Leave a team, and with --block stop it adding you again
+    Leave(commands::team::leave::LeaveArgs),
+    /// The teams you blocked from adding you
+    Blocks(commands::team::blocks::BlocksArgs),
+    /// Let a team you blocked add you again
+    Unblock(commands::team::unblock::UnblockArgs),
+}
+
+#[derive(Subcommand)]
+enum JiraCommand {
+    /// The Jira site the server is set up with and how its account was last checked
+    Status(commands::jira::status::StatusArgs),
+    /// Mirror a heap to a Jira epic
+    Link(commands::jira::link::LinkArgs),
+    /// Stop mirroring a heap to its Jira epic
+    Unlink(commands::jira::unlink::UnlinkArgs),
+    /// Push what changed to Jira now
+    Sync(commands::jira::sync::SyncArgs),
+}
+
+#[derive(Subcommand)]
+enum NotificationCommand {
+    /// Your notifications, unseen first
+    List(commands::notification::list::ListArgs),
+    /// Mark a notification seen, or all of them
+    Seen(commands::notification::seen::SeenArgs),
 }
 
 #[derive(Subcommand)]
@@ -351,6 +438,10 @@ enum HeapCommand {
     /// Change a heap's ranking weights, its parameters' included, in one save
     Weights(commands::heap::weights::WeightsArgs),
     Priority(commands::heap::priority::PriorityArgs),
+    /// Archive a heap, read-only for everyone; with --with-descendants, the heaps under it too
+    Archive(commands::heap::archive::ArchiveArgs),
+    /// Make an archived heap writable again, with the heaps archived with it
+    Unarchive(commands::heap::archive::UnarchiveArgs),
 }
 
 #[derive(Subcommand)]
@@ -368,6 +459,35 @@ enum GuideCommand {
 }
 
 impl Command {
+    /// Whether a run's own commands show it the person's new comments first: not `auth ...`, not `work claim` and
+    /// `work run`, which refuse inside a run, not `work finish`, which the loop sends after the tool exited, and not
+    /// the commands that end the run, which the server refuses while a comment is unshown (and that refusal shows it).
+    fn shows_new_comments(&self) -> bool {
+        !matches!(
+            self,
+            Self::Auth(_)
+                | Self::Guide(_)
+                | Self::Work(
+                    WorkCommand::Claim(_)
+                        | WorkCommand::Run(_)
+                        | WorkCommand::Finish(_)
+                        | WorkCommand::ReviewStart(_)
+                        | WorkCommand::ReviewFinish(_)
+                        | WorkCommand::Reached(_)
+                        | WorkCommand::HandBack(_)
+                        | WorkCommand::Watch(_)
+                )
+                | Self::Item(ItemCommand::Became(_) | ItemCommand::ToStep(_))
+                | Self::Question(
+                    QuestionCommand::Ask(_)
+                        | QuestionCommand::Request(_)
+                        | QuestionCommand::Review(_)
+                        | QuestionCommand::DocReview(_)
+                        | QuestionCommand::ProposeDone(_)
+                )
+        )
+    }
+
     /// The flags every command that talks to the server takes. `None` for one that doesn't.
     fn shared(&self) -> Option<&SharedArgs> {
         Some(match self {
@@ -398,9 +518,18 @@ impl Command {
             Self::Question(QuestionCommand::Ask(args)) => &args.shared,
             Self::Question(QuestionCommand::Request(args)) => &args.shared,
             Self::Question(QuestionCommand::Review(args)) => &args.shared,
+            Self::Question(QuestionCommand::DocReview(args)) => &args.shared,
             Self::Question(QuestionCommand::ProposeDone(args)) => &args.shared,
             Self::Comment(CommentCommand::Add(args)) => &args.shared,
             Self::Comment(CommentCommand::List(args)) => &args.shared,
+            Self::Doc(DocCommand::Add(args)) => &args.shared,
+            Self::Doc(DocCommand::Revise(args)) => &args.shared,
+            Self::Doc(DocCommand::Show(args)) => &args.shared,
+            Self::Doc(DocCommand::Diff(args)) => &args.shared,
+            Self::Doc(DocCommand::List(args)) => &args.shared,
+            Self::Doc(DocCommand::Comments(args)) => &args.shared,
+            Self::Doc(DocCommand::Comment(args)) => &args.shared,
+            Self::Doc(DocCommand::Reply(args)) => &args.shared,
             Self::Question(QuestionCommand::Reply(args)) => &args.shared,
             Self::Tag(TagCommand::List(args)) => &args.shared,
             Self::Tag(TagCommand::Add(args)) => &args.shared,
@@ -421,17 +550,33 @@ impl Command {
             Self::Work(WorkCommand::Queue(args)) => &args.shared,
             Self::Work(WorkCommand::Log(args)) => &args.shared,
             Self::Work(WorkCommand::Claim(args)) => &args.shared,
+            Self::Work(WorkCommand::Heaps(args)) => &args.shared,
+            Self::Work(WorkCommand::Accept(args)) => &args.shared,
+            Self::Work(WorkCommand::Leave(args)) => &args.shared,
             Self::Work(WorkCommand::Run(args)) => &args.shared,
             Self::Work(WorkCommand::Reached(args)) => &args.shared,
             Self::Work(WorkCommand::HandBack(args)) => &args.shared,
             Self::Work(WorkCommand::Watch(args)) => &args.shared,
             Self::Work(WorkCommand::Finish(args)) => &args.shared,
+            Self::Work(WorkCommand::ReviewStart(args)) => &args.shared,
+            Self::Work(WorkCommand::ReviewFinish(args)) => &args.shared,
             Self::Heap(HeapCommand::List(args)) => &args.shared,
             Self::Heap(HeapCommand::Use(args)) => &args.shared,
             Self::Heap(HeapCommand::Show(args)) => &args.shared,
             Self::Heap(HeapCommand::Edit(args)) => &args.shared,
             Self::Heap(HeapCommand::Weights(args)) => &args.shared,
             Self::Heap(HeapCommand::Priority(args)) => &args.shared,
+            Self::Heap(HeapCommand::Archive(args)) => &args.shared,
+            Self::Heap(HeapCommand::Unarchive(args)) => &args.shared,
+            Self::Team(TeamCommand::Leave(args)) => &args.shared,
+            Self::Team(TeamCommand::Blocks(args)) => &args.shared,
+            Self::Team(TeamCommand::Unblock(args)) => &args.shared,
+            Self::Jira(JiraCommand::Status(args)) => &args.shared,
+            Self::Jira(JiraCommand::Link(args)) => &args.shared,
+            Self::Jira(JiraCommand::Unlink(args)) => &args.shared,
+            Self::Jira(JiraCommand::Sync(args)) => &args.shared,
+            Self::Notification(NotificationCommand::List(args)) => &args.shared,
+            Self::Notification(NotificationCommand::Seen(args)) => &args.shared,
             Self::Auth(AuthCommand::Login(args)) => &args.shared,
             Self::Auth(AuthCommand::Logout(args)) => &args.shared,
             Self::Guide(GuideCommand::Show(_)) => return None,
@@ -457,7 +602,8 @@ where
         http,
     } = deps;
     let color = env.stdout_is_terminal && !env.no_color;
-    let in_run = env.run.is_some();
+    // An agent writes in a review as in a run, so its errors get the hints for an agent too.
+    let in_run = env.run.is_some() || env.review.is_some();
     let has_env_token = env.token.is_some();
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
@@ -484,6 +630,8 @@ where
     let mut out = Output::new(stdout, stderr, mode, color).on_terminals(env.stdout_is_terminal, env.stderr_is_terminal);
     // Without `UPHEAP_TOKEN` every bearer token came from the keychain sign-in for this server.
     let mut sign_in_server = None;
+    // The server's key when it is signed in to at its identity provider, behind a sign-on proxy.
+    let mut provider_server = None;
     let result = match cli.command {
         // Before the config file is read, so the guide can be read on a machine where nothing is set up yet.
         Command::Guide(GuideCommand::Show(_)) => {
@@ -491,15 +639,26 @@ where
         }
         command => match load_app(env, tokens, browser, stdin, clock, http) {
             // Before any request, so a bad run ID is told of once, not as a refusal.
-            Ok(app) => match check_run_env(&app.env) {
+            Ok(app) => match check_run_env(&app.env).and_then(|()| check_server_flag(&command, &app, has_env_token)) {
                 Ok(()) => {
                     if !env_token_used && !matches!(command, Command::Auth(_)) {
                         sign_in_server = command
                             .shared()
                             .and_then(|shared| app.server(shared).ok())
                             .map(|url| config::server_key(&url));
+                        provider_server = sign_in_server
+                            .clone()
+                            .filter(|key| app.config.servers.contains_key(key));
                     }
-                    dispatch(command, &app, work, &mut out).await
+                    match command.shared() {
+                        Some(shared) if command.shows_new_comments() => {
+                            match commands::work::news::show_new_comments(&app, shared, &mut out).await {
+                                Ok(()) => dispatch(command, &app, work, &mut out).await,
+                                Err(err) => Err(err),
+                            }
+                        }
+                        _ => dispatch(command, &app, work, &mut out).await,
+                    }
                 }
                 Err(err) => Err(err.into()),
             },
@@ -513,6 +672,8 @@ where
         Err(err) => {
             let err = if env_token_used {
                 err.refused_env_token()
+            } else if provider_server.is_some() {
+                err.refused_by_proxy(provider_server)
             } else {
                 err.ended_sign_in(sign_in_server)
             };
@@ -528,6 +689,40 @@ fn check_run_env(env: &Environment) -> Result<(), UsageError> {
         Some(run) if uuid::Uuid::parse_str(run).is_err() => Err(UsageError::BadRunEnv),
         _ => Ok(()),
     }
+}
+
+/// A `--server` that would take a credential elsewhere. `UPHEAP_TOKEN` is sent only to the server `UPHEAP_SERVER` or
+/// the config file names, as it never rotates and can do anything its owner can. Inside a run, every command talks
+/// only to `UPHEAP_SERVER`, whatever the sign-in, so an agent can't be talked into reaching another server. `auth login`
+/// is held to the token's rule too, though it doesn't send the token: it writes its server into the config file, which
+/// the next command would send the token to. A review is held to the same rule as a run, since an agent runs there.
+fn check_server_flag(command: &Command, app: &App, has_env_token: bool) -> Result<(), UsageError> {
+    let Some(flag) = command.shared().and_then(|shared| shared.server.as_deref()) else {
+        return Ok(());
+    };
+    // A flag that isn't a server address fails as such in the command, before any request.
+    let Ok(wanted) = config::resolve_server(Some(flag), None, None) else {
+        return Ok(());
+    };
+    let same = |own: Option<Url>| own.is_some_and(|own| config::server_key(&own) == config::server_key(&wanted));
+    let server = flag.to_owned();
+    if app.env.run.is_some() || app.env.review.is_some() {
+        let own = app
+            .env
+            .server
+            .as_deref()
+            .map(|env| config::resolve_server(Some(env), None, None));
+        if !same(own.and_then(Result::ok)) {
+            return Err(UsageError::ServerNotRuns { server });
+        }
+    }
+    if has_env_token {
+        let own = config::resolve_server(None, app.env.server.as_deref(), app.config.server.as_deref());
+        if !same(own.ok()) {
+            return Err(UsageError::ServerNotTokens { server });
+        }
+    }
+    Ok(())
 }
 
 fn load_app(
@@ -551,6 +746,21 @@ fn load_app(
         clock,
         http,
     })
+}
+
+/// The document commands, apart from [`dispatch`] to keep its frame small: in a debug build each arm's future adds to
+/// it, and the golden path test runs it on a thread with a 2 MiB stack, which it overflowed with these arms in it.
+async fn run_doc(command: DocCommand, app: &App, out: &mut Output) -> Result<(), CliError> {
+    match command {
+        DocCommand::Add(args) => commands::doc::add::run(args, app, out).await,
+        DocCommand::Revise(args) => commands::doc::revise::run(args, app, out).await,
+        DocCommand::Show(args) => commands::doc::show::run(args, app, out).await,
+        DocCommand::Diff(args) => commands::doc::diff::run(args, app, out).await,
+        DocCommand::List(args) => commands::doc::list::run(args, app, out).await,
+        DocCommand::Comments(args) => commands::doc::comments::run(args, app, out).await,
+        DocCommand::Comment(args) => commands::doc::comment::run(args, app, out).await,
+        DocCommand::Reply(args) => commands::doc::reply::run(args, app, out).await,
+    }
 }
 
 async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output) -> Result<(), CliError> {
@@ -584,11 +794,15 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Question(QuestionCommand::Ask(args)) => commands::question::ask::run_ask(args, app, out).await,
         Command::Question(QuestionCommand::Request(args)) => commands::question::ask::run_request(args, app, out).await,
         Command::Question(QuestionCommand::Review(args)) => commands::question::ask::run_review(args, app, out).await,
+        Command::Question(QuestionCommand::DocReview(args)) => {
+            commands::question::ask::run_doc_review(args, app, out).await
+        }
         Command::Question(QuestionCommand::ProposeDone(args)) => {
             commands::question::ask::run_propose_done(args, app, out).await
         }
         Command::Comment(CommentCommand::Add(args)) => commands::comment::add::run(args, app, out).await,
         Command::Comment(CommentCommand::List(args)) => commands::comment::list::run(args, app, out).await,
+        Command::Doc(command) => run_doc(command, app, out).await,
         Command::Question(QuestionCommand::Reply(args)) => commands::question::reply::run_reply(args, app, out).await,
         Command::Tag(TagCommand::List(args)) => commands::tag::list::run(args, app, out).await,
         Command::Tag(TagCommand::Add(args)) => commands::tag::add::run(args, app, out).await,
@@ -619,17 +833,37 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Work(WorkCommand::Queue(args)) => commands::work::queue::run(args, app, out).await,
         Command::Work(WorkCommand::Log(args)) => commands::work::log::run(args, app, out).await,
         Command::Work(WorkCommand::Claim(args)) => commands::work::claim::run(args, app, out).await,
+        Command::Work(WorkCommand::Heaps(args)) => commands::work::heaps::list(args, app, out).await,
+        Command::Work(WorkCommand::Accept(args)) => commands::work::heaps::accept(args, app, out).await,
+        Command::Work(WorkCommand::Leave(args)) => commands::work::heaps::leave(args, app, out).await,
         Command::Work(WorkCommand::Run(args)) => commands::work::run::run(args, app, work, out).await,
         Command::Work(WorkCommand::Reached(args)) => commands::work::reached::run(args, app, out).await,
         Command::Work(WorkCommand::HandBack(args)) => commands::work::hand_back::run(args, app, out).await,
         Command::Work(WorkCommand::Watch(args)) => commands::work::watch::run(args, app, out).await,
         Command::Work(WorkCommand::Finish(args)) => commands::work::finish::run(args, app, out).await,
+        Command::Work(WorkCommand::ReviewStart(args)) => commands::work::review_start::run(args, app, out).await,
+        Command::Work(WorkCommand::ReviewFinish(args)) => commands::work::review_finish::run(args, app, out).await,
         Command::Heap(HeapCommand::List(args)) => commands::heap::list::run(args, app, out).await,
         Command::Heap(HeapCommand::Use(args)) => commands::heap::use_heap::run(args, app, out).await,
         Command::Heap(HeapCommand::Show(args)) => commands::heap::show::run(args, app, out).await,
         Command::Heap(HeapCommand::Edit(args)) => commands::heap::edit::run(args, app, out).await,
         Command::Heap(HeapCommand::Weights(args)) => commands::heap::weights::run(args, app, out).await,
         Command::Heap(HeapCommand::Priority(args)) => commands::heap::priority::run(args, app, out).await,
+        Command::Heap(HeapCommand::Archive(args)) => commands::heap::archive::run(args, app, out).await,
+        Command::Heap(HeapCommand::Unarchive(args)) => commands::heap::archive::run_unarchive(args, app, out).await,
+        Command::Team(TeamCommand::Leave(args)) => commands::team::leave::run(args, app, out).await,
+        Command::Team(TeamCommand::Blocks(args)) => commands::team::blocks::run(args, app, out).await,
+        Command::Team(TeamCommand::Unblock(args)) => commands::team::unblock::run(args, app, out).await,
+        Command::Jira(JiraCommand::Status(args)) => commands::jira::status::run(args, app, out).await,
+        Command::Jira(JiraCommand::Link(args)) => commands::jira::link::run(args, app, out).await,
+        Command::Jira(JiraCommand::Unlink(args)) => commands::jira::unlink::run(args, app, out).await,
+        Command::Jira(JiraCommand::Sync(args)) => commands::jira::sync::run(args, app, out).await,
+        Command::Notification(NotificationCommand::List(args)) => {
+            commands::notification::list::run(args, app, out).await
+        }
+        Command::Notification(NotificationCommand::Seen(args)) => {
+            commands::notification::seen::run(args, app, out).await
+        }
         Command::Auth(AuthCommand::Login(args)) => commands::auth::login::run(args, app, out).await,
         Command::Auth(AuthCommand::Logout(args)) => commands::auth::logout::run(args, app, out).await,
         Command::Guide(GuideCommand::Show(_)) => Ok(commands::guide::show::run(&Cli::command(), out)?),
@@ -703,18 +937,49 @@ impl App {
         config::resolve_heap(flag, self.env.heap.as_deref(), self.config.heap.as_deref()).ok()
     }
 
+    /// A client of `server`, presenting the client certificate its `servers` table has, if any.
     pub fn client(&self, server: Url) -> Result<ApiClient, ClientError> {
-        ApiClient::new(&self.http, server, self.env.time_zone.clone()).map(|client| client.in_run(self.env.run.clone()))
+        let identity = self
+            .config
+            .servers
+            .get(&config::server_key(&server))
+            .and_then(ServerSettings::client_identity);
+        self.client_with(server, identity.as_ref())
     }
 
-    /// An access token for `client`'s server, refreshed when the stored one is stale.
+    /// A client of `server` presenting `identity`, for a sign-in that knows it before the server has a table.
+    pub fn client_with(&self, server: Url, identity: Option<&ClientIdentity>) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, server, self.env.time_zone.clone(), identity)
+            .map(|client| client.in_run(self.env.run.clone()).in_review(self.env.review.clone()))
+    }
+
+    /// A client of `url`, which isn't an Upheap server: the identity provider `settings` name. It sends neither a
+    /// timezone nor a run, and presents the client certificate only when `settings` say the provider wants it.
+    pub fn provider_client(&self, url: Url, settings: &ServerSettings) -> Result<ApiClient, ClientError> {
+        ApiClient::new(&self.http, url, None, settings.provider_client_identity().as_ref())
+    }
+
+    /// The credential for `client`'s server, refreshed when the stored one is stale: an access token, or, for a server
+    /// behind a sign-on proxy that has a `servers` table in the config file, the identity provider's tokens.
     ///
     /// With `UPHEAP_TOKEN` set, that token at once: it never rotates, so there is no keychain, lock or refresh.
-    pub async fn access_token(&self, client: &ApiClient) -> Result<String, CliError> {
+    pub async fn access_token(&self, client: &ApiClient) -> Result<Credential, CliError> {
         if let Some(token) = &self.env.token {
-            return Ok(token.clone());
+            return Ok(Credential::Bearer(token.clone()));
         }
         let server = config::server_key(client.server());
+        if let Some(settings) = self.config.servers.get(&server) {
+            let issuer = config::resolve_server(Some(&settings.provider_issuer), None, None)?;
+            return Ok(auth::provider::provider_access(
+                &self.tokens,
+                self.config_dir()?,
+                &self.provider_client(issuer, settings)?,
+                settings,
+                &server,
+                self.now().as_second(),
+            )
+            .await?);
+        }
         let token = auth::access_token(
             &self.tokens,
             self.config_dir()?,
@@ -723,6 +988,6 @@ impl App {
             self.now().as_second(),
         )
         .await?;
-        Ok(token)
+        Ok(Credential::Bearer(token))
     }
 }

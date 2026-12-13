@@ -24,6 +24,7 @@ struct Scene {
 async fn scene() -> Result<Scene> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     let held = app.new_item(&session, &heap, json!({ "title": "Held" })).await?;
     let held = held["key"].as_str().context("no key")?.to_owned();
     let path = format!("{}/items/{held}/turn", app.heap_url(&heap).await?);

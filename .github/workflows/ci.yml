@@ -2,6 +2,16 @@
 # engineering-principles.md:
 # rustfmt and clippy are law, the OpenAPI file and the web types are generated and must not drift, and the web
 # app lints with no warnings.
+#
+# Every Rust cache is saved only from main, and pull requests restore main's. A copy saved per branch would push main's
+# out of the repository's 10 GB cache.
+#
+# Every action is pinned to a commit, as in every workflow here: a moved tag would otherwise run new code on main, where
+# it can write the cache. Dependabot proposes the updates. Rust comes from the runner's rustup, not an action.
+#
+# The Rust suites run with cargo-nextest, which runs the test binaries in parallel where `cargo test` runs them one
+# after another. nextest doesn't run doc tests, so the Rust job runs them with `cargo test --doc`. They
+# don't touch a database, so the MySQL and Postgres jobs don't run them again.
 
 name: CI
 
@@ -20,20 +30,32 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.95"
+  # Line tables are enough for backtraces, and full debug info makes linking the hundred or so test binaries slow.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   rust:
     name: Rust
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@master
+      # Here because this job is a required check; it needs nothing from Rust.
+      - name: Workflow secrets sit behind environments
+        run: scripts/check-workflow-secrets.py
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: rustfmt, clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
 
       - name: Format
         run: cargo fmt --all --check
@@ -42,7 +64,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo nextest run --workspace --locked --no-fail-fast
+
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
 
       - name: OpenAPI spec is up to date
         run: |
@@ -58,78 +83,139 @@ jobs:
     name: Golden path
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@master
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-
-      - uses: Swatinem/rust-cache@v2
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Golden path
         run: cargo test -p cli --locked --test golden_path
 
+  # Whether a pull request changes the database code, the dependencies that pin the database drivers, or this file,
+  # which decides whether the MySQL and Postgres jobs run on it (decisions 12 and 60). Pull requests merge without
+  # review, so a driver bump must not merge on SQLite alone. Pushes to main skip this job and always run them.
+  changes:
+    name: Changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      db: ${{ steps.filter.outputs.db }}
+    steps:
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        id: filter
+        with:
+          filters: |
+            db:
+              - 'crates/store/**'
+              - 'crates/api/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
+
   # The store and API suites again, on MySQL. Each test creates its own database on this server
   # (crates/store/src/testing.rs), so SQLite-only assumptions in migrations and queries fail here.
+  # The server is started with `docker run` because a service container can't take server flags. It skips the binary
+  # log, the doublewrite buffer and the flush on every commit: the data is throwaway. Not on tmpfs: the suites leave
+  # about 7 GB of test databases behind, which is more memory than a runner can spare.
   mysql:
     name: MySQL
+    needs: changes
+    # On every push to main, on a pull request that changes the database code, and whenever `changes` didn't succeed,
+    # so a broken filter runs the suites rather than skipping them. A skipped job passes the required check.
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.db == 'true')
     runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd "mysqladmin ping -uroot -proot --silent"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     env:
       TEST_DATABASE_URL: mysql://root:root@127.0.0.1:3306
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@master
+      - name: Start MySQL
+        run: >-
+          docker run -d --name mysql -e MYSQL_ROOT_PASSWORD=root -p 3306:3306 mysql:8.4
+          --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=OFF
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
+
+      # Over TCP: the image's init phase runs a temporary server that listens on the socket only.
+      - name: Wait for MySQL
+        run: |
+          for _ in $(seq 60); do
+            docker exec mysql mysql -h127.0.0.1 -uroot -proot -e 'SELECT 1' >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs mysql
+          exit 1
 
       - name: Test on MySQL
-        run: cargo test -p store -p api --locked
+        run: cargo nextest run -p store -p api --locked --no-fail-fast
 
   # The same suites on Postgres, which production runs on (operations.md). It catches what neither
   # SQLite nor MySQL does: stricter types, ambiguous names in upserts, and a failed statement ending its transaction.
+  # Started with `docker run` for the same reason as MySQL: a service container can't take server flags. fsync and
+  # full-page writes are off because the data is throwaway. Not on tmpfs: the suites leave about 10 GB of test
+  # databases behind, which is more memory than a runner can spare.
   postgres:
     name: Postgres
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.db == 'true')
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@master
+      - name: Start Postgres
+        run: >-
+          docker run -d --name postgres -e POSTGRES_PASSWORD=postgres
+          -p 5432:5432 postgres:17 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Wait for Postgres
+        run: |
+          for _ in $(seq 60); do
+            docker exec postgres pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs postgres
+          exit 1
 
       - name: Test on Postgres
-        run: cargo test -p store -p api --locked
+        run: cargo nextest run -p store -p api --locked --no-fail-fast
 
   web:
     name: Web
@@ -138,9 +224,9 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -170,19 +256,28 @@ jobs:
         run: npm run build
 
   # The golden paths in a browser, against the real server binary on in-memory SQLite (web/playwright.config.ts).
+  # The suite is CPU-bound, so it is split across three runners; the `End to end` job below reports their result as
+  # the one check branch protection requires.
   e2e:
-    name: End to end
+    name: End to end (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@master
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -202,21 +297,37 @@ jobs:
             sleep $((i * 15))
           done
 
-      # Compiled here rather than inside Playwright's server start-up, so its time shows and doesn't count
-      # against the start-up timeout.
+      # Built here rather than inside Playwright's server start-up, so their time shows and doesn't count against
+      # the start-up timeout. A debug server reads web/dist from disk, so the web app only has to be built before
+      # the tests run.
+      - name: Build web
+        working-directory: web
+        run: npm run build
+
       - name: Build server
         run: cargo build --locked -p server
 
       - name: Playwright
         working-directory: web
-        run: npm run e2e
+        env:
+          E2E_SERVER_BINARY: ${{ github.workspace }}/target/debug/upheap-server
+        run: npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             web/playwright-report
             web/test-results
           retention-days: 7
+
+  e2e-result:
+    name: End to end
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.e2e.result }}" = success

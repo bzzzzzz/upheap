@@ -65,7 +65,15 @@ pub struct MemberDto {
     /// The member's path is `/teams/{team}/members/{username}`.
     pub username: String,
     pub display_name: String,
+    /// `""` while the member is `added`, except in your own entry.
     pub email: String,
+    /// True until the member has acted in the team: made it, joined it through an invite link or their groups, or
+    /// changed something in it since they were added. Their `email` is `""` then, except in your own entry.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub added: bool,
     pub role: RoleDto,
     /// UTC milliseconds.
     pub joined_at: i64,
@@ -131,6 +139,10 @@ pub struct CreateHeapDto {
     /// in a run, where it must be the run's item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_id: Option<Uuid>,
+    /// An active heap of this team to put the new heap under; left out, it goes under the team's root heap. In a run
+    /// it must be the heap of the note the heap is made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Uuid>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -139,6 +151,17 @@ pub struct CreateHeapDto {
 pub struct AddMemberDto {
     /// From `GET /users`. New members join as `member`.
     pub user_id: Uuid,
+}
+
+/// What to do besides leaving a team. The whole body is optional.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(as = LeaveTeamRequest)]
+#[serde(deny_unknown_fields)]
+pub struct LeaveTeamDto {
+    /// Also stop the team from adding the caller again, until they lift the block (`DELETE /me/team-blocks/{team}`)
+    /// or join through the team's invite link. Defaults to `false`.
+    #[serde(default)]
+    pub block_adds: bool,
 }
 
 /// A change to a team. Leave a field out to keep it.

@@ -194,6 +194,9 @@ test("a heap parameter is made a team parameter after the merge is confirmed, an
   await addItem(page, "Beta request");
   await openItem(page, "Beta request");
   await pick(page, "customer tier", "silver");
+  // The field shows the new value only once the server has saved it. `page.goto` below reloads the page, which would
+  // abort a save still on its way, and the merge would then find no item with a value.
+  await expect(itemPane(page).getByRole("button", { name: "customer tier: silver", exact: true })).toBeVisible();
   await closeItem(page);
 
   // The ⋯ on the heap parameter opens the confirm, which lists both heaps' parameters and marks this heap.

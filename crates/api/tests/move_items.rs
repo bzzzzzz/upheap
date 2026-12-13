@@ -150,6 +150,27 @@ async fn three_items_move_in_one_request() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn an_item_already_in_the_target_is_unchanged_and_the_other_moves() -> Result<()> {
+    // Arrange: the first item is in the target heap already.
+    let w = world().await?;
+    let first = w.move_all(&[&w.items[0]]).await?;
+    let already = &first.body["moved"][0];
+
+    // Act
+    let moved = w.move_all(&[already, &w.items[1]]).await?;
+
+    // Assert
+    expect_that!(moved.status, eq(StatusCode::OK));
+    expect_that!(ids(&moved.body["moved"]), eq(&vec![id(&w.items[1])]));
+    expect_that!(ids(&moved.body["unchanged"]), eq(&vec![id(&w.items[0])]));
+    expect_that!(moved.body["unchanged"][0]["version"], eq(&already["version"]));
+    expect_that!(moved.body["not_moved"], eq(&json!([])));
+    expect_that!(moved_entries(&w.app, &id(&w.items[0])).await?, eq(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_closed_item_is_named_and_the_others_move() -> Result<()> {
     // Arrange
     let w = world().await?;
@@ -290,7 +311,10 @@ async fn an_empty_list_succeeds_with_nothing() -> Result<()> {
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(moved.body, eq(&json!({ "moved": [], "not_moved": [] })));
+    expect_that!(
+        moved.body,
+        eq(&json!({ "moved": [], "unchanged": [], "not_moved": [] }))
+    );
     Ok(())
 }
 

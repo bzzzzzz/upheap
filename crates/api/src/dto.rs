@@ -3,24 +3,29 @@
 //! The types themselves are in `api_types`, with their conversions from domain types; these need `service`, which
 //! that crate doesn't depend on, or the request's time and timezone.
 
+use crate::documents::to_document_dto;
 use api_types::comments::CommentDto;
 use api_types::common::{
-    BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, ItemActionDto, ItemDto, ItemOptionDto,
-    ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto, QuestionDto,
-    QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto, StepProgressDto, UserRefDto,
+    BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, HeldWithNoteDto, ItemActionDto, ItemDto,
+    ItemOptionDto, ItemOriginDto, ItemParameterDto, ItemRefDto, ItemTagDto, MadeItemDto, MadeStepDto, MadeStepTaskDto,
+    QuestionDocumentDto, QuestionDto, QuestionReplyDto, RankedItemDto, ReviewDto, SizeDto, StageDto, StepDto,
+    StepProgressDto, UserRefDto,
 };
-use api_types::turns::{GoalDto, TurnDto};
+use api_types::turns::{GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
-use api_types::work::ItemRunDto;
+use api_types::work::{AgentHeapDto, ItemRunDto, RunReviewDto};
 use domain::Timestamp;
 use domain::due::{describe_ago, describe_date, describe_due, describe_since, group_closed};
 use domain::heap::Heap;
 use domain::item::Kind;
+use domain::run::RunReview;
 use domain::team::Team;
 use domain::turn::goal_choices;
 use jiff::tz::TimeZone;
+use service::agent_heaps::AgentHeap;
 use service::items::{
-    CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemView, ParameterValue, QuestionView, RankedEntry, TurnView,
+    CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemTurnView, ItemView, NotSent, ParameterValue, QuestionView,
+    RankedEntry, TurnView,
 };
 use utoipa::IntoParams;
 
@@ -49,6 +54,15 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         Vec::new()
     };
     let next_goal = goal_choices.first().copied();
+    let holder = view
+        .turn
+        .as_ref()
+        .and_then(|turn| turn.opened_by.as_ref())
+        .map(UserRefDto::from);
+    let held_with_note = view.held_with_note.as_ref().map(|held| HeldWithNoteDto {
+        holder: UserRefDto::from(&held.holder),
+        opened_label: describe_since(held.opened_at, as_of, tz),
+    });
     ItemDto {
         id: *item.id.as_uuid(),
         key: item.key.to_string(),
@@ -109,7 +123,9 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
                 .iter()
                 .map(|step| {
                     let origin = view.step_origins.remove(&step.number).map(to_item_origin_dto);
-                    StepDto::new(step, &allowance.step_actions, origin)
+                    let created_by = view.step_creators.get(&step.number).map(UserRefDto::from);
+                    let edited_by = view.step_editors.get(&step.number).map(UserRefDto::from);
+                    StepDto::new(step, &allowance.step_actions, origin, created_by, edited_by)
                 })
                 .collect()
         }),
@@ -126,18 +142,36 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
                 .map(|comment| to_comment_dto(comment, as_of, tz))
                 .collect()
         }),
+        documents: view.documents.map(|documents| {
+            documents
+                .into_iter()
+                .map(|document| to_document_dto(document, as_of, tz))
+                .collect()
+        }),
         runs_cost_usd: view.runs.as_deref().and_then(runs_cost_usd),
         runs: view
             .runs
             .map(|runs| runs.into_iter().map(|view| to_item_run_dto(view, as_of, tz)).collect()),
+        turns: view.turns.map(|turns| {
+            turns
+                .into_iter()
+                .map(|view| to_item_turn_dto(view, as_of, tz))
+                .collect()
+        }),
         waits_for_you: view.waits_for_you,
+        holder,
         turn: view.turn.map(|turn| to_turn_dto(turn, as_of, tz)),
         next_goal,
         goal_choices,
         with_agent: view.with_agent,
         agent_state: view.agent_state.into(),
         origin: view.origin.map(to_item_origin_dto),
+        held_with_note,
         added_in_run: item.created_run_id.is_some(),
+        not_sent: view.not_sent.map(|not_sent| match not_sent {
+            NotSent::HeapNotAgents => NotSentDto::HeapNotAgents,
+        }),
+        changed_at: view.changed_at.map(Timestamp::as_millis),
         version: item.version.get(),
         allowed_actions: allowance.actions.into_iter().map(ItemActionDto::from).collect(),
     }
@@ -163,6 +197,16 @@ pub(crate) fn to_item_heap_dto(heap: &Heap, team: &Team) -> ItemHeapDto {
     }
 }
 
+pub(crate) fn to_agent_heap_dtos(heaps: &[AgentHeap]) -> Vec<AgentHeapDto> {
+    heaps
+        .iter()
+        .map(|agent| AgentHeapDto {
+            heap: to_item_heap_dto(&agent.heap, &agent.team),
+            held: agent.held,
+        })
+        .collect()
+}
+
 pub(crate) fn to_blocker_gone_dto(gone: GoneBlocker) -> BlockerGoneDto {
     BlockerGoneDto {
         how: gone.how.into(),
@@ -181,6 +225,22 @@ pub(crate) fn to_turn_dto(view: TurnView, as_of: Timestamp, tz: &TimeZone) -> Tu
     )
 }
 
+fn to_item_turn_dto(view: ItemTurnView, as_of: Timestamp, tz: &TimeZone) -> ItemTurnDto {
+    let turn = view.turn;
+    let ended = turn.ended;
+    ItemTurnDto {
+        reach: turn.reach.into(),
+        goal: turn.goal.into(),
+        opened_at: turn.opened_at.as_millis(),
+        opened_label: describe_since(turn.opened_at, as_of, tz),
+        held_by: view.held_by.as_ref().map(UserRefDto::from),
+        end: ended.map(|ended| ended.end.into()),
+        ended_at: ended.map(|ended| ended.at.as_millis()),
+        ended_label: ended.map(|ended| describe_since(ended.at, as_of, tz)),
+        ended_by: view.ended_by.as_ref().map(UserRefDto::from),
+    }
+}
+
 pub(crate) fn to_question_dto(view: QuestionView, as_of: Timestamp, tz: &TimeZone) -> QuestionDto {
     let question = view.question;
     let replied_by = view.replied_by.as_ref().map(UserRefDto::from);
@@ -196,6 +256,10 @@ pub(crate) fn to_question_dto(view: QuestionView, as_of: Timestamp, tz: &TimeZon
             link: review.link.as_str().to_owned(),
             piece: review.piece.as_str().to_owned(),
             round: review.round,
+        }),
+        document: question.document.map(|document| QuestionDocumentDto {
+            number: document.number.get(),
+            version: document.version.map(|version| version.get()),
         }),
         state: question.state().into(),
         asked_by: view.asked_by.as_ref().map(UserRefDto::from),
@@ -235,10 +299,28 @@ pub(crate) fn micro_usd_to_usd(micro: i64) -> f64 {
     micro as f64 / 1_000_000.0
 }
 
-/// The sum of the known costs of `runs` in US dollars, or `None` when none has one.
+/// A run's review as the API shows it.
+pub(crate) fn to_run_review_dto(review: &RunReview) -> RunReviewDto {
+    RunReviewDto {
+        started_at: review.started_at.as_millis(),
+        ended_at: review.ended_at.map(Timestamp::as_millis),
+        cost_usd: review.cost_micro_usd.map(micro_usd_to_usd),
+        model: review.model.clone(),
+        failure: review.failure.clone(),
+        links: review.links.iter().map(|link| link.as_str().to_owned()).collect(),
+    }
+}
+
+/// The sum of the known costs of `runs` and of their reviews in US dollars, or `None` when none has one.
 fn runs_cost_usd(runs: &[ItemRunView]) -> Option<f64> {
     runs.iter()
-        .filter_map(|view| view.run.cost_micro_usd)
+        .flat_map(|view| {
+            [
+                view.run.cost_micro_usd,
+                view.run.review.as_ref().and_then(|review| review.cost_micro_usd),
+            ]
+        })
+        .flatten()
         .reduce(|total, micro| total + micro)
         .map(micro_usd_to_usd)
 }
@@ -264,6 +346,7 @@ fn to_item_run_dto(view: ItemRunView, as_of: Timestamp, tz: &TimeZone) -> ItemRu
             .unwrap_or_default(),
         failure: ended.and_then(|ended| ended.failure.clone()),
         cost_usd: run.cost_micro_usd.map(micro_usd_to_usd),
+        review: run.review.as_ref().map(to_run_review_dto),
     }
 }
 

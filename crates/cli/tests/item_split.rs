@@ -166,9 +166,10 @@ async fn in_a_run_the_note_became_ends_the_turn_and_a_need_above_the_notes_is_re
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
 
@@ -285,9 +286,10 @@ async fn in_a_run_the_note_to_step_reaches_the_turn() -> Result<()> {
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
+    cli.run(&["work", "accept", HEAP]).await;
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     cli.env.run = Some(claim.stdout.trim().to_owned());
 
@@ -341,7 +343,9 @@ async fn a_note_becomes_a_heap_with_its_items_and_item_show_lists_it() -> Result
     expect_that!(made.exited(0), eq(true));
     expect_that!(
         made.stdout,
-        eq(&format!("Added heap ada/blog-move, made from {note}.\n"))
+        eq(&format!(
+            "Added heap ada/blog-move, made from {note}, under ada/personal.\n"
+        ))
     );
     expect_that!(task.exited(0), eq(true));
     expect_that!(became.exited(0), eq(true));

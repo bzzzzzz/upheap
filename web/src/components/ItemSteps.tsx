@@ -428,7 +428,6 @@ function StepRow({
               <Link
                 to="/teams/$team/heaps/$heap/items/$item"
                 params={{ team: step.origin.heap.team_slug, heap: step.origin.heap.slug, item: step.origin.key }}
-                search={true}
                 {...overList({ team: step.origin.heap.team_slug, heap: step.origin.heap.slug }, step.origin.key)}
                 className="text-accent-ink underline"
               >

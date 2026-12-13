@@ -45,10 +45,16 @@ impl std::fmt::Display for Tool {
 
 /// What the tool may do in a run: `Prepare` for a turn that goes to `with_context` or `defined` (run `upheap`, read
 /// files, use the web), `Do` for one that goes to `done` (edit files, and whatever the person's own settings allow).
+/// `Review` is a review of a run that ended: it may only run `upheap` (no web, no reads), in a directory that is
+/// nobody's own, so the tool gets no wide rules and no instructions file there. `ReviewWithPullRequests` is a review
+/// under `--root` with worktrees of the item's clones: the rules of `Do` plus the wide rules of its own directory,
+/// and no instructions file, since the directory is not the item's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     Prepare,
     Do,
+    Review,
+    ReviewWithPullRequests,
 }
 
 /// What one run hands the tool.
@@ -61,7 +67,9 @@ pub struct ToolStart {
     /// Variables to add to the tool's environment: the run, the server and the heap.
     pub env: Vec<(String, String)>,
     /// A directory for the tool to set up for itself and run in, made if it is missing. It may hold an earlier run's
-    /// work, which is kept. `None` to run in the directory `work run` was started in, as it is.
+    /// work, which is kept. `None` to run in the directory `work run` was started in, as it is. With
+    /// [`Access::Review`] and [`Access::ReviewWithPullRequests`] it is only the directory to run in: nothing is set up in
+    /// it.
     pub dir: Option<PathBuf>,
     /// Allow rules the person added for this run's access (`--allow` and the turn's own flag), in the tool's syntax,
     /// on top of the tool's own. Already checked to be one rule each.
@@ -173,24 +181,59 @@ pub struct PullRequestError(pub String);
 
 /// The pull requests a machine can read, with its own `gh`.
 pub trait PullRequests: Send + Sync {
-    /// What `gh pr view <url> --json state,mergeable,comments,reviews,statusCheckRollup` prints, as JSON text.
+    /// The pull request at `url` as JSON text, in the shape `gh pr view --json
+    /// state,mergeable,comments,reviews,statusCheckRollup` prints, with each comment's and review's author also
+    /// carrying its GraphQL `__typename` (`User`, `Bot` and others).
     fn view(&self, url: &str) -> Pin<Box<dyn Future<Output = Result<String, PullRequestError>> + Send + '_>>;
 }
 
 /// The pull requests of this machine: `gh`, signed in as the person.
 pub struct SystemPullRequests;
 
+/// What [`SystemPullRequests`] asks GitHub's GraphQL API. `gh pr view --json` leaves out whether an author is a bot,
+/// and shows a GitHub App as `CONTRIBUTOR` or `NONE` with the `[bot]` cut from its login, so the loop asks for the
+/// author's `__typename` itself. The newest comments and reviews come, since only new ones count.
+const PULL_REQUEST_QUERY: &str = "query($url: URI!) { resource(url: $url) { __typename ... on PullRequest {
+  state mergeable
+  comments(last: 100) { nodes { author { __typename login } authorAssociation createdAt url viewerDidAuthor } }
+  reviews(last: 100) { nodes { author { __typename login } authorAssociation submittedAt state } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(last: 100) { nodes { __typename
+    ... on CheckRun { name conclusion completedAt detailsUrl }
+    ... on StatusContext { context state startedAt: createdAt targetUrl } } } } } } }
+} } }";
+
+/// Turns [`PULL_REQUEST_QUERY`]'s answer into the shape `gh pr view --json` prints, with `gh`'s own `--jq`. An address
+/// that names nothing `gh`'s account can see (GitHub doesn't tell that from no access), or something other than a pull
+/// request, is an error, not a pull request with nothing on it.
+const PULL_REQUEST_SHAPE: &str = r#".data.resource
+  | if . == null then error("no pull request at this address that gh's account can read")
+    elif .__typename != "PullRequest" then error("the address isn't a pull request") else . end
+  | { state, mergeable, comments: .comments.nodes, reviews: .reviews.nodes,
+      statusCheckRollup: (.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // []) }"#;
+
+/// The host of `url`, which `gh api` needs to know where to ask: `github.com` for `https://github.com/o/r/pull/1`.
+fn host(url: &str) -> &str {
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    after_scheme.split('/').next().unwrap_or_default()
+}
+
 impl PullRequests for SystemPullRequests {
     fn view(&self, url: &str) -> Pin<Box<dyn Future<Output = Result<String, PullRequestError>> + Send + '_>> {
         let url = url.to_owned();
         Box::pin(async move {
+            // `-f` passes the address as a plain string: `-F` would read a value that starts with `@` as a file.
             let output = tokio::process::Command::new("gh")
                 .args([
-                    "pr",
-                    "view",
-                    &url,
-                    "--json",
-                    "state,mergeable,comments,reviews,statusCheckRollup",
+                    "api",
+                    "graphql",
+                    "--hostname",
+                    host(&url),
+                    "-f",
+                    &format!("query={PULL_REQUEST_QUERY}"),
+                    "-f",
+                    &format!("url={url}"),
+                    "--jq",
+                    PULL_REQUEST_SHAPE,
                 ])
                 .stdin(std::process::Stdio::null())
                 .output()

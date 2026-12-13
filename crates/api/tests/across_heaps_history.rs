@@ -155,11 +155,12 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
     let app = TestApp::start().await?;
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
+    let archived = app.child_heap(&session, &shared, "Old stuff").await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
     closed_item(&app, &session, &personal, "Mine").await?;
-    closed_item(&app, &session, &shared, "In an archived heap").await?;
+    closed_item(&app, &session, &archived, "In an archived heap").await?;
     closed_item(&app, &other, &bobs_heap, "Bob's").await?;
-    app.set_heap_archived(&shared, true).await?;
+    app.set_heap_archived(&archived, true).await?;
 
     // Act
     let closed = get(&app, &session, "/api/v1/me/items/closed").await?;
@@ -170,7 +171,7 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
     expect_that!(titles, elements_are![eq("Mine")]);
     let about: Vec<String> = history_rows(&history).into_iter().map(|(_, _, label)| label).collect();
     expect_that!(about, contains(eq("Mine")));
-    for unseen in ["In an archived heap", "Bob's", "Shared"] {
+    for unseen in ["In an archived heap", "Bob's", "Old stuff"] {
         expect_that!(about, not(contains(eq(unseen))));
     }
     Ok(())
@@ -233,10 +234,13 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
         .as_array()
         .context("entries")?
         .iter()
+        .filter(|row| row["heap"]["id"] == json!(shared))
         .map(|row| &row["entry"])
         .collect();
     let own_entries: Vec<&Value> = own["entries"].as_array().context("entries")?.iter().collect();
     expect_that!(scoped_entries, eq(&own_entries));
+    // The team's root heap is in the team's history too, with its own entry.
+    expect_that!(scoped["entries"].as_array().map(Vec::len), some(eq(4)));
     expect_that!(scoped["entries"][0]["heap"]["team_slug"], eq(&json!("shared")));
     Ok(())
 }
@@ -267,7 +271,7 @@ async fn history_across_heaps_shows_each_heaps_entries_by_the_callers_role_in_it
         |page: &Value| -> Vec<String> { history_rows(page).into_iter().map(|(_, action, _)| action).collect() };
     expect_that!(
         actions(&for_admin),
-        elements_are![eq("item_created"), eq("heap_created")]
+        elements_are![eq("item_created"), eq("heap_created"), eq("heap_created")]
     );
     expect_that!(actions(&for_member), elements_are![eq("item_created")]);
     Ok(())

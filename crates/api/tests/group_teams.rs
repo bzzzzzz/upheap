@@ -63,6 +63,7 @@ async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> 
     let request = oidc::parse_authorization(location)?;
     let code = h.provider.code_for(&request, claims);
     let state = request.state;
+    let cookie = oidc::oidc_cookie(&start.headers).context("no sign-in cookie")?;
     let answered = h
         .app
         .send_with(
@@ -70,15 +71,15 @@ async fn sign_in(h: &Harness, claims: Claims) -> Result<(TestResponse, String)> 
             &format!("/api/v1/auth/oidc/callback?code={code}&state={state}"),
             None,
             None,
-            &[("cookie", &format!("upheap_oidc={state}"))],
+            &[("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await?;
-    Ok((answered, state))
+    Ok((answered, cookie))
 }
 
 /// Sam's first sign-in with `groups`, through the username step. Returns their session.
 async fn first_sign_in(h: &Harness, groups: Value) -> Result<String> {
-    let (_, state) = sign_in(h, sam(groups)).await?;
+    let (_, cookie) = sign_in(h, sam(groups)).await?;
     let registered = h
         .app
         .send_with(
@@ -86,7 +87,7 @@ async fn first_sign_in(h: &Harness, groups: Value) -> Result<String> {
             "/api/v1/auth/oidc/register",
             None,
             Some(json!({ "username": "sam" })),
-            &[CSRF, ("cookie", &format!("upheap_oidc={state}"))],
+            &[CSRF, ("cookie", &format!("__Host-upheap_oidc={cookie}"))],
         )
         .await?;
     assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.body);
@@ -149,6 +150,20 @@ async fn a_first_sign_in_with_a_mapped_group_joins_the_team_after_the_username_s
 
 #[gtest]
 #[tokio::test]
+async fn joining_through_the_groups_makes_no_notification() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+
+    // Act
+    first_sign_in(&h, json!(["sre"])).await?;
+
+    // Assert
+    expect_that!(h.app.count_rows("notifications").await?, eq(0));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_first_sign_in_without_a_mapped_group_joins_nothing() -> Result<()> {
     let h = harness().await?;
 
@@ -186,6 +201,27 @@ async fn a_member_whose_groups_are_gone_is_removed_even_as_the_last_admin() -> R
         removed.1,
         eq(&json!({ "role": "admin", "groups": ["engineering", "sre"], "by": "provider_groups" }))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_member_who_joined_through_the_groups_is_not_added_and_their_email_shows() -> Result<()> {
+    // Arrange
+    let h = harness().await?;
+    let session = first_sign_in(&h, json!(["sre"])).await?;
+    let sam_id = user_id_of(&me(&h.app, &session).await?)?;
+
+    // Act
+    let team = h.app.send(Method::GET, &h.team_url, Some(&h.ana), None).await?;
+
+    // Assert
+    let sam_entry = team.body["members"]
+        .as_array()
+        .and_then(|members| members.iter().find(|m| m["user_id"] == sam_id.as_str()))
+        .context("Sam is not in the team")?;
+    expect_that!(sam_entry["added"], eq(&json!(false)));
+    expect_that!(sam_entry["email"], not(eq(&json!(""))));
     Ok(())
 }
 
@@ -391,6 +427,59 @@ async fn the_team_activity_says_the_groups_in_words() -> Result<()> {
             &"left: no longer in the engineering or sre group",
             &"joined through the engineering group"
         ])
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_member_removed_by_the_groups_loses_their_turns_and_the_heaps_of_the_team_from_their_agent_heaps()
+-> Result<()> {
+    // Arrange: Sam is in Ops, and their agent holds an item in a heap of Ops.
+    let h = harness().await?;
+    let session = first_sign_in(&h, json!(["engineering"])).await?;
+    let user_id = user_id_of(&me(&h.app, &session).await?)?;
+    let made = h
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/heaps", h.team_url),
+            Some(&h.ana),
+            Some(json!({ "name": "Work" })),
+        )
+        .await?;
+    let heap = made.body["id"].as_str().context("no heap id")?.to_owned();
+    let accepted = h.app.accept_heap(&session, &heap).await?;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    let item = h
+        .app
+        .create_item(
+            &session,
+            &heap,
+            json!({ "title": "Rotate the certs", "send": { "reach": "one" } }),
+        )
+        .await?;
+    assert_eq!(item.status, StatusCode::CREATED, "{}", item.body);
+    let item_url = h.app.item_url(item.body["id"].as_str().context("no item id")?).await?;
+
+    // Act
+    let session = sign_in_again(&h, json!(["unrelated"])).await?;
+    let read = h.app.send(Method::GET, &item_url, Some(&h.ana), None).await?;
+    let listed = h
+        .app
+        .send(Method::GET, "/api/v1/me/agent-heaps", Some(&session), None)
+        .await?;
+
+    // Assert
+    expect_that!(read.body["turn"], eq(&Value::Null));
+    expect_that!(listed.body["heaps"], eq(&json!([])));
+    let entries = h.app.audit_entries(&user_id).await?;
+    expect_that!(
+        entries
+            .iter()
+            .filter(|(action, _)| action == "agent_heap_removed")
+            .count(),
+        eq(1)
     );
     Ok(())
 }

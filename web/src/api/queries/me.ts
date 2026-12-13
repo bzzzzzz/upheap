@@ -7,9 +7,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useRef } from "react";
-import { api, unwrap, type AcrossHeapsQuery } from "../client";
-import type { User } from "../schema";
-import { apiKey, waitingKey, decisionsKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
+import { api, ensureOk, unwrap, type AcrossHeapsQuery } from "../client";
+import type { ItemOpening, Me, Notifications, User } from "../schema";
+import { apiKey, notificationsKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
 
 export const meQuery = queryOptions({
   queryKey: meKey,
@@ -61,15 +61,40 @@ export function useWaiting() {
 }
 
 /**
- * What agents finished that waits for the person across their heaps (ux.md, Agents), for the Agents page: fetched
- * again every 30 s like Waiting for me, so what an agent finishes reaches the page left open.
+ * The person's notifications (ux.md, Notifications): the bell's dot is in the navigation, so it's fetched for every
+ * page, once signed in. Fetched again every 30 s like Waiting for me, and on window focus. Writes of the person's own
+ * never make one for them, so only leaving a team invalidates it (it changes how a row's team link reads); the
+ * acknowledging mutations write its cache from their responses.
  */
-export function useDecisions() {
+export function useNotifications() {
   return useQuery({
-    queryKey: decisionsKey,
-    queryFn: async () => unwrap(await api.GET("/api/v1/me/decisions")),
+    queryKey: notificationsKey,
+    queryFn: async () => unwrap(await api.GET("/api/v1/me/notifications")),
     staleTime: POLL_INTERVAL,
     refetchInterval: POLL_INTERVAL,
+  });
+}
+
+/** Marks one notification seen; the response is the whole list. */
+export function useAcknowledgeNotification() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) =>
+      unwrap(
+        await api.POST("/api/v1/me/notifications/{notification}/acknowledge", {
+          params: { path: { notification: id } },
+        }),
+      ),
+    onSuccess: (list) => queryClient.setQueryData<Notifications>(notificationsKey, list),
+  });
+}
+
+/** Marks every notification seen; the response is the whole list. */
+export function useAcknowledgeAllNotifications() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => unwrap(await api.POST("/api/v1/me/notifications/acknowledge")),
+    onSuccess: (list) => queryClient.setQueryData<Notifications>(notificationsKey, list),
   });
 }
 
@@ -104,6 +129,29 @@ export function useUpdateMe() {
         invalidateMe(queryClient),
         ...teamKeys().map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       ]),
+  });
+}
+
+/**
+ * Sets how the person opens items from a list on a tablet or a wide screen. Declarative, so no `If-Match`. The setting
+ * is on `me`, which the lists read: it shows there at once, goes back if the save fails, and `me` is fetched again.
+ */
+export function useSetItemOpening() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (item_opening: ItemOpening) =>
+      ensureOk(await api.PUT("/api/v1/me/item-opening", { body: { item_opening } })),
+    onMutate: async (item_opening) => {
+      // A fetch still on its way carries the old setting and would write it over this one.
+      await queryClient.cancelQueries({ queryKey: meKey });
+      const before = queryClient.getQueryData<Me>(meKey);
+      queryClient.setQueryData<Me>(meKey, (me) => me && { ...me, item_opening });
+      return { before };
+    },
+    onError: (_error, _item_opening, context) => {
+      if (context?.before) queryClient.setQueryData<Me>(meKey, context.before);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: meKey }),
   });
 }
 

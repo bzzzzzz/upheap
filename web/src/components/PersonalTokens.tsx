@@ -3,9 +3,9 @@
 import { KeyRound } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { API_ROOT } from "../api/address";
 import type { PersonalToken, PersonalTokenExpiry } from "../api/schema";
 import { useMakePersonalToken, usePersonalTokens, useRevokePersonalToken } from "../api/queries/signIns";
-import { BASE } from "../basePath";
 import { compactButtonClass } from "./buttons";
 import { useCopyText } from "./copyLink";
 import { ProblemText } from "./ProblemText";
@@ -50,10 +50,10 @@ export function PersonalTokensSection({
         A token can do anything you can.
       </p>
       {tokens.error && <ProblemText error={tokens.error} className="mt-3 text-overdue-ink" />}
-      {tokens.data?.length === 0 && <p className="mt-3 text-sm text-ink-soft">No tokens yet.</p>}
-      {tokens.data && tokens.data.length > 0 && (
+      {tokens.data?.tokens.length === 0 && <p className="mt-3 text-sm text-ink-soft">No tokens yet.</p>}
+      {tokens.data && tokens.data.tokens.length > 0 && (
         <ul className="mt-3">
-          {tokens.data.map((token) => (
+          {tokens.data.tokens.map((token) => (
             <TokenRow
               key={token.id}
               token={token}
@@ -230,6 +230,9 @@ function MakeForm({
   onCancel: () => void;
   onMake: (name: string, expires: PersonalTokenExpiry) => void;
 }) {
+  // Only what the server offers this account. The form opens from the card that reads the list, so it is loaded.
+  const offered = usePersonalTokens().data?.expiries;
+  const choices = expiries.filter((expiry) => offered?.includes(expiry.value));
   const [name, setName] = useState("");
   const [expires, setExpires] = useState<PersonalTokenExpiry>("90_days");
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -269,7 +272,7 @@ function MakeForm({
           onChange={(event) => setExpires(event.target.value as PersonalTokenExpiry)}
           className={fieldClass}
         >
-          {expiries.map((expiry) => (
+          {choices.map((expiry) => (
             <option key={expiry.value} value={expiry.value}>
               {expiry.label}
             </option>
@@ -341,7 +344,7 @@ function MadePanel({ made, onDone }: { made: Made; onDone: () => void }) {
       </p>
       <p className="mt-2 text-ink-soft">To use it:</p>
       <p className="mt-1 font-mono text-[0.92em] break-all text-ink">
-        {`UPHEAP_SERVER=${window.location.origin}${BASE} UPHEAP_TOKEN=<token> upheap item list`}
+        {`UPHEAP_SERVER=${API_ROOT} UPHEAP_TOKEN=<token> upheap item list`}
       </p>
       <div className="mt-3">
         <button type="button" onClick={onDone} className={compactButtonClass.primary}>

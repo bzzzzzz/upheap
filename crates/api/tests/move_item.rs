@@ -245,10 +245,11 @@ async fn an_item_arrives_with_its_context_steps_questions_comments_and_turn() ->
             Method::POST,
             &format!("{old_url}/turn"),
             Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    w.app.accept_heap(&w.session, &w.to).await?;
     let before = get(&w.app, &w.session, &old_url).await?.body;
 
     // Act
@@ -297,7 +298,7 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
             Method::POST,
             &format!("{old_url}/turn"),
             Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "reach": "one", "accept_heap": true })),
         )
         .await?;
     let target_url = w.app.heap_url(&w.to).await?;
@@ -305,6 +306,7 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
+    w.app.accept_heap(&w.session, &w.to).await?;
 
     // Act
     let moved = w.moved().await?;
@@ -322,6 +324,30 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
     expect_that!(moved.status, eq(StatusCode::OK));
     expect_that!(moved.body["turn"]["goal"], eq(&json!("with_context")));
     expect_that!(next.body["item"]["key"], eq(&w.item["key"]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_open_turn_is_taken_back_when_the_target_heap_is_outside_its_holders_agent_heaps() -> Result<()> {
+    // Arrange: the agent takes work from the heap the item leaves, not from the target.
+    let w = world().await?;
+    let old_url = w.item_url().await?;
+    w.app
+        .send(
+            Method::POST,
+            &format!("{old_url}/turn"),
+            Some(&w.session),
+            Some(json!({ "reach": "one", "accept_heap": true })),
+        )
+        .await?;
+
+    // Act
+    let moved = w.moved().await?;
+
+    // Assert
+    expect_that!(moved.status, eq(StatusCode::OK));
+    expect_that!(moved.body["turn"], eq(&Value::Null));
     Ok(())
 }
 
@@ -1188,7 +1214,7 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn a_turn_stays_when_its_person_may_edit_in_the_target_team_and_is_taken_back_otherwise() -> Result<()> {
+async fn a_turn_stays_when_its_person_moves_the_item_and_another_person_may_not_move_it() -> Result<()> {
     // Arrange: Ada's turn on one item, Bob's, who is not in the second team, on another.
     let w = across().await?;
     let bobs = w.app.new_item(&w.ada, &w.from, json!({ "title": "Bob's" })).await?;
@@ -1199,28 +1225,24 @@ async fn a_turn_stays_when_its_person_may_edit_in_the_target_team_and_is_taken_b
                 Method::POST,
                 &format!("{}/turn", w.app.item_url(id(item)).await?),
                 Some(session),
-                Some(json!({ "reach": "one" })),
+                Some(json!({ "reach": "one", "accept_heap": true })),
             )
             .await?;
         anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
     }
 
+    w.app.accept_heap(&w.ada, &w.to).await?;
+
     // Act
     let adas_moved = w.moved().await?;
     let bobs_moved = move_current(&w.app, &w.ada, &w.app.item_url(id(&bobs)).await?, &w.to).await?;
     let log = w.app.audit_entries(&id(&bobs)).await?;
-    let heaps = w.app.audit_heaps(&id(&bobs)).await?;
 
     // Assert
     expect_that!(adas_moved.body["turn"].is_object(), eq(true));
-    expect_that!(bobs_moved.status, eq(StatusCode::OK));
-    expect_that!(bobs_moved.body["turn"], eq(&Value::Null));
-    let taken_back = log.iter().position(|(action, _)| action == "turn_taken_back");
-    expect_that!(taken_back, some(anything()));
-    let at = taken_back.unwrap_or_default();
-    expect_that!(log[at].1["why"], eq(&json!("moved")));
-    // Recorded in the heap the turn belonged to, before the item left it.
-    expect_that!(heaps[at].1, eq(&Some(w.from.clone())));
+    expect_that!(bobs_moved.status, eq(StatusCode::CONFLICT));
+    expect_that!(bobs_moved.body["code"], eq(&json!("item_held")));
+    expect_that!(log.iter().any(|(action, _)| action == "turn_taken_back"), eq(false));
     Ok(())
 }
 

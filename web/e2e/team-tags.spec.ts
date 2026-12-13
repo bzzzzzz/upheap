@@ -32,11 +32,12 @@ async function tagWith(page: Page, title: string, typed: string, name: string) {
 async function filterByTeamTag(page: Page, name: string, shown: string, hidden: string) {
   await page.getByRole("button", { name: "Filters" }).click();
   const filters = page.getByRole("dialog", { name: "Filters" });
-  await filters
+  const tag = filters
     .getByRole("group", { name: "Tags (any)" })
     // Chrome puts a space before the hidden ", team tag" it reads after the name.
-    .getByRole("button", { name: new RegExp(`^${name}\\s?, team tag$`) })
-    .click();
+    .getByRole("button", { name: new RegExp(`^${name}\\s?, team tag$`) });
+  await tag.click();
+  await expect(tag).toHaveAttribute("aria-pressed", "true");
   await filters.getByRole("button", { name: "Close" }).click();
   await expect(filters).toHaveCount(0);
   await expect(row(page, shown)).toBeVisible();

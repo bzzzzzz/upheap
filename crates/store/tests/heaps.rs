@@ -40,9 +40,12 @@ async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> R
         },
         tag_order: vec![TagId::from_uuid(Uuid::now_v7()), TagId::from_uuid(Uuid::now_v7())],
         context: None,
+        links: Vec::new(),
         agents_prepare: false,
         origin_id: None,
         archived_at: None,
+        parent_id: None,
+        archived_with_id: None,
         version: Version::INITIAL,
     };
     store::heaps::insert_heap(&db, &heap, now).await?;
@@ -85,9 +88,12 @@ async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_r
         policy: HeapPolicy::default(),
         tag_order: vec![TagId::from_uuid(Uuid::now_v7())],
         context: None,
+        links: Vec::new(),
         agents_prepare: false,
         origin_id: None,
         archived_at: None,
+        parent_id: None,
+        archived_with_id: None,
         version: Version::INITIAL,
     };
     store::heaps::insert_heap(&db, &heap, now).await?;
@@ -148,9 +154,12 @@ async fn a_context_round_trips_through_insert_and_update() -> Result<()> {
         policy: HeapPolicy::default(),
         tag_order: Vec::new(),
         context: HeapContext::parse("Line one\n\tline two")?,
+        links: Vec::new(),
         agents_prepare: false,
         origin_id: None,
         archived_at: None,
+        parent_id: None,
+        archived_with_id: None,
         version: Version::INITIAL,
     };
     store::heaps::insert_heap(&db, &heap, now).await?;

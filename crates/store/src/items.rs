@@ -14,7 +14,8 @@ use domain::item::{
 use domain::{HeapId, ItemId, OptionId, ParameterId, RunId, TagId, Timestamp, UserId, Version};
 use sea_orm::sea_query::{BinOper, Condition, Expr, ExprTrait, Func, Order};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, Iterable, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 
 use crate::StoreError;
@@ -210,7 +211,7 @@ pub async fn list_blockers(
     Ok(summaries)
 }
 
-/// Every blocked item of `heap_ids` with a blocker picked, oldest first, without its tags and values. With
+/// Every blocked item of `heap_ids` with a blocker picked, oldest first, without its description, tags and values. With
 /// [`list_blockers`] it finds the items whose blocker is gone ([`Item::blocker_gone`]). A heap blocks tens of items,
 /// so reading them all for Waiting for me and the agents' queue is cheap; a team with thousands would want the
 /// blocker's state in this query instead.
@@ -221,7 +222,7 @@ pub async fn list_blocked_items_with_blocker(
     let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut items = Vec::new();
     for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = items::Entity::find()
+        let rows = find_without_description()
             .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
             .filter(items::Column::State.eq(StateKind::Blocked.code()))
             .filter(items::Column::BlockedByItemId.is_not_null())
@@ -253,6 +254,37 @@ pub async fn find_item_summary_locking(
         .await?
         .map(|row| to_item(row).map(|item| ItemSummary::from(&item)))
         .transpose()
+}
+
+/// The blocking edges of `heap_id`: each blocked item with the item it waits for, with a locking read (`FOR SHARE` on
+/// MySQL and Postgres) like [`find_item_summary_locking`], so a check that follows chains after
+/// [`crate::heaps::lock_heap`] sees writes that committed while it waited for the lock.
+///
+/// `blocked_by_item_id` is set only while an item is blocked, so the edges are exactly the ones a chain follows.
+/// There is one row per blocked non-closed item of the heap, which the heap's open-item limit bounds; if heaps grow
+/// far beyond that, walk the chain with a recursive query instead.
+pub async fn list_blocking_edges_locking(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+) -> Result<HashMap<ItemId, ItemId>, StoreError> {
+    let rows = items::Entity::find()
+        .select_only()
+        .columns([items::Column::Id, items::Column::BlockedByItemId])
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::BlockedByItemId.is_not_null())
+        .lock_shared()
+        .into_tuple::<(String, String)>()
+        .all(db)
+        .await?;
+    rows.iter()
+        .map(|(id, blocker)| {
+            let read = RowReader { table: TABLE, id };
+            Ok((
+                ItemId::from_uuid(read.uuid(id)?),
+                ItemId::from_uuid(read.uuid(blocker)?),
+            ))
+        })
+        .collect()
 }
 
 /// The items of `heap_id` that wait for `blocker`, with locking reads (`FOR SHARE` on MySQL and Postgres) like
@@ -308,7 +340,9 @@ pub async fn list_items_made_from(
     Ok(items)
 }
 
-/// Every item of `heap_id` in one of `states`, oldest first.
+/// Every item of `heap_id` in one of `states`, oldest first, without their descriptions (`description` is `None`):
+/// lists show none, so a heap's read stays small whatever the descriptions hold. A caller that writes an item reads
+/// it again with [`find_item_locking`], never writes back one of these.
 pub async fn list_items_in_states(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
@@ -328,13 +362,22 @@ pub async fn list_items_in_states_locking(
     read_items_in_states(db, heap_id, states, true).await
 }
 
+/// Every column of `items` but `description`, which is selected as `NULL` under its own alias so a row still decodes
+/// into [`items::Model`].
+fn find_without_description() -> Select<items::Entity> {
+    items::Entity::find()
+        .select_only()
+        .columns(items::Column::iter().filter(|column| !matches!(column, items::Column::Description)))
+        .column_as(Expr::cust("NULL"), "description")
+}
+
 async fn read_items_in_states(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     states: &[StateKind],
     lock: bool,
 ) -> Result<Vec<Item>, StoreError> {
-    let query = items::Entity::find()
+    let query = find_without_description()
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
         .order_by_asc(items::Column::CreatedAt)
@@ -348,6 +391,18 @@ async fn read_items_in_states(
     attach_tags(db, &mut items).await?;
     attach_values(db, &mut items).await?;
     Ok(items)
+}
+
+/// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`]. A locking
+/// read (`FOR SHARE` on MySQL and Postgres), so a write that calls it after [`crate::heaps::lock_heap`] counts the
+/// latest committed rows, not the snapshot an earlier plain read fixed on MySQL, and the cap on a heap's items holds.
+pub async fn count_non_closed_items_locking(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
+    Ok(items::Entity::find()
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::State.is_in(StateKind::OPEN.iter().map(|s| s.code())))
+        .lock_shared()
+        .count(db)
+        .await?)
 }
 
 /// How many items each of `heap_ids` has in one of `states`, in one query per [`IN_LIST_CHUNK`] heaps. Heaps with
@@ -398,9 +453,11 @@ pub async fn list_closed_items(
     list_closed_items_of_heaps(db, &[heap_id], after, limit).await
 }
 
-/// Up to `limit` closed items of `heap_ids` together, most recently closed first, starting after `after`.
+/// Up to `limit` closed items of `heap_ids` together, most recently closed first, starting after `after`, without
+/// their descriptions, like [`list_items_in_states`].
 ///
-/// `heap_ids` go in one `IN` list, as [`search_items`] puts them.
+/// `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order and `limit`, and
+/// the rows merged in that order.
 pub async fn list_closed_items_of_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
@@ -410,42 +467,52 @@ pub async fn list_closed_items_of_heaps(
     if heap_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut query = items::Entity::find()
-        .filter(items::Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
-        .filter(items::Column::ClosedAt.is_not_null());
-    if let Some(cursor) = after {
-        let closed_at = cursor.closed_at.as_millis();
-        query = query.filter(
-            Condition::any().add(items::Column::ClosedAt.lt(closed_at)).add(
-                Condition::all()
-                    .add(items::Column::ClosedAt.eq(closed_at))
-                    .add(items::Column::Id.lt(id_to_db(cursor.id.as_uuid()))),
-            ),
-        );
+    let mut items = Vec::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let mut query = find_without_description()
+            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(items::Column::ClosedAt.is_not_null());
+        if let Some(cursor) = after {
+            let closed_at = cursor.closed_at.as_millis();
+            query = query.filter(
+                Condition::any().add(items::Column::ClosedAt.lt(closed_at)).add(
+                    Condition::all()
+                        .add(items::Column::ClosedAt.eq(closed_at))
+                        .add(items::Column::Id.lt(id_to_db(cursor.id.as_uuid()))),
+                ),
+            );
+        }
+        let rows = query
+            .order_by_desc(items::Column::ClosedAt)
+            .order_by_desc(items::Column::Id)
+            .limit(limit)
+            .all(db)
+            .await?;
+        for row in rows {
+            items.push(to_item(row)?);
+        }
     }
-    let mut items = query
-        .order_by_desc(items::Column::ClosedAt)
-        .order_by_desc(items::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect::<Result<Vec<_>, _>>()?;
+    items.sort_by(|a, b| {
+        b.state
+            .closed_at()
+            .cmp(&a.state.closed_at())
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     attach_tags(db, &mut items).await?;
     attach_values(db, &mut items).await?;
     Ok(items)
 }
 
-/// Up to `limit` items of `heap_ids`, in any state and without their tags and values, whose title contains `text`
-/// ignoring case, or whose key is `key`. The item with `key` comes first; then open items, newest created first; then
+/// Up to `limit` items of `heap_ids`, in any state and without their descriptions, tags and values, whose title
+/// contains `text` ignoring case, or whose key is `key`. The item with `key` comes first; then open items, newest created first; then
 /// closed ones, most recently closed first.
 ///
 /// The match is `LOWER(title) LIKE LOWER(pattern)`, which scans the heaps' items (the `heap_id` indexes only narrow it
 /// to them) and folds case as the database's `LOWER` does: Unicode on Postgres and MySQL, ASCII only on SQLite; on MySQL the column's collation also ignores accents. It
 /// holds while a person sees thousands of items at most; after that it moves to per-database full-text indexes.
-/// `heap_ids` go in one `IN` list, which holds while a person views far fewer heaps than a backend's bound-parameter
-/// limit; chunk it when that stops being true.
+/// `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order and `limit`, and
+/// the rows merged in that order.
 pub async fn search_items(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
@@ -465,27 +532,41 @@ pub async fn search_items(
     if let Some(key) = key {
         matches = matches.add(items::Column::Key.eq(key.as_str()));
     }
-    let mut query = items::Entity::find()
-        .filter(items::Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
-        .filter(matches);
-    if let Some(key) = key {
-        query = query.order_by_asc(Into::<Expr>::into(
-            Expr::case(items::Column::Key.eq(key.as_str()), 0).finally(1),
-        ));
+    let mut found = Vec::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let mut query = find_without_description()
+            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(matches.clone());
+        if let Some(key) = key {
+            query = query.order_by_asc(Into::<Expr>::into(
+                Expr::case(items::Column::Key.eq(key.as_str()), 0).finally(1),
+            ));
+        }
+        let rows = query
+            .order_by_asc(Into::<Expr>::into(
+                Expr::case(Expr::col(items::Column::ClosedAt).is_null(), 0).finally(1),
+            ))
+            .order_by(items::Column::ClosedAt, Order::Desc)
+            .order_by_desc(items::Column::CreatedAt)
+            .order_by_desc(items::Column::Id)
+            .limit(limit)
+            .all(db)
+            .await?;
+        for row in rows {
+            found.push(to_item(row)?);
+        }
     }
-    query
-        .order_by_asc(Into::<Expr>::into(
-            Expr::case(Expr::col(items::Column::ClosedAt).is_null(), 0).finally(1),
-        ))
-        .order_by(items::Column::ClosedAt, Order::Desc)
-        .order_by_desc(items::Column::CreatedAt)
-        .order_by_desc(items::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect()
+    found.sort_by(|a, b| {
+        let not_key = |item: &Item| key.is_none_or(|key| item.key != key);
+        not_key(a)
+            .cmp(&not_key(b))
+            .then_with(|| a.state.closed_at().is_some().cmp(&b.state.closed_at().is_some()))
+            .then_with(|| b.state.closed_at().cmp(&a.state.closed_at()))
+            .then_with(|| b.created_at.cmp(&a.created_at))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    found.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    Ok(found)
 }
 
 /// `text` as a `LIKE` pattern that contains it, with `!` as the escape character, so `%`, `_` and `!` in `text` match
@@ -884,4 +965,20 @@ fn to_item(row: items::Model) -> Result<Item, StoreError> {
         placement,
         version: read.version(row.version)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+    use sea_orm::{DbBackend, QueryTrait};
+
+    use super::*;
+
+    #[gtest]
+    fn the_list_read_does_not_select_the_description_column() {
+        let sql = find_without_description().build(DbBackend::Sqlite).to_string();
+
+        expect_that!(sql, contains_substring("NULL AS \"description\""));
+        expect_that!(sql, not(contains_substring("\"items\".\"description\"")));
+    }
 }

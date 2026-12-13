@@ -35,7 +35,8 @@ What it is not:
   notified (Notifications).
 - **Not a model host.** It runs no models. It drives an agent command-line tool the person already has, on their own
   machine.
-- **Not a wiki.** A heap's context is short and points at where the knowledge lives.
+- **Not a wiki.** A heap's context is short and points at where the knowledge lives. Documents belong to items and
+  are there to be reviewed, not kept up to date.
 - **Not a team project tracker.** No assignees, sprints or boards. Its one report is what agents cost and how
   items came and went over time.
 - **Not a chat.** A question belongs to an item and stays with it.
@@ -92,10 +93,16 @@ What it is not:
    team is theirs alone: it holds as many heaps as they like, but it can't be shared. Anything shared lives in
    another team.
 4. A team owns its heaps, and can have more than one, and its own tags, used in all of them (Tags §2).
+   Every team has one root heap, named after the team and made with it (a personal team's is "Personal"); renaming
+   the team renames it. Every other heap of the team sits under the root.
 5. A heap belongs to exactly one team, and only that team's members can access it. Everyone in the team sees the
-   same items and ranking in its heaps, and can add and edit items.
+   same items and ranking in its heaps, and can add and edit items, but for an item another member's agent has
+   (The agent loop §6).
 6. Users join a team in two ways: an admin picks an existing user, who is added directly, or the person comes
    through one of the team's invite links (Invite links). A group-managed team takes neither (Group-managed teams §1).
+   A member can leave and block that team from adding them again, and lift the block later; joining through the
+   team's invite link lifts it too. A person an admin added directly is told in the app, under a bell, the next time
+   they open it.
 7. A team admin can make any other member an admin, remove admin rights from another admin, and remove another admin
    from the team.
 8. A team always has at least one admin. The last admin can't leave, be demoted or be removed until another member
@@ -123,7 +130,9 @@ What it is not:
    stay.
 4. A person joins through a working link as a member, never as an admin: a signed-in user by confirming, and a
    person without an account by creating one, whether registration is open or closed.
-5. A person an admin removed from the team can't come back through a link made before the removal.
+5. A person an admin removed from the team can't come back through a link made before the removal, under their
+   own account or a new one: removing a member revokes every working link of the team. Leaving by choice revokes
+   none.
 6. Links are never deleted. Making one, revoking one and each join through one are in the audit log.
 
 ## Heaps
@@ -136,10 +145,15 @@ What it is not:
    belong to. This is deliberate.
 5. A heap has a context: text that says what the project is, points at where its knowledge lives, such as a
    repository or a wiki, and says where its work is reviewed and what finishing a piece means. Upheap stores the
-   pointers and doesn't fetch what they point at.
+   pointers and doesn't fetch what they point at, except a heap mirrored to Jira: Upheap sends its items there and
+   reads back what people write on them, comments and edits to the description (Mirroring to Jira).
 6. Each person orders their own heaps: a priority they give each heap, theirs alone, decides how its items compare
    with their other heaps' wherever several heaps are shown together (all their items, what waits for them, and the
    agents' queue). Teammates in a shared heap each have their own.
+7. A heap can sit under another heap of the same team, at any depth, to group related heaps. Each heap keeps its own
+   list, ranking, tags and parameters. A person can choose to see a heap's list together with the items of the
+   heaps directly under it, merged by their own heap priorities (§6); it is off unless they ask for it. Every heap
+   but the team's root sits under one (Teams §4).
 
 ## Items
 
@@ -193,7 +207,8 @@ What it is not:
 
 1. A question is attached to an item, and is either a question to answer or a request to do something. An agent or
    a person can attach one. It can offer choices to pick from, and is replied to with the choices picked and a
-   comment.
+   comment. A question can point at one of the item's documents. A document review is a question about one version
+   of a document, answered on the document's page.
 2. An item with an open question waits for the person. An agent never picks it up.
 3. The person can see everything that waits for them, across their heaps, in one place.
 4. Answering a question, or saying a request is done or can't be done, closes it. When an item's last open
@@ -207,7 +222,8 @@ What it is not:
 3. An item the person asked about notifies them when something starts waiting for them on it: a question, a
    request, a stuck agent or a gone blocker. What merely changed never notifies.
 4. A notification says what waits and links to it. Acting on it happens in Upheap.
-5. Notifications go by mail, so a server without mail sends none.
+5. Notifications go by mail, so a server without mail sends none. The list under the bell in the app (Teams §6)
+   is separate: it shows only in the app and is never sent.
 
 ## Working with agents
 
@@ -221,38 +237,64 @@ What it is not:
 3. The person sends an item on by telling the agent to go one stable state further, a note straight to a defined
    task, or all the way to done.
 4. A heap can be set so agents prepare what's added without being asked: each new item is taken one stable state
-   forward, or to a defined task when it is that clear. Preparing never includes doing a defined task; that always needs the person's word.
-5. Outside those two cases an agent never picks an item up. At any moment an item is with the person or with an
-   agent, and the list shows which.
+   forward, or to a defined task when it is that clear, by the agent of the person who added it. Preparing never includes doing a defined task; that always needs the person's word.
+5. Outside those two cases an agent never picks an item up. At any moment an item is with people or with one
+   person's agent, and the list shows which, and whose.
 6. An agent refines and does: it fills in context, turns a note into tasks, asks, adds steps, and does the work,
-   ticking the steps as it goes.
-7. An agent that makes several tasks says which block which. A blocked task is never given to an agent.
+   ticking the steps as it goes. It works from its heap's context and the contexts of the heaps above it, so what
+   holds for a whole tree of heaps is written once, at its top.
+7. An agent that makes several tasks says which block which. A blocked task is never given to an agent. It can be
+   sent while blocked: the agent holds it and takes it on its own once it is unblocked, so the person needn't come
+   back to send it when its blocker is done.
 8. Nothing reaches the person unless they look, or asked to be notified (Notifications): a question, a finished
-   task and an agent's progress all wait in Upheap. The person can see what agents have done across their heaps as one short history of results.
+   task and an agent's progress all wait in Upheap. The person can see what their agent has done across their
+   heaps as one short history of results. Notifications in the app wait under the bell until the person marks them
+   seen.
 
 ## Review
 
 1. An agent never marks its own work done. It asks for a review: a request on the task with a link to where the
    work is, such as a pull request or a document.
 2. The person reviews where the work lives, and replies in Upheap: approved, or changes asked. Their comments stay
-   where the work is.
+   where the work is: on a pull request, on the pull request; on an Upheap document, on the document, where the
+   review is answered too, with Approve or Request changes beside the comments.
 3. Changes asked sends the task back to the agent, which changes the work and asks again. There is no limit on
    rounds.
 4. A task can need several reviews, as when one change lands as several pull requests. When the agent has nothing
    left to do on it and every review it asked for is approved, it proposes closing, and the task is done when the
    person agrees. Work with nothing to review is closed the same way, from the proposal alone.
 
+## Documents
+
+1. An agent or a person publishes a document to an item, from the command line, and gets a link to it. Everyone who
+   can see the heap reads it in the web app, and the item lists its documents.
+2. A published version never changes. A change is the document's next version, and every earlier version stays
+   readable.
+3. Anyone in the heap's team comments on a document, on one of its blocks or on the whole of it, and replies in
+   threads. A comment stays with the version it was made on, and shows on later versions where its block is
+   unchanged. Comments are never changed or deleted.
+4. While an agent has the item, only the person whose agent it is, and that agent, publish to it and comment on its
+   documents, as for the rest of the item (The agent loop §6).
+5. A document carries Mermaid diagrams, charts drawn from data, images, and mockups and widgets in HTML, drawn live in a sandbox, in the web app. Nothing a document carries runs as the reader or in the app.
+
 ## The agent loop
 
-1. The command-line client gives the next item for an agent by rules alone: the heaps' ranking, limited to items an
-   agent may pick up that aren't blocked and don't wait for the person. The same state gives the same answer, and
+1. The command-line client gives the next item for a person's agent by rules alone: the heaps' ranking, limited to
+   items handed to that person's agent (§5) that aren't blocked and don't wait for them. The same state gives the same answer, and
    no model is asked.
 2. It reads and writes everything an agent needs: both contexts, checklists, questions, and the moves between
    kinds.
 3. It runs the loop on the person's machine: finds what's next, starts the agent tool the person named with the
    item and its contexts, and waits when there is nothing or everything waits for the person.
-4. The person says which heaps it may work in, and it touches no other. A heap an agent makes out of an item in
-   one of those heaps is included.
+4. The person says which heaps their agent takes work from, and it takes work from no other. A heap made out of an
+   item in one of those heaps is included, and so are the heaps made below it.
+5. An item sent to an agent goes to the agent of the person who sent it, whoever wrote or edited it before. No
+   other person's loop ever takes it.
+6. From the send until the agent's turn ends, only the person whose agent has the item, and that agent, change it:
+   its context, steps, fields and state, its comments, its documents and their comments, and the replies to its
+   questions. Everyone else in the team can still read all of it.
+7. Any member who may send an item can take it back from anyone's agent. That ends the turn and opens the item to
+   everyone, and what the agent changed stays.
 
 ## Custom parameters
 
@@ -352,7 +394,9 @@ The main view and the answer to "what should I work on?"
 3. Tags can be renamed and their descriptions edited, but not deleted. A tag can be taken off an item, which is
    recorded in the audit log like any other item edit.
 4. Heaps are archived instead of removed, by an admin. An archived heap is read-only and keeps its audit history,
-   and an admin can unarchive it.
+   and an admin can unarchive it. Archiving a heap with heaps under it archives them with it, after the admin
+   confirms; unarchiving it brings back the ones that went with it, and leaves any archived earlier on their own. A
+   team's root heap can't be archived.
 5. Custom parameters and their options are archived instead of removed:
    - Archiving an option requires the admin to pick a replacement option. Items in a non-terminal state (open, in
      progress, blocked) switch to the replacement. Items in a terminal state (done, won't do) keep the archived
@@ -368,25 +412,34 @@ The main view and the answer to "what should I work on?"
 | Register and create teams | ✓ | ✓ |
 | List own teams and heaps | ✓ | ✓ |
 | Leave a team | ✓ | ✓ (not the last admin) |
-| Add and edit items | ✓ | ✓ |
+| Leave a team and block it from adding you again (as for leaving); lift the block | ✓ | ✓ |
+| Add and edit items (not one another member's agent has) | ✓ | ✓ |
 | Add and edit tags, a heap's and the team's, and make a heap tag a team tag | ✓ | ✓ |
-| Edit a heap's context | ✓ | ✓ |
-| Send an item to an agent, take it back, answer a question | ✓ | ✓ |
+| Send an item to their own agent, take one back from anyone's, answer a question | ✓ | ✓ |
+| Edit a heap's context and links, which agents read as their instructions and with them | | ✓ |
 | Set a heap so agents prepare what's added | | ✓ |
 | Rename the team | | ✓ |
 | Join a team through a working invite link | ✓ | ✓ |
 | Add users to the team and remove them (a group-managed team: only remove) | | ✓ |
 | Make, see and revoke the team's invite links (not on a group-managed team) | | ✓ |
 | Make a member an admin, demote an admin | | ✓ |
-| Create, rename, archive and unarchive heaps | | ✓ |
+| Create, rename, archive and unarchive heaps, and set which heap one sits under | | ✓ |
 | Configure a heap's ranking: its weights, tag order, parameters and options, and which of the team's parameters it uses | | ✓ |
 | Define the team's parameters and options | | ✓ |
+| Link a heap to a Jira epic, unlink it, and push it now (only the Jira owner the operator named, who is an admin of the heap) | | ✓ |
 | Archive parameters and options | | ✓ |
+
+## Mirroring to Jira
+
+1. A person can mirror a heap to a Jira Cloud epic, with the Jira account the operator set up for them, so others see
+   the work there.
+2. Upheap stays where the work is planned: the mirror carries each item to Jira and keeps it current, and brings back
+   only new comments and edits to the description.
 
 ## Audit log
 
 1. Every action by a user or an admin is recorded in an audit log.
-2. Each entry shows who made the change and what changed. A change the provider's groups made says so.
+2. Each entry shows who made the change and what changed. A change the provider's groups made says so. A change the Jira mirror brought back says so.
 3. Entries can't be edited or deleted, and they are kept forever.
 4. Users see audit entries on the page where the action happens, for every kind of action they are allowed to do. For
    example, every member sees item and tag changes on the heap page, and only admins see team membership changes and

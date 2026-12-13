@@ -81,3 +81,20 @@ test("a note splits into a heap", async ({ page }) => {
   await became.getByRole("link", { name: "“Side project”" }).click();
   await expect(row(page, "Think about names")).toBeVisible();
 });
+
+test("a note splits into a heap under the note's heap", async ({ page, heapPath }) => {
+  await addItem(page, "Start a side project");
+  await openItem(page, "Start a side project");
+  const dialog = await openSplit(page, "Start a side project");
+
+  await dialog.getByRole("radio", { name: "A heap", exact: true }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("Side project");
+  await dialog.getByRole("checkbox", { name: /^Put it under / }).check();
+  await fillRow(dialog, 1, "Think about names", "Idea", "Start new");
+  await dialog.getByRole("button", { name: "Make the heap and 1 item" }).click();
+
+  await expect(page.getByText("“Start a side project” became a heap.")).toBeVisible();
+  await itemPane(page).getByRole("region", { name: "Became" }).getByRole("link", { name: "“Side project”" }).click();
+  const path = page.getByRole("navigation", { name: "Parent heaps" });
+  await expect(path.getByRole("link")).toHaveAttribute("href", heapPath);
+});

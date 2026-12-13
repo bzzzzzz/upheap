@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key, lines_with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -101,7 +101,7 @@ async fn item_list_filters_by_agent_state_and_turn_target() -> Result<()> {
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{sent}/turn"),
-            Some(json!({ "reach": "one" })),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
         )
         .await?;
     let cli = cli_in_heap(&server, &ada).await?;
@@ -126,17 +126,19 @@ async fn item_list_filters_by_agent_state_and_turn_target() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn item_list_text_narrows_by_title_and_description() -> Result<()> {
+async fn item_list_text_narrows_by_title_only() -> Result<()> {
     let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
+    let (ada, _) = ada_with_items(&server).await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
+    // The word is only in the first item's description, which lists don't carry.
     let by_description = cli.run(&["item", "list", "-q", "EXPIRE"]).await;
     let by_title = cli.run(&["item", "list", "wiki"]).await;
     let nothing = cli.run(&["item", "list", "nothing like this"]).await;
     let with_json = cli.run(&["item", "list", "--json", "wiki"]).await;
 
-    expect_that!(by_description.stdout, eq(&format!("{}\n", key(&items[0])?)));
+    expect_that!(by_description.exited(0), eq(true));
+    expect_that!(by_description.stdout, eq(""));
     expect_that!(by_title.stdout.lines().count(), eq(1));
     expect_that!(by_title.stdout, contains_substring("Tidy the wiki"));
     expect_that!(
@@ -225,7 +227,7 @@ async fn ada_with_marked_items(server: &TestServer) -> Result<(common::TestUser,
             &ada,
             "POST",
             &format!("/teams/ada/heaps/personal/items/{sent}/turn"),
-            Some(json!({ "reach": "all_the_way" })),
+            Some(json!({ "accept_heap": true, "reach": "all_the_way" })),
         )
         .await?;
     Ok((ada, task, sent))
@@ -263,7 +265,7 @@ async fn item_list_rows_show_the_kind_the_steps_and_who_the_item_waits_for() -> 
         expect_that!(
             sent_line,
             contains_regex(format!(
-                "{sent}  .*Note  Write the migration guide +Open · with an agent +L/M"
+                "{sent}  .*Note  Write the migration guide +Open · with Ada's agent +L/M"
             )),
             "{form}"
         );
@@ -545,6 +547,57 @@ async fn ada_with_two_heaps(server: &TestServer) -> Result<(common::TestUser, Ve
         })
         .collect();
     Ok((ada, names))
+}
+
+/// Ada's heap with her items, and an `ada/ops` heap under it with one item.
+async fn ada_with_a_child_heap(server: &TestServer) -> Result<(common::TestUser, Vec<Value>, Value)> {
+    let (ada, items) = ada_with_items(server).await?;
+    let parent = server.send(&ada, "GET", "/teams/ada/heaps/personal", None).await?;
+    server
+        .send(
+            &ada,
+            "POST",
+            "/teams/ada/heaps",
+            Some(json!({ "name": "Ops", "parent_id": parent["id"] })),
+        )
+        .await?;
+    let child_item = server
+        .add_item(
+            &ada,
+            "ada/ops",
+            json!({ "title": "Patch the hosts", "need": "critical" }),
+        )
+        .await?;
+    Ok((ada, items, child_item))
+}
+
+#[gtest]
+#[tokio::test]
+async fn item_list_children_direct_merges_the_child_heaps_items_and_labels_them() -> Result<()> {
+    // Arrange
+    let server = TestServer::start().await?;
+    let (ada, items, child_item) = ada_with_a_child_heap(&server).await?;
+    let cli = cli_in_heap(&server, &ada).await?;
+
+    // Act
+    let own = cli.run(&["item", "list"]).await;
+    let merged = cli.run(&["item", "list", "--children", "direct"]).await;
+    let quiet = cli.run(&["item", "list", "--children", "direct", "-q"]).await;
+
+    // Assert
+    expect_that!(own.stdout, not(contains_substring("Patch the hosts")));
+    let child_line = lines_with(&merged.stdout, "Patch the hosts");
+    expect_that!(child_line, len(eq(1)));
+    expect_that!(child_line[0], contains_substring("ada/ops"));
+    let own_line = lines_with(&merged.stdout, "Tidy the wiki");
+    expect_that!(own_line, len(eq(1)));
+    expect_that!(own_line[0], not(contains_substring("ada/ops")));
+    let names: Vec<&str> = quiet.stdout.lines().collect();
+    expect_that!(names, len(eq(items.len() + 1)));
+    expect_that!(names, contains(eq(&format!("ada/ops/{}", key(&child_item)?))));
+    expect_that!(names, contains(eq(&key(&items[0])?)));
+    expect_that!(merged.exited(0), eq(true));
+    Ok(())
 }
 
 #[gtest]

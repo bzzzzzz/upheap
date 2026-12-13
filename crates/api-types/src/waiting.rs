@@ -8,7 +8,8 @@ use crate::common::{BlockerGoneDto, ItemActionDto, ItemRefDto, KindDto, Question
 use crate::turns::{GoalDto, TurnDto};
 
 /// What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
-/// blocked item whose blocker is gone, in their active heaps, most important first.
+/// blocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone
+/// else holds waits for them, and is left out.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Waiting)]
 pub struct WaitingDto {
@@ -19,6 +20,12 @@ pub struct WaitingDto {
     /// question's number.
     /// Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first.
     pub rows: Vec<WaitingRowDto>,
+    /// How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub heaps_left_out: u32,
 }
 
 /// What kind of thing waits. More kinds can join.

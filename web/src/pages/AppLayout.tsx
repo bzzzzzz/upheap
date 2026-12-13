@@ -37,8 +37,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import type { HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
-import { useHeap, useSetHeapArchived } from "../api/queries/heaps";
-import { usePolledMe, useWaiting } from "../api/queries/me";
+import { useHeap } from "../api/queries/heaps";
+import { useMe, usePolledMe, useWaiting } from "../api/queries/me";
+import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { AddItemDialog, OVERLAY } from "../components/AddItem";
 import { FindPalette } from "../components/FindPalette";
 import { Kbd, MAC, WIDE_HINT } from "../components/Kbd";
@@ -46,9 +47,12 @@ import { KeysHelp } from "../components/KeysHelp";
 import { ConnectionBanner } from "../components/ConnectionBanner";
 import { readRecentHeaps, recordRecentHeap } from "../components/heapSwitcherStorage";
 import { acrossLabel, useAcrossHeaps } from "../components/acrossHeaps";
+import { HeapContextLink } from "../components/HeapContextLink";
+import { HeapPath } from "../components/HeapPath";
 import { HeapSwitcher, openItemCount } from "../components/HeapSwitcher";
 import { useListSearch, ListSearchProvider } from "../components/listSearch";
 import { Logo } from "../components/Logo";
+import { NotificationsBell } from "../components/NotificationsBell";
 import { useKeyboardInset, usePhoneTabsHeight } from "../components/media";
 import { ProblemText } from "../components/ProblemText";
 import { Sheet, sheetRowClass } from "../components/Sheet";
@@ -148,6 +152,7 @@ export function AppLayout() {
               {me && <PhoneTopBar me={me} heapRef={shellHeap} onFind={openFind} />}
               {/* On a phone, room at the bottom for the tabs. */}
               <div className="mx-auto max-w-3xl px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-24 lg:mx-0 lg:max-w-none lg:has-[[data-item-pane]]:pr-0 lg:pointer-fine:has-[[data-hint-bar]]:flex lg:pointer-fine:has-[[data-hint-bar]]:flex-1 lg:pointer-fine:has-[[data-hint-bar]]:flex-col lg:pointer-fine:has-[[data-hint-bar]]:pb-0">
+                {me && heapRef && <HeapPath me={me} heapRef={heapRef} />}
                 {heapRef && <ArchivedNotice key={`${heapRef.team}/${heapRef.heap}`} heapRef={heapRef} />}
                 <Outlet />
               </div>
@@ -354,9 +359,17 @@ function Sidebar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined
       <div className="hidden items-center gap-2 px-3 font-semibold tracking-tight lg:flex">
         <Logo className="size-5 text-accent" />
         Upheap
+        <NotificationsBell
+          placement="bottom start"
+          iconClass="size-4"
+          className="-my-1 -mr-2 ml-auto flex size-8 items-center justify-center rounded-lg font-normal text-ink-soft outline-none hover:bg-line/60 hover:text-ink"
+        />
       </div>
 
       <div className="flex flex-col gap-1 lg:gap-0.5 lg:border-b lg:border-line lg:pb-4">
+        <div className="lg:hidden">
+          <NotificationsBell placement="end top" iconClass="size-5" label="Alerts" className={navItemClass} />
+        </div>
         <button
           type="button"
           onClick={onFind}
@@ -455,7 +468,7 @@ function Sidebar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined
   );
 }
 
-/** The heap name on a phone, which switches heap, then Find and Select at the end. */
+/** The heap name on a phone, which switches heap, then on the list the heap's context, then Find and Select at the end. */
 function PhoneTopBar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined; onFind: () => void }) {
   const { heap } = useShellLinks(me, heapRef);
   const team = titleTeam(me, heapRef);
@@ -480,7 +493,14 @@ function PhoneTopBar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undef
           </button>
         )}
       </HeapSwitcher>
+      {/* Only for a heap that is there, so a heap not found offers no link to its settings. */}
+      {heap && <PhoneContextLink heapRef={heapRef} />}
       <div className="ml-auto flex shrink-0 items-center">
+        <NotificationsBell
+          placement="bottom end"
+          iconClass="size-5"
+          className="flex size-11 items-center justify-center rounded-lg text-ink-soft"
+        />
         <button
           type="button"
           onClick={onFind}
@@ -517,6 +537,18 @@ function PhoneBack({ me }: { me: Me }) {
     >
       <ChevronLeft aria-hidden="true" className="size-6" />
     </button>
+  );
+}
+
+/** The heap's context, after the heap name on the phone's top bar, on the heap's list (ux.md, Layout). */
+function PhoneContextLink({ heapRef }: { heapRef: HeapRef | undefined }) {
+  const onList = useMatch({ from: "/app/teams/$team/heaps/$heap", shouldThrow: false }) !== undefined;
+  if (!onList || !heapRef) return null;
+  return (
+    <HeapContextLink
+      heapRef={heapRef}
+      className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none focus-visible:outline-2 focus-visible:outline-accent"
+    />
   );
 }
 
@@ -684,8 +716,10 @@ function MoreSheet({
 /** Says when the heap is read-only, and lets admins unarchive it. */
 function ArchivedNotice({ heapRef }: { heapRef: HeapRef }) {
   const { data: heap } = useHeap(heapRef);
-  const setArchived = useSetHeapArchived(heapRef.team);
+  const { data: me } = useMe();
+  const { unarchive, mutation: setArchived } = useArchiveHeap(heapRef.team);
   if (!heap || heap.archived_at === null) return null;
+  const parentFirst = archivedParent(me, heapRef.team, heap);
 
   return (
     <div
@@ -693,18 +727,31 @@ function ArchivedNotice({ heapRef }: { heapRef: HeapRef }) {
       className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-2 text-sm text-accent-ink"
     >
       This heap is archived and read-only.
-      {heap.allowed_actions.includes("unarchive") && (
-        <button
-          type="button"
-          disabled={setArchived.isPending}
-          aria-busy={setArchived.isPending || undefined}
-          onClick={() => setArchived.mutate({ heap, archived: false })}
-          className="inline-flex items-center gap-2 font-medium underline disabled:not-aria-busy:opacity-50"
-        >
-          <Saving pending={setArchived.isPending} />
-          Unarchive
-        </button>
-      )}
+      {heap.allowed_actions.includes("unarchive") &&
+        (parentFirst ? (
+          <span>
+            Unarchive{" "}
+            <Link
+              to="/teams/$team/heaps/$heap"
+              params={{ team: heapRef.team, heap: parentFirst.slug }}
+              className="font-medium underline"
+            >
+              {parentFirst.name}
+            </Link>{" "}
+            first.
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={setArchived.isPending}
+            aria-busy={setArchived.isPending || undefined}
+            onClick={() => unarchive(heap)}
+            className="inline-flex items-center gap-2 font-medium underline disabled:not-aria-busy:opacity-50"
+          >
+            <Saving pending={setArchived.isPending} />
+            Unarchive
+          </button>
+        ))}
       <ProblemText error={setArchived.error} />
     </div>
   );

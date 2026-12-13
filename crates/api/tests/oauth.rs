@@ -9,18 +9,6 @@ use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-async fn refresh(app: &TestApp, refresh_token: &str) -> Result<TestResponse> {
-    app.post_form(
-        "/api/v1/oauth/token",
-        &[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", CLI_CLIENT),
-        ],
-    )
-    .await
-}
-
 async fn revoke(app: &TestApp, token: &str) -> Result<TestResponse> {
     app.post_form("/api/v1/oauth/revoke", &[("token", token), ("client_id", CLI_CLIENT)])
         .await
@@ -84,7 +72,7 @@ async fn the_cli_signs_in_reads_with_its_token_and_rotates_it() -> Result<()> {
     let access = text(&tokens.body["access_token"]);
     let refresh_token = text(&tokens.body["refresh_token"]);
     let me = app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
-    let refreshed = refresh(&app, &refresh_token).await?;
+    let refreshed = app.refresh(&refresh_token).await?;
     let new_access = text(&refreshed.body["access_token"]);
     let me_after_refresh = app.send_bearer(Method::GET, "/api/v1/me", &new_access, None).await?;
 
@@ -113,17 +101,17 @@ async fn a_reused_refresh_token_revokes_every_token_of_its_sign_in() -> Result<(
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
     let (first_access, first_refresh) = app.sign_in_cli(&session).await?;
-    let refreshed = refresh(&app, &first_refresh).await?;
+    let refreshed = app.refresh(&first_refresh).await?;
     let (second_access, second_refresh) = (
         text(&refreshed.body["access_token"]),
         text(&refreshed.body["refresh_token"]),
     );
 
     // Act
-    let reused = refresh(&app, &first_refresh).await?;
+    let reused = app.refresh(&first_refresh).await?;
     let first_me = app.send_bearer(Method::GET, "/api/v1/me", &first_access, None).await?;
     let second_me = app.send_bearer(Method::GET, "/api/v1/me", &second_access, None).await?;
-    let second_refreshed = refresh(&app, &second_refresh).await?;
+    let second_refreshed = app.refresh(&second_refresh).await?;
 
     // Assert
     expect_that!(reused.status, eq(StatusCode::BAD_REQUEST));
@@ -160,8 +148,8 @@ async fn revoking_either_token_ends_the_sign_in() -> Result<()> {
     let again = revoke(&app, &refresh_token).await?;
     let by_access = revoke(&app, &other_access).await?;
     let me = app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
-    let refreshed = refresh(&app, &refresh_token).await?;
-    let other_refreshed = refresh(&app, &other_refresh).await?;
+    let refreshed = app.refresh(&refresh_token).await?;
+    let other_refreshed = app.refresh(&other_refresh).await?;
 
     // Assert
     expect_that!(revoked.status, eq(StatusCode::OK));
@@ -286,7 +274,7 @@ async fn a_code_reused_after_its_lifetime_is_refused_and_revokes_nothing() -> Re
     let me = app
         .send_bearer(Method::GET, "/api/v1/me", &text(&first.body["access_token"]), None)
         .await?;
-    let refreshed = refresh(&app, &text(&first.body["refresh_token"])).await?;
+    let refreshed = app.refresh(&text(&first.body["refresh_token"])).await?;
 
     // Assert
     expect_that!(again.status, eq(StatusCode::BAD_REQUEST));
@@ -309,9 +297,9 @@ async fn codes_and_access_tokens_expire() -> Result<()> {
     app.clock.advance(Duration::from_minutes(15));
     let exchanged = app.exchange_code(&stale_code).await?;
     let me = app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
-    let refreshed = refresh(&app, &refresh_token).await?;
+    let refreshed = app.refresh(&refresh_token).await?;
     app.clock.advance(Duration::from_days(31));
-    let refreshed_late = refresh(&app, &text(&refreshed.body["refresh_token"])).await?;
+    let refreshed_late = app.refresh(&text(&refreshed.body["refresh_token"])).await?;
 
     // Assert
     expect_that!(exchanged.body["error"], eq(&json!("invalid_grant")));
@@ -348,7 +336,7 @@ async fn an_exchange_removes_codes_and_sign_ins_that_ended_a_day_ago() -> Result
     expect_that!(app.count_rows("oauth_auth_codes").await?, eq(1));
     expect_that!(app.count_rows("oauth_token_families").await?, eq(2));
     expect_that!(app.count_rows("oauth_tokens").await?, eq(4));
-    expect_that!(refresh(&app, &c_refresh).await?.status, eq(StatusCode::OK));
+    expect_that!(app.refresh(&c_refresh).await?.status, eq(StatusCode::OK));
     Ok(())
 }
 
@@ -510,7 +498,7 @@ async fn token_requests_are_refused_in_the_rfc_format() -> Result<()> {
             &[("grant_type", "authorization_code"), ("client_id", CLI_CLIENT)],
         )
         .await?;
-    let unknown_refresh = refresh(&app, "not-a-token").await?;
+    let unknown_refresh = app.refresh("not-a-token").await?;
     let json_body = app
         .send_with(
             Method::POST,
@@ -703,7 +691,7 @@ async fn expect_dead(app: &TestApp, tokens: &TestResponse) -> Result<()> {
     let me = app
         .send_bearer(Method::GET, "/api/v1/me", &text(&tokens.body["access_token"]), None)
         .await?;
-    let refreshed = refresh(app, &text(&tokens.body["refresh_token"])).await?;
+    let refreshed = app.refresh(&text(&tokens.body["refresh_token"])).await?;
     expect_that!(me.status, eq(StatusCode::UNAUTHORIZED));
     expect_that!(is_invalid_grant(&refreshed), eq(true), "{}", refreshed.body);
     Ok(())
@@ -744,7 +732,7 @@ async fn of_two_refreshes_with_one_token_at_most_one_wins_and_every_token_ends()
     let (access, refresh_token) = app.sign_in_cli(&session).await?;
 
     // Act
-    let (first, second) = tokio::join!(refresh(&app, &refresh_token), refresh(&app, &refresh_token));
+    let (first, second) = tokio::join!(app.refresh(&refresh_token), app.refresh(&refresh_token));
     let (first, second) = (first?, second?);
     let me = app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
 
@@ -769,7 +757,7 @@ async fn a_revocation_racing_a_refresh_ends_the_new_pair_too() -> Result<()> {
     let (access, refresh_token) = app.sign_in_cli(&session).await?;
 
     // Act
-    let (refreshed, revoked) = tokio::join!(refresh(&app, &refresh_token), revoke(&app, &refresh_token));
+    let (refreshed, revoked) = tokio::join!(app.refresh(&refresh_token), revoke(&app, &refresh_token));
     let (refreshed, revoked) = (refreshed?, revoked?);
     let me = app.send_bearer(Method::GET, "/api/v1/me", &access, None).await?;
 
@@ -978,8 +966,8 @@ async fn ended_and_expired_sign_ins_are_not_listed() -> Result<()> {
 
     // Act
     revoke(&app, &text(&revoked.body["refresh_token"])).await?;
-    refresh(&app, &spent_refresh).await?;
-    refresh(&app, &spent_refresh).await?;
+    app.refresh(&spent_refresh).await?;
+    app.refresh(&spent_refresh).await?;
     let listed = list_sign_ins(&app, &session).await?;
     // Past the refresh token's 30 days, and the session's: sign in to the web app again to look.
     app.clock.advance(Duration::from_days(31));
@@ -1012,7 +1000,7 @@ async fn sign_ins_are_listed_by_last_use_newest_first() -> Result<()> {
 
     // Act: the older one is used again, so it is then the newer by use.
     let before = list_sign_ins(&app, &session).await?;
-    refresh(&app, &text(&old.body["refresh_token"])).await?;
+    app.refresh(&text(&old.body["refresh_token"])).await?;
     let after = list_sign_ins(&app, &session).await?;
 
     // Assert

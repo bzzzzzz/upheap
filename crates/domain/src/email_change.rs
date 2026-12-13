@@ -26,7 +26,7 @@ pub fn confirmation_link_end_from(now: Timestamp) -> Option<Timestamp> {
 pub enum EmailChangeLinkError {
     #[error("This link was already used.")]
     Used,
-    #[error("This link no longer works: a newer one was asked for.")]
+    #[error("This link no longer works: a newer one was asked for, or the account changed since.")]
     Cancelled,
     #[error("This link has ended.")]
     Ended,

@@ -2,7 +2,8 @@
 
 How the web app looks and behaves, at every width: the principles, the core flows, the toolkit, the layout per
 width, each screen, and the rules that settle questions. What the product promises is in [product.md](product.md).
-The mockups live outside the repository, in the "Upheap layouts" canvas; a board is named where this doc relies on one.
+The mockups live outside the repository, as Upheap documents on the items they belong to; this doc records what they
+agreed and doesn't link them.
 
 This is the record of the agreed design: what each screen does, where things sit, and why. Exact copy, sizes,
 timings, routes, icons and keys are the code's (`web/src`); this doc says them only when the value is itself the
@@ -47,7 +48,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
 1. **Sign up and sign in** (setup). Creating an account lands on the empty personal heap. Later visits sign in; when
    the session ends, sign-in brings the user back to the page they were on (recovery).
 2. **Getting into a shared heap** (setup). Someone creates a team on Teams and becomes its admin; the Team page
-   opens. The admin adds a heap, adds each teammate (who must have an account, or sends an invite link to one who
+   opens, and the team already has its root heap, so there's nowhere to go first. The admin adds a heap, adds each teammate (who must have an account, or sends an invite link to one who
    hasn't), and makes a second admin so the team doesn't hang on one person. A teammate finds the heap in the sidebar or the heap
    switcher.
 3. **Daily loop** (loop). Pick the heap. The list shows in-progress items pinned on top, then Up next. Start one from
@@ -65,7 +66,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
    sign-in if needed, or says the item can't be seen.
 6. **Admin basics** (setup, occasional). On the Team page: add members, make or unmake admins, remove someone; add,
    rename and archive heaps, with the archived banner to unarchive; custom parameters in the heap's Settings; leave,
-   or read why the only admin can't.
+   blocking the team from adding you again if you like, or read why the only admin can't.
 
 ## Toolkit
 
@@ -73,6 +74,7 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
    pairs on every element. Which one shows is the Account page's Appearance setting: System (the default) follows the
    device, and Light or Dark overrides it. It's kept per browser, not on the server, as it's about the screen rather
    than the account, and applied before the first paint, so a reload doesn't flash the other theme.
+   Open items, in the same card, is kept on the server, as it is a reading habit of the account rather than the screen.
 2. **React Aria Components** for behaviour, the list included: unstyled, one dependency rather than copied code, and
    sound on touch and for accessibility
    ([decisions.md](decisions.md#24-react-aria-components-rather-than-a-copied-component-library)). The other
@@ -82,7 +84,8 @@ The jobs the app must support. **Loop** flows happen many times a day, **setup**
 
 Longer text that people and agents write shows as rendered Markdown, through one component: the context of a heap,
 an item and a step, a question's details, the comment in a reply, and an item's comments. It is GitHub-flavoured.
-Raw HTML is never rendered and images are never loaded: an image shows as a link. An in-page anchor moves in place,
+Raw HTML is never rendered and images are never loaded: an image shows as a link. The one exception is a
+document's own images, on the document's page (The document page, point 4). An in-page anchor moves in place,
 every other link opens in a new tab, and an unsafe one reads as plain text. A line break in the text stays one, so
 plain text written before reads as it did. Nothing makes the page scroll sideways: long words break, and code blocks
 and tables scroll inside their box.
@@ -98,7 +101,7 @@ a choice opens without picking it.
 
 ## Layout
 
-Breakpoints are Tailwind's `sm` and `lg`.
+Breakpoints are Tailwind's `sm` and `lg`, and `xl` for the document page's comment rail only (Documents).
 
 | Width  | Navigation                                                                                                                                                                                | List                                                     | Item                                                  |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
@@ -106,14 +109,35 @@ Breakpoints are Tailwind's `sm` and `lg`.
 | Tablet | A rail: Waiting, the heap button, then the views as icons with labels, and Agents, the heap's team, Teams and Account at the bottom                                                       | Beside the rail, with the wide screen's toolbar and rows | Panel over the right of the list, the list still live |
 | Wide   | Sidebar: Waiting for me with its count, a heap button that opens the heap switcher, then the heap's views with Open's count, and Agents, the heap's team, Teams and Account at the bottom | Middle column                                            | Pane beside the list while an item is selected        |
 
+**The bell** (Notifications) is the first thing in the navigation: at the right end of the sidebar's header row, with
+the Upheap name, on a wide screen; the first button of the rail, above Find and Waiting, with the short label "Alerts",
+on a tablet; and first in the phone's top bar's right-hand group, before Find. A page without the phone's top bar, such
+as the item full screen, has no bell.
+
 **More** on a phone holds Closed, Settings, Activity, Data, Team, Teams and Account, as a card above the tabs.
-Account is the last entry there and in the sidebar, and Sign out is on the Account page, under its cards. The **+**
+Account is the last entry there and in the sidebar, and Sign out is on the Account page, under its cards (behind a sign-on proxy it links to the proxy's sign-out, and is absent when the operator set none). The **+**
 in the middle of the tabs opens the Add dialog from any of the heap's pages, under the thumb, so the Add button
 beside the heap name shows only from a tablet up.
 
 The sidebar and the rail list the heap's views (Open, Closed, Activity, Data, Settings) and, below them at the bottom,
 the team in the URL (a link to its page, shown on the heap's pages and the team's own), Teams and Account. The heap's
 title names its team too, on the phone's top bar as well, except for a heap in the personal team.
+
+A heap under another names its parents in one quiet line above the page, top first, each a link: Infra › Kernel ›.
+The line is on every page of the heap (Open, Closed, Activity, Data, Settings and the item full screen), and the
+team's root heap has none. An archived parent carries the Archived mark. When the line gets long (more than two parents
+on a phone, more than four wider) the middle folds into a … button that opens a menu of the folded heaps; the top
+heap and the direct parent always show.
+
+An archived heap's pages start with a notice that it is read-only, with Unarchive for those who may. Unarchiving
+there toasts the heaps that came back with it, as Settings does. When the heap's parent is archived, the button is
+replaced by "Unarchive Infra first.", the parent a link.
+
+The heap's **context** is one click from its list: an icon button beside the heap name, after the name on a wide
+screen and a tablet and after the heap switcher on the phone's top bar, opens the Context tab of Settings (Heap
+settings). A screen reader hears it as "Heap context", and its tooltip says "Context". It is a link, so Back returns to
+the list. Everyone who sees the list can open Settings, so everyone sees it, on an archived heap too. It shows on the
+list only: the other pages of the heap reach Settings from the navigation.
 
 **Find** on a phone is a search button at the end of the top bar, before Select, which a screen reader hears as
 "Find in all heaps", on every page with the top bar: one tap opens it
@@ -128,12 +152,12 @@ count; in the rail and the tabs the count is a badge on the icon. There is no co
 count is the number of open questions across the person's heaps, fetched with the page and again on the list's
 interval while the tab is visible, so a question an agent asks shows in the count as soon as on its row. It's also
 fetched again on focus and after every change the person makes to an item, a question, a step or an agent's turn. The
-heaps' open counts and the Agents page's Your decision are fetched again with it, all three after each such change,
-since one change can move any of them: a reply can close its item, and sending an item on takes it off Your decision.
+heaps' open counts are fetched again with it, both after each such change, since one change can move either: a reply
+can close its item.
 
 **Agents** is the first entry of the block at the bottom of the sidebar and the rail, above the heap's team, with no
 count. What agents finished is there to look through when the person wants to, not something that waits as a
-question does, so nothing in the navigation counts it; the page's Your decision heading does.
+question does, so nothing counts it.
 
 **All items** is reached from the heap switcher, on every width: nothing in the sidebar, the rail or the tabs leads
 to it. The switcher starts with an "All heaps" row with the person's open items at its right: the sum of the open
@@ -174,21 +198,51 @@ keeps the width its value needs.
 the old addresses of Tags and Parameters lead to their tabs. General holds the name and the link name, edited in
 place, a note that a new link name breaks old links (the new link shows while it's changed), the heap's history, the
 Agents card, and Archive or Unarchive. Each control shows only where `allowed_actions` allows it; everyone else reads
-the values.
+the values. Archiving a heap that has active heaps under it asks first (the same confirm on the Team page's row): a
+dialog, a sheet on a phone, titled "Archive “Infra” and the heaps under it?", listing those heaps as the tree they sit
+in, with "They become read-only with it. Unarchiving “Infra” brings them back." and a button "Archive 3 heaps"; the
+toast then says how many heaps went with it, with Undo. Unarchiving a heap that heaps came back with says so in a toast
+("“Infra” is unarchived, with Kernel and Ops.", no Undo). A heap under an archived parent can't be unarchived first:
+its Unarchive is off, with "Unarchive Infra first.", the parent a link.
 
-The **Context** tab holds the Context card. A heap made from a note names and links to that note above it. It shows
-the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds when there is none.
-Anyone who can open Settings sees the tab. A member who may edit the context sees Edit (not on an archived heap),
-which turns the card into a form: an editor that grows with its text, Save and Cancel. A failed save keeps the form
+The **Context** tab holds the Links card and, under it, the Context card. A heap made from a note names and links to
+that note above them.
+
+The Links card lists the heap's named links, each name a link that opens its address in a new tab, in the order saved.
+With none, everyone sees a muted line saying what links are for. An admin sees Edit (not on an archived heap); a
+member sees the links read-only. Edit turns the card into a form: one row per link with a name field, an address field, buttons
+to move it up or down and a button to remove it, an "Add a link" button that adds an empty row and focuses its name
+field, Save and Cancel. On a phone each field takes the full width of its row and the buttons sit on their own line.
+Edit on a heap with no links opens with no rows and focus on "Add a link"; Remove moves focus to the next row's name
+field, else the previous one, else "Add a link". The draft is copied when Edit is pressed, so a refetch doesn't touch
+it. Save sends the rows as typed, so a blank row or a bad address comes back as the server's refusal, shown under the
+buttons; a failed save, a version conflict included, keeps the form and the draft open, and Save again uses the
+refetched heap's version. A version conflict reads "Someone else changed this heap meanwhile. Save again to replace
+their links with yours." Nothing shows what someone else saved meanwhile. Escape does nothing, Cancel drops the draft
+without asking, and Save and Cancel give focus back to Edit.
+
+The Context card shows the heap's context as Markdown text (see Toolkit), or a muted line saying what a context holds
+when there is none. Anyone who can open Settings sees the tab. An admin sees Edit (not on an archived heap), which turns
+the card into a form: an editor that grows with its text, Save and Cancel; a member sees the context read-only. A failed save keeps the form
 and the draft open and says why; Escape does nothing, so a long draft is never lost to a stray key. When someone else
 saved a different context meanwhile, it shows rendered above the kept draft, and Save again replaces it; when only
 the heap's other settings changed, the message says so and Save again saves the draft. Cancel drops the draft without
 asking. Save and Cancel give focus back to Edit.
 
-The **Agents** card, on General, has a switch for whether agents prepare new notes: each note added is sent to an
-agent to fill in its context, or to make it a defined task when it's small and clear, then comes back to the person.
+The **Agents** card, on General, has a switch for whether agents prepare new notes: each note added goes to the agent
+of whoever adds it, when their agent takes work from the heap, to fill in its context, or to make it a defined task
+when it's small and clear, then comes back to them.
 It saves as it is turned, and can't be turned again until the save ends. Only an admin sees the switch; others, and
 everyone in an archived heap, read whether it's on.
+
+The **Parent** card, on General after Details, is where the heap sits in the team's tree. An admin (a heap that may be
+renamed) sees a button with the parent's name, which opens a list: a popover on
+a wide screen and a sheet on a phone, the team's unarchived heaps as a tree with the current choice
+checked. The heap itself and the heaps under it aren't offered. A pick saves at once, with the saving ring on the
+button, and the toast says where the heap is now, with Undo. A refusal, such as a parent archived meanwhile, shows
+under the card. Everyone else, and everyone on an archived heap, reads "Under <parent>", the parent a link, or, on the
+team's root heap, "The team's root heap". The root can't be renamed, so its Name and Link name are read-only, with the
+line "Follows the team's name. Rename the team to change it." under the name, and it has no Archive card. When the heap has active heaps under it, a line under the card lists them as links.
 
 The **Your priority** card, on General after Agents, is the person's own priority for the heap, apart from the
 Ranking tab's factor weights: its items' scores in Waiting for me and the agents' queue are multiplied by it, and only
@@ -250,7 +304,7 @@ weight is set on the Ranking page and the name and options on the Team page (bot
 each with its name, its options and a Use button for an admin; with none it points to the Team page. Using one gives
 it the weight it had, or the default weight.
 
-**Ranking** (the canvas boards "Wide · Ranking" and "Phone · Ranking") sets how much each factor counts. A Built in
+**Ranking** sets how much each factor counts. A Built in
 card has a row each for need, age, deadline and value per effort, and a Parameters card, shown when the heap has
 parameters in use, has one per parameter, with its options in order as the description, each a link to the heap's
 list filtered by that option. A team's parameter the heap uses is in the card, marked as the team's, and its weight is
@@ -292,12 +346,16 @@ Pickers that are lists (heaps, due choices, a parameter's options) are tall rows
 the heap switcher the check comes before the current row's name, as part of it, so the other names keep one left
 edge and the counts sit at the panel's right edge.
 
-The heap switcher groups heaps by team, with archived ones folded per team. Each unarchived heap's row has its open
+The heap switcher groups heaps by team, with archived ones folded per team. A team's unarchived heaps show as a
+tree: each heap right under its parent, siblings in the list's order, one indent step per level with a thin guide line
+at the left. A heap whose parent is archived shows at the top level, and archived heaps stay flat in the fold. The
+tree is always open, and a count is the heap's own, with nothing rolled up from the heaps under it. Each unarchived heap's row has its open
 count on the right, the number its Open view shows, which a screen reader hears as ", 2 open" in the row's name, as on
 the All rows; archived heaps and Recent have none. Once the list is long it adds a search field that filters as you
 type, fold headers for the teams, and Recent: the heaps last opened in this browser, not the one on screen, as chips
 on a phone. Recent and the folds are kept per browser and don't follow the user to another device. Search gives a
-flat list with the team and an archived mark, a row to make a heap of that name, and a message when nothing matches;
+flat list with the team and an archived mark, and a heap under another names it after its own name ("Scheduler · in
+Kernel"), a row to make a heap of that name, and a message when nothing matches;
 the arrows move through it, Enter opens a heap, and Escape clears the field first, then closes. It ends with a New heap row, in the heap's own team, when the team allows it,
 which turns into the same form as the Team page's ([Teams and Team](#teams-and-team)) and opens the new heap. On a
 tablet it is a popover beside the rail. The popover, on a tablet or wide screen, has no title bar: it starts with the
@@ -320,6 +378,15 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
 
 ## The list
 
+A heap with active heaps directly under it starts its Open list with a **Heaps** group: one bordered card with a
+row for each, divided by thin lines, the same on every width. A row has a heap icon in a small tile, the heap's name,
+its count and a chevron, and is a link to that heap. The count says how many items the heap has open itself, and "in
+all" adds those in every active heap below it, at any depth: "3 open" when nothing below it has any, "3 open · 15 in
+all", "12 in all" when only the heaps below have items, and a dimmed "0 open" when there are none anywhere. A screen
+reader hears "Kernel, heap, 4 open, 9 in all". The group is navigation, not items: the search, the filters and the
+sort leave it as it is, it isn't part of select mode or the arrows, and the Closed, Activity and Data pages and the
+lists across heaps don't have it. The pinned groups follow it.
+
 1. A row is one or two lines: three buttons (point 3), the title, the due chip and tags, and below them the server's
    contributors, then, at the end, the kind and stage icons. A row shows no position and no sizes: the order is the
    list's, and the contributors say why. The kind takes a fixed slot at the end of the row (a note leaves it empty,
@@ -336,9 +403,9 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    blocked row's title, or ", blocked: <reason>" when the item says why in words, and the button's tooltip carries
    the reason too; the row itself shows nothing more. Second **Done**, on every row. Third the **robot**: a button
    that sends the item to an agent, one step at once, with no line, when the server allows it and no agent has the
-   item; when an agent has it, a mark that shows whether a run is live or queued, whether it waits for the person,
-   and where the turn ends (or that it watches a pull request), with a tooltip that says it in words; empty otherwise
-   (a reminder, a blocked item, a reader). With a mouse, Done and the robot are muted until the row is hovered or has
+   item, a blocked one too; when an agent has it, a mark that shows whether a run is live or queued, whether it waits
+   for the person, and where the turn ends (or that it watches a pull request), with a tooltip that says it in words
+   ("Waits until unblocked" on a blocked item); empty otherwise (a reminder, a reader). With a mouse, Done and the robot are muted until the row is hovered or has
    focus within; with a finger they are always in full colour. A quick send offers Undo (The item point 15), gives
    focus to the row, and a failed one says why. A phone shows the state button only and swipes instead (point 5).
    Without permission to change the state, the buttons are absent and the slots stay empty. An undo toast follows
@@ -377,15 +444,26 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
 11. Active filters and changed view settings show as the removable chips of point 8, so the user always sees why the
     list is short.
 12. The note on hidden items says how many are hidden and offers to show them.
-13. An open item with an open question says **waits for you** at the end of its row, in the accent, before the kind
-    and stage icons. On a phone, where the end of the row is tight, an accent dot before the title stands for it. A
-    screen reader hears ", waits for you" after the title on every width. The closed list never shows it.
+13. An open item with an open question, not held by someone else's agent, says **waits for you** at the end of its
+    row, in the accent, before the kind and stage icons. On a phone, where the end of the row is tight, an accent dot
+    before the title stands for it. A screen reader hears ", waits for you" after the title on every width. The
+    closed list never shows it.
 14. An open item an agent has shows the robot mark in its slot (point 3), with a dot while it waits for the person: an
     item that waits for the person is not the agent's, and says so in words (point 13). On a phone the mark, with
     where the turn ends, goes before the title; a dot alone stands for an item that waits for the person. A screen
-    reader hears ", with an agent, running now, going to defined", ", queued, going to with context" or ", watching
-    pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
+    reader hears ", with an agent, running now, going to defined", ", queued, going to with context", ", waits until
+    unblocked, going to done" or ", watching pull request 276, going to done" after the title, and ", agent stuck" after ", waits for you" for a stuck one. Who
     has an item never changes its place. The closed list never shows it.
+    When someone else's agent has it, the mark's corner badge is their initials in their avatar colour, and the top
+    right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches.
+    The tooltip names them ("With Ben Kowalski's agent, in a run · going to: done") and a screen reader hears ", with
+    Ben Kowalski's agent, queued, going to done" in every agent state, in place of the words above. On a phone the mark
+    shows in every agent state, with their initials where the goal would be. The row has no state button, no Done and
+    no swipe.
+    An item split from a note someone else's agent has, with no turn of its own, has the same mark with their
+    initials and no dot or eye, and the tooltip "Held with its note by Ben Kowalski's agent"; on a phone it is the
+    robot and their initials. A screen reader hears ", held with its note by Ben Kowalski's agent" after the title.
+    The row has no state button, no Done and no swipe either.
 15. Moving an item an agent has to a state that takes it back, from the list, asks first, naming the item and saying
     that the change takes it back from the agent. The state button, Done, a swipe and the keys go through the one ask,
     a dialog on a wide screen and a sheet on a phone. Cancel puts a swiped row back and gives focus to the row.
@@ -397,6 +475,16 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
     reminders to come the group isn't there. While text is in the search box the page asks for them whatever the
     setting says, so the search finds a reminder with a wrong date; they show in that group, and clearing the search
     puts the list back as it was.
+
+    **Heaps under it** is the last row of Show, Off or Direct children (Off by default, a chip when on, saved in
+    views). It is offered only on a heap with active heaps directly under it, never on All items. On, the Open list also
+    holds the items of those heaps, merged and ranked together by the server, and each of their rows names its heap
+    after the tags, as All items does, as a link to that heap. A row of a heap under it acts in its own heap: its
+    buttons, swipes and keys, and the question to take the item back from an agent, change that heap's item, with no
+    offer to start the next one after Done. It opens the item over this list, with the address still under this heap
+    (`?in=` names the other one), and the pane's ↑ ↓ walk the rows on screen, theirs too. Placing by hand is off while it
+    is on. In select mode their rows are selected like this heap's own, and each bulk action changes them in their own
+    heap, and Move to… can take them up into this heap (§19). The Heaps group on top is the same either way.
 
 17. A tag in a row filters the list. Clicking it adds the tag to the tag filter (items with any of its tags), and
     clicking it again takes it off; the usual chip under the toolbar follows. While a tag is in the filter, its chips
@@ -440,10 +528,13 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
     meanwhile, closed, or not allowed), a panel under the button, in the send form's place for Send, says how many of
     how many changed, then a line for each refused one with its title and the reason; closing it keeps select mode
     with only the refused rows selected. A failed request, on the network or not, counts as that item's refusal.
-    Move to… opens the item's Move picker (The item §6) for the selection, with its own team's heaps only. Picking a
-    heap asks first, with the count and that tags they don't have there are dropped. When every item moves, the
-    picker closes, select mode ends and the list stays where it is, with the moved rows gone; the toast says so (and
-    when some keys changed) and offers to open the heap. There is no Undo. Each item moves on its own, so when some are
+    Move to… opens the item's Move picker (The item §6) for the selection, with its own team's heaps only. A heap that
+    holds every selected item is the one marked and disabled; any other can be picked, and the selected items already
+    in it stay where they are, so a merged list's child rows can move up into this heap. Picking a heap asks first,
+    with the count of the items that move and that tags they don't have there are dropped. When every item moves, the
+    picker closes, select mode ends and the list stays where it is, with the moved rows gone from it unless they moved
+    into this heap; the toast says so (and when some keys changed) and offers to open the heap. There is no Undo. Each
+    item moves on its own, so when some are
     refused (changed by someone else meanwhile, closed, the heap archived) the picker says how many moved, then a line
     for each refused one with the reason; closing it keeps select mode with only the refused rows selected, so Move
     can be tried again. A request that fails as a whole shows its error in the picker, and nothing moved.
@@ -471,7 +562,7 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    page. Links and the back button keep working: going back closes the sheet.
 2. It opens to read, in this order: the title with the main state button and ⋯ beside it (point 6), a status line,
    Waits for you when something does (point 12), with the open questions and their reply controls, the fields
-   (point 16), the context (point 17), the comments (point 18), a task's Steps (point 11), what it came from and
+   (point 16), the context (point 17), the documents (point 25), the comments (point 18), a task's Steps (point 11), what it came from and
    became (point 19), Questions, the answered ones and Ask a question (points 13 and 14), Runs (point 20) and History,
    collapsed until it's clicked, on every item it opens. On a phone the main button and ⋯ sit in a bar at the bottom
    of the sheet instead, the main one wider. The **status line** is one quiet line under the title that may wrap:
@@ -501,7 +592,8 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    the item can move to. With none of them, as for a reader's item, an archived heap's or a closed item, there is no
    ⋯.
    **Move to another heap…** lists the heaps that aren't archived of every team the person is in, grouped by
-   team, the item's own team first and the others in the order of Teams, the item's own heap marked and disabled, with a
+   team, the item's own team first and the others in the order of Teams, the item's own heap marked and disabled (for a
+   list's selection, the heap that holds every selected item, The list §19), with a
    search once the list is long, and no New heap. A note heaps were made from moves only within its own team, and
    says so. A pick asks first, since tags the other heap lacks are dropped; in another team the confirm also says
    that values that team lacks are dropped, its history stays behind, people there see it from now on but not its
@@ -520,11 +612,11 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    heaps. Tasks and a heap's first items are rows of title, need and age, with nothing preselected and the needs above
    the note's need off; age is the note's, or starts new. Into a step lists the heap's open tasks with a filter and
    takes the note's title and context as they are, at the end of the task's steps. Into a heap starts with the note's
-   title as its name and its context, both editable, and first items that are each a task or a note; agents don't
-   prepare what's added. Items are made one at a time and the note is closed last; after a failure what was made
-   stays, locked, the note stays open, and the rest can be made. A note closed meanwhile says so and offers only
-   Close. Leaving a draft asks first. The toast says what the note became, with no Undo, as Reopen is the way back,
-   and focus goes to Reopen.
+   title as its name and its context, both editable, a checkbox "Put it under <the note's heap>" (off: the heap is
+   made under the team's root heap), and first items that are each a task or a note; agents don't prepare what's added. Items
+   are made one at a time and the note is closed last; after a failure what was made stays, locked, the note stays
+   open, and the rest can be made. A note closed meanwhile says so and offers only Close. Leaving a draft asks first.
+   The toast says what the note became, with no Undo, as Reopen is the way back, and focus goes to Reopen.
    A reminder has an exact Date in place of Due (point 16), which can be moved, also back into the future, and not
    cleared; it has no steps and can't be sent to an agent. Stage lists as written and with context, and defined on a
    task only (a note says defined needs a task); picking one saves silently, like every change in the item.
@@ -606,21 +698,45 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
     Close as done); after a change a polite live region says Changed the reply to “<text>”. If it fails the controls
     stay with the draft and the reason shows under them.
 15. **Who has it** is a chip in the status line, shown only while an agent has the item: where the turn goes,
-    whether it waits for the person, or that it is stuck, in the amber tone. It opens a popover (a sheet on a phone)
+    whether it waits for the person or until the item is unblocked ("Agent · waits until unblocked"), or that it is
+    stuck, in the amber tone. It opens a popover (a sheet on a phone)
     that says since when an agent has it, where it is going and how far, the pull request it watches and what brings
     it back, the person's line, and whether the heap's setting sent it on add. When it waits for the person or is
     stuck it has no buttons: Retry and Take back are in Waits for you. **Take back** is in the popover, and asks first,
     saying the agent stops and what it changed stays; afterwards the chip is gone and the focus goes to ⋯, with no
     toast. With no agent there is no chip and nothing says "With you".
+    When someone else's agent has the item, the chip names them ("Ben Kowalski's agent · to done", "· all the way",
+    "· stuck") and its popover offers no Take back. A **held banner** follows the status line, at every width: "Ben
+    Kowalski's agent has this item since 14:02. Only Ben Kowalski can change it until the turn ends." with **Take
+    back** beside it, or under it where there is no room, for whoever the server allows, in every agent state. Take
+    back asks first, inline in the banner at every width, and Cancel returns focus to its button. Confirming takes the
+    item back, with no toast and no Undo: the banner and the chip go, the fields are editable and the focus goes to ⋯.
+    A failure stays in the question. Everything else on the item reads without controls. While the turn is queued and
+    no run has taken it yet, the banner's first line reads "Waits for Ben Kowalski's agent since 14:02. No run has
+    taken it yet." The viewer's own item in that state has the banner too: "With your agent, queued since 14:02. No run
+    has taken it yet: start one in a terminal with `upheap work run`." with Take back, which asks the chip's question;
+    the chip's popover keeps its own Take back. Once a run has the item the banner goes and the chip says it.
+    A change or a send refused because someone else's agent took the item after the page loaded says "Ben Kowalski's
+    agent has this item." where the item's other refusals show, and the item reloads as held.
+    An item split from a note someone else's agent has, with no turn of its own, has no chip but the banner too: "Held
+    with its note, “Certs are a mess”, which Ben Kowalski's agent has since 14:02. Only Ben Kowalski can change it until
+    that turn ends." The note's title links to the note, and the banner has no Take back: that is on the note. Where
+    the viewer can't see the note's heap, the first sentence reads "Held with the note it was split from, which Ben
+    Kowalski's agent has since 14:02."
     Before an agent has the item, the same place holds the **Send to an agent** button, in the chip's style, shown
-    when the server allows it: not on a reminder, a closed item, in an archived heap, or on a blocked item, which
-    can't be sent until it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable
+    when the server allows it: not on a reminder, a closed item or in an archived heap. A blocked item can be
+    sent: the agent holds it and takes it once it is unblocked. It opens a form (a sheet on a phone) with how far to go (the next stable
     state, on a note as written also defined, or all the way; on a defined task only done), an optional line for the
     agent, Send and Cancel. Cancel returns focus to the button and drops the line and the choice; closing the popover
     or the sheet keeps them for the next open. Send acts at once, closes the form, gives focus to the chip that
     replaces the button and shows a toast with Undo, which takes it back without asking or a second toast. The list
     row's robot sends the same way but for one step with no line, with the same toast. A failed send or take back says
-    why in the popover, and the form keeps its line. When someone else sent it first, it says so and the chip shows
+    why in the popover, and the form keeps its line. When the person's agent doesn't take work from the item's heap,
+    the form's button row becomes "Your agent doesn't take work from Website." with **Add Website and send** and
+    Cancel, keeping the choice and the line; the row's robot (and its key and swipe) says the same in a toast with
+    Add Website and send as its action. Either adds the heap to the agent's heaps and sends in one request, with no
+    Undo, since the heap may be another than the list's: Take back does that job. Changes asked, a bulk send and an
+    add that sends say only that the agent doesn't take work from the heap; the heap is added on the Agents page. When someone else sent it first, it says so and the chip shows
     it. Start, Done and Won't do in the item ask before they take an item back, inline under the title or in a sheet;
     Blocked and Open don't.
     **Changes asked…** is a chip beside the Send button, shown when the server offers it: an agent brought the item to
@@ -680,8 +796,11 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
 20. **Runs** is a folded section after Questions and before History, shown only when the item has runs, its heading
     with their count and total cost, when any run reported one. Opened, a row for each run, newest first: when it
     started, from which stage to which goal, how it ended, the tool and model that ran it when recorded, and its cost.
-    Under it the result or the failure, and the links. It only reads, for every role, so it has no controls. Each run
-    can be linked to (point 21).
+    Under it the result or the failure, and the links. Under a run that was reviewed, a line for its review: the
+    model, why it failed or that it is still running, and the cost, then the links it left, such as the pull requests
+    it opened. The heading's total includes the reviews' costs. It only reads, for every role, so it has no controls.
+    Each run can be linked to (point 21). Who took a turn back, and when, is the take back's entry in History, so a person
+    whose agent stopped can see why; the web app has no list of turns of its own (`item show` has one).
 21. **History** marks a change an agent made in a run: a robot and whose agent it is in place of the name, linking to
     the run: the item opens with Runs unfolded at that run, which is briefly tinted. Without access to the run's item,
     the mark shows with no link. A person's change shows as before. The heap's Activity marks an agent's change the
@@ -692,8 +811,9 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
     colour meaning one thing, agreed for the diff on its mockup; they are their own tokens, so they can move apart. A
     long unchanged stretch folds to the words next to each edit, and the rest unfolds on a click. A change of spacing
     alone says only spacing changed; spacing changed beside a word edit shows as the new spacing. Where there is
-    nothing to diff (set from nothing, cleared, any other field) or too few words stayed the same for a diff to read
-    better than both versions, the change shows as before: the old value struck through, an arrow, the new one.
+    nothing to diff (set from nothing, cleared, any other field), too few words stayed the same for a diff to read
+    better than both versions, or the diff would take the server too long, the change shows as before: the old value
+    struck through, an arrow, the new one.
 23. **Full screen** gives a long item room to read, on a tablet or wide screen, from a button in the header, named "Full screen", then "Exit full screen". It is
     part of the item's address, so a reload or a shared link opens it the same way. It covers the area beside the
     sidebar or the rail, the item's content in a column of reading width. Going full screen from the pane is a step
@@ -701,25 +821,143 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
     and ↓ keep walking the list in full screen, and leaving after a walk shows the pane of the item walked to. The
     list stays under it, so it keeps its scroll position and selection. A phone has no button, as the sheet already
     fills most of the screen; a full-screen link opened on a phone shows the sheet at full height.
+    The Account page's "Open items" setting can make the items opened from a list (a heap's, All items and Waiting
+    for me) open full screen on a tablet or wide screen, as a full link does; leaving works as from a link. A phone
+    always shows the sheet.
 24. An item that was placed by hand (The list point 20) says so, up or down, in a muted line under the status line,
     with a small **Reset** for someone who can edit it. Reset puts the item back by its fields, with Undo in its
     toast, which places it next to the row it had above it (below it, when it was first) in the ranked group on
     screen; with the item not in that group, the toast has no Undo. A closed item shows no line, and the line goes
     with the placing.
+25. **Documents**, between the context and the comments at every width, lists the item's documents in number order,
+    one row each: the title of the latest version as a link to the document's page (opening its latest version), and,
+    quiet after it, the document's name, that version and, when it has comments, their number, such as
+    `k3x9a.d1 · v2 · 3 comments`. The heading is Documents. It is absent when the item has none. Nothing is fetched for it: the item carries them. The links are plain links,
+    reached by Tab.
+
+## Documents
+
+A document is an item's published Markdown, read on a page of its own, a version at a time.
+
+1. Its address is `/teams/{team}/heaps/{heap}/items/{key}/d{n}`, with `?v={N}` for an earlier version (`&from={N}`, or
+   `?from={N}` for the latest, for Show changes, point 13); without it the page shows the latest. The short link is
+   `/h/{team}/{heap}/{key}/d{n}`, which the router replaces with the full address, as it does for an item. It is a
+   full page on the app's layout, not a pane over the list. An address that names no document, or a version that
+   doesn't exist, or a heap the person can't see, shows the not-found page.
+2. The head is the version's title as the page's heading, and under it one line: the document's name (`k3x9a.d1`),
+   the version picker, the Show changes switch and, while it is on, the Compare with select (point 13), who published
+   this version and when (`Ada`, or `Ada's agent` for one an agent published in a run, with the server's label for
+   the time), and at the end **Open the item**, which opens the item over its heap's list. There is no breadcrumb. On
+   a phone and a tablet the line wraps.
+3. The version picker is a select labelled Version, with a choice for each version, newest first, each reading `v2 of
+   3`. Picking the latest goes to the address without `?v`; picking another adds it. Each pick is a step of the
+   history, so Back returns to the version before; with Show changes on it stays on (point 13). Nothing else says an
+   earlier version is shown.
+4. The text is shown as its blocks, in order, each in its own element carrying the block's key. A block is Markdown
+   text as everywhere (see Toolkit), with the headings of a document: the text's `#` reads as a large second-level
+   heading, below the page's own title. Unlike elsewhere, a single line break joins, as Markdown has it: a document is
+   usually written in an editor and hard-wrapped. A Mermaid block is drawn as a diagram, on a white panel so it reads in
+   the dark scheme too; while it draws, or if it can't be drawn, it shows as its code block. A chart block (JSON in a
+   `chart` fence) is the Data page's card in the document column: the title if it has one, a 260px plot (220px on a
+   phone), a legend for two or more series, and for a pie a legend with each slice's value and share (`Agents 42 ·
+   61%`). Hovering or focusing shows a row's values; on a phone a line under the title says `Tap a bar for its numbers.`
+   (a point, a slice) until a tap, then shows the tapped row as the Data page does, labels as the author wrote them
+   (`Oct 13: Reached 18 runs, Failed 1 runs`). Show data opens a table of every number, which scrolls
+   sideways inside the block; Hide data closes it, and the button is full width and 44px tall on a phone. It uses the
+   app's colours with their dark values, with no white panel, and no animation. The rail heads a chart's threads `Chart:
+   <title>`, or `Chart`, also when the thread is on an earlier version's chart. An image the document carries (`image:`
+   followed by its hash) shows at most the column's width; any other image is a link, as everywhere. An HTML block (an
+   `html` fence) is drawn live in a frame the width of the column, with the column's rounded border, no padding and a
+   white panel in the dark scheme too. It is 160px tall until the page in it reports its height, at least 48px, and at
+   most 80% of the window's height or 1600px, whichever is less; past that it scrolls inside and `Scrolls inside` stands
+   under it. `Open full width ↗` under the frame, at the right, opens in a new tab a page with the block alone, in a
+   frame filling the window, outside the app's shell; the link is 44px tall on a phone. Above every HTML block, in the
+   muted small text, one line says `HTML by <publisher>, not Upheap. Upheap never asks for your password here.`, naming
+   the version's publisher as the document's header does (in a diff, each side names its own version's). The full-width
+   page has a bar above the frame with the link `← Back to the document` (that version) and the same line, in one row on
+   a wide screen and wrapped on a phone; the frame fills the rest of the window. Until the version is read, the line
+   holds only the warning. The frame is titled for screen readers with the HTML's `<title>`, or `HTML block`, and the
+   rail heads its threads `HTML: <title>`, or `HTML block`. A version published before HTML blocks keeps its `html`
+   fence as a code block. A block of raw HTML outside a fence still shows as preformatted text, not rendered.
+5. It is one column of readable width on a wide screen, and on a phone the app's one column with its padding. A table
+   or a code block scrolls sideways inside its block; nothing makes the page wider than the screen.
+6. The page reads the same in an archived heap and for a closed item. While it loads it says so; another error than
+   not-found shows its message and request ID, in place of the text only when no text was shown yet.
+7. Comments sit with the blocks they are on. Each thread is a root comment and its replies, oldest first; a comment
+   shows its author (an agent's tinted and named as on an item), when, `· v2` when it was made on another version than
+   the one shown, and its text as Markdown. For the version shown, a thread is **on the document** (its root has no
+   block), **on a block** (the root's block key is one of the version's, whatever version it was made on), or **on other
+   versions** (the key isn't in the version): those show under their own heading with the version they were made on and
+   the block's text there, quoted as plain text clamped to three lines.
+8. On a wide screen (`xl`, 1280px, and up) a rail about 20rem wide sits beside the column and scrolls with the page: the heading
+   `Comments` with the count, **Comment on the document**, the document's threads, the block threads each headed by a
+   one-line quote of the block, then On other versions. Nothing is highlighted between the rail and the blocks. On a
+   narrower screen it is one column: the threads of a block are under it, behind its count, and after the document come
+   its own threads with **Comment on the document**, then On other versions.
+9. Each block has a control at its right edge, inside the column. With threads on it, a small button shows how many
+   comments they hold (`2`, named "2 comments on this block"), always: on a wide screen it scrolls its first thread in
+   the rail into view and focuses it, on a narrow one it opens or closes the threads under the block. Without threads
+   it has a `+` ("Comment on this block"), shown on hover or focus within the block for a mouse and always, quietly,
+   for a finger; Tab reaches it. A block with threads offers the `+` beside its count on a wide screen, and
+   **Comment on this block** inside its opened threads on a narrow one. The field for a new thread on a block opens
+   under the block at every width.
+10. A form is the Markdown editor with **Comment** (or **Reply**) and **Cancel**. Every thread has a **Reply** button.
+    Forms are offered when the item allows comments; nothing offers one in an archived heap, and the threads still
+    read. One form is open per thread or block, several in different places, and a draft survives a refetch. A sent
+    comment closes its form and is in the thread from the server's answer, with the polite status "Comment added", and
+    focus goes to the thread's Reply button, or to a new thread. Cancel returns focus to the control that opened the
+    form. A refusal keeps the form and the text, and shows the message and request ID.
+11. Comments load after the document. Until then the rail shows only its heading; if they can't be read, a line with
+    the message and request ID stands in their place and the document still reads.
+12. **The verdict panel** shows while the item has an open document review on this document and the person may reply
+    to it. It says `Review asked by Ada's agent · round 1`, the question's line, a **Note** field and two buttons,
+    **Approve**, the primary one, and **Request changes**, which stays off with the hint "Add a comment or a note
+    first." until the note isn't blank or the person has commented on this document since the review was asked. A review
+    on another version than the one shown says `This review is on v2` with a link to it; the buttons still give the
+    verdict on that version. When the person gave a verdict on an older version of this document than the one under
+    review, the panel links to the changes since the newest such version: `Changes since v1, the version you last
+    reviewed →` opens the version under review with Show changes from it (`?v=3&from=1`). A sent verdict
+    removes the panel and the polite status says "Approved" or "Changes requested". On a wide screen the panel is the
+    first thing in the comments rail; on a narrower one it is a bar stuck to the foot of the screen, the last thing on
+    the page, with the buttons and a **Note** toggle that opens the field; it takes its own room and sits above the
+    phone's tabs, so it covers neither the comments nor the tabs.
+13. **Show changes** compares the version shown with an older one, each change marked in place. A switch labelled
+    Show changes follows the version picker, except on v1; turning it on adds `from` = the version shown minus one to
+    the address, turning it off removes it, each a step of the history. While on, a select labelled Compare with
+    follows it, with a choice for each older version, newest first, each reading `since v2`; picking one sets `from`.
+    Picking another version in the picker keeps the view on, comparing it with the one before it; v1 turns it off. On a
+    phone and a tablet the switch and the select wrap together. Under the head one line in monospace gives the counts
+    of added (`+1`, teal), removed (`−1`, red) and changed (`~2`) blocks, only the non-zero ones, then `since v1`, and
+    `· Title changed from “old title”` when the title changed; with no change in the blocks it reads `No changes since
+    v1`. While the diff loads the blocks read `Loading…`. A `from` that isn't older than the version shown, or isn't a
+    version, shows the not-found page.
+    The blocks are the version's in order with the removed ones where they were, each with a gutter sign (`+`, `−`,
+    `~`, none for unchanged) and, for a screen reader, "added", "removed" or "changed" before it. An added block is
+    drawn as usual in teal words; a removed one in red words, struck through. A changed block of text shows its word
+    diff as History does; when there is none, the old text struck through and the new one after it. A changed Mermaid
+    block, chart or HTML block (on either side) shows the new one, with a button under it that reads `Show v1's
+    diagram`, `Show v1's chart`, `Show v1's HTML` or, for text, `Show v1's text`, by the old block's kind; it draws
+    the old one below and reads `Hide` in its place. A run of more than two unchanged blocks keeps one block at each
+    end that touches a change and the rest is the button `… 3 unchanged blocks`, which shows them and focuses the
+    first; nothing folds when nothing changed. Comments stay on every block of the version shown, and a removed
+    block has none: its threads are under On other versions.
 
 ## Adding an item
 
 1. The Add item button beside the heap name, or a key, opens the Add dialog: a modal over the list on a wide screen
    and a tablet. On a phone the + in the middle of the tabs opens it as a sheet above the keyboard.
 2. The dialog has every field Add item takes: title (focused), context, need, effort, impact, due, tags, and the
-   parameters linked to the chosen tags, which appear as soon as a tag is added, each saying which tag asked. Each
-   is optional apart from the title and the need: Add stays off until a need is picked. Nothing is picked for you, so
-   every need is someone's choice. A line says what the picked need means. On a phone the need, effort, impact, tags
-   and due are chips in rows that scroll sideways, effort and impact opening a sheet of sizes; the context and the
-   parameters are folded away under More fields.
+   parameters linked to the chosen tags, which appear as soon as a tag is added, each saying which tag asked. Every
+   other parameter in use is behind **+ Add parameter**, after the parameter rows: a menu (a sheet on a phone) of
+   those not in the form yet, where a pick adds its picker. A parameter added this way, or given a value, stays until
+   the dialog clears, whatever the tags; a linked one with no value goes with its tag. The button hides once every
+   parameter in use is in the form. Each is optional apart from the title and the need: Add stays off until a need is
+   picked. Nothing is picked for you, so every need is someone's choice. A line says what the picked need means. On a
+   phone the need, effort, impact, tags and due are chips in rows that scroll sideways, effort and impact opening a
+   sheet of sizes; the context and the parameters, with + Add parameter, are folded away under More fields.
 3. It starts from where it was opened, silently: the heap on screen, and the list's filtered tags, and effort,
    impact or a parameter where the filters pick one value. No label explains the prefill; the tag picker's own
-   suggestions are enough. The dialog's title chooses another heap; tags and parameter values belong to a heap, so
+   suggestions are enough. The dialog's title chooses another heap; tags and parameters belong to a heap, so
    they clear, and the rest stays.
 4. Add saves and closes, and a toast says where the item landed, read from the list as the server ranks it, with a
    way to open it. With Add another ticked, the dialog stays open, says the same in a line of its own, and goes back
@@ -738,7 +976,10 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
    it sends too. In a heap whose agents prepare, Don't send says the heap's agents still take it to with context,
    since prepare still opens its turn; a target replaces it. A reminder has no Agent choice and sends nothing, and
    switching back to Note shows the choice as it was. The choice and the line follow a change of heap, and go back to
-   Don't send after an add with Add another. An item that was sent says so in the toast, with its target.
+   Don't send after an add with Add another. An item that was sent says so in the toast, with its target. In a heap
+   that prepares, when the person's agent doesn't take work from it, the item is added unsent, and the toast says so
+   ("Not sent to an agent: your agent doesn't take work from Website.") with **Add Website and send** in place of the
+   way to open it.
 
 ## Due
 
@@ -758,7 +999,8 @@ Gestures are offered where the pointer is coarse (a finger), on phones and table
 ## Waiting for me
 
 Every open question on an open item in the person's active heaps, answered in its row, every item whose agent turn
-is stuck, and every blocked item whose blocker is gone, with the ways out.
+is stuck, and every blocked item whose blocker is gone, with the ways out. An item whose agent turn someone else
+holds waits for them, and isn't here.
 
 1. The heading carries the count (none at zero). The order is the server's: the item's score in its own heap, then
    heap name, position and question number. Rows are one column at the app's content width; no item pane opens
@@ -807,43 +1049,71 @@ is stuck, and every blocked item whose blocker is gone, with the ways out.
     arrives, or if it fails, the line is left out. Then an optional comment for what is left, and **Close as done**,
     the primary button, and **Not yet**, which sends the task back to the agent with the comment. Close as done is the
     only reply with a toast, which opens the closed item (Reopen is there). Not yet has none.
+11. **A document-review row** is a question an agent asked about one version of a document. It has no reply controls:
+    after the short text and the details, a line `k3x9a.d1 · v2` and one primary button, **Open document**, a link to
+    the document's page at that version. The same row is in Waiting for me and in the item's open questions; once
+    answered it reads as any answered question, with no Change reply. Any other question that points at a document
+    shows `k3x9a.d1` as a small link to it.
 
 ## Agents
 
-What agents finished across the person's active heaps. Your decision is the items an agent brought to a stable state
-that now wait for the person; under it is the history of the runs that ended as reached.
+The person's agents: the heaps they take work from, and what they finished, the history of their runs that ended as
+reached. An agent is one per host name, made by a loop's claim. A teammate's agent's work is on each item, not here.
 
 1. Everything is one column at the app's content width, as Waiting for me is, and no item pane opens beside the page.
    A title opens its item over the page, and closing it comes back here. A heap is named by its name, with its team's
    only when the person is in more than one team.
-2. **Your decision** is left out when nothing is in it. Its heading folds it and keeps the count, and the person's
-   choice is remembered in this browser. A row is the item's title as a link, its heap, the item's kind and state in
-   words, or, for a note that became other items, what it made, and how long ago the agent finished it. A row has no
-   buttons: the item is where the person sends it on, starts it or closes it.
-3. A row is there while the agent's work is the last thing that happened to the item: its latest turn ended as
-   reached by a run that ended as reached, the item is not in progress or closed, and it is still at the state the run
-   reached. Sending it on, starting it, closing it or setting its stage back takes it out. A turn the person reached
-   (by setting the stage, or agreeing to a done proposal), or one a claim found already met, has no such run and no
-   row, and a note that became a step of a task has none, as the task already existed. A note that became items or
-   heaps is one row standing for them, until any of what it made is sent on, started or closed (being blocked does
-   not take it out). The order is Waiting for me's: the item's score in its own heap times the person's priority for
-   that heap, highest first, then the heap and the position; a note that became items takes the best of its made items
-   that are ranked, and sorts as an unranked item when none is.
-4. The first few rows show, and the rest unfold in place. A reload starts folded again. Past 500 rows the 500 most
-   important show, and the page says how many there are.
-5. **History** lists the runs that ended as reached in the last 30 days, newest first, grouped by day in the person's
-   time zone. A row is the time, the item's title as a link and its heap, the state the run reached, the result cut
-   short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it
+2. **Where agents take work from** comes first, above History. With no agent there is one section, **Default
+   heaps**, and no group heading. With agents, an `h2` "Where agents take work from" sits above the Default heaps and
+   a section for each agent, by name; section headings are `h3` then. Every section is folded on every visit.
+   - **Default heaps** is what agents without heaps of their own take from. Its heading says how many heaps
+     ("Default heaps · 3") and, from a tablet up and only when there are agents, that agents without heaps of their own
+     take from it. Unfolded, it names those agents ("Agents without heaps of their own take from these: build-box, old-mac."), then a row per
+     heap with how many items agents hold there and **Remove**, then **Add a heap**, a menu of the active heaps of the
+     person's teams not in the set yet, grouped by team when there is more than one. With no heap it says agents
+     without heaps of their own take no work yet, to add a heap and then start a loop with `upheap work run`.
+   - **An agent** shows "laptop · 2 heaps of its own", or "build-box · takes from Default heaps" with none, and
+     beside it, muted, how long ago a claim named it ("claimed today"; under the name on a phone; none if no claim
+     has). Unfolded, its own heaps are rows as above, or a line saying it takes from Default heaps; then Add a heap
+     and **Remove agent**, which wrap on a phone. With no heap of its own yet, the Add a heap menu starts with a line
+     that can't be picked: the agent will take only from the heaps added here, not from Default heaps.
+   - **The usage limit.** An agent whose last limited run (a run cut off by the agent tool's usage limit) resets later
+     than now, with no claim by the agent since (a restarted loop doesn't keep the hold), is held: an amber line under
+     its heading, folded or not, says "Held by the 5-hour usage limit until 17:40 · stopped on Rotate the certs", since
+     the hold is why the agent looks idle. Once the reset time has passed, or when the tool gave none, the muted note
+     beside the heading adds "· hit the limit yesterday", and unfolded the first line says "Last hit the 5-hour usage
+     limit yesterday at 09:12, on Rotate the certs." The item is a link that opens it over the page, and is left out
+     when the person can't see its heap any more. The server gives every label in the person's time zone: the reset as
+     "17:40" today, "Thu 09:00" this week, a date after; the window as "5-hour", "weekly", or no word for one it doesn't
+     know. "Held" ends at the reset time, though the loop waits about a minute longer; the page doesn't tick, and the
+     next refresh shows the change. The note stays however old the limit is. Agents that never hit the limit show
+     nothing new.
+   - This is the one place in the web app to see and change the sets; the queue itself stays in the terminal. An
+     agent appears only after a claim names it; the web app makes none.
+   - Remove asks the server first. With nothing held there it acts at once, and the toast offers Undo, which puts the
+     heap back. Otherwise it asks inline, since it takes work back, naming what is taken back now and what finishes
+     its run first: "Remove Website from Default heaps? Taken back now (2): Rotate the certs, Update the links.
+     Finishes its run first (1): Fix the footer." The held count is the heap's own, while the question covers the
+     heaps made from its items too, so a row with none held can still ask. The toast says the heap is out of the
+     set, or, when the agent's last own heap goes, that the agent takes from Default heaps again. After a removal the
+     focus goes to the section's heading.
+   - Remove agent asks first, with no request: its own heaps go with it, and a claim that names it again brings it
+     back with none. Confirming asks the server; when the agent holds items the confirm stays open and also names
+     what is taken back now and what finishes its run first, and confirming again takes them back. Done, the toast
+     says the agent is removed, with no Undo, and the focus goes to the Default heaps heading.
+   - Agents that fail to load show their error and request ID under the Default heaps, with no group heading; the
+     Default heaps still work.
+3. **History** lists the runs on turns the person held that ended as reached in the last 30 days, newest first,
+   grouped by day in the person's time zone. A row is the time, the item's title as a link and its heap, the state
+   the run reached, the result cut short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it
    skipped; a run that ended before the state was recorded shows no state. Turns the person reached, and asked or
    failed runs, are not here: asked and failed runs are on the item. A task an agent proposed closing and the person
    closed has no reached run, so it is not in History.
-6. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
+4. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
    the item, not here.
-7. With nothing in Your decision and no run in the history the page says no agent has finished anything and how to
-   start one in a terminal. Both lists and the count are fetched again on a timer while the tab is visible, and on
-   focus; a failed refresh keeps the rows.
-8. On a phone a row takes two or three lines: the title with the time or how long ago, then the heap and the state,
-   then the result.
+5. With no run in the history the page says no agent has finished anything and how to start one in a terminal. The
+   history is fetched again on a timer while the tab is visible, and on focus; a failed refresh keeps the rows.
+6. On a phone a row takes two or three lines: the title with the time, then the heap and the state, then the result.
 
 ## All items
 
@@ -854,7 +1124,9 @@ come, and a tag or parameter filter only with a team chosen (§7).
 1. The heading carries the count (none at zero). The groups are the list's: the pinned one titled as there, Up next
    only under a pinned one, and Blocked. Past 500 rows the page says how many there are.
 2. A row is the list's row, with the name of its heap after the tags on a tablet or wide screen and first on the
-   second line on a phone; the team's name follows only when the person is in more than one team. It shows no tag or
+   second line on a phone; the team's name follows only when the person is in more than one team. The name is a link
+   to that heap's Open list in its own view: muted, underlined on hover, its own tab stop after the row's link, read
+   as "Open heap" and the name. A click or tap anywhere else on the row opens the item. It shows no tag or
    parameter chips. Start, Pause, Unblock, Done, sending to an agent, the keys, the swipes and Undo work as in the
    list, in the item's own heap. Done offers no start of the next item.
 3. An item opens over the list as on a heap's list (a pane, a panel, a sheet), and nothing switches heap. The address
@@ -887,8 +1159,9 @@ come, and a tag or parameter filter only with a team chosen (§7).
 8. Closed and Activity go with the list, for every heap or one team's, reached from the views while on any of the
    three (Layout, All items). **Closed** is a heap's Closed page (Closed) over the same heaps, most recently closed
    first across them: each row ends with its heap's name, and its team's when the person is in more than one and none
-   is chosen. Reopen reopens the item in its own heap, and an item opens over its own heap's list, as from that heap's
-   Closed. **Activity** is a heap's Activity page over the same heaps, newest first across them, each entry showing
+   is chosen. The name is a link to that heap's Open list, as on the list's rows, the tab stop after the title, which
+   still opens the item. Reopen reopens the item in its own heap, and an item opens over its own heap's list, as from
+   that heap's Closed. **Activity** is a heap's Activity page over the same heaps, newest first across them, each entry showing
    what that heap's own Activity shows the person, by their role in its team, with the heap named the same way. The
    line under either heading names whose heaps they are, as the list's does. Neither has filters. Archived heaps have
    their closed items and activity on their own pages only.
@@ -921,15 +1194,16 @@ The days are the person's own, from their time zone: one bar per day for 7 and 3
 per week, from Monday, for 90 days (13 weeks). The last bar is the day or week so far, and says so. Days without
 anything keep their place with no bar. When nothing happened in the whole period each chart says so.
 
-What each figure counts: spend is the cost of the runs that started in the bucket (a run with no cost adds nothing);
-added is items created in it; closed is items whose latest close is in it, by how they closed (a reopened item stops
+What each figure counts: spend is the cost of the runs that started in the bucket, with their reviews (a run with no
+cost adds nothing, and counts as one without a cost even when its review has one); added is items created in it; closed is items whose latest close is in it, by how they closed (a reopened item stops
 counting until it closes again); runs are by how they ended, "other" being taken back, handed back, stopped by the
 usage limit and still running. An item counts in the heap it is in now, for all its past.
 
 Hovering or focusing a bar (arrow keys move between bars) shows its values, zeros included. On a phone a tap on a bar
-puts its values in a line under the chart's title instead. Each chart has its title as its name and its numbers in a
-table for screen readers. While another choice loads, the figures stay, dimmed; a failed first load shows the problem
-with Try again.
+puts its values in a line under the chart's title instead, each label first, as in the tooltip, and never lowercased
+(`14 Nov · so far: Done 2, Won't do 1`); a gap is left out, a zero is shown. Each chart has its title as its name and
+its numbers in a table for screen readers. While another choice loads, the figures stay, dimmed; a failed first load
+shows the problem with Try again.
 
 ## Teams and Team
 
@@ -948,7 +1222,8 @@ Activity, Data) under a ⋯, then:
 
 - **Heaps**, with New heap (a name and an optional link name, as Create team has, showing the link a typed link name
   makes; a blank one is made by the server from the name) and a row per heap with its open count, Open and a ⋯
-  (Rename, Link name, Archive or Unarchive, History).
+  (Rename, Link name, Archive or Unarchive, History). Archive asks as in Settings when heaps are under it. Unarchive on
+  a heap under an archived parent is refused by the server, and its message shows under the row.
 - **Tags**, the team's own, used in every heap of the team: added and edited in place like a heap's, saying the change
   reaches every heap of the team, with the same History. A name that heap tags of the team already have opens the merge
   confirm (see Tags).
@@ -956,8 +1231,14 @@ Activity, Data) under a ⋯, then:
   heap's, with the team tags that suggest it (picked from the team's tags alone, or made there and linked), and which
   heaps use it. Archiving an option there names the heaps whose open items switch.
 - **Members**, with a search whose results are a listbox under it (arrows move, Enter adds), member rows with an
-  avatar, role, Make admin or Make member and Remove, and Leave team, or why the only admin can't leave. Removing a
-  member says which heaps they lose and that their items stay. It's confirmed inline on a wide screen and in the
+  avatar, role, Make admin or Make member and Remove (and an "Added" badge, "· added" on a phone,
+  for a member an admin added who hasn't acted in the team yet; why is plain text, not a tooltip, so touch, keyboard
+  and screen readers get it: after the @username on a wide row, describing the badge, and under the header of the
+  member's sheet on a phone, describing the sheet), and Leave team, or why the only admin can't leave. Leave team's
+  confirm has a "Don't let this team add me again" checkbox, off by default and absent on a group-managed team, where
+  the server ignores blocks; it sits on its own line under the question and the buttons. A link can open the confirm
+  (`?leave=1`, from a notification). Removing a
+  member says which heaps they lose, that their items stay, and that the team's invite links stop working. It's confirmed inline on a wide screen and in the
   member's actions sheet on a phone, where heap rows open the heap.
 
 For an admin, Members also holds **Invite link** beside the search (under it on a phone) and the team's working links
@@ -969,11 +1250,30 @@ collapsed **Past links**, each saying who made it, when it ended or who revoked 
 team's Activity, shown to admins like other membership lines, says who made or revoked a link and who joined through
 whose link, and marks an agent's change like the heap's Activity does.
 
+## Notifications
+
+The bell shows a dot, not a count, while any notification is unacknowledged. A screen reader hears "Notifications, N
+new", or "Notifications" with none. Only one bell is in the accessibility tree at a time. It opens the list as a popover
+beside or under the bell on a tablet or wide screen and a bottom sheet on a phone, titled Notifications. Opening it, or
+following Open team or Leave team…, acknowledges nothing. The first kind is an admin adding the person to a team.
+
+The list shows the latest 50: unseen ones first, then seen ones, newest first in each group. An unseen row has an amber
+dot, the adder's initials, "{adder} added you to {team}", when, and Open team, Leave team… and **Seen**. A seen row is
+greyed with no buttons. A row for a team the person is no longer in says "· You left this team" or "· You were removed"
+after the time, and has no links. **Mark all seen** is in the header while any is unseen. Seen and Mark all seen act at
+once with no confirm, since nothing is lost: the row just greys. After Seen, focus goes to the next unseen row's first
+action, or to the list when none is left. Under the list, "Seen ones stay here, greyed." shows when there are seen rows.
+With none at all, one line says "Nothing here yet. When someone adds you to a team, it shows here."
+
+Leave team… opens the Team page with Leave team's confirm already open (`?leave=1`); the person still has to press
+Leave. The list is fetched again every 30 s with Waiting for me, and on window focus; nothing is pushed.
+
 ## Accounts
 
 Accounts is the page of an operator of the server, the person the server's command made one. It lists every account,
 so on a server without mail they can make a reset link for someone who forgot their password, and turn a local account
-off and on. Anyone else sees no entry and gets the not-found page, since the server answers `404` to everything on it.
+off and on, or end any account's sign-ins. Anyone else sees no entry and gets the not-found page, since the server
+answers `404` to everything on it.
 
 **Where it sits.** An entry shown only to an operator, above Teams and Account in the sidebar and the rail, and in More
 on a phone. Like Teams and Account, the page keeps the shell without a heap.
@@ -990,17 +1290,21 @@ in the list.
 - **Make reset link**, for a local, active account other than your own, and only while password sign-in is on. The link
   opens under the row (in the sheet on a phone) with Copy, as an invite link's does, and a copy the browser refuses
   leaves it in the field. The link is shown once and kept nowhere.
-- **Deactivate…**, for a local, active account other than your own, asks first, inline under the row (in the sheet on a
-  phone), saying how many sign-ins and tokens end and that their items and teams stay. The counts are read when the
-  entry is chosen.
-- **Reactivate**, for a deactivated local account, acts at once and offers Undo, which turns it off again with no
-  question, since nothing is left to end.
+- **Deactivate…**, for an active account other than your own (a provider account only while SCIM isn't set up), asks
+  first, inline under the row (in the sheet on a phone), saying how many sign-ins and tokens end and that their items
+  and teams stay. The counts are read when the entry is chosen.
+- **Reactivate**, for an account an operator deactivated, acts at once and, for a local account, offers Undo, which
+  turns it off again with no question, since nothing is left to end.
+- **End sign-ins…**, for every account other than your own, asks first like Deactivate…, saying how many sign-ins and
+  tokens end, that the account stays on, and that the open turns the person's agent holds are taken back while their
+  agent heaps stay. Afterwards a toast says so, with no Undo, since nothing is left to restore.
 - **History**, for every account, opens the account's history under the row, the History card's list, worded for the
   operator.
 
-The ⋯ shows what the account's `allowed_actions` allow. A provider account, and your own row, have History only: the
-identity provider owns a provider account's state, and the server refuses turning yourself off. Focus goes back to the
-row's ⋯ when the reset link or the confirm closes. Errors show under the row.
+The ⋯ shows what the account's `allowed_actions` allow. With SCIM set up a provider account has no Deactivate…, since
+the identity provider owns its state, and your own row has History only, since the server refuses turning yourself off
+or signing yourself out of the page. Focus goes back to the row's ⋯ when the reset link or the confirm closes.
+Errors show under the row.
 
 **What the person sees.** Signing in to an account that was turned off says the server's operator turned it off, with
 the operator's contact line when one is set. Their other tabs fall to sign-in on the next request, since every session
@@ -1070,6 +1374,12 @@ button. When the step has ended (it lasts minutes, or it was used) the page says
 Success goes where the sign-in began; the invite page, where a sign-in that began there comes back, shows the signed-in
 Join step.
 
+Behind a sign-on proxy the card holds a line saying the organisation's single sign-on didn't sign the person in, the
+operator's contact line and a full-width **Try again** button, with no forms, switch or provider button. Try again
+loads the page the person came from, or the start page, afresh, so the proxy can sign them in on the way. A missing
+or bad header on any page lands here, the invite page included. A person the proxy signed in who has no account yet goes to the username step and, once it is done,
+back to where they were going.
+
 A signed-out link says where it leads and opens it after sign-in; an expired session returns the same way.
 
 A group-managed team (its members come from the identity provider's groups) takes nobody by hand. Under the Members
@@ -1093,9 +1403,8 @@ only shows it:
 - **Group-managed team:** the link no longer works because the team's members come from its groups, with no form,
   whatever the link's state: the server says so with `group_managed`, and the link works again if the team is unmapped.
 - **Ended or revoked:** says which, who the link was for and from, and to ask the team for a new one.
-- **Removed:** the link can't add them back; ask one of the team's admins.
 - **Signed in:** asks to join, who invited them, and who they're signed in as, with Join and a way to sign out, which
-  reloads the same page signed out.
+  reloads the same page signed out (behind a sign-on proxy it goes to the proxy's sign-out, and is absent when there is none).
 - **Signed out:** the team and who invited them, over the provider button (when the server has one; it returns to this
   page signed in) and the sign-in switch with Create account first
   ([Sign in and create account](#sign-in-and-create-account)). Create account and join makes the account and joins in
@@ -1149,8 +1458,8 @@ answers is the state:
 - **Changed:** names the new address, with a way to the account page (and so to sign-in when signed out). A signed-in
   tab reads `me` again for the new address.
 - **Not a working link** for a token the server doesn't know: check the whole link was copied.
-- **Used**, **cancelled** (a newer link was asked for) and **ended** show the server's words as the heading, with the
-  way to the account page.
+- **Used**, **cancelled** (a newer link was asked for, the password was changed or reset, or the account was turned
+  off since) and **ended** show the server's words as the heading, with the way to the account page.
 - **Address taken** since it was asked for: another account uses it now, so the address stays the same, and no button.
   The link keeps working until it ends.
 
@@ -1166,8 +1475,9 @@ the server answers is the state:
 - **Confirmed:** the browser is signed in as the link's user, whoever it was signed in as. It lands on the user's heap,
   replacing the page in the history, with a toast shown once like the reset page's.
 - **Not a working link** for a token the server doesn't know: check the whole link was copied.
-- **Used**, **cancelled** (a newer one was mailed, which a refused sign-in or Send it again does) and **ended** show
-  the server's words as the heading, with **Open Upheap**.
+- **Used**, **cancelled** (a newer one was mailed, as a refused sign-in or Send it again does, or since then the address
+  was confirmed another way or changed, the password changed, or the account was turned off) and **ended** show the
+  server's words as the heading, with **Open Upheap**.
 
 Anything else is the server's message above the button. When the page changes state, focus moves to its heading. A
 `401` on this page never sends the user to sign-in.
@@ -1231,15 +1541,24 @@ field is selected for copying by hand when the clipboard isn't there), and the c
 Done closes the panel and gives focus back to Make a token. The secret lives only in the page's state, so leaving the
 page drops it.
 
+## Teams you blocked
+
+Account's Teams you blocked card, after Appearance and before Command line, lists the teams the user left with "Don't
+let this team add me again" ticked. It is there only when there is a block (or the list failed, or a notice is
+showing). A row has the team's name, when it was blocked, and an **Unblock** button named for the team. Unblock acts at
+once, with no confirm, since a block is easy to make again; the other rows' buttons are disabled while it is pending.
+After it the card says "Unblocked {team}. Its admins can add you again." in a status line and focus moves to the
+heading, since the row is gone. The card stays, even after the last block, until the page is left.
+
 ## History
 
 Account's last card, after Command line and before Sign out, holds one collapsed disclosure of changes to the account,
 like the ones on a tag or a member. It loads only when opened, and lists the user's password events, their address
 changes, the sign-in provider or an operator turning the account off and back on, the operator role given or taken
-away, and their own heap priority changes, newest first, each a sentence from the server and its time. It names no
-actor, since it is the user's own account, and holds nothing else of the account (not sign-ups or profile changes).
-A password change, an address change asked or a priority change adds its entry to an open History at once, and to a
-closed one by the time it is opened.
+away, and changes to their own settings (a heap's priority, the default heap, how items open), newest first, each a
+sentence from the server and its time. It names no actor, since it is the user's own account, and holds nothing else
+of the account (not sign-ups or profile changes). A password change, an address change asked or a settings change
+adds its entry to an open History at once, and to a closed one by the time it is opened.
 
 ## Conflicts and errors
 

@@ -5,7 +5,7 @@ other commands.
 
 The item is a thought as the person wrote it. Work out what it means in this project and write that down as its
 context: what it is about and why it matters, what is known, what is still open, and where the material lives
-(files, links, related items). Look at the heap's context and at what it points to, in this directory or on the
+(files, links, related items). Look at the heaps' contexts and at what they point to, in this directory or on the
 web.
 
 Write the context first. Then decide whether the item is already defined enough to be a task. It is only when all

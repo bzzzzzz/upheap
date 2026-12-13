@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ensureOk, unwrap } from "../client";
-import type { ClientSignIn, PersonalToken, PersonalTokenExpiry } from "../schema";
+import type { ClientSignIn, PersonalToken, PersonalTokenExpiry, PersonalTokenList } from "../schema";
 import { apiKey } from "./keys";
 
 const signInsKey = apiKey("/api/v1/me/sign-ins");
@@ -32,11 +32,14 @@ export function useEndSignIn() {
 
 const personalTokensKey = apiKey("/api/v1/me/personal-tokens");
 
-/** The signed-in user's live personal tokens, newest first. Only the Command line card asks. */
+/**
+ * The signed-in user's live personal tokens, newest first, and the expiries they may pick for a new one. Only the
+ * Command line card asks.
+ */
 export function usePersonalTokens() {
   return useQuery({
     queryKey: personalTokensKey,
-    queryFn: async () => unwrap(await api.GET("/api/v1/me/personal-tokens")).tokens,
+    queryFn: async () => unwrap(await api.GET("/api/v1/me/personal-tokens")),
     staleTime: 30_000,
   });
 }
@@ -63,8 +66,9 @@ export function useRevokePersonalToken() {
     mutationFn: async (token: PersonalToken) =>
       ensureOk(await api.DELETE("/api/v1/me/personal-tokens/{id}", { params: { path: { id: token.id } } })),
     onSuccess: (_, token) =>
-      queryClient.setQueryData<PersonalToken[]>(personalTokensKey, (list) =>
-        list?.filter((other) => other.id !== token.id),
+      queryClient.setQueryData<PersonalTokenList>(
+        personalTokensKey,
+        (list) => list && { ...list, tokens: list.tokens.filter((other) => other.id !== token.id) },
       ),
     // A 404 means the list is out of date, so it is read again either way.
     onSettled: () => queryClient.invalidateQueries({ queryKey: personalTokensKey }),

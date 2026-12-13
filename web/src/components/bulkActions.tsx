@@ -129,19 +129,19 @@ function SendToAgentForm({
 
 /**
  * Done, Won't do, Start / Pause and Send to an agent… on the selection (ux.md, The list §19). Each goes item by item
- * through the single-item endpoint; an item the server refuses is listed with its reason and stays selected. `chosen`
- * are the selected rows in the list's order. `begin` starts an action from the button that was pressed, which gets the
- * focus back when a question or the send form is cancelled; `overlays` holds the questions, the send form and the
- * panel of refused items, and is rendered once. Closing the send form keeps its how-far choice and line for the next
- * open (ux.md, Rules §1); Cancel and a finished Send clear them.
+ * through the single-item endpoint of the item's own heap, `heapOf(item)`; an item the server refuses is listed with its
+ * reason and stays selected. `chosen` are the selected rows in the list's order. `begin` starts an action from the
+ * button that was pressed, which gets the focus back when a question or the send form is cancelled; `overlays` holds
+ * the questions, the send form and the panel of refused items, and is rendered once. Closing the send form keeps its
+ * how-far choice and line for the next open (ux.md, Rules §1); Cancel and a finished Send clear them.
  */
 export function useBulkActions({
-  heapRef,
+  heapOf,
   chosen,
   onSelect,
   onDone,
 }: {
-  heapRef: HeapRef;
+  heapOf: (item: Item) => HeapRef;
   chosen: Item[];
   onSelect: (ids: Set<string>) => void;
   onDone: () => void;
@@ -151,8 +151,8 @@ export function useBulkActions({
   begin: (action: BulkAction, button: HTMLElement) => void;
   overlays: ReactNode;
 } {
-  const changeStates = useChangeStates(heapRef);
-  const send = useSendToAgent(heapRef);
+  const changeStates = useChangeStates();
+  const send = useSendToAgent();
   const toast = useToast();
   const focusAfterRender = useFocusAfterRender();
   const opener = useRef<HTMLElement | null>(null);
@@ -176,7 +176,7 @@ export function useBulkActions({
     const refused: { item: Item; error: Error }[] = [];
     for (const item of items) {
       try {
-        await send.mutateAsync({ item, body: { reach, line } });
+        await send.mutateAsync({ heap: heapOf(item), item, body: { reach, line } });
       } catch (error) {
         refused.push({ item, error: asError(error) });
       }
@@ -187,7 +187,7 @@ export function useBulkActions({
 
   const runState = async (action: StateAction, items: Item[]) => {
     setRunning(action);
-    const answer = await changeStates.mutateAsync({ items, state: STATES[action] });
+    const answer = await changeStates.mutateAsync({ items, state: STATES[action], heapOf });
     finish(action, items, answer.refused);
   };
 

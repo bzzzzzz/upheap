@@ -6,6 +6,8 @@ import type { Me, OperatorAccount, SignInsToEnd } from "../api/schema";
 import { useMe } from "../api/queries/me";
 import {
   useDeactivateAccount,
+  useEndSignIns,
+  useFreeAddress,
   useMakeResetLink,
   useOperatorAccountHistory,
   useOperatorAccounts,
@@ -50,7 +52,7 @@ function matchesFilter(account: OperatorAccount, filter: Filter): boolean {
     case "deactivated":
       return account.deactivated;
     case "unconfirmed":
-      return !account.confirmed;
+      return account.address === "unconfirmed";
     case "operators":
       return account.operator;
   }
@@ -61,7 +63,7 @@ function matchesSearch(account: OperatorAccount, search: string): boolean {
   return [account.display_name, account.username, account.email].some((value) => value.toLowerCase().includes(text));
 }
 
-/** "2 sign-ins and 1 personal token end." — what turning the account off ends, from the server's counts. */
+/** "2 sign-ins and 1 personal token end." — what turning the account off or ending its sign-ins ends, from the server's counts. */
 function endsLine(counts: SignInsToEnd): string {
   const parts = [
     ...(counts.sign_ins > 0 ? [plural(counts.sign_ins, "sign-in")] : []),
@@ -71,8 +73,16 @@ function endsLine(counts: SignInsToEnd): string {
   return `${parts.join(" and ")} ${counts.sign_ins + counts.personal_tokens === 1 ? "ends" : "end"}.`;
 }
 
-const confirmQuestion = (account: OperatorAccount, counts: SignInsToEnd) =>
-  `Turn off ${account.display_name}'s account? ${endsLine(counts)} Their items and teams stay.`;
+function confirmQuestion(panel: ConfirmPanel, account: OperatorAccount): string {
+  switch (panel.action) {
+    case "free_address":
+      return `Free ${account.email} from @${account.username}? The account keeps its items but can't sign in until its owner gives a new address.`;
+    case "deactivate":
+      return `Turn off ${account.display_name}'s account? ${endsLine(panel.counts)} Their items and teams stay.`;
+    case "end_sign_ins":
+      return `End every sign-in of ${account.display_name}? ${endsLine(panel.counts)} Their account stays on.`;
+  }
+}
 
 /**
  * Accounts (ux.md, Accounts): every account on the server, for an operator. Anyone else gets the not-found page,
@@ -185,16 +195,22 @@ function Accounts({ me }: { me: Me }) {
 }
 
 /** What opens under a row, or in its sheet on a phone. */
-type Panel = { kind: "link"; url: string } | { kind: "history" } | { kind: "confirm"; counts: SignInsToEnd };
+type Panel = { kind: "link"; url: string } | { kind: "history" } | ConfirmPanel;
 
-type RowAction = "link" | "deactivate" | "reactivate" | "history";
+/** The actions that ask first: turning off and ending sign-ins carry the counts of what they end. */
+type ConfirmPanel =
+  | { kind: "confirm"; action: "deactivate" | "end_sign_ins"; counts: SignInsToEnd }
+  | { kind: "confirm"; action: "free_address" };
+type ConfirmAction = ConfirmPanel["action"];
+
+type RowAction = "link" | ConfirmAction | "reactivate" | "history";
 
 const labelClass = "shrink-0 rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-soft";
 
 /**
  * An account, as the Team page's member row is: avatar, name, @username and email, small labels, the last sign-in on
- * the right, and a ⋯ with the actions the account allows. A deactivated account is dimmed and stays in the list. A
- * provider account and your own row have History only. On a phone the ⋯ opens a sheet that holds the actions and what
+ * the right, and a ⋯ with the actions the account allows. A deactivated account is dimmed and stays in the list. Your
+ * own row has History only. On a phone the ⋯ opens a sheet that holds the actions and what
  * they open.
  */
 function AccountRow({ account, you, phone }: { account: OperatorAccount; you: boolean; phone: boolean }) {
@@ -202,6 +218,8 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
   const makeLink = useMakeResetLink();
   const countSignIns = useSignInsToEnd();
   const deactivate = useDeactivateAccount();
+  const endSignIns = useEndSignIns();
+  const freeAddress = useFreeAddress();
   const reactivate = useReactivateAccount();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [sheet, setSheet] = useState(false);
@@ -212,8 +230,10 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
   const allowed = new Set(account.allowed_actions);
   const actions: { id: RowAction; label: string }[] = [
     ...(allowed.has("make_reset_link") ? [{ id: "link", label: "Make reset link" } as const] : []),
+    ...(allowed.has("free_address") ? [{ id: "free_address", label: "Free address…" } as const] : []),
     ...(allowed.has("deactivate") ? [{ id: "deactivate", label: "Deactivate…" } as const] : []),
     ...(allowed.has("reactivate") ? [{ id: "reactivate", label: "Reactivate" } as const] : []),
+    ...(allowed.has("end_sign_ins") ? [{ id: "end_sign_ins", label: "End sign-ins…" } as const] : []),
     ...(allowed.has("history")
       ? [{ id: "history", label: panel?.kind === "history" ? "Hide history" : "History" } as const]
       : []),
@@ -223,6 +243,8 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
     makeLink.reset();
     countSignIns.reset();
     deactivate.reset();
+    endSignIns.reset();
+    freeAddress.reset();
   };
   const closePanel = () => {
     if (!phone) returnFocus();
@@ -234,16 +256,19 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
     resetRequests();
     if (id === "link") {
       makeLink.mutate(account, { onSuccess: (made) => setPanel({ kind: "link", url: made.url }) });
-    } else if (id === "deactivate") {
-      countSignIns.mutate(account, { onSuccess: (counts) => setPanel({ kind: "confirm", counts }) });
+    } else if (id === "free_address") {
+      setPanel({ kind: "confirm", action: id });
+    } else if (id === "deactivate" || id === "end_sign_ins") {
+      countSignIns.mutate(account, { onSuccess: (counts) => setPanel({ kind: "confirm", action: id, counts }) });
     } else if (id === "reactivate") {
       setSheet(false);
       reactivate.mutate(account, {
         onSuccess: () =>
           toast({
             message: `${account.display_name}'s account is back on.`,
-            // Nothing to confirm: the account has no sign-ins left to end.
-            undo: () => deactivate.mutate(account),
+            // Nothing to confirm: the account has no sign-ins left to end. Not for a provider account, which the
+            // server may refuse to turn off again (with SCIM set up, the provider owns that).
+            undo: account.kind === "local" ? () => deactivate.mutate(account) : undefined,
           }),
       });
     } else {
@@ -251,7 +276,32 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
     }
   };
   const problem = makeLink.error ?? countSignIns.error ?? reactivate.error;
-  const confirm = (counts: SignInsToEnd) => confirmQuestion(account, counts);
+  const confirming =
+    panel?.kind === "confirm" && panel.action === "end_sign_ins"
+      ? endSignIns
+      : panel?.kind === "confirm" && panel.action === "free_address"
+        ? freeAddress
+        : deactivate;
+  const confirmLabel =
+    panel?.kind === "confirm" && panel.action === "end_sign_ins"
+      ? "End sign-ins"
+      : panel?.kind === "confirm" && panel.action === "free_address"
+        ? "Free address"
+        : "Deactivate";
+  const runConfirmed = (action: ConfirmAction) => {
+    if (action === "deactivate") {
+      deactivate.mutate(account, { onSuccess: closePanel });
+    } else if (action === "free_address") {
+      freeAddress.mutate(account, { onSuccess: closePanel });
+    } else {
+      endSignIns.mutate(account, {
+        onSuccess: () => {
+          closePanel();
+          toast({ message: `Ended ${account.display_name}'s sign-ins.` });
+        },
+      });
+    }
+  };
 
   return (
     <li className="flex flex-col">
@@ -316,11 +366,11 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
           {panel?.kind === "confirm" && (
             <div className="px-2 pb-2">
               <InlineConfirm
-                question={confirm(panel.counts)}
-                confirmLabel="Deactivate"
-                pending={deactivate.isPending}
-                error={deactivate.error}
-                onConfirm={() => deactivate.mutate(account, { onSuccess: closePanel })}
+                question={confirmQuestion(panel, account)}
+                confirmLabel={confirmLabel}
+                pending={confirming.isPending}
+                error={confirming.error}
+                onConfirm={() => runConfirmed(panel.action)}
                 onCancel={closePanel}
               />
             </div>
@@ -340,17 +390,17 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
           </p>
           {panel?.kind === "confirm" ? (
             <div className="flex flex-col gap-2 px-1 pb-1">
-              <p className="px-2 pb-1 text-[15px] text-ink">{confirm(panel.counts)}</p>
+              <p className="px-2 pb-1 text-[15px] text-ink">{confirmQuestion(panel, account)}</p>
               <button
                 type="button"
                 autoFocus
-                disabled={deactivate.isPending}
-                aria-busy={deactivate.isPending || undefined}
-                onClick={() => deactivate.mutate(account, { onSuccess: closePanel })}
+                disabled={confirming.isPending}
+                aria-busy={confirming.isPending || undefined}
+                onClick={() => runConfirmed(panel.action)}
                 className="flex min-h-13 items-center justify-center gap-2 rounded-xl bg-overdue-ink text-[15px] font-semibold text-surface disabled:not-aria-busy:opacity-40"
               >
-                <Saving pending={deactivate.isPending} />
-                Deactivate
+                <Saving pending={confirming.isPending} />
+                {confirmLabel}
               </button>
               <button
                 type="button"
@@ -359,7 +409,7 @@ function AccountRow({ account, you, phone }: { account: OperatorAccount; you: bo
               >
                 Cancel
               </button>
-              <ProblemText error={deactivate.error} className="px-2 text-overdue-ink" />
+              <ProblemText error={confirming.error} className="px-2 text-overdue-ink" />
             </div>
           ) : (
             <div className="flex flex-col">
@@ -428,7 +478,8 @@ function Labels({ account }: { account: OperatorAccount }) {
   return (
     <>
       {account.kind === "provider" && <span className={labelClass}>Provider</span>}
-      {!account.confirmed && <span className={labelClass}>Unconfirmed</span>}
+      {account.address === "unconfirmed" && <span className={labelClass}>Unconfirmed</span>}
+      {account.address === "not_verified" && <span className={labelClass}>Not verified</span>}
       {account.deactivated && <span className={labelClass}>Deactivated</span>}
       {account.operator && (
         <span className="shrink-0 rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-ink">

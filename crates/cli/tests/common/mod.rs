@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use api::{AppState, CookieSettings};
 use cli::{
     AgentTools, Browser, Deps, Environment, HttpClients, Interrupt, MemoryTokenStore, PullRequestError, PullRequests,
-    StoredTokens, TokenStore, TokenStoreError, Tool, ToolError, ToolReport, ToolStart, WorkDeps,
+    SignIn, StoredTokens, TokenStore, TokenStoreError, Tool, ToolError, ToolReport, ToolStart, WorkDeps,
 };
 use domain::sign_in::SignInLimit;
 use domain::{Duration, Timestamp};
@@ -41,8 +41,8 @@ fn init_tracing() {
 
 pub const HEAP: &str = "ada/personal";
 
-/// Ada's personal heap with three open items, keyed in the order they were added: a small tagged one with a
-/// description, a large one, and one without sizes.
+/// Ada's personal heap, one of her agent's heaps, with three open items, keyed in the order they were added: a
+/// small tagged one with a description, a large one, and one without sizes.
 pub async fn ada_with_items(server: &TestServer) -> Result<(TestUser, Vec<Value>)> {
     let ada = server.register("ada", "Ada").await?;
     let tag = server
@@ -75,6 +75,10 @@ pub async fn ada_with_items(server: &TestServer) -> Result<(TestUser, Vec<Value>
             .add_item(&ada, HEAP, json!({ "title": "Tidy the wiki", "need": "idea" }))
             .await?,
     ];
+    // A send is refused in a heap outside the agent's heaps.
+    server
+        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
+        .await?;
     Ok((ada, items))
 }
 
@@ -86,6 +90,42 @@ pub fn key(item: &Value) -> Result<&str> {
 pub async fn cli_in_heap(server: &TestServer, user: &TestUser) -> Result<TestCli> {
     let mut cli = TestCli::signed_in(server, user).await?;
     cli.env.heap = Some(HEAP.to_owned());
+    Ok(cli)
+}
+
+/// A CLI in a run claimed on `item`, with `working_dir` as its working directory.
+pub async fn cli_in_a_run(
+    server: &TestServer,
+    user: &TestUser,
+    item: &str,
+    working_dir: &std::path::Path,
+) -> Result<TestCli> {
+    cli_in_a_run_in(server, user, HEAP, item, working_dir).await
+}
+
+/// A CLI in a run claimed on `item` in `heap` (`team/slug`), with `working_dir` as its working directory.
+pub async fn cli_in_a_run_in(
+    server: &TestServer,
+    user: &TestUser,
+    heap: &str,
+    item: &str,
+    working_dir: &std::path::Path,
+) -> Result<TestCli> {
+    let (team, slug) = heap.split_once('/').context("a heap is team/slug")?;
+    server
+        .send(
+            user,
+            "POST",
+            &format!("/teams/{team}/heaps/{slug}/items/{item}/turn"),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
+        )
+        .await?;
+    let mut cli = TestCli::signed_in(server, user).await?;
+    cli.env.heap = Some(heap.to_owned());
+    cli.run(&["work", "accept", heap]).await;
+    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
+    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.env.working_dir = Some(working_dir.to_path_buf());
     Ok(cli)
 }
 
@@ -169,27 +209,37 @@ impl TestServer {
 
     /// [`TestServer::start`], with item keys drawn from `random`.
     pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
+        let start = Timestamp::from_millis(START).context("start in range")?;
+        Self::start_configured(random, start, |_| {}, |router| router).await
+    }
+
+    /// The server as [`TestServer::start`] makes it, with its clock at `start`, `settings` changed by `configure`, and
+    /// the router wrapped by `front`, as a proxy in front of it would be.
+    pub async fn start_configured(
+        random: Arc<dyn RandomSource>,
+        start: Timestamp,
+        configure: impl FnOnce(&mut Settings),
+        front: impl FnOnce(axum::Router) -> axum::Router,
+    ) -> Result<Self> {
         init_tracing();
         let db = store::testing::fresh_database().await?;
-        let clock = Arc::new(ManualClock::new(
-            Timestamp::from_millis(START).context("start in range")?,
-        ));
-        let services = Services::new(
-            db,
-            clock.clone(),
-            Settings {
-                allow_registration: true,
-                password_sign_in: true,
-                session_ttl: Duration::from_days(30),
-                sign_in_limit: SignInLimit::DEFAULT,
-                oidc: None,
-                group_teams: service::group_teams::GroupTeams::default(),
-                scim: None,
-                operator_contact: None,
-                base_url: "http://localhost".to_owned(),
-            },
-        )
-        .with_random(random);
+        let clock = Arc::new(ManualClock::new(start));
+        let mut settings = Settings {
+            allow_registration: true,
+            password_sign_in: true,
+            session_ttl: Duration::from_days(30),
+            sign_in_limit: SignInLimit::DEFAULT,
+            oidc: None,
+            proxy_auth: None,
+            group_teams: service::group_teams::GroupTeams::default(),
+            scim: None,
+            operator_contact: None,
+            base_url: "http://localhost".to_owned(),
+            documents: service::DocumentLimits::default(),
+            ..Settings::default()
+        };
+        configure(&mut settings);
+        let services = Services::new(db, clock.clone(), settings).with_random(random);
         let router = api::router(AppState {
             services,
             cookies: CookieSettings {
@@ -199,7 +249,7 @@ impl TestServer {
         });
         let heard = Arc::new(AtomicUsize::new(0));
         let counted = heard.clone();
-        let router = router
+        let router = front(router)
             .layer(axum::middleware::from_fn(move |request, next| {
                 count_heard_heartbeats(counted.clone(), request, next)
             }))
@@ -440,6 +490,26 @@ fn local_client() -> Result<reqwest::Client> {
     Ok(SHARED.get_or_init(|| http).clone())
 }
 
+/// A port on this machine that listens and never answers, standing for a server the CLI must not reach.
+pub struct OtherServer {
+    listener: std::net::TcpListener,
+    pub url: String,
+}
+
+impl OtherServer {
+    pub fn listen() -> Result<Self> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let url = format!("http://{}", listener.local_addr()?);
+        Ok(Self { listener, url })
+    }
+
+    /// Whether anything connected: the kernel queues a connection even though nobody accepts it.
+    pub fn was_reached(&self) -> bool {
+        self.listener.accept().is_ok()
+    }
+}
+
 /// The value of `name` in `url`'s query.
 pub fn query_value(url: &str, name: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
@@ -511,6 +581,8 @@ pub struct TestCli {
     /// Milliseconds the CLI's clock runs ahead of the real one, so a test can have the machine "sleep".
     pub clock_offset: Arc<AtomicI64>,
     browser: Arc<dyn Browser>,
+    /// The HTTP clients of this machine, when not the shared ones.
+    http: Option<HttpClients>,
 }
 
 impl TestCli {
@@ -523,6 +595,7 @@ impl TestCli {
                 server: Some(server.url.clone()),
                 heap: None,
                 run: None,
+                review: None,
                 token: None,
                 no_color: false,
                 stdout_is_terminal: false,
@@ -530,6 +603,7 @@ impl TestCli {
                 time_zone: Some("Europe/Berlin".to_owned()),
                 config_dir: Some(config_dir.path().to_path_buf()),
                 hostname: Some("ada-laptop".to_owned()),
+                working_dir: None,
                 now: jiff::Timestamp::now(),
             },
             config_dir,
@@ -540,19 +614,27 @@ impl TestCli {
             pull_requests: StandInPullRequests::not_installed(),
             clock_offset: Arc::new(AtomicI64::new(0)),
             browser: Arc::new(NoBrowser),
+            http: None,
         })
     }
 
     /// A machine with `user` signed in to `server`.
     pub async fn signed_in(server: &TestServer, user: &TestUser) -> Result<Self> {
         let cli = Self::new(server)?;
-        cli.tokens.save(&server.url, &server.sign_in_cli(user).await?)?;
+        cli.tokens
+            .save(&server.url, &SignIn::Upheap(server.sign_in_cli(user).await?))?;
         Ok(cli)
     }
 
     /// Uses `browser` for `upheap auth login`.
     pub fn with_browser(mut self, browser: impl Browser + 'static) -> Self {
         self.browser = Arc::new(browser);
+        self
+    }
+
+    /// Uses `http` for every request, such as clients that trust a test certificate authority.
+    pub fn with_http(mut self, http: HttpClients) -> Self {
+        self.http = Some(http);
         self
     }
 
@@ -596,7 +678,7 @@ impl TestCli {
                     .unwrap_or_else(|_| jiff::Timestamp::now())
             }),
             work,
-            http: shared_http(),
+            http: self.http.clone().unwrap_or_else(shared_http),
         };
         // Boxed: the whole command's future is large in a debug build, and a test thread's stack is 2 MiB.
         let code = Box::pin(cli::run(std::iter::once("upheap").chain(args.iter().copied()), deps)).await;
@@ -662,7 +744,20 @@ impl TestCli {
 
     /// The sign-in stored for `server`.
     pub fn stored(&self, server: &TestServer) -> Result<Option<StoredTokens>> {
-        Ok(self.tokens.load(&server.url)?)
+        match self.tokens.load(&server.url)? {
+            Some(SignIn::Upheap(tokens)) => Ok(Some(tokens)),
+            Some(SignIn::Provider { .. }) => anyhow::bail!("the sign-in is the identity provider's"),
+            None => Ok(None),
+        }
+    }
+
+    /// The identity provider's sign-in stored for `server`.
+    pub fn stored_provider(&self, server: &TestServer) -> Result<Option<cli::ProviderTokens>> {
+        match self.tokens.load(&server.url)? {
+            Some(SignIn::Provider { provider }) => Ok(Some(provider)),
+            Some(SignIn::Upheap(_)) => anyhow::bail!("the sign-in is Upheap's"),
+            None => Ok(None),
+        }
     }
 }
 
@@ -681,7 +776,7 @@ pub struct TestKeychain {
     tokens: MemoryTokenStore,
     unreadable: Mutex<std::collections::HashSet<String>>,
     /// When set, saving fails, as a locked or full keychain would, and the tokens it was asked to keep are recorded.
-    refusing: Mutex<Option<Vec<StoredTokens>>>,
+    refusing: Mutex<Option<Vec<SignIn>>>,
     /// How many times the tokens were read.
     loads: AtomicUsize,
     /// When set, the next read finds no entry, once.
@@ -714,10 +809,17 @@ impl TestKeychain {
 
     /// The tokens saves were refused for, oldest first.
     pub fn refused(&self) -> Vec<StoredTokens> {
-        self.refusing().clone().unwrap_or_default()
+        let refused = self.refusing().clone().unwrap_or_default();
+        refused
+            .into_iter()
+            .filter_map(|sign_in| match sign_in {
+                SignIn::Upheap(tokens) => Some(tokens),
+                SignIn::Provider { .. } => None,
+            })
+            .collect()
     }
 
-    fn refusing(&self) -> std::sync::MutexGuard<'_, Option<Vec<StoredTokens>>> {
+    fn refusing(&self) -> std::sync::MutexGuard<'_, Option<Vec<SignIn>>> {
         self.refusing.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -729,7 +831,7 @@ impl TestKeychain {
 }
 
 impl TokenStore for TestKeychain {
-    fn load(&self, server: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+    fn load(&self, server: &str) -> Result<Option<SignIn>, TokenStoreError> {
         self.loads.fetch_add(1, Ordering::SeqCst);
         if self.missing_once.swap(false, Ordering::SeqCst) {
             return Ok(None);
@@ -742,7 +844,7 @@ impl TokenStore for TestKeychain {
         self.tokens.load(server)
     }
 
-    fn save(&self, server: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError> {
+    fn save(&self, server: &str, tokens: &SignIn) -> Result<(), TokenStoreError> {
         if let Some(refused) = self.refusing().as_mut() {
             refused.push(tokens.clone());
             return Err(TokenStoreError::Unavailable("the keychain is locked".into()));
@@ -881,7 +983,7 @@ impl AgentTools for StandIn {
 
 type ViewResult = Result<String, PullRequestError>;
 
-/// The pull requests of a machine for tests: what `answer` says for each address plays `gh pr view`. Keeps the
+/// The pull requests of a machine for tests: what `answer` says for each address plays `gh`. Keeps the
 /// addresses it was asked about.
 #[derive(Clone)]
 pub struct StandInPullRequests {
@@ -937,6 +1039,16 @@ impl Agent {
 
     /// [`Agent::upheap`], with `stdin` for a `-` file.
     pub async fn upheap_with_stdin(&self, start: &ToolStart, args: &[&str], stdin: &str) -> Outcome {
+        self.upheap_as(start, args, stdin, true).await
+    }
+
+    /// Runs `upheap <args>` as the person at the same machine would, outside the run `start` belongs to: the server and
+    /// heap are the run's, but neither `UPHEAP_RUN` nor `UPHEAP_REVIEW` is set.
+    pub async fn upheap_outside(&self, start: &ToolStart, args: &[&str]) -> Outcome {
+        self.upheap_as(start, args, "", false).await
+    }
+
+    async fn upheap_as(&self, start: &ToolStart, args: &[&str], stdin: &str, in_run: bool) -> Outcome {
         let var = |name: &str| {
             start
                 .env
@@ -945,7 +1057,8 @@ impl Agent {
                 .map(|(_, value)| value.clone())
         };
         let mut env = self.env.clone();
-        env.run = var("UPHEAP_RUN");
+        env.run = var("UPHEAP_RUN").filter(|_| in_run);
+        env.review = var("UPHEAP_REVIEW").filter(|_| in_run);
         env.server = var("UPHEAP_SERVER");
         env.heap = var("UPHEAP_HEAP");
         let (stdout, stderr) = (Buffer::default(), Buffer::default());
@@ -971,8 +1084,15 @@ impl Agent {
                 watch_every: StdDuration::from_secs(60 * 60),
             },
         };
-        // Boxed: the whole command's future is large in a debug build, and a test thread's stack is 2 MiB.
-        let code = Box::pin(cli::run(std::iter::once("upheap").chain(args.iter().copied()), deps)).await;
+        // A task of its own, not polled inside the `work run` that started the agent: the two commands' futures are
+        // large in a debug build, and nested they outgrow a test thread's 2 MiB stack.
+        let args: Vec<String> = std::iter::once("upheap")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        let code = tokio::spawn(cli::run(args, deps))
+            .await
+            .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
         Outcome {
             code,
             stdout: stdout.take(),

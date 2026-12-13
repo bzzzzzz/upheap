@@ -7,6 +7,9 @@ pub enum ValidationError {
     Empty { field: Field },
     #[error("{field} is longer than {max} characters")]
     TooLong { field: Field, max: usize },
+    /// A value whose limit is in bytes, not characters: a document's source.
+    #[error("{field} is longer than {max} bytes")]
+    TooManyBytes { field: Field, max: usize },
     #[error("{field} must be at least {min} characters")]
     TooShort { field: Field, min: usize },
     #[error("email address is not valid")]
@@ -36,6 +39,9 @@ pub enum ValidationError {
     /// A change of a heap's tag links names a tag to link and to unlink.
     #[error("a tag may not be both linked and unlinked")]
     TagLinkedAndUnlinked,
+    /// A heap's links name the same link more than once.
+    #[error("each link name may be listed once")]
+    DuplicateLinkName,
     /// A weights save names a tag more than once in the tag order.
     #[error("each tag may be listed once in the tag order")]
     DuplicateTag,
@@ -79,6 +85,35 @@ pub enum ValidationError {
     /// A field names a value the server doesn't know, such as an enum value from a newer client.
     #[error("{field} is not a value this server knows")]
     ValueUnknown { field: Field },
+    /// An upload that isn't a PNG, JPEG, GIF or WebP image, or is empty.
+    #[error("the file is not a PNG, JPEG, GIF or WebP image")]
+    UnsupportedImage,
+    /// A document's version names more distinct images than a version may.
+    #[error("a version may use at most {max} images")]
+    TooManyImages { max: usize },
+    /// A document's version names `image:` addresses the item has no image for, or that aren't addresses at all: each
+    /// such destination once, sorted.
+    #[error("{}", missing.iter().map(|address| format!("the item has no image {address}")).collect::<Vec<_>>().join("\n"))]
+    MissingImages { missing: Vec<String> },
+    /// A document's version has more top-level blocks than a version may.
+    #[error("a version may have at most {max} blocks")]
+    TooManyBlocks { max: usize },
+    /// A document has charts that fail their checks: one problem per bad chart, each naming the chart's line.
+    #[error("{}", problems.join("\n"))]
+    ChartInvalid { problems: Vec<String> },
+    /// A document has HTML blocks over the size a block may have: one problem per block, each naming its line.
+    #[error("{}", problems.join("\n"))]
+    HtmlTooLarge { problems: Vec<String> },
+    /// A document's diff asks for a `from` version that isn't older than its `to`, or for the first version, which has
+    /// none before it.
+    #[error("from must be a version older than to, and the first version has none before it")]
+    FromNotOlder,
+    /// A comment on a document names a version the document doesn't have.
+    #[error("the document has no such version")]
+    UnknownVersion,
+    /// A comment on a document names a block the version doesn't have.
+    #[error("the version has no block with that key")]
+    UnknownBlock,
 }
 
 /// The input field a [`ValidationError`] is about.
@@ -137,7 +172,7 @@ pub enum Field {
     Reach,
     /// Where a turn goes to.
     Goal,
-    /// Where an item stands with the agents, in a list filter.
+    /// Where an item stands with the agents, in a list filter; or the name of the agent a claim names.
     Agent,
     /// The heaps an agent asks the queue about.
     Heaps,
@@ -153,16 +188,34 @@ pub enum Field {
     Link,
     /// The piece of work a review is about.
     Piece,
+    /// The document a question is about.
+    Document,
     /// The item a new item is made from.
     Origin,
     /// Why an item is blocked, in words.
     BlockedReason,
     /// When a run's agent tool exited.
     ToolEndedAt,
-    /// The pull request a run watches.
+    /// The pull request a run watches, or a heap link's address.
     Url,
+    /// A heap link's name.
+    LinkName,
     /// What came while a pull request was watched.
     What,
+    /// A document's Markdown.
+    Source,
+    /// The bytes of an uploaded image.
+    Image,
+    /// The version of a document a comment is made on.
+    Version,
+    /// The key of the block of a document a comment is made on.
+    Block,
+    /// The older version of a document's diff.
+    From,
+    /// How a person opens items from a list.
+    ItemOpening,
+    /// The issue type new Jira issues get.
+    IssueType,
 }
 
 impl Field {
@@ -207,11 +260,20 @@ impl Field {
             Self::CostUsd => "cost_usd",
             Self::Link => "link",
             Self::Piece => "piece",
+            Self::Document => "document",
             Self::Origin => "origin",
             Self::BlockedReason => "blocked_reason",
             Self::ToolEndedAt => "tool_ended_at",
             Self::Url => "url",
+            Self::LinkName => "link_name",
             Self::What => "what",
+            Self::Source => "source",
+            Self::Image => "image",
+            Self::Version => "version",
+            Self::Block => "block",
+            Self::From => "from",
+            Self::ItemOpening => "item_opening",
+            Self::IssueType => "issue_type",
         }
     }
 }

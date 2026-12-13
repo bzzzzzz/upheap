@@ -16,10 +16,10 @@ pub struct EditArgs {
     /// The step: its item's key and its number, such as k3x9a.3. The item may be team/heap/key or a link
     #[arg(value_name = "STEP")]
     pub step: String,
-    /// A new title
+    /// A new title, 1 to 300 characters
     #[arg(long, value_name = "TEXT")]
     pub title: Option<String>,
-    /// New background for the step, read from this file, or from stdin for `-`
+    /// New background for the step, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE", conflicts_with = "no_context")]
     pub context_file: Option<String>,
     /// Clear the context

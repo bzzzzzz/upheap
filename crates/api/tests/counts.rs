@@ -184,3 +184,47 @@ async fn a_team_counts_its_members_as_they_join_and_go() -> Result<()> {
     expect_that!(member_count(&app, &grace, &personal).await?, eq(&json!(1)));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn me_reports_the_total_open_count_with_everything_below() -> Result<()> {
+    // Arrange: a heap with one item, a heap under it with none, and a heap under that with two.
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register("ada@example.test").await?;
+    let (team, top) = app.shared_heap(&ada).await?;
+    let mut below: Vec<String> = Vec::new();
+    for name in ["Middle", "Leaf"] {
+        let parent = below.last().unwrap_or(&top);
+        let created = app
+            .send(
+                Method::POST,
+                &format!("{}/heaps", app.team_url(&team).await?),
+                Some(&ada),
+                Some(json!({ "name": name, "parent_id": parent })),
+            )
+            .await?;
+        anyhow::ensure!(created.status == StatusCode::CREATED, "create failed: {}", created.body);
+        below.push(created.body["id"].as_str().context("no id")?.to_owned());
+    }
+    app.new_item(&ada, &top, json!({ "title": "Top" })).await?;
+    for title in ["One", "Two"] {
+        app.new_item(&ada, &below[1], json!({ "title": title })).await?;
+    }
+
+    // Act
+    let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+
+    // Assert
+    let counts = |heap: &str| {
+        me.body["teams"]
+            .as_array()
+            .and_then(|teams| teams.iter().find(|t| t["id"] == team))
+            .and_then(|t| t["heaps"].as_array())
+            .and_then(|heaps| heaps.iter().find(|h| h["id"] == heap))
+            .map(|h| (h["open_count"].clone(), h["total_open_count"].clone()))
+    };
+    expect_that!(counts(&top), some(eq(&(json!(1), json!(3)))));
+    expect_that!(counts(&below[0]), some(eq(&(json!(0), json!(2)))));
+    expect_that!(counts(&below[1]), some(eq(&(json!(2), json!(2)))));
+    Ok(())
+}

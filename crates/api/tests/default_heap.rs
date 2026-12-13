@@ -1,5 +1,5 @@
 //! A person's default heap (`PUT` and `DELETE …/default`): setting, moving and clearing it, `default_heap` on
-//! `GET /me`, and its audit entry in the personal team.
+//! `GET /me`, and its audit entry in the personal team, which records the heaps' names.
 
 mod common;
 
@@ -85,7 +85,9 @@ async fn setting_a_default_shows_on_me_and_repeating_it_writes_no_second_entry()
     expect_that!(s.me().await?["default_heap"], eq(&json!(s.first)));
     expect_that!(
         s.entries().await?,
-        elements_are![eq(&json!({ "heap_id": { "before": null, "after": s.first } }))]
+        elements_are![eq(
+            &json!({ "heap_id": { "before": null, "after": s.first }, "name": { "before": null, "after": "Shared" } })
+        )]
     );
     Ok(())
 }
@@ -106,8 +108,12 @@ async fn setting_another_heap_replaces_the_default_and_writes_a_second_entry() -
     expect_that!(
         s.entries().await?,
         elements_are![
-            eq(&json!({ "heap_id": { "before": null, "after": s.first } })),
-            eq(&json!({ "heap_id": { "before": s.first, "after": s.second } })),
+            eq(
+                &json!({ "heap_id": { "before": null, "after": s.first }, "name": { "before": null, "after": "Shared" } })
+            ),
+            eq(
+                &json!({ "heap_id": { "before": s.first, "after": s.second }, "name": { "before": "Shared", "after": "Second" } })
+            ),
         ]
     );
     Ok(())
@@ -137,8 +143,12 @@ async fn clearing_the_default_empties_it_and_clearing_another_heap_changes_nothi
     expect_that!(
         s.entries().await?,
         elements_are![
-            eq(&json!({ "heap_id": { "before": null, "after": s.first } })),
-            eq(&json!({ "heap_id": { "before": s.first, "after": null } })),
+            eq(
+                &json!({ "heap_id": { "before": null, "after": s.first }, "name": { "before": null, "after": "Shared" } })
+            ),
+            eq(
+                &json!({ "heap_id": { "before": s.first, "after": null }, "name": { "before": "Shared", "after": null } })
+            ),
         ]
     );
     Ok(())

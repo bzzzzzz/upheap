@@ -7,7 +7,7 @@
 //! Making them lenient, as [`KindDto`](crate::common::KindDto) is, is left for when one is added.
 
 use domain::item::{Need, Size};
-use domain::list_view::{BlockedLayout, ListFilter, ListView, RemindersMode, SortKey, StateMode};
+use domain::list_view::{BlockedLayout, ChildrenMode, ListFilter, ListView, RemindersMode, SortKey, StateMode};
 use domain::{OptionId, ParameterId, TagId, ValidationError};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -100,6 +100,34 @@ impl From<RemindersMode> for RemindersModeDto {
     }
 }
 
+/// Whether a heap's list also holds the items of the heaps directly under it, merged by your heap priorities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ChildrenMode)]
+pub enum ChildrenModeDto {
+    #[default]
+    Off,
+    Direct,
+}
+
+impl From<ChildrenModeDto> for ChildrenMode {
+    fn from(mode: ChildrenModeDto) -> Self {
+        match mode {
+            ChildrenModeDto::Off => Self::Off,
+            ChildrenModeDto::Direct => Self::Direct,
+        }
+    }
+}
+
+impl From<ChildrenMode> for ChildrenModeDto {
+    fn from(mode: ChildrenMode) -> Self {
+        match mode {
+            ChildrenMode::Off => Self::Off,
+            ChildrenMode::Direct => Self::Direct,
+        }
+    }
+}
+
 /// What the list is sorted by: `priority` (highest first), `due` (soonest first), `need` (most needed first),
 /// `effort` (smallest first), `impact` (largest first) or `parameter` (the custom parameter in `sort_parameter`, its
 /// first option first).
@@ -158,6 +186,11 @@ pub struct ListViewDto {
     #[serde(default)]
     #[schema(required = true)]
     pub reminders: RemindersModeDto,
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub children: ChildrenModeDto,
     pub sort: SortDto,
     /// The parameter the list is sorted by, when `sort` is `parameter`.
     pub sort_parameter: Option<Uuid>,
@@ -183,6 +216,7 @@ impl From<&ListView> for ListViewDto {
             blocked: view.blocked.into(),
             blocked_layout: view.blocked_layout.into(),
             reminders: view.reminders.into(),
+            children: view.children.into(),
             sort: view.sort.into(),
             sort_parameter: view.sort.parameter().map(|id| *id.as_uuid()),
             tag: view.filter.tags.iter().map(|id| *id.as_uuid()).collect(),
@@ -195,7 +229,7 @@ impl From<&ListView> for ListViewDto {
 }
 
 /// A list view to save. Leave a setting out for its default: in-progress items pinned, open items shown, blocked
-/// items hidden and grouped, reminders to come hidden, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.
+/// items hidden and grouped, reminders to come hidden, only the heap's own items, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(as = ListViewInput)]
@@ -205,6 +239,7 @@ pub struct ListViewInputDto {
     pub blocked: Option<StateModeDto>,
     pub blocked_layout: Option<BlockedLayoutDto>,
     pub reminders: Option<RemindersModeDto>,
+    pub children: Option<ChildrenModeDto>,
     pub sort: Option<SortDto>,
     /// A parameter of the same heap, when `sort` is `parameter`.
     pub sort_parameter: Option<Uuid>,
@@ -234,6 +269,7 @@ impl ListViewInputDto {
             blocked: self.blocked.map_or(default.blocked, Into::into),
             blocked_layout: self.blocked_layout.map_or(default.blocked_layout, Into::into),
             reminders: self.reminders.map_or(default.reminders, Into::into),
+            children: self.children.map_or(default.children, Into::into),
             sort,
             filter: ListFilter {
                 // Not capped: every tag and option must belong to the heap, which the service checks in memory.
@@ -257,7 +293,7 @@ mod tests {
     use super::*;
 
     #[gtest]
-    fn a_saved_view_from_an_older_server_decodes_with_reminders_hidden() -> googletest::Result<()> {
+    fn a_saved_view_from_an_older_server_decodes_with_reminders_hidden_and_children_off() -> googletest::Result<()> {
         let older = json!({
             "open": "shown",
             "in_progress": "pinned",
@@ -275,6 +311,7 @@ mod tests {
         let view: ListViewDto = serde_json::from_value(older).or_fail()?;
 
         expect_that!(view.reminders, eq(RemindersModeDto::Hidden));
+        expect_that!(view.children, eq(ChildrenModeDto::Off));
         Ok(())
     }
 }

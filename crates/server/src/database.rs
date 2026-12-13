@@ -108,7 +108,9 @@ mod tests {
         let result = connect(&url, 1, Duration::from_millis(200), FAST).await;
 
         assert_that!(result.map(drop), err(anything()));
-        assert_that!(started.elapsed(), lt(Duration::from_secs(2)));
+        // It ends just after its 200 ms deadline. One that ignored it would retry without end, so the limit is wide, to
+        // leave room for a loaded runner.
+        assert_that!(started.elapsed(), lt(Duration::from_secs(5)));
         Ok(())
     }
 

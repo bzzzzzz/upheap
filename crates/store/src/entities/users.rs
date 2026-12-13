@@ -16,6 +16,7 @@ pub struct Model {
     pub deactivated_at: Option<i64>,
     pub last_sign_in_at: Option<i64>,
     pub default_heap_id: Option<String>,
+    pub item_opening: String,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

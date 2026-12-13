@@ -21,7 +21,12 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 3. **Database-agnostic.** Portable SQL only: no JSON column types, no database-specific full-text search, no
    triggers or stored procedures. Everything runs on SQLite, MySQL and Postgres, and CI tests all three.
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
-   commit in one transaction.
+   commit in one transaction. A never-confirmed account with nothing in it is not domain data: nobody proved the
+   address or signed in, so a person made nothing in it. It is a sign-up in flight, like an identity-provider sign-in
+   waiting for a username, and keeping it would let anyone fill the database and hold an address or username they
+   don't own. A document image no version of its item names isn't domain data either: nothing shows it and nobody
+   reaches it from the product, so the operator may delete it, never one younger than a day, since an upload comes
+   before the version that names it.
 5. **Single binary.** One executable serves the API and the embedded web app.
 
 ## Stack
@@ -36,13 +41,14 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 | Auth          | argon2id for local passwords; an own session table with hashed random tokens for the web app; own OAuth 2.0 authorization-code endpoints with PKCE for non-web clients, and personal tokens for machines with no browser. One OpenID Connect provider per server, through the `openidconnect` crate, next to local accounts |
 | Web app       | React, Vite, TanStack Query and Router, Tailwind, React Aria Components, Motion; embedded in the binary with rust-embed                                                                                                                                                                                                     |
 | Observability | `tracing` with JSON logs, request IDs, `/healthz` and `/readyz`                                                                                                                                                                                                                                                             |
-| Testing       | `cargo test` with googletest matchers, proptest for ranking invariants, MySQL and Postgres service containers in CI, Playwright end to end                                                                                                                                                                                  |
+| Testing       | `cargo test` with googletest matchers, proptest for ranking invariants, MySQL and Postgres containers in CI, Playwright end to end                                                                                                                                                                                          |
 | Packaging     | A static binary in a minimal Alpine image; docker-compose with SQLite on a volume; Cloud Run with Neon Postgres in production; the CLI and the server as static binaries on GitHub Releases, with a Homebrew cask for the CLI ([operations.md](../operator/operations.md))                                                  |
 
 ## Workspace
 
 Dependencies point one way: `server → api → service → store, domain`, with `api → api-types → domain` and
-`server → mail` beside it, and `service → mail` for the mail it sends. `domain` depends on nothing in the
+`server → mail` beside it, `service → mail` for the mail it sends and `service → jira` for the Jira calls. `mail` and
+`jira` depend on nothing in the workspace, and `domain` depends on nothing in the
 workspace, so ranking and the state rules are unit- and property-tested in isolation, and `store` and `api` never
 depend on each other. `api-types` holds the request and response types with no IO, so a Rust client such as `cli`
 shares them without linking the server. It copies each domain enum as a type of its own on purpose: the API
@@ -71,12 +77,24 @@ The tables and columns are in the migrations. These are the conventions they fol
 - **Timestamps** are UTC Unix milliseconds in `BIGINT`, which sidesteps the differences between the databases'
   date types. No timezone is stored anywhere ([Time and timezones](#time-and-timezones)).
 - **Structured data** (audit diffs, saved list views) is JSON in `TEXT`, never queried inside the database.
+- **A heap's place in the tree** is `heaps.parent_id`, a foreign key to another heap of the same team. A heap archived
+  with the ones above it also records which one in `archived_with_id`, so unarchiving that heap brings back those
+  and not the ones archived on their own earlier. An active heap's parent is always active; the service keeps it so.
+  A team's **root heap** is its heap with `parent_id` NULL: no column or flag marks it. The service keeps exactly one
+  per team: `create_team` makes it, no write clears a parent, and the root can't take one (every other heap is below
+  it). A team rename carries its name and slug to the root.
+  A team's tree is at most 16 levels deep, the root counted, and a team has at most 1,000 heaps, archived ones
+  counted (`MAX_TREE_LEVELS` and `MAX_TEAM_HEAPS` in `crates/domain/src/heap.rs`): the size assumptions behind
+  reading a team's whole tree into memory and walking it. Older trees past them keep working; only growing past them
+  is refused.
 - **Archiving** is a nullable `archived_at`. There are no hard deletes, and foreign keys use `ON DELETE RESTRICT`,
   so even an accidental `DELETE` fails instead of removing related rows. Relationship rows follow the same rule:
   taking a tag off an item sets `item_tags.removed_at`, and clearing a parameter value sets its `option_id` to
   `NULL`. Team membership is the one exception: removing a member deletes the `team_members` row, and the audit log
-  keeps the history. The log is also where a removal is remembered: joining through an invite link reads the person's
-  last removal, so a link made before it doesn't let them back in.
+  keeps the history. A person's block on a team adding them again (`team_add_blocks`) goes with it: lifting the
+  block, or joining through the team's invite link, deletes the row, and the log records the leave that made it and
+  the lift or the join that ended it. (A never-confirmed account with nothing in it is deleted too, but it isn't domain data:
+  [Principles](#principles) §4.)
 - **Optimistic concurrency:** every mutable row carries a `version`. Updates require the expected version and fail
   with `409` otherwise. A parameter is one aggregate: its options and tag links have no version of their own, and
   every change to them takes the parameter's version.
@@ -92,15 +110,60 @@ The tables and columns are in the migrations. These are the conventions they fol
   Questions are never deleted: an answered one keeps its reply, and closing an item withdraws its open ones in the
   same transaction, so nothing waits for the person on a question no one can answer. Whether an item waits for the
   person is derived, never stored: a single-item response reads it from the questions it carries, and a list from
-  one grouped count of open questions per listed item, as step progress is. A request, a review and a done proposal
-  are questions whose choices the server fixes, so every kind shares one reply shape. An agent never closes a task:
-  it proposes closing, and the person's Close as done closes the task in the reply's transaction, by the same path
-  as their own Done.
+  one grouped count of open questions per listed item, as step progress is. A request, a review, a document review and
+  a done proposal are questions whose choices the server fixes, so every kind shares one reply shape. An agent never
+  closes a task: it proposes closing, and the person's Close as done closes the task in the reply's transaction, by the
+  same path as their own Done.
 - **An item's comments are rows of their own** in `item_comments`: an append-only thread under the item's context,
   so an agent or a person adds to an item without rewriting its context, which could change the author's words and
   clash with their edits. A comment has no `version` and is never changed or deleted, and adding one never bumps the
   item's `version`, so it never conflicts with an edit and needs no `If-Match`. A comment written in a run keeps the
   run, so clients show it as the agent's without reading the history.
+- **An item's documents are rows of their own** (`item_documents`, `document_versions`, `document_blocks`): Markdown
+  an agent publishes for the team. Versions are append-only and never changed, and nothing is updated after insert,
+  so there is no `version` and no `If-Match`. A version's top-level blocks are stored with a key from a hash of
+  their text, so an unchanged block keeps its key across versions, and a later parser change never moves an anchor
+  because the source is not split again on read. Comments on a document are rows of their own in
+  `document_comments`, append-only like an item's comments: no `If-Match`, and adding one changes neither the item's
+  `version` nor the document.
+  A diff between two versions is made on the server from the stored blocks, matched by the hash in their keys: a
+  removed and an added block in the same stretch between matched blocks are paired as changed. A word diff is made
+  only inside a changed text block, one block at a time, since a version may be 1 MB and 2,000 blocks. Like history's
+  word diffs, a diff read gets a deadline per word diff and a budget for the whole read, which also covers matching
+  the blocks, and runs off the async workers, a few at once: a word diff that runs late shows both versions in full,
+  and blocks still unmatched at the end of the budget are paired coarsely, so versions published before the block cap
+  still diff in bounded time.
+- **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
+  in the database (decisions.md, 55); one no version names stays until the operator's command removes it. The CLI
+  uploads them before it publishes, and the source names them `image:<sha256>`, so an unchanged image keeps its
+  block's key and a source read back publishes again. A publish naming an `image:` the item doesn't have is refused,
+  checked under the heap's lock the remover takes too, so a version published since never names an image
+  that is gone. The type is
+  found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
+  served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
+  immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
+  wrong address is a broken image, never another item's. A `chart` fence is JSON, checked at publish in the domain and
+  drawn by the web app with recharts from the data alone: no code or colours in it. A version published before the check
+  keeps its block as code. Mermaid runs only in a hidden frame,
+  sandboxed like an `html` block's page and, like it, answering only a frame, with a policy of its own: no network
+  but its own scripts. The app sends it a diagram's text and takes back only the SVG string, which it shows in an `<img>`, where
+  nothing in it can run or load. Mermaid is strict, with no HTML labels, and a diagram's `%%{init}%%` and front matter
+  can't turn that back on. A bug in Mermaid or its sanitizer can't reach the reader's session, the API or the app; it
+  can read the diagrams sent to the frame and send them out over WebRTC, so one frame serves the diagrams shown at
+  once and goes with them. An
+  `html` fence is stored as a block of kind `frame` (`html` is already the kind of raw HTML, which stays text) and is
+  refused over 256 KB. It is served as a page of its own (decisions.md, 57), per version and block key, with
+  `Content-Security-Policy: sandbox allow-scripts`, loading only
+  `data:` images and running only the height script, by its hash: the page has an opaque origin, so it can't use the
+  reader's session or reach the app, and the block's own scripts don't run, because a script could reach the network
+  over WebRTC, which no CSP directive stops. The web app frames that address, not `srcdoc`, which has no policy of its
+  own. The address answers only a frame (`Sec-Fetch-Dest: iframe`): as a tab's own page the block could navigate the
+  tab, and so send what a reader types to any site, which no sandbox stops. A block opened full width is a page of the
+  web app that frames it. The page ends with a script that posts its height to the window around it, and the app's own
+  CSP says `frame-src 'self'`, because the page's policy can't stop a frame from navigating itself to another site and
+  the embedding page's can. The limits on an image's size, a version's images, and an item's images by count and
+  bytes are settings; a version's source is at most 1 MB and 2,000 blocks, under the request body limit, and an item's
+  documents and a document's versions have fixed caps.
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,
@@ -113,12 +176,49 @@ The tables and columns are in the migrations. These are the conventions they fol
   made while adding both open their turn in `create_item`'s transaction, so an item is never added unsent and never
   gets two turns. The request's steps are written in that transaction too, before the turn, so an agent never finds
   the task without them.
+  **A turn's holder** is its `opened_by`: the person whose send opened it, who added the item to a heap that prepares,
+  or who asked for changes. The sender holds it, not the first loop to claim, so the sender knows whose machine,
+  access and cost the work gets; changes asked by someone else are theirs, so the work doesn't go to someone who
+  didn't ask for it. It is set when the turn opens and never changes, and the next turn of an all-the-way send keeps
+  it, so the item is never unheld between stages. Only the holder's runs claim the turn, so the person holds it,
+  whichever of their agents (see below) runs it. Holding is read off the open turn, never stored: an item is held
+  exactly while its turn is open, and taking back ends both, with no second state to keep in step. A turn with no
+  recorded opener is held by nobody; the upgrade that brought holders took back the open ones.
+- **A person's agents** are named: one per person and name, the host name the CLI sends, made by the first claim
+  that names it and recorded on the run it starts. A claim with no name has no agent. **The default set** is the
+  heaps the person chose, rows of their own in `agent_heaps`: added by `work run` for the heaps it is started with,
+  by a send that says to add its heap, and when a run of theirs makes a heap from its item. An agent may also have
+  **own heaps**; its **working set** is those if it has any, else the default set, and the queue (and the watches)
+  of a loop that names the agent come from it. A person's **reach** is the default set together with every agent's
+  own heaps. They are kept with the person rather than given to each loop, so a send knows whether any agent of
+  theirs will take the item. What counts is derived, never stored, by one rule the queue, a send, taking a heap out
+  and the end of a run all share (`effective_agent_heaps`), applied to a working set or to the reach: a stored heap
+  counts while it is active and the person may edit items in it, and so do the heaps made from items in one that
+  counts, and below them, archived ones skipped. Losing access or archiving a heap therefore needs no write to the
+  set.
+  Own heaps are written per agent, by name, through the same endpoints as the default set: a write naming an agent
+  makes it, or brings it back if it was removed. Removing an agent is a soft delete (`agents.removed_at`), since
+  runs refer to it, and takes out all its own heaps. A heap a run makes joins the working set of the run's agent:
+  its own heaps if it has any, else the default set. Taking a heap out of an own set, or removing an agent, checks
+  the reach without that row, so a heap another set still has takes nothing back.
+  **An open turn is always in its holder's reach, or in a run that began while it was.** A
+  send outside them is refused (`heap_not_agents`) unless it says to add the heap, and then both happen in one
+  transaction; an add to a heap that prepares, by someone whose agent doesn't take work from it, is added unsent and
+  the answer says so. A write that takes heaps out of someone's set (taking one out, losing membership, moving a note
+  that heaps were made from, archiving) takes back, in the same transaction, the turns there that no live run is
+  working on, so no item stays held where no agent can ever take it. A live run's turn stays until the run ends,
+  rather than throwing away work the person didn't ask to stop, and its end takes the turn back unless the run
+  ended it; a run that lapses instead is written as ended by its holder's next claim, which takes it back then. Taking a
+  heap out first answers, changing nothing, with what it would take back and what finishes its run first, since it
+  takes work back. Adding and taking out are audited in the person's personal team, as heap priorities are, since
+  the set is theirs and the heap's log is read by the team.
 - **Runs** are rows of their own in `item_runs`: one go an agent has at a turn, claimed from the queue. Like turns,
   they are never deleted and never bump the item's `version`.
   **There is no lock to give up: a claim lapses.** A run is live while it hasn't ended and was heard from, by a
   heartbeat or a write made in it, less than `CLAIM_LAPSE` ago. Past that it counts as ended, failed, wherever it is
   read, and is written as failed only when something next touches it (a claim over its heap, its own `finish`, a
-  take back); no job sweeps for them, so an agent that dies costs nothing but the wait. A turn is stuck after
+  take back, a retry, or its holder's claim when the heap has left their reach, which then takes the turn
+  back); no job sweeps for them, so an agent that dies costs nothing but the wait. A turn is stuck after
   `STUCK_AFTER` failed runs in a row, and every read of a turn counts a lapsed run not yet written
   (`Turn::counting_lapse`), so a turn whose last run went quiet is stuck at once, everywhere. A stuck turn leaves the
   queue and waits for the person.
@@ -127,10 +227,24 @@ The tables and columns are in the migrations. These are the conventions they fol
   that the run is the caller's, live, with its turn open, and that the item is its own or one it made. Ending a run
   is one transaction with what it reports (the item's stage, a note closing as became, the next turn of a send), so
   a run that dies half-way leaves nothing half-done.
+  **A run that ended may be reviewed once,** by the loop, within an hour of its end: the agent ends its own run, so
+  from then nothing may write in that run's name, and a short second pass that files what the run found needs a grant
+  of its own. Its writes carry `Upheap-Review`, and `REVIEW_ALLOWED_WRITES` lists them: adding an item linked to the
+  run, as a run does it, with a need no higher than the run's item's. The grant lapses 30 minutes after the review
+  started, or when the loop finishes it, which is outside the list so the pass can't end its own review.
+  **The person's comments reach a run through its own `upheap` calls.** A run keeps `comments_shown`, the highest
+  comment number of its item it has been shown: those there at its claim, and those `new-comments` returned. The CLI
+  calls that endpoint before each command made in a run and prints what comes on stderr. The person's comment is the
+  run user's own (`run_id` empty). The end writes (`reached`, `hand-back`, `watch`, a question, `became`, a note made a step) are refused with
+  `unshown_comments` while one is unshown; the refusal marks them shown and carries them in its title, so any client
+  prints them, and the run's next try goes through. Nothing is pushed into the tool's session.
   **A watch** lets a run wait on a pull request without holding a claim: the run ends, and the turn stays open with
   the address on it, out of the queue but not waiting for the person. The server never reaches GitHub: the loop that
   runs the agents reads each watched pull request with the person's own `gh`, and fires the watch when something
-  came, which adds a comment and puts the item back in the queue.
+  came, which adds a comment and puts the item back in the queue. A comment or review counts only from the repository's
+  owner, members, collaborators and bots (or a comment by the person), since anyone can comment on a public pull
+  request and the fired comment is the person's own. A bot is a GitHub App, which can write only where the
+  repository's owner installed it. A merge, a close, a conflict or a failed check always counts.
 - **State and `closed_at`:** in the database, `closed_at` and `closed_by` are set exactly when the state is closed
   (done, won't do or became). In `domain`, the state is an enum where only the closed variants carry them, so an
   open item with a close time can't be built. The store converts between the two and rejects rows that break the
@@ -210,8 +324,9 @@ Display names, team names and heap names stay free text that can repeat. Only ha
    the root holds the app's own pages and the server's paths (`/api`, `/healthz`, `/oauth`). API paths have the
    same shape under `/api/v1`, so a web URL becomes its API call by adding the prefix.
 5. **Short links.** `/h/my-team/backlog/k3x9a` is the short form, one handle per position: team, then heap, then
-   item. The web app's router replaces it with the full URL as it opens; the API has none. The CLI takes the same
-   path without its `/h/`, so a pasted link works too.
+   item, and `/h/my-team/backlog/k3x9a/d1` a document of it. The web app's router replaces it with the full URL as it
+   opens; the API has none. The CLI takes the same path without its `/h/`, so a pasted link works too, except a
+   document's, which the CLI prints but doesn't take.
 6. **Changes.** Usernames are fixed, and an item's key changes only when it moves to a heap that has the key. Team
    and heap slugs can change. A move keeps the item's former handles, so an old item path still names it where it is
    now, unless another item holds that handle now; it is read against the heap it is in now, so after a move to
@@ -227,8 +342,9 @@ Ranking is a pure function in `domain`: the heap's policy, its non-closed items 
 blocking edges, and an `as_of` time go in; positions, contributors and held-back entries come out. Nothing about
 scores is stored. The module doc of `domain::ranking` explains the formula.
 
-1. The service loads everything the heap needs and ranks in memory on each request. Heaps are expected to hold at
-   most a few thousand open items, so this is cheap. A per-heap cache invalidated on write can be added if
+1. The service loads everything the heap needs and ranks in memory on each request. A heap holds at most 10,000
+   non-closed items (`MAX_HEAP_OPEN_ITEMS` in `crates/domain/src/item.rs`), and adding past it is refused with
+   `heap_full`, so this stays cheap. A per-heap cache invalidated on write can be added if
    measurements call for it.
 2. Each factor produces a weighted component, and the score combines them. The formula is a named version behind
    one function, set in code rather than stored per heap: tests pin orderings per version, so a formula change is an
@@ -267,9 +383,18 @@ taken out. Tags and parameters are a team's, so they filter only with a `team`, 
 team's heaps before any is ranked. A team the caller can't see answers as every handle lookup does, so teams can't
 be probed. The list has a cap instead of paging, under the size assumption in `MAX_ACROSS_HEAPS_ROWS`.
 
-The closed items and the history across the same heaps are not merges of per-heap reads: one query reads a page
-over all the heaps, paged by the cursor a single heap's read uses, and each row is then built as its own heap builds
-it. The history reads each team's heaps with the actions the caller's role in that team may see.
+Each heap ranked costs about ten queries one after another, so the list across heaps, Waiting for me and a heap's
+list with its children rank at most `MAX_HEAPS_PER_REQUEST` heaps, the caller's highest priorities first, and say how
+many they left out.
+
+A heap's own list with `children=direct` uses the same merge for the heap and its active direct children. The heap
+is checked against the view as usual; each child is ranked with the parent's view as given, so a filter on the
+parent's own tags or parameters matches nothing there, and a child that can't hold a filtered option is left out.
+Then the view's sort applies to the merged groups, with the parent's parameters.
+
+The closed items and the history across the same heaps are not merges of per-heap reads. Each is one query per chunk
+of heap IDs, with the pages merged, and both are paged by the cursor a single heap's read uses. Each row is then built
+as its own heap builds it. The history reads each team's heaps with the actions the caller's role in that team may see.
 
 ### Session-stable order
 
@@ -290,8 +415,8 @@ a fixed time.
 
 1. The ranked list endpoint returns every open item of the heap in one response, with no pagination. At the
    expected size that's fine, and it's what keeps client-side search and stable positions simple.
-2. The client searches text itself, over the titles and descriptions it already has, keeping the ranked order and
-   making no request per keystroke.
+2. The client searches text itself, over the titles it already has, keeping the ranked order and making no request
+   per keystroke. Lists carry no descriptions, so a list's read stays small whatever the descriptions hold.
 3. Filters and sorts stay on the server, because they change which items are pinned and how they are grouped.
    Ranking always runs over every non-closed item, since a blocker inherits from what it blocks even when that item
    is filtered out or hidden; the view then picks, groups and sorts the result, and reports what it left out, so a
@@ -338,19 +463,28 @@ a fixed time.
    parameter write first takes a shared lock on the team's lowest heap, so it meets a team-wide write there even in
    a heap made after that write read the team's heaps; heap IDs rise with time, so the lowest stays the lowest. A
    merge holds every heap lock of the team while it works, which is fine for merges of up to a few hundred items:
-   that is the size assumption. Name checks take no locking reads, which would take gap locks that deadlock the tag
-   writes of two teams. `service::access` has the details.
+   that is the size assumption. A parent change, an archive and an unarchive lock every heap of the team in the same
+   way, since they read the team's tree and write the heaps in it, and the cycle check runs under those locks. A
+   heap made under a parent locks the parent, and the heap of the note it is made from, in heap ID order, so it meets
+   an archive of the parent there. A team rename locks the team's root heap before the team row, since it renames
+   the root too. Name checks take no locking reads, which would take gap locks that deadlock the
+   tag writes of two teams. `service::access` has the details.
+   An agent's row comes after the heaps and before its own-heap rows: a heap a run makes joins its agent's set under
+   that row, and removing an agent takes it after the heaps it locks, so the two see each other's writes. Claims lock
+   their heaps before they read any agent row.
 2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
-   opposite directions can't wait for each other. The items that waited for the moved item keep it as their blocker,
+   opposite directions can't wait for each other. The heaps made from the moved item, and below them, are locked in
+   the same order, since the move takes back the turns there that leave their holder's agent heaps with it. The items that waited for the moved item keep it as their blocker,
    so they wait for the person (§3), and a move back makes it hold them again. A blocker in another team than the
    item it blocks is never named, to anyone. Since an item's heap can change, a write that finds the heap through a
    read before the lock reads the item again under the lock and refuses when it has left that heap.
 3. **Blocking.** Setting a blocker walks the chain inside that transaction and refuses a request that would reach
    the item itself. A blocker must be an open item of the same heap when it is set, and leaving the blocked state
-   clears it. Closing a blocker as done frees what it blocks, in the same transaction and each with its own audit
-   entry. Closing it as won't do frees nothing: an item whose blocker is closed that way, or is in another heap after
-   a move (§2), stays blocked and waits for the person until they unblock it, which is read off the item and its
-   blocker, never stored.
+   clears it. Closing a blocker as done frees what it blocks, except an item someone else holds
+   ([Held items](#held-items)), in the same transaction and each with its own audit entry. Closing it as won't do
+   frees nothing: an item whose blocker is closed that way, or is in another heap after a move (§2), stays blocked
+   and waits for the person until they unblock it, which is read off the item and its blocker, never stored. A held
+   item left blocked by a close as done waits for its holder the same way.
 4. Ranking still tolerates a cycle in stored data, by ignoring the edge that closes it, so one bad row can't break
    the list.
 
@@ -389,17 +523,20 @@ a fixed time.
 
 Every secret the server hands out (a session, an OAuth code or token, a personal token, a reset, email change or
 confirmation link) is a random 256-bit value of which the database stores only the SHA-256, so a leaked database
-can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, sign-ins in flight) are
-authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration and reset opens its
-session in one place, which is where a turned-off account is refused.
+can't be used to sign in and no signing secret is needed. Sign-in rows (sessions, attempts, provider sign-ins waiting
+for a username) are authentication plumbing, not domain data, so ending one deletes it. Every sign-in, registration
+and reset opens its session in one place, which is where a turned-off account is refused; behind the sign-on proxy,
+it is refused at registration and on every request.
 
-1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Every state-changing request, sign-in
-   included, carries a custom header. Browsers only let same-origin scripts set one, and the server never approves a
+1. **Web app:** a cookie session (`HttpOnly`, `Secure`, `SameSite=Lax`). Over HTTPS the session cookie and the
+   provider sign-in's are named `__Host-…`, which a browser takes only from this host, so a sibling subdomain can't
+   plant one that signs the person in to another account. Every state-changing request, sign-in included, carries a
+   custom header. Browsers only let same-origin scripts set one, and the server never approves a
    CORS preflight, so the header and `SameSite=Lax` block cross-site request forgery without a per-session token.
 2. **Non-web clients:** the OAuth 2.0 authorization code flow with PKCE against the server's own endpoints.
    - The client opens the web app's consent page and listens on a loopback redirect. The page checks the request with
-     the API before it shows anything, and Allow approves it with the session cookie, never a bearer token: a client
-     can't approve more access for itself.
+     the API before it shows anything, and Allow approves it with the session cookie (or the proxy's own header), never
+     a bearer token or the command-line client's ID token: a client can't approve more access for itself.
    - Only registered first-party public clients are allowed, and the registry is a constant, so adding one is
      reviewed code. Redirect URIs are loopback only (RFC 8252), on any port, with no query or fragment, so the
      redirect with the code always goes to the URI that was approved.
@@ -416,11 +553,18 @@ session in one place, which is where a turned-off account is refused.
      request carries one `Authorization` header. Such a proxy has to let `/api` through.
 3. **External identity provider:** one generic OpenID Connect provider per server. Discovery, PKCE, the nonce and
    the ID token's checks are security code, so the `openidconnect` crate does them.
-   - **Start and callback.** The start keeps the nonce and verifier on a row keyed by the hash of a random `state`,
-     and puts the `state` in a cookie, so the callback accepts an answer only from the browser that started, and only
-     for a few minutes.
-   - **Discovery is fetched on every start and callback,** not cached and not at startup: sign-ins are rare, keys
-     rotate, and a provider that is down never stops the server or local sign-in.
+   - **Start and callback.** The start keeps the state, nonce, verifier and return path in the browser's `HttpOnly`
+     cookie and stores nothing, so anonymous starts can't grow a table. The callback accepts the provider's answer
+     only when its `state` matches the cookie's and the cookie hasn't ended: only the browser that started, for a few
+     minutes. The cookie isn't signed: it goes back only to the browser that started, and editing it only breaks that
+     browser's sign-in, since the provider checks the verifier, the ID token carries the nonce, and the return path
+     is checked again. A verified new identity is kept on a row, keyed by the hash of the state, until the username
+     is picked.
+   - **Discovery is kept for a few minutes,** behind one lock, so starts that arrive together cause one fetch and
+     anonymous starts can't make the server flood the provider. A failed fetch is tried again after a minute, not at
+     the rate of the requests, and keys rotate, so a token signed by a key we don't have fetches it again, at most
+     once a minute. It isn't fetched at startup, and a failed fetch fails only provider sign-ins, so a provider that
+     is down never stops the server or local sign-in.
    - **Matching is by `(issuer, subject)`, never by email.** The issuer is the string as configured, and the subject
      is the claim the operator names. A new identity needs a verified email that no account has: an email that
      matches a local account is refused rather than linked ([decisions.md](decisions.md) §38). The person then picks
@@ -451,25 +595,43 @@ session in one place, which is where a turned-off account is refused.
      be sent back as a hint; it can't sign anyone in to Upheap. Sign-out ends the Upheap session first, and never
      fails because of the provider.
    - An invite passes its page through the round trip, so the provider flow has no invite logic.
-4. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
-   - **Attempts are limited per account**, keyed by its address whichever was typed, and per unknown address alike,
-     so a refusal doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the
-     database, so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
+4. **Sign-on proxy:** behind a proxy that signs every internal app in (such as one doing Okta OIDC), the signed ID
+   token it forwards in a header is the only credential of a request without a bearer token. When the operator sets
+   the CLI client ID, the command-line client's own ID token (audience that client ID, same issuer) is accepted too,
+   in its own header read after the proxy's. It signs in what a bearer token can, never the browser-only routes, so a
+   client can't make itself a personal token or approve more access.
+   - Each request's token is checked by the `openidconnect` crate against the issuer's keys, fetched through
+     discovery and fetched again for an unknown key at most once a minute. Verified claims are kept by the token's
+     hash until it expires, so the person's groups sync once per new token. A token issued before the newest one
+     synced for the identity (its `iat`, kept on the identity) leaves the groups as they are, so a token held back
+     can't undo a newer one.
+   - There is no web session, and a session cookie is never read. The account and the deactivation check run on
+     every request.
+   - The CSRF rule still applies: a browser's proxy adds the header to forged requests too.
+   - Accounts match as for the provider, by `(issuer, subject)`, so the same issuer reaches the same accounts.
+5. **Local accounts:** passwords are hashed with argon2id, and sign-in takes an email address or a username.
+   - **Attempts are limited per address and per username**, each with its own count, known or not, so a refusal
+     doesn't reveal whether an account exists. A refused attempt costs no argon2 work. Counts live in the database,
+     so they hold across instances. There is no per-IP limit: behind a proxy the server doesn't know client
      addresses, so spraying one password across accounts is left to the proxy.
    - **Mail is limited on every path that sends it**, with the sign-in limit's numbers under a key of its own, so
      that no one address or account can be made to send much mail, and asking for mail never uses up sign-in
-     attempts. Registration is the exception (see `register`). Mail goes out after the transaction commits, so an
-     answer never waits for the mail provider.
+     attempts. Registering a free address is the exception (see `register`). With mail, a taken address answers as a
+     free one and mails its owner (counted), on open registration and through an invite link alike, since a refusal
+     would reveal the account; without mail it is refused, since there is no other way to tell the person. Mail goes out after the transaction commits, so an answer never waits for the mail
+     provider.
    - **A password change** takes the current password, counted per session so someone using up the account's
-     attempts can't block the owner. It ends every other sign-in and cancels any working reset link.
+     attempts can't block the owner. It ends every other sign-in and cancels any working reset, email change or
+     confirmation link, so a link asked for by someone who knew the old password can't take the account back.
    - **A reset link** is made by the operator, or mailed when the server has mail. It works once, briefly, and one
-     works per user. Using it ends every sign-in as a change does and signs the holder in, since the link proves who
-     they are.
+     works per user. Using it ends every sign-in and cancels the links as a change does, and signs the holder in,
+     since the link proves who they are.
    - **Email links can't be read, only used.** Mail scanners and previews fetch every link in a mail, so an email
      change or confirmation link opens a page with a button, and only the press, a `POST`, changes anything.
    - **Changing the address** takes the password, and the address changes only when the link mailed to the new one
      is applied. A taken address gets the same answer as a free one, so asking reveals nothing about accounts.
-     Applying cancels the working reset link, since one mailed to the old address must not keep working.
+     Applying cancels the working reset and confirmation links, since one mailed to the old address must not keep
+     working.
    - **Confirming the address.** With mail set up, a new password account confirms its address before it can sign
      in. Sign-in checks it only after the password verified, so a wrong password reveals nothing; with mail off an
      unconfirmed account signs in. A mistyped address can be corrected before confirming, which cancels the working
@@ -478,10 +640,15 @@ session in one place, which is where a turned-off account is refused.
      user reads theirs, and an operator reads any account's; team admins never do.
    - **The operator role** is set only from the server's shell, and read on every request, so taking it away takes
      effect at once. To anyone else the operator endpoints answer `404`, so the pages don't show that operators
-     exist. An operator turns off and on, and makes reset links for, local accounts only: the provider owns the state
-     of its accounts. Turning an account off keeps everything it owns and ends its sign-ins in one transaction.
-5. **Authorization:** the API resolves a cookie or a bearer token into one `Principal`, and the service layer
-   enforces access ([Access control](#access-control)).
+     exist. An operator makes reset links for local accounts only, and turns provider accounts off only while SCIM
+     isn't set up: with SCIM the provider owns that state (an operator can still turn back on an account they turned
+     off). Turning an account off keeps everything it owns, and ends its sign-ins and cancels its email
+     change and confirmation links in one transaction, so none works once it is back on. The operator's writes (turning
+     an account off or on, ending an account's sign-ins, making a reset link) take the browser session only, never a
+     bearer token or the command-line client's ID token: a reset link is a credential for someone else's account, so a
+     token left in CI or held by an agent mustn't make one. The reads take either.
+6. **Authorization:** the API resolves a cookie (or the proxy's header) or a bearer token into one `Principal`, and
+   the service layer enforces access ([Access control](#access-control)).
 
 ## Access control
 
@@ -500,12 +667,18 @@ session in one place, which is where a turned-off account is refused.
 1. Every resource resolves to exactly one team, through its heap or directly (a team's tags and parameters). The
    service resolves the owning team first, then loads the caller's membership in it.
 2. A caller who isn't a member gets `404`, the same as for a resource that doesn't exist, so an outsider can't probe
-   for IDs. A member without the permission gets `403`.
+   for IDs. A member without the permission gets `403`. One thing can be confirmed: team slugs share one namespace
+   with usernames, so creating a team with a chosen slug tells whether a team or a user has it, though nothing else
+   of the team.
 3. Every repository query that loads heap-level data filters by the resolved heap, so an ID from another heap can
    never leak in; one sent in a request body is refused. A team tag's or team parameter's ID passes in the heaps of
    its team that see it, and in no other.
 4. Finding users to add is for admins of a shared team and is built so it can't list addresses: a name matches by
-   word prefix, an email only when typed in full, and a match shows the email only when the email matched.
+   word prefix, an email only when typed in full, and a match shows the email only when the email matched. An
+   account whose address isn't confirmed is never found, and adding one is refused: whoever registered it may still
+   move it to another address, so the admin wouldn't be adding the address's owner. A team shows a member's email to
+   teammates only once the member has acted in the team (made it, joined by link or groups, or changed something in
+   it since being added), read from the audit log, so adding someone doesn't reveal their address.
 5. An invite link is the one thing opened by holding its token, signed in or not. That shows the team's name and the
    maker's name and nothing else of the team. Joining checks the link under the team lock, so a revocation that
    commits while a join waits for the lock wins.
@@ -516,6 +689,8 @@ session in one place, which is where a turned-off account is refused.
    the heap is active under the heap lock.
 2. Unarchiving is the only write allowed on an archived heap, and only an admin can do it, so `allowed_actions`
    offers nothing else there.
+3. Archiving a heap archives the active heaps under it too, in the same transaction, and unarchiving it brings those
+   back, so an active heap never has an archived parent. A heap whose parent is archived can't be unarchived first.
 
 ### Rules that depend on state
 
@@ -525,13 +700,64 @@ described under [Cycle detection and locking](#cycle-detection-and-locking). The
 and each failure has a stable code in `crates/api/src/error.rs`. The team rule is the one that locks the team row
 rather than a heap: every team write locks it before any other read, then counts the remaining admins.
 
+### Held items
+
+While an item's turn is open, only the turn's holder ([Data model](#data-model), turns) and the holder's runs write
+to it ([product.md](product.md#the-agent-loop) §6). The point is that an agent acts on the item as its person sent it,
+and not on what a teammate added while it worked.
+
+1. **One check, `access::ensure_not_held`,** runs in every write to an item and what hangs from it: its fields,
+   context, tags, steps and state, comments, questions and replies, documents and their comments, sending, retrying,
+   becoming, splitting, making a heap from it, moving it, and firing its watch. Anyone but the holder gets `409
+   item_held`, its title naming the holder. The hold covers every write rather than only what a run reads, so no
+   client has to explain a list of exceptions.
+2. It runs after the heap lock and reads the open turn with a locking read: on MySQL a plain read before the lock
+   would fix the snapshot and could miss a turn opened meanwhile. Under the lock, the next turn of an all-the-way
+   send, opened in the transaction that ended the previous one, is always seen. Inside a run it runs after the run's
+   own checks, so a run whose item someone else sent again hears `run_over`.
+3. **Taking back stays open** to every member who may edit items, holder or not, so an item never stays held by
+   someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
+   order; marking another item as blocked by it; renaming or merging a tag it carries. The heap's context and links
+   stay open only to admins: every run in the heap reads the context as its instructions and gets the links with it,
+   so a member who could write them could steer a teammate's agent on work that teammate sent.
+4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
+   someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
+   knowing the rule. An item held with its note (point 7) gives a teammate no actions at all, as taking it back is
+   done on the note, and `held_with_note` names the holder.
+5. **A send and a redo may carry `changed_at`,** the time of the newest history entry of the item the client read. The
+   hold starts only when the turn is written, so what a teammate added between the read and the send is not yet held
+   back: under the heap lock, a later entry by someone else (read with a locking read, for the reason in point 2)
+   refuses with `item_changed`, so an agent never works on what its sender didn't see. Comments and steps don't change
+   the item's `version`, so `If-Match` can't catch them; the audit log records every write about the item. Without
+   `changed_at` the send goes on, so older clients keep working. Sends from a list row (the robot) and bulk sends pass
+   none on purpose, and only the item page's Send is checked: a row shows the title and fields, never the context,
+   comments or steps, so the check would protect nothing the sender read.
+6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
+   agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
+   hold, and what nobody holds, so both leave out an item held with its note too.
+7. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
+   of its own: `ensure_not_held` then reads the origin's open turn the same way. The holder's agent acts on what the
+   holder sent, and its `became` may pass the turn on to the items made from the note, so a teammate can't rewrite
+   one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
+   item added without a split isn't held through its origin, and the items are open to everyone again once the
+   note's turn ends. The origin may be in another heap, a heap made from the note, whose lock most writes don't
+   take: a note sent in the same instant may be missed, and the write stands as if made just before the send. A
+   split into that heap locks the note's heap too, in heap ID order, so a send of the note made meanwhile is seen.
+8. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
+   tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
+   someone else holds is left as it is: its stage and its turn. A made task that had a turn of someone else's open
+   at any time since the send began gets no turn either: that person sent it before the note, so it wasn't held with
+   the note, and may have rewritten it; the holder's agent mustn't take their text over.
+
 ### Non-web client tokens
 
 1. Access tokens issued to the CLI carry the user's full permissions; there are no narrower scopes yet. Scoped
    tokens could be added without changing the permission model, since a scope would only ever narrow a role's
    permissions.
 2. Access tokens are short-lived and refresh tokens rotate on each use, within the family of one sign-in, so a client
-   in use stays signed in.
+   in use stays signed in. A provider account's family ends 90 days after the last provider sign-in in the
+   browser (the web session that approved it), and no token in it expires later: the provider is asked only at a
+   browser sign-in, and this sends the person back to the browser.
 3. A refresh token presented a second time means someone holds a copy, so the whole family is revoked, the
    legitimate client included, which then signs in again. A code presented twice within its lifetime revokes the
    family its first exchange issued (RFC 6749 §4.1.2); past that it's only refused, so a code left in a browser's
@@ -554,10 +780,11 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
 1. The secret is made as session tokens are, and only its hash is stored. Its prefix tells it from an OAuth token,
    so the bearer check looks in one table, and lets secret scanners find a leaked one.
 2. It never rotates, which is the point: the copy on the machine stays good until it expires or is revoked. The
-   person picks the expiry, and "never" is allowed.
+   person picks the expiry, and "never" is allowed for a local account only: a provider account's token must
+   expire, so none outlives the person's removal at the provider, and the server start gives an older one a year.
 3. Revoked and expired tokens are kept, so a request that presents one can be told which it was.
-4. Tokens are made, listed and revoked with the session cookie only, so a token can't make another, and a copy that
-   leaks can't be used to keep access after it is revoked.
+4. Tokens are made, listed and revoked with the session cookie (or the proxy's own header) only, so a token can't make
+   another, and a copy that leaks can't be used to keep access after it is revoked.
 5. A token has all the permissions of its person, as a command-line sign-in has. A scope that narrowed it would be
    added the way [Non-web client tokens](#non-web-client-tokens) point 1 says.
 6. A password change or reset revokes every live personal token, as it ends the web sessions and the command-line
@@ -594,11 +821,13 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
    [configuration.md](../operator/configuration.md). No session secret is needed, because session tokens are random
    and stored hashed rather than signed.
 2. On startup the server runs pending migrations, then serves the API and the web app on one port. On Postgres the
-   run holds a transaction-scoped advisory lock, so instances starting together apply each migration once; MySQL and
-   SQLite aren't run with several instances.
+   run holds a transaction-scoped advisory lock, and on MySQL a named lock, so instances starting together apply
+   each migration once. SQLite takes no lock and isn't run with
+   several instances.
 3. **Default deployment:** the Docker image with SQLite on a mounted volume.
 4. **Production:** `DATABASE_URL` points at Postgres or MySQL. TLS terminates at a reverse proxy, or at Cloud Run in
-   front of a Neon database ([operations.md](../operator/operations.md)).
+   front of a Neon database ([operations.md](../operator/operations.md)), or, where the proxy needs TLS to the
+   backend, at the server itself ([Serving HTTPS](../operator/configuration.md#serving-https)).
 5. **Health checks:** `/healthz` answers while the process is up, and `/readyz` only once migrations have finished
    and the database answers, so orchestrators route traffic only to ready instances. Neither needs authentication,
    and neither reveals versions or configuration.
@@ -608,6 +837,44 @@ reused one revokes the whole sign-in. So a person makes a personal token in the 
    with a clear message before it listens. A database that scales to zero (Neon) can take longer to wake than one
    try's timeout, so the connect is retried with backoff until a deadline set under the startup probe's limit. On
    SIGTERM it stops accepting connections and drains in-flight requests.
+
+## The tick
+
+Scheduled work runs from one function, `Services::run_tick`, which the server calls from two places: `POST
+/internal/tick` with the operator's bearer token (mounted only when the token is set, outside `/api/v1` and
+`openapi.json`, like SCIM), and a loop in the server binary when `UPHEAP_TICK_INTERVAL_SECS` is set. A closed enum in
+`service::tick` lists the jobs, and a job whose settings are absent isn't in the list. Every job runs on every tick, in
+order, and a failing job doesn't stop the next; a job that wants a slower cadence decides that itself.
+
+A job is taken with one conditional update of its row in `tick_jobs`: `leased_until` moves to now plus the job's time
+budget and a minute, if it is in the past. One affected row means it runs; none means another tick has it and the
+outcome is `busy`. The lease ends when the job does, and ends by itself if the process dies. The rows are inserted by
+the migration that adds the job, and the table keeps nothing else: outcomes go to the response and the log. The
+update is plain SQL, so it behaves the same on SQLite, MySQL and Postgres.
+
+## The Jira sync
+
+A heap linked to a Jira epic is mirrored by the `jira` tick job: a push, then a poll. Upheap stays where the work is
+planned, so the rules below keep either side from silently overwriting the other.
+
+1. **The outbox.** The audit insert in `crates/store` upserts the item's row in `jira_outbox` when the entry is about an
+   item whose heap is linked, in the transaction of the change, so a change is never lost and a rolled-back one is
+   never sent. A new use case can't forget it, because every change is audited. The push reads rows oldest first and
+   deletes one only if its `changed_at` is unchanged, so a change made meanwhile stays for the next tick. The job's lease
+   is the only lock.
+2. **The push writes only what differs** from what it just read from the issue, so an unchanged item makes no write.
+   The description is the exception, compared by the hash of the Markdown last written (`jira_issue_links`).
+3. **What comes back is deliberate and small:** new comments, and edits to a description. Comments are copied once,
+   linked so neither side's copy is sent back. A description edit is told from the sync's own write by the Jira text
+   (the description without the generated section) and its hash as Jira returned it after the sync's write, not as the
+   sync sent it, so Jira rewriting ADF never looks like an edit. The poll only marks the item in the outbox; the push
+   applies the rule, because it runs first in a tick and so never overwrites a Jira edit it hasn't seen. If the
+   item's context is as it was at that write, the Jira text becomes the context, as the owner marked from Jira; else
+   Upheap keeps its context, the Jira text goes on the item as a comment, and Jira is overwritten. A context write
+   waits while any agent's turn holds the item, its outbox row kept and dated again, since the sync must not fight the
+   agent; the comment waits only where any comment of the owner's would.
+4. **The sync acts as the owner**, whose access is checked on every pass, and every write it makes in Upheap is an
+   ordinary use case under the owner with the audit source `jira`.
 
 ## CLI
 
@@ -635,15 +902,28 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    asking and tells programs apart by code signature, so an entry `upheap` made was closed to its next build. Every
    upgrade or rebuild put up a dialog, which a command run by a script or an agent waits on for ever. The cost: any
    program running as the user can read the entry the same way. `UPHEAP_TOKEN`, a personal token, wins over the
-   keychain; a `401` to it is a broken setup, not a sign-in `auth login` could fix.
-7. **`work run` is the agent loop** over the `/work` routes: it claims an item, starts the agent tool on it with a
-   brief, keeps the claim alive and reports how the tool ended. The server decides how the run ended; the loop never
+   keychain; a `401` to it is a broken setup, not a sign-in `auth login` could fix. Behind a sign-on proxy that
+   wants the identity provider's tokens, the CLI signs in at the provider instead, and a `servers` table in its
+   config file marks the server: every request then carries the provider's ID and access tokens in the headers the
+   server published, refreshed under the same token lock. The CLI never checks the ID token; the server does, on
+   every request.
+7. **`work run` is the agent loop** over the `/work` routes: it claims an item from the person's own queue (the
+   turns they hold, in their agent heaps, or only in the heaps it was started with), starts the agent tool on it with
+   a brief, keeps the claim alive and reports how the tool ended. The server decides how the run ended; the loop never
    works that out. What the loop relies on:
    - **Two clocks.** The heartbeat and the usage-limit hold go by the wall clock, checked often, so they resume soon
      after the machine wakes; the monotonic clock stands still in sleep. The silence timer that stops a tool with no
      output for 30 minutes uses the monotonic clock on purpose, since a sleeping tool isn't a silent one.
    - **The tool's stream stays local.** It is read for the cost, the model and the usage limit, kept in the run's
      log, and never sent to the server.
+   - **A review after each run.** The tool's stream stays on the machine, so the review is a second short pass of
+     the same tool, started by the loop, reading the run's log cut down to the agent's own words and the commands'
+     short results, with its `Learned:` lines first. It writes only through the server's review grant (Data model,
+     runs). By default it runs in an empty directory with `upheap` and only what the person allows a preparing run,
+     no web unless allowed, since the log may hold injected text or a secret a command printed. Under `--root`, when
+     the item's directory holds clones, it runs with a doing run's access in a temp directory outside the item's,
+     holding fresh worktrees of those clones, so it can open a docs pull request without touching the item's work;
+     the loop removes the worktrees after and ends what it left running.
    - **Permissions are narrow by default.** The tool gets what its goal needs, the person's own settings decide the
      rest, and the server refuses whatever lies outside the run's item. `upheap auth` and `upheap heap use` are
      denied last, since they write on the person's machine and a deny wins over every allow. In a directory made
@@ -658,8 +938,21 @@ principles; the commands and flags are in `upheap --help`. This section is how i
      when asked. Whatever the run left running is found by `UPHEAP_RUN` in its environment, which survives `setsid`
      and reparenting where a process group doesn't, and macOS has no cgroups. `SIGHUP` is left alone, so `nohup`
      works.
-   - **The runner's instructions** go in the brief between Upheap's and the heap's context. The heap's context is
-     shared and says what the work is; how it is done is the runner's, so theirs wins on how.
+   - **The heaps above** give their contexts too, from the team's root down to the item's heap, so what holds for a
+     whole tree is written once at its top; the nearer heap wins where they disagree. One that can't be read is
+     left out with a warning rather than failing the run, since they only add to the item's own heap's context.
+   - **The runner's instructions** go in the brief between Upheap's and the heaps' contexts. The heaps' contexts are
+     shared and say what the work is; how it is done is the runner's, so theirs wins on how. Each heap's links
+     follow its context, as material, not instructions.
+   - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
+     made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
+     after them, under the run's goal and fenced on its own, so a teammate can't write one that passes for it.
+     Steps, comments, replies and document authors in the brief are marked relative to the turn's holder by user
+     ID, mark first, since anyone can set their display name to anything. A step is marked by who last wrote its
+     title or context, and a step made from a note by the note's author. The commands an agent reads the item back
+     with inside a run (`UPHEAP_RUN` set: `item show`, `comment list`, `doc list`, `doc show`, `doc comments`) mark
+     them the same way in human output, relative to the item's holder; outside a run, and in JSON, nothing is
+     marked.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is
@@ -672,11 +965,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    `as_of` doesn't change the relative order of the others.
 2. **Access control:** a table-driven test runs every endpoint as a non-member, a member and an admin, and every
    write endpoint against an archived heap. Expected statuses come from the permission table, so an endpoint added
-   without a row fails the test.
+   without a row fails the test. Another runs every item write on a held item as its holder and as a teammate.
 3. **Store and service:** the store and API suites (the API suite drives the services) run against in-memory
    SQLite, and again against MySQL and Postgres in CI. `TEST_DATABASE_URL` points them at a server, and each test
-   creates its own database there. Service containers rather than testcontainers keep `cargo test` free of Docker
-   and the tests free of container start-up.
+   gets its own database there, copied from a template migrated once per run (`store::testing`). Containers CI
+   starts, rather than testcontainers, keep `cargo test` free of Docker and the tests free of container start-up.
 4. **API contract:** `openapi.json` and the generated TypeScript types are checked in, and CI fails if either
    changes without being regenerated.
 5. **End to end:** Playwright covers the golden paths (sign up and sign in, add and rank, block and unblock, close

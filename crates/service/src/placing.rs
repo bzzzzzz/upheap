@@ -23,7 +23,8 @@ impl Services {
     /// rank (a reminder to come), and with
     /// [`PlaceError::AnchorNotRanked`](domain::ranking::PlaceError::AnchorNotRanked) when the anchor
     /// isn't an item of the heap that ranks (a missing item, the item itself, another heap's, a closed one and a
-    /// reminder to come alike), and with [`ItemError::Closed`] for a closed item. A run may not place items.
+    /// reminder to come alike), with [`PlaceError::OutOfRange`](domain::ranking::PlaceError::OutOfRange) when the
+    /// multiplier would leave the range placements keep to, and with [`ItemError::Closed`] for a closed item. A run may not place items.
     pub async fn place_item(
         &self,
         principal: Principal,

@@ -91,11 +91,26 @@ async fn step_add_after_a_step_of_another_item_is_a_usage_error() -> Result<()> 
         .run(&["step", "add", &task, "Three", "--after", &format!("{other}.1")])
         .await;
     let malformed = cli.run(&["step", "add", &task, "Three", "--after", "x"]).await;
+    // Checked before any request: the server's address is never tried.
+    let offline = cli
+        .run(&[
+            "step",
+            "add",
+            &task,
+            "Three",
+            "--after",
+            "ada/elsewhere/zzzzz.1",
+            "--server",
+            "http://127.0.0.1:1",
+        ])
+        .await;
 
     // Assert
     expect_that!(refused.exited(2), eq(true));
     expect_that!(refused.stderr, contains_substring("another item"));
     expect_that!(malformed.exited(2), eq(true));
+    expect_that!(offline.exited(2), eq(true));
+    expect_that!(offline.stderr, contains_substring("another item"));
     Ok(())
 }
 

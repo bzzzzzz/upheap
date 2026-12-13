@@ -10,27 +10,31 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::AuditAction;
-use domain::comment::CommentBody;
-use domain::handle::Handle;
+use domain::comment::{Comment, CommentBody};
+use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, Kind, NewItem, Stage, StateKind};
 use domain::list_view::ListView;
+use domain::oauth::DeviceName;
 use domain::permission::Permission;
 use domain::question::QuestionState;
 use domain::run::{
     LAPSE_FAILURE, MAX_QUEUE_HEAPS, PullRequestLink, Run, RunEnd, RunError, RunForbidden, RunLink, RunReached,
-    RunResult, STARTED_BOOST, default_failure, reached_check, reported_goal,
+    RunResult, RunReview, STARTED_BOOST, UnshownComments, default_failure, reached_check, reported_goal,
 };
 use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, RunId, Timestamp, TurnId, ValidationError};
+use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active, find_item_locking_in};
+use crate::access::{
+    authorize_heap, authorize_heap_write, ensure_active, ensure_not_held, find_item_locking_in, list_held_elsewhere,
+};
+use crate::agent_heaps::{holder_takes_work_from, with_made_heaps, working_set};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
-use crate::items::{OpenRanking, rank_open_items};
+use crate::items::{CommentView, OpenRanking, build_comment_views, rank_open_items};
 use crate::waiting::list_gone_blockers;
 use crate::{Principal, ServiceError, Services};
 
@@ -96,6 +100,18 @@ pub struct RunView {
     pub work: WorkItem,
 }
 
+/// What a run is shown of the person's comments: the item's key, and the comments with their authors.
+#[derive(Debug)]
+pub struct NewCommentsView {
+    pub key: ItemKey,
+    pub comments: Vec<CommentView>,
+}
+
+/// Whether `comment` is the person's own (not an agent's in a run) and newer than what `run` has been shown.
+fn is_unshown_by(run: &Run, comment: &Comment) -> bool {
+    comment.number.get() > run.comments_shown && comment.created_by == run.user_id && comment.run_id.is_none()
+}
+
 /// The result of a claim: a run, or `None` when the queue was empty.
 #[derive(Debug)]
 pub struct ClaimView {
@@ -134,11 +150,11 @@ struct Queue {
     waiting: Vec<WaitingInHeap>,
 }
 
-/// `refs` as `team/heap` pairs of handles, each once, in the order given. Fails with a validation error unless there
-/// are 1 to [`MAX_QUEUE_HEAPS`] well-formed entries.
+/// `refs` as `team/heap` pairs of handles, each once, in the order given. Empty when none are given. Fails with a
+/// validation error unless there are at most [`MAX_QUEUE_HEAPS`] well-formed entries.
 fn parse_heap_refs(refs: &[String]) -> Result<Vec<(Handle, Handle)>, ValidationError> {
     let invalid = || ValidationError::FieldInvalid { field: Field::Heaps };
-    if refs.is_empty() || refs.len() > MAX_QUEUE_HEAPS {
+    if refs.len() > MAX_QUEUE_HEAPS {
         return Err(invalid());
     }
     let mut parsed: Vec<(Handle, Handle)> = Vec::with_capacity(refs.len());
@@ -156,17 +172,23 @@ fn parse_heap_refs(refs: &[String]) -> Result<Vec<(Handle, Handle)>, ValidationE
 }
 
 impl Services {
-    /// The queue over `heaps` (each `team/heap` by slug), in the order a claim takes it, and how many items wait for
-    /// the person. Unpaged: the queue is at most the open items of the given heaps, which are few; past a few hundred
-    /// it would need a cap.
+    /// The queue over `heaps` (each `team/heap` by slug; none means all of the caller's agent heaps), in the order a
+    /// claim takes it, and how many items wait for the person. It holds only the turns the caller opened, in heaps of
+    /// the caller's agent heaps. Unpaged: the queue is at most the open items of the given heaps, which are few; past
+    /// a few hundred it would need a cap.
     /// A turn whose item is already at its goal is skipped, not ended. Writes nothing: a lapsed run counts as ended,
     /// failed, but isn't written (decision: lapses are written lazily).
     ///
-    /// Fails with a validation error unless `heaps` names 1 to 20 well-formed heaps, [`ServiceError::NotFound`] for a
-    /// heap outside the caller's teams, [`ServiceError::HeapArchived`] for an archived one, and
+    /// Fails with a validation error unless `heaps` names at most 20 well-formed heaps, [`ServiceError::NotFound`] for
+    /// a heap outside the caller's teams, [`ServiceError::HeapArchived`] for an archived one, and
     /// [`ServiceError::Forbidden`] where the caller can't edit items.
-    pub async fn queue_for_agent(&self, principal: Principal, heaps: &[String]) -> Result<QueueView, ServiceError> {
-        let heaps = self.resolve_queue_heaps(principal, heaps).await?;
+    pub async fn queue_for_agent(
+        &self,
+        principal: Principal,
+        heaps: &[String],
+        agent: Option<&str>,
+    ) -> Result<QueueView, ServiceError> {
+        let heaps = self.resolve_queue_heaps(principal, heaps, agent).await?;
         let now = self.now();
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let mut live = HashSet::new();
@@ -178,7 +200,9 @@ impl Services {
                 lapsed.insert(run.turn_id);
             }
         }
-        let queue = self.read_queue(&self.db, &heaps, &live, &lapsed, now, false).await?;
+        let queue = self
+            .read_queue(&self.db, principal.user_id, &heaps, &live, &lapsed, now, false)
+            .await?;
         Ok(QueueView {
             items: queue.items,
             waiting_count: queue.waiting_count,
@@ -191,32 +215,94 @@ impl Services {
     /// failed, and ends every candidate turn whose item is already at its goal as reached, credited to the caller,
     /// so no run is spent on it (a turn sent all the way may open a next one, which is then a candidate). The run
     /// belongs to the caller. Fails as `queue_for_agent` does.
-    pub async fn claim_run(&self, principal: Principal, heaps: &[String]) -> Result<ClaimView, ServiceError> {
-        let mut heaps = self.resolve_queue_heaps(principal, heaps).await?;
+    ///
+    /// It also takes back the caller's turns in heaps outside their agent heaps whose runs have all lapsed: a run
+    /// that was live when the heap was taken out, then never finished. Their heaps are locked with the others, in
+    /// the same order, and those lapses written.
+    pub async fn claim_run(
+        &self,
+        principal: Principal,
+        heaps: &[String],
+        agent: Option<DeviceName>,
+    ) -> Result<ClaimView, ServiceError> {
+        let mut heaps = self
+            .resolve_queue_heaps(principal, heaps, agent.as_ref().map(DeviceName::as_str))
+            .await?;
+        let outside = self
+            .heaps_with_lapsed_turns_outside(&self.db, principal.user_id, self.now())
+            .await?;
+        // The loop claimed, so the agent is heard whether or not a run starts. In a transaction of its own: the claim's
+        // reads the person's agents with locking reads (to check its reach), and a write to an agent row held across it
+        // would deadlock two hosts' claims.
+        let agent_id = match &agent {
+            Some(name) => {
+                let now = self.now();
+                let stamp = self.db.begin().await.map_err(StoreError::from)?;
+                let id = self
+                    .find_or_insert_agent_within_cap(&stamp, principal.user_id, name, now)
+                    .await?;
+                store::agents::set_last_claim_at(&stamp, id, now).await?;
+                stamp.commit().await.map_err(StoreError::from)?;
+                Some(id)
+            }
+            None => None,
+        };
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // Locks first, so every read after them sees what committed while this waited, on MySQL too.
-        let mut lock_order: Vec<usize> = (0..heaps.len()).collect();
-        lock_order.sort_by_key(|&index| heaps[index].heap.id);
-        for index in lock_order {
-            let locked = store::heaps::lock_heap(&txn, heaps[index].heap.id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            ensure_active(&locked)?;
-            heaps[index].heap = locked;
+        // Locks first, so every read after them sees what committed while this waited, on MySQL too. The outside
+        // heaps are normally not among the queue's, which are agent heaps; one that is (a leave in between) is
+        // locked twice in this transaction, which is harmless.
+        let mut lock_order: Vec<(HeapId, Option<usize>)> = heaps
+            .iter()
+            .enumerate()
+            .map(|(index, queue)| (queue.heap.id, Some(index)))
+            .chain(outside.iter().map(|&heap_id| (heap_id, None)))
+            .collect();
+        lock_order.sort_by_key(|&(heap_id, _)| heap_id);
+        let mut outside_heaps = Vec::new();
+        for (heap_id, index) in lock_order {
+            let locked = store::heaps::lock_heap(&txn, heap_id).await?;
+            match index {
+                Some(index) => {
+                    let locked = locked.ok_or(ServiceError::NotFound)?;
+                    ensure_active(&locked)?;
+                    heaps[index].heap = locked;
+                }
+                None => outside_heaps.extend(locked),
+            }
         }
 
         let now = self.now();
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let mut live = HashSet::new();
+        let mut lapsed = Vec::new();
         for run in store::runs::list_unended_runs_in_heaps(&txn, &heap_ids, true).await? {
             if run.is_lapsed(now) {
-                self.end_lapsed_run(&txn, &run, now).await?;
+                lapsed.push(run);
             } else {
                 live.insert(run.item_id);
             }
         }
+        if !lapsed.is_empty() {
+            let item_ids: Vec<ItemId> = lapsed.iter().map(|run| run.item_id).collect();
+            let heap_of: HashMap<ItemId, HeapId> = store::items::list_items_by_ids(&txn, &item_ids)
+                .await?
+                .into_iter()
+                .map(|item| (item.id, item.heap_id))
+                .collect();
+            for run in &lapsed {
+                let heap = heaps
+                    .iter()
+                    .find(|queue| heap_of.get(&run.item_id) == Some(&queue.heap.id))
+                    .ok_or(ServiceError::NotFound)?;
+                self.end_lapsed_run(&txn, &heap.heap, run, now).await?;
+            }
+        }
+        self.sweep_lapsed_turns_outside(&txn, principal.user_id, &outside_heaps, now)
+            .await?;
         // Every lapsed run was written above, so none is left to count.
-        let mut queue = self.read_queue(&txn, &heaps, &live, &HashSet::new(), now, true).await?;
+        let mut queue = self
+            .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
+            .await?;
         // Each pass ends at least one turn, and a follow-on goes past the stage, so it is never met itself.
         let person = Principal { run: None, ..principal };
         while !queue.met.is_empty() {
@@ -239,7 +325,9 @@ impl Services {
             if !opened {
                 break;
             }
-            queue = self.read_queue(&txn, &heaps, &live, &HashSet::new(), now, true).await?;
+            queue = self
+                .read_queue(&txn, principal.user_id, &heaps, &live, &HashSet::new(), now, true)
+                .await?;
         }
         let Some(QueuedItem { mut work, .. }) = queue.items.into_iter().next() else {
             // Lapsed runs written above stay written.
@@ -250,13 +338,21 @@ impl Services {
                 waiting: queue.waiting,
             });
         };
-        let run = Run::start(
-            RunId::from_uuid(self.new_id(now)),
-            &work.item,
-            work.turn.id,
-            principal.user_id,
-            now,
-        );
+        let comments_shown = store::comments::list_comments_locking(&txn, work.item.id)
+            .await?
+            .last()
+            .map_or(0, |comment| comment.number.get());
+        let run = Run {
+            agent_id,
+            comments_shown,
+            ..Run::start(
+                RunId::from_uuid(self.new_id(now)),
+                &work.item,
+                work.turn.id,
+                principal.user_id,
+                now,
+            )
+        };
         store::runs::insert_run(&txn, &run).await?;
         txn.commit().await.map_err(StoreError::from)?;
         work.runs += 1;
@@ -267,6 +363,7 @@ impl Services {
             item_id = %work.item.id,
             run_id = %run.id,
             user_id = %principal.user_id,
+            agent_id = agent_id.map(|id| id.to_string()),
             "run started"
         );
         Ok(ClaimView {
@@ -303,6 +400,18 @@ impl Services {
         links: Vec<RunLink>,
         stage: Option<Stage>,
     ) -> Result<RunView, ServiceError> {
+        let ended = self.reached_in_txn(principal, run_id, result, links, stage).await;
+        self.show_unshown_comments(principal, run_id, ended).await
+    }
+
+    async fn reached_in_txn(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        result: RunResult,
+        links: Vec<RunLink>,
+        stage: Option<Stage>,
+    ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (run, heap) = self.lock_run(&txn, principal, run_id).await?;
         // A run that already ended as reached, as `item became` ends it, has nothing more to do.
@@ -312,6 +421,7 @@ impl Services {
         }
         let now = self.now();
         let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
         let goal = reported_goal(turn.goal, stage)?;
         let item = store::items::find_item_locking(&txn, run.item_id)
             .await?
@@ -373,7 +483,11 @@ impl Services {
         store::audit::insert_audit_entry(&txn, &entry).await?;
         // A turn sent all the way goes on: the next one opens under the same lock, so the item is never the
         // person's in between.
-        let next = turn.follow_on(TurnId::from_uuid(self.new_id(now)), &item, now);
+        let next = if holder_takes_work_from(&txn, turn.opened_by, heap.id).await? {
+            turn.follow_on(TurnId::from_uuid(self.new_id(now)), &item, now)
+        } else {
+            None
+        };
         if let Some(next) = &next {
             store::turns::insert_turn(&txn, next).await?;
             let entry = self.item_audit_entry(
@@ -413,10 +527,21 @@ impl Services {
         run_id: RunId,
         reason: RunResult,
     ) -> Result<RunView, ServiceError> {
+        let ended = self.hand_back_in_txn(principal, run_id, reason).await;
+        self.show_unshown_comments(principal, run_id, ended).await
+    }
+
+    async fn hand_back_in_txn(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        reason: RunResult,
+    ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (run, heap) = self.lock_run(&txn, principal, run_id).await?;
         let now = self.now();
         let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
 
         let ended_run = run.ended_as(RunEnd::HandedBack, now, Some(reason.clone()), Vec::new(), None);
         store::runs::end_run(&txn, &ended_run).await?;
@@ -462,10 +587,21 @@ impl Services {
         run_id: RunId,
         url: PullRequestLink,
     ) -> Result<RunView, ServiceError> {
+        let ended = self.watch_in_txn(principal, run_id, url).await;
+        self.show_unshown_comments(principal, run_id, ended).await
+    }
+
+    async fn watch_in_txn(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        url: PullRequestLink,
+    ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (run, heap) = self.lock_run(&txn, principal, run_id).await?;
         let now = self.now();
         let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
         let asking = store::questions::list_questions_locking(&txn, run.item_id)
             .await?
             .iter()
@@ -492,6 +628,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        self.release_if_outside_agent_heaps(&txn, &heap, &turn, now).await?;
         let view = self.run_view(&txn, ended_run).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -507,13 +644,20 @@ impl Services {
     }
 
     /// Every open watch on an open item of `heaps` (each `team/heap` by slug, as for the queue, with the heaps made
-    /// from their items). Writes nothing. Fails as [`queue_for_agent`](Self::queue_for_agent) does.
-    pub async fn list_watches(&self, principal: Principal, heaps: &[String]) -> Result<Vec<WatchView>, ServiceError> {
-        let heaps = self.resolve_queue_heaps(principal, heaps).await?;
+    /// from their items), on a turn the caller opened. Writes nothing. Fails as
+    /// [`queue_for_agent`](Self::queue_for_agent) does.
+    pub async fn list_watches(
+        &self,
+        principal: Principal,
+        heaps: &[String],
+        agent: Option<&str>,
+    ) -> Result<Vec<WatchView>, ServiceError> {
+        let heaps = self.resolve_queue_heaps(principal, heaps, agent).await?;
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let watching: Vec<(HeapId, Turn, Watch)> = store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false)
             .await?
             .into_iter()
+            .filter(|(_, turn)| turn.opened_by == Some(principal.user_id))
             .filter_map(|(heap_id, turn)| turn.watch.clone().map(|watch| (heap_id, turn, watch)))
             .collect();
         let item_ids: Vec<ItemId> = watching.iter().map(|(_, turn, _)| turn.item_id).collect();
@@ -553,6 +697,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let item = find_item_locking_in(&txn, found.id, access.heap.id, found.version).await?;
         let watch = store::turns::find_open_turn_locking(&txn, item.id)
             .await?
@@ -587,7 +732,8 @@ impl Services {
     /// - A run that hasn't ended ends as asked when questions were asked in it, then as limited when `limited` says
     ///   the agent tool hit the account's usage limit (the turn's failed runs are left as they are, and no failure
     ///   text is kept), otherwise as failed, with `failure` (already cut by [`cut_failure`]) or the default text. A
-    ///   lapsed run ends as failed with the lapse text, whatever was sent.
+    ///   lapsed run ends as failed with the lapse text, whatever was sent. `limit_resets_at` and `limit_window` (already
+    ///   cut by [`domain::run::cut_tool_text`]) are kept only for a run that ends as limited here.
     /// - A run that has ended keeps its end; only the cost is recorded.
     ///
     /// The cost, in millionths of a US dollar, is set once: a second one fails with [`RunError::CostRecorded`]. The
@@ -606,9 +752,11 @@ impl Services {
         model: Option<String>,
         failure: Option<String>,
         limited: bool,
+        limit_resets_at: Option<Timestamp>,
+        limit_window: Option<String>,
     ) -> Result<RunView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let (mut run, heap) = self.lock_run(&txn, principal, run_id).await?;
         if cost_micro_usd.is_some() && run.cost_micro_usd.is_some() {
             return Err(RunError::CostRecorded.into());
         }
@@ -617,7 +765,7 @@ impl Services {
             let turn = store::turns::find_open_turn_locking(&txn, run.item_id)
                 .await?
                 .filter(|turn| turn.id == run.turn_id);
-            run = match turn {
+            run = match turn.clone() {
                 // The turn ended without ending the run: not a thing that happens, but nothing is lost by closing it.
                 None => run.ended_as(RunEnd::TakenBack, now, None, Vec::new(), None),
                 Some(turn) if run.is_lapsed(now) => {
@@ -628,7 +776,7 @@ impl Services {
                     store::turns::set_failed_runs(&txn, turn.id, 0).await?;
                     run.ended_as(RunEnd::Asked, now, None, Vec::new(), None)
                 }
-                Some(_) if limited => run.ended_as(RunEnd::Limited, now, None, Vec::new(), None),
+                Some(_) if limited => run.ended_limited(now, limit_resets_at, limit_window),
                 Some(turn) => {
                     self.record_failed_run(&txn, &turn).await?;
                     let failure = failure.unwrap_or_else(|| default_failure(turn.goal));
@@ -636,6 +784,10 @@ impl Services {
                 }
             };
             store::runs::end_run(&txn, &run).await?;
+            // Every end here but the run's own turn being gone leaves the turn open.
+            if let Some(turn) = &turn {
+                self.release_if_outside_agent_heaps(&txn, &heap, turn, now).await?;
+            }
         }
         if let Some(cost) = cost_micro_usd {
             store::runs::set_run_cost(&txn, run.id, cost).await?;
@@ -655,6 +807,157 @@ impl Services {
             "run finished"
         );
         Ok(view)
+    }
+
+    /// Starts the review of the run `run_id`, which has ended: from now on, for [`domain::run::REVIEW_GRANT`], a request carrying
+    /// `Upheap-Review` may add items in the run's name (architecture.md, Data model, Runs). Fails with
+    /// [`ServiceError::NotFound`] unless the run is the caller's, and with [`RunError::NotEnded`],
+    /// [`RunError::ReviewTooLate`] or [`RunError::ReviewStarted`] (see [`Run::check_review_start`]).
+    pub async fn start_review(&self, principal: Principal, run_id: RunId) -> Result<RunView, ServiceError> {
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let now = self.now();
+        run.check_review_start(now)?;
+        store::runs::start_review(&txn, run.id, now).await?;
+        run.review = Some(RunReview {
+            started_at: now,
+            ended_at: None,
+            cost_micro_usd: None,
+            model: None,
+            failure: None,
+            links: Vec::new(),
+        });
+        let view = self.run_view(&txn, run).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(run_id = %run_id, user_id = %principal.user_id, "run review started");
+        Ok(view)
+    }
+
+    /// Finishes the review of the run `run_id`, recording what it cost (in millionths of a US dollar), the model, why
+    /// it failed and the links it left. Allowed after the grant lapsed: it only records. Fails with
+    /// [`ServiceError::NotFound`] unless the run is the caller's, and with [`RunError::ReviewOver`] when the run has
+    /// no review or its review is finished.
+    pub async fn finish_review(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        cost_micro_usd: Option<i64>,
+        model: Option<String>,
+        failure: Option<String>,
+        links: Vec<RunLink>,
+    ) -> Result<RunView, ServiceError> {
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let (mut run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let started_at = run.open_review()?.started_at;
+        let now = self.now();
+        let review = RunReview {
+            started_at,
+            ended_at: Some(now),
+            cost_micro_usd,
+            model,
+            failure,
+            links,
+        };
+        store::runs::finish_review(&txn, run.id, &review).await?;
+        let link_count = review.links.len();
+        run.review = Some(review);
+        let view = self.run_view(&txn, run).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+
+        tracing::info!(
+            run_id = %run_id,
+            user_id = %principal.user_id,
+            links = link_count,
+            cost_micro_usd = cost_micro_usd,
+            "run review finished"
+        );
+        Ok(view)
+    }
+
+    /// The person's comments on the run `run_id`'s item that it has not been shown, in number order, marked shown:
+    /// the run's `comments_shown` becomes the item's highest comment number. A run that has ended or lapsed, or whose
+    /// turn isn't open, gets none and nothing changes. Fails with [`ServiceError::NotFound`] unless the run is the
+    /// caller's.
+    pub async fn new_comments(&self, principal: Principal, run_id: RunId) -> Result<NewCommentsView, ServiceError> {
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let (run, _) = self.lock_run(&txn, principal, run_id).await?;
+        let item = store::items::find_item(&txn, run.item_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let mut shown = Vec::new();
+        match self.ensure_live(&txn, &run, self.now()).await {
+            Ok(_) => {
+                let comments = store::comments::list_comments_locking(&txn, run.item_id).await?;
+                let highest = comments.last().map_or(0, |comment| comment.number.get());
+                let unshown: Vec<Comment> = comments
+                    .into_iter()
+                    .filter(|comment| is_unshown_by(&run, comment))
+                    .collect();
+                shown = build_comment_views(&txn, unshown).await?;
+                if highest > run.comments_shown {
+                    store::runs::set_run_comments_shown(&txn, run.id, highest).await?;
+                }
+            }
+            Err(ServiceError::Run(RunError::Over)) => {}
+            Err(other) => return Err(other),
+        }
+        txn.commit().await.map_err(StoreError::from)?;
+        Ok(NewCommentsView {
+            key: item.key,
+            comments: shown,
+        })
+    }
+
+    /// Fails with [`RunError::UnshownComments`], with no comments, when `run` has a comment of the person it has not
+    /// been shown. An end write calls it inside its transaction; [`Self::show_unshown_comments`] fills the refusal in
+    /// once that has rolled back.
+    pub(crate) async fn ensure_comments_shown(
+        &self,
+        txn: &impl ConnectionTrait,
+        run: &Run,
+    ) -> Result<(), ServiceError> {
+        let comments = store::comments::list_comments_locking(txn, run.item_id).await?;
+        if comments.iter().any(|comment| is_unshown_by(run, comment)) {
+            let item = store::items::find_item(txn, run.item_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+            return Err(RunError::UnshownComments(UnshownComments {
+                key: item.key,
+                comments: Vec::new(),
+            })
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Passes `result`, an end write's, on; except when it was refused for unshown comments, which it replaces with
+    /// the same refusal carrying them, after marking them shown in a transaction of their own, so the run's next try
+    /// goes through.
+    pub(crate) async fn show_unshown_comments<T>(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        result: Result<T, ServiceError>,
+    ) -> Result<T, ServiceError> {
+        if !matches!(result, Err(ServiceError::Run(RunError::UnshownComments(_)))) {
+            return result;
+        }
+        let shown = self.new_comments(principal, run_id).await?;
+        Err(RunError::UnshownComments(UnshownComments {
+            key: shown.key,
+            comments: shown
+                .comments
+                .into_iter()
+                .map(|view| {
+                    let author = view
+                        .created_by
+                        .map_or_else(|| "Someone".to_owned(), |user| user.display_name.as_str().to_owned());
+                    (view.comment.number, author, view.comment.body.as_str().to_owned())
+                })
+                .collect(),
+        })
+        .into())
     }
 
     /// Checks that a write made in the run `principal` carries may go on, and tells the run it was heard from. The
@@ -720,8 +1023,8 @@ impl Services {
         Ok(Some(RunScope { run, turn }))
     }
 
-    /// Checks that the run `principal` carries may add `fields` to the heap `target`, and tells the run it was heard
-    /// from. Does nothing outside a run.
+    /// Checks that the run `principal` carries, or the run whose review it carries, may add `fields` to the heap
+    /// `target`, and tells a run it was heard from. Does nothing outside a run and a review.
     ///
     /// Locks the heap of the run's item and `target` in heap ID order, as `claim_run` and `move_item` do (the same
     /// heap once), then reads the run under its lock (see [`Self::lock_run_and`]). The caller checks access to
@@ -730,8 +1033,9 @@ impl Services {
     /// Fails with [`ServiceError::NotFound`] for a run that doesn't exist or is another user's, with
     /// [`ServiceError::VersionConflict`] when the run's item moved to another heap while this waited for the lock (the
     /// run goes on: trying again works), with [`RunError::Over`] for one that has ended or lapsed or whose turn isn't
-    /// open, and with
-    /// [`RunForbidden::AddReminder`] or [`RunForbidden::AddNeedsContext`] for an item a run doesn't add.
+    /// open, with [`RunError::ReviewOver`] for a review that isn't started, is finished or is past its grant, with
+    /// [`RunForbidden::AddReminder`] or [`RunForbidden::AddNeedsContext`] for an item a run doesn't add, and with
+    /// [`RunForbidden::NeedAboveRunItem`] for a review's item with a need above the run's item's.
     pub(crate) async fn check_run_add(
         &self,
         txn: &impl ConnectionTrait,
@@ -740,18 +1044,31 @@ impl Services {
         fields: &NewItem,
         now: Timestamp,
     ) -> Result<Option<Run>, ServiceError> {
-        let Some(run_id) = principal.run else {
+        let Some(run_id) = principal.run.or(principal.review) else {
             return Ok(None);
         };
         let (run, _) = self.lock_run_and(txn, principal, run_id, Some(target)).await?;
-        self.ensure_live(txn, &run, now).await?;
+        if principal.run.is_some() {
+            self.ensure_live(txn, &run, now).await?;
+        } else {
+            run.check_review_grant(now)?;
+        }
         if fields.kind == Kind::Reminder {
             return Err(RunError::Forbidden(RunForbidden::AddReminder).into());
         }
         if fields.description.is_none() {
             return Err(RunError::Forbidden(RunForbidden::AddNeedsContext).into());
         }
-        store::runs::touch_run(txn, run.id, now).await?;
+        if principal.run.is_some() {
+            store::runs::touch_run(txn, run.id, now).await?;
+        } else {
+            let held = store::items::find_item(txn, run.item_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+            if fields.need > held.need {
+                return Err(RunError::Forbidden(RunForbidden::NeedAboveRunItem { highest: held.need }).into());
+            }
+        }
         Ok(Some(run))
     }
 
@@ -854,24 +1171,39 @@ impl Services {
             .ok_or_else(|| RunError::Over.into())
     }
 
-    /// Writes the lapsed `run` as failed, and counts it against its turn.
+    /// Writes the lapsed `run` as failed, and counts it against its turn. A turn in a heap its holder no longer takes
+    /// work from is then taken back, as when a run there finishes (see
+    /// [`Services::release_if_outside_agent_heaps`]). Says whether it was. The caller holds the lock of `heap`, the
+    /// run's heap.
     pub(crate) async fn end_lapsed_run(
         &self,
         txn: &impl ConnectionTrait,
+        heap: &Heap,
         run: &Run,
         now: Timestamp,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<bool, ServiceError> {
         let ended = run.ended_as(RunEnd::Failed, now, None, Vec::new(), Some(LAPSE_FAILURE.to_owned()));
         if !store::runs::end_run(txn, &ended).await? {
-            return Ok(());
+            return Ok(false);
         }
-        if let Some(turn) = store::turns::find_open_turn_locking(txn, run.item_id)
+        let Some(turn) = store::turns::find_open_turn_locking(txn, run.item_id)
             .await?
             .filter(|turn| turn.id == run.turn_id)
-        {
-            self.record_failed_run(txn, &turn).await?;
+        else {
+            return Ok(false);
+        };
+        self.record_failed_run(txn, &turn).await?;
+        let taken_back = self.release_if_outside_agent_heaps(txn, heap, &turn, now).await?;
+        if taken_back {
+            tracing::info!(
+                heap_id = %heap.id,
+                item_id = %run.item_id,
+                run_id = %run.id,
+                user_id = %run.user_id,
+                "lapsed turn taken back outside the agent heaps"
+            );
         }
-        Ok(())
+        Ok(taken_back)
     }
 
     /// Counts one more failed run in a row against `turn`.
@@ -880,45 +1212,51 @@ impl Services {
         Ok(())
     }
 
-    /// The heaps of a queue request, found for the caller in the order given, and the heaps made from their items.
-    /// Checked outside any transaction: the caller locks them afterwards if it writes.
-    async fn resolve_queue_heaps(&self, principal: Principal, refs: &[String]) -> Result<Vec<QueueHeap>, ServiceError> {
-        let mut heaps = Vec::new();
-        for (team, slug) in parse_heap_refs(refs)? {
-            let found = self.resolve_heap(principal, &team, &slug).await?;
-            let access = authorize_heap(&self.db, principal, found.heap_id, Permission::EditItems).await?;
-            ensure_active(&access.heap)?;
-            let team = store::teams::find_team(&self.db, found.team_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+    /// The heaps of a queue request: the [`working_set`] of the agent it names, or of none. A request that names heaps
+    /// narrows them: each named heap must be one the caller may take work from (active, and they may edit items in
+    /// it), but only those in the working set are kept, with the heaps made below them; one outside gives no work. Checked outside
+    /// any transaction: the caller locks them afterwards if it writes.
+    async fn resolve_queue_heaps(
+        &self,
+        principal: Principal,
+        refs: &[String],
+        agent: Option<&str>,
+    ) -> Result<Vec<QueueHeap>, ServiceError> {
+        let named = parse_heap_refs(refs)?;
+        let agent_heaps = working_set(&self.db, principal.user_id, agent).await?;
+        let given = if named.is_empty() {
+            agent_heaps
+        } else {
+            let counted: HashSet<HeapId> = agent_heaps.iter().map(|heap| heap.id).collect();
+            let mut kept = Vec::new();
+            for (team, slug) in named {
+                let found = self.resolve_heap(principal, &team, &slug).await?;
+                let access = authorize_heap(&self.db, principal, found.heap_id, Permission::EditItems).await?;
+                ensure_active(&access.heap)?;
+                if counted.contains(&found.heap_id) {
+                    kept.push(access.heap);
+                }
+            }
+            with_made_heaps(&self.db, kept).await?
+        };
+        let mut teams: HashMap<TeamId, Team> = HashMap::new();
+        let mut heaps = Vec::with_capacity(given.len());
+        for heap in given {
+            let team = match teams.get(&heap.team_id) {
+                Some(team) => team.clone(),
+                None => {
+                    let team = store::teams::find_team(&self.db, heap.team_id)
+                        .await?
+                        .ok_or(ServiceError::NotFound)?;
+                    teams.insert(team.id, team.clone());
+                    team
+                }
+            };
             heaps.push(QueueHeap {
-                heap: access.heap,
+                heap,
                 team,
                 priority: HeapPriority::DEFAULT,
             });
-        }
-        // A heap made from an item in one of these counts as given too, and so on down: a made heap's items are the
-        // work of the note it came from. Access is by team role, so no check per heap. An archived heap has no open
-        // turn to give and would fail a claim, so it adds nothing.
-        // A made heap is always in its note's team, so the team of a heap in the frontier is the made heap's.
-        let teams: HashMap<_, _> = heaps.iter().map(|queue| (queue.team.id, queue.team.clone())).collect();
-        let mut seen: HashSet<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
-        let mut frontier: Vec<HeapId> = seen.iter().copied().collect();
-        while !frontier.is_empty() {
-            let mut next = Vec::new();
-            for made in store::heaps::list_heaps_made_from_items_in(&self.db, &frontier).await? {
-                if made.is_archived() || !seen.insert(made.id) {
-                    continue;
-                }
-                let team = teams.get(&made.team_id).cloned().ok_or(ServiceError::NotFound)?;
-                next.push(made.id);
-                heaps.push(QueueHeap {
-                    heap: made,
-                    team,
-                    priority: HeapPriority::DEFAULT,
-                });
-            }
-            frontier = next;
         }
         let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
@@ -932,17 +1270,19 @@ impl Services {
         Ok(heaps)
     }
 
-    /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken. `live` holds the items that
-    /// have a live run, and `lapsed` the turns that have a lapsed run not written yet, which counts as failed
-    /// ([`Turn::counting_lapse`]). Ranks each heap that has something in the queue once. The candidates come best
-    /// first: those whose turn's latest run ended as limited (the agent tool's usage limit), so the work a limit cut
-    /// off is the one claimed once it resets; then the highest score
-    /// times the caller's priority for its heap, times [`STARTED_BOOST`] when a run has already worked on its send
-    /// (its turn, or an earlier stage of the same all-the-way send or the note it was split from), then by heap, then
-    /// by position.
+    /// What the queue holds in `heaps`, which are sorted as ties between heaps are broken: the turns `holder` opened
+    /// are the candidates, and the waiting count is of the items `holder` holds and those nobody holds. `live` holds
+    /// the items that have a live run, and `lapsed` the turns that have a lapsed run not written yet, which counts as
+    /// failed ([`Turn::counting_lapse`]). Ranks each heap that has something in the queue once. The candidates come
+    /// best first: those whose turn's latest run ended as limited (the agent tool's usage limit), so the work a limit
+    /// cut off is the one claimed once it resets; then the highest score times the caller's priority for its heap,
+    /// times [`STARTED_BOOST`] when a run has already worked on its send (its turn, or an earlier stage of the same
+    /// all-the-way send or the note it was split from), then by heap, then by position.
+    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     async fn read_queue(
         &self,
         db: &impl ConnectionTrait,
+        holder: UserId,
         heaps: &[QueueHeap],
         live: &HashSet<ItemId>,
         lapsed: &HashSet<TurnId>,
@@ -955,19 +1295,26 @@ impl Services {
             .into_iter()
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
             .collect();
+        // An item held by someone else waits for them: it is not counted as waiting for `holder`.
+        let held_elsewhere = list_held_elsewhere(db, turns.iter().map(|(_, turn)| turn), holder).await?;
         let questions = store::questions::list_open_questions_on_open_items(db, &heap_ids).await?;
         let with_question: HashSet<ItemId> = questions.iter().map(|(_, question)| question.item_id).collect();
         let gone = list_gone_blockers(db, &heap_ids).await?;
         let waiting_heap: HashMap<ItemId, HeapId> = questions
             .iter()
+            .filter(|(_, question)| !held_elsewhere.contains(&question.item_id))
             .map(|(heap_id, question)| (question.item_id, *heap_id))
             .chain(
                 turns
                     .iter()
-                    .filter(|(_, turn)| turn.is_stuck())
+                    .filter(|(_, turn)| turn.is_stuck() && !held_elsewhere.contains(&turn.item_id))
                     .map(|(heap_id, turn)| (turn.item_id, *heap_id)),
             )
-            .chain(gone.iter().map(|(item, ..)| (item.id, item.heap_id)))
+            .chain(
+                gone.iter()
+                    .filter(|(item, ..)| !held_elsewhere.contains(&item.id))
+                    .map(|(item, ..)| (item.id, item.heap_id)),
+            )
             .collect();
         let waiting_count = u32::try_from(waiting_heap.len()).unwrap_or(u32::MAX);
         let waiting = heaps
@@ -985,7 +1332,8 @@ impl Services {
         // Items an agent could take: an open turn that isn't stuck or watching, no open question and no live run.
         let mut by_heap: HashMap<HeapId, HashMap<ItemId, Turn>> = HashMap::new();
         for (heap_id, turn) in turns {
-            if !turn.is_stuck()
+            if turn.opened_by == Some(holder)
+                && !turn.is_stuck()
                 && turn.watch.is_none()
                 && !with_question.contains(&turn.item_id)
                 && !live.contains(&turn.item_id)

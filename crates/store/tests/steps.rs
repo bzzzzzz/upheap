@@ -18,6 +18,9 @@ use googletest::prelude::*;
 use store::DatabaseConnection;
 use uuid::Uuid;
 
+/// The user `item_in_new_database` creates, who adds every step the tests build.
+const AUTHOR: Uuid = Uuid::from_u128(1);
+
 fn now() -> Result<Timestamp> {
     Timestamp::from_millis(0).context("in range")
 }
@@ -25,7 +28,7 @@ fn now() -> Result<Timestamp> {
 async fn item_in_new_database() -> Result<(DatabaseConnection, ItemId)> {
     let db = store::testing::fresh_database().await?;
     let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
+        id: UserId::from_uuid(AUTHOR),
         username: Handle::parse("sam", Field::Username)?,
         email: Email::parse("sam@example.com")?,
         display_name: DisplayName::parse("Sam")?,
@@ -49,10 +52,13 @@ async fn item_in_new_database() -> Result<(DatabaseConnection, ItemId)> {
         name: Name::parse("Heap")?,
         policy: HeapPolicy::default(),
         context: None,
+        links: Vec::new(),
         tag_order: Vec::new(),
         agents_prepare: false,
         origin_id: None,
         archived_at: None,
+        parent_id: None,
+        archived_with_id: None,
         version: Version::INITIAL,
     };
     store::heaps::insert_heap(&db, &heap, now()?).await?;
@@ -97,6 +103,8 @@ fn step(item_id: ItemId, number: u32, position: u32, title: &str) -> Result<Step
         item_id,
         placement,
         fields,
+        UserId::from_uuid(AUTHOR),
+        None,
         now()?,
     ))
 }

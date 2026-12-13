@@ -28,14 +28,21 @@ It takes the same environment variables as the server, and prints `Sent a test m
 codes: `0` sent, `2` wrong arguments or not an email address, `6` mail isn't set up or the send failed, `1` anything
 else.
 
-For development, `MAIL_URL=log:` writes each mail to the server's log, and `MAIL_URL=file:///tmp/upheap-mail` writes
-each as an `.eml` file in that directory, which must exist. Nothing is sent.
+For development, `MAIL_URL=log:` writes each mail to the server's log, and `MAIL_URL=file://$HOME/upheap-mail` writes
+each as an `.eml` file in that directory, which must exist. Nothing is sent. The mail holds reset, confirmation and email
+change links that let whoever reads them into the account, so keep the directory one only you can read, not `/tmp`,
+and don't use either on a server people use: see `MAIL_URL` in [configuration.md](configuration.md).
 
 With mail set up, users can ask for a password reset link on the sign-in page ([accounts.md](accounts.md#resetting-a-password)), and a new account (open registration, or Create account through an invite link)
 confirms its address before it can sign in: a link is mailed to it, and it works for a day. Signing in again with the
-right password mails a fresh link, and a person who mistyped their address can correct it on the Check your mail
-card, which mails the link to the new address. Accounts made before mail was set up, or while it was off, and provider accounts
-count as confirmed; with mail off, nobody has to confirm. If the mail doesn't come, confirm an account by hand:
+right password mails a fresh link. An account that never confirmed, never signed in and belongs to no team but its own (so one made through an
+invite link stays while it is in the inviting team) is deleted on a later registration once a day has passed since
+its last link, and its address and username become free; `user confirm` works until then. A turned-off account and
+an operator stay. A person who mistyped their address can correct it on the Check your
+mail card, which mails the link to the new address. Accounts made before mail was set up, or while it was off, and provider accounts
+count as confirmed; with mail off, nobody has to confirm. Without mail an address is never checked, so the team member
+lookup finds people by username and name only, not by email, and the operator's list shows a local account's address
+as not verified. If the mail doesn't come, confirm an account by hand:
 
 ```sh
 upheap-server user confirm sam          # a username or an email address
@@ -50,9 +57,11 @@ be reached, `1` anything else, a database a version behind included. A reset lin
 confirms the address too.
 
 The server limits how many addresses an account can mail and how many mails an address gets (five in 15 minutes
-each), but not registration: it mails each new address once, and the server can't tell one client from another behind a proxy. On a server open to
-sign-ups, rate-limit `POST /api/v1/auth/register` per client at the reverse proxy, or set `ALLOW_REGISTRATION=false`
-and let people in with invite links. With nginx, for example:
+each), and how many notices the owner of a taken address gets when someone registers with it, openly or through an
+invite link (one count for both), but not registration
+itself: it mails each new address once, and the server can't tell one client from another behind a proxy. On a
+server open to sign-ups, rate-limit `POST /api/v1/auth/register` per client at the reverse proxy, or set
+`ALLOW_REGISTRATION=false` and let people in with invite links. With nginx, for example:
 
 ```nginx
 limit_req_zone $binary_remote_addr zone=register:10m rate=1r/m;

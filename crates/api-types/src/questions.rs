@@ -1,6 +1,7 @@
 //! Request types of the question endpoints. They answer with the whole item (`ItemDto`).
 
 use domain::ValidationError;
+use domain::document::DocumentNumber;
 use domain::question::{NewQuestion, QuestionKind, QuestionText, ReviewInput};
 use domain::step::StepNumber;
 use domain::text::Context;
@@ -10,8 +11,9 @@ use utoipa::ToSchema;
 
 use crate::common::QuestionKindDto;
 
-/// A question, request, review or done proposal to put on an item. A review and a done proposal are accepted only
-/// from an agent doing a task (a run whose turn goes to done); a person asking by hand is `question_needs_do_turn`.
+/// A question, request, review, document review or done proposal to put on an item. A review, a document review and a
+/// done proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by
+/// hand is `question_needs_do_turn`.
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(as = AskQuestionRequest)]
@@ -34,7 +36,7 @@ pub struct AskQuestionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<u32>,
     /// For a `review`, required: the address of the work to look at, an absolute `http` or `https` link of up to 2,000
-    /// characters. Not for any other kind.
+    /// characters. Not for any other kind: a `document_review`'s link is its document's page, which the server sets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// For a `review`: the piece of work it is about, one line of 1 to 2,000 characters, which numbers its rounds;
@@ -42,6 +44,12 @@ pub struct AskQuestionDto {
     /// answered reviews of the same piece.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piece: Option<String>,
+    /// The number of one of the item's documents, as in `k3x9a.d1`. Required for a `document_review`, which is a
+    /// review of the document's latest version; refused with a `link`, `piece`, `step`, `choices` or `many`. Optional
+    /// for any other kind, which then points at the document.
+    #[schema(minimum = 1)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<u32>,
 }
 
 impl AskQuestionDto {
@@ -64,6 +72,12 @@ impl AskQuestionDto {
             ReviewInput {
                 link: self.link.as_deref(),
                 piece: self.piece.as_deref(),
+                document: self
+                    .document
+                    .map(|number| {
+                        DocumentNumber::new(number).ok_or(ValidationError::ValueUnknown { field: Field::Document })
+                    })
+                    .transpose()?,
             },
         )
     }

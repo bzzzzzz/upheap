@@ -172,6 +172,7 @@ async fn a_heap_shows_its_weights_and_only_admins_may_edit_them() -> Result<()> 
         eq(&json!([
             "rename",
             "archive",
+            "edit_links",
             "edit_context",
             "edit_weights",
             "set_agents_prepare",
@@ -180,10 +181,7 @@ async fn a_heap_shows_its_weights_and_only_admins_may_edit_them() -> Result<()> 
         ]))
     );
     expect_that!(member.body["weights"], eq(&tens));
-    expect_that!(
-        member.body["allowed_actions"],
-        eq(&json!(["edit_context", "set_priority"]))
-    );
+    expect_that!(member.body["allowed_actions"], eq(&json!(["set_priority"])));
     Ok(())
 }
 

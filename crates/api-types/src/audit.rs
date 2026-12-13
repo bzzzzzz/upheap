@@ -1,6 +1,6 @@
 //! Reading the audit log: a heap's history and a team's history, or one entity's within them.
 
-use domain::audit::{AuditAction, EntityType};
+use domain::audit::{AuditAction, AuditSource, EntityType};
 use domain::text_diff::{DiffPiece, DiffPieceKind, WordDiff};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -35,6 +35,7 @@ pub enum AuditActionDto {
     MemberRoleChanged,
     MemberRemoved,
     MemberLeft,
+    TeamAddBlockLifted,
     MemberJoined,
     GroupMemberAdded,
     GroupMemberRemoved,
@@ -43,8 +44,13 @@ pub enum AuditActionDto {
     HeapContextUpdated,
     HeapArchived,
     HeapUnarchived,
+    HeapParentChanged,
     HeapPriorityChanged,
     DefaultHeapChanged,
+    ItemOpeningChanged,
+    AgentHeapAdded,
+    AgentHeapRemoved,
+    AgentRemoved,
     ItemCreated,
     ItemUpdated,
     ItemMoved,
@@ -56,6 +62,8 @@ pub enum AuditActionDto {
     ReplyChanged,
     QuestionWithdrawn,
     CommentAdded,
+    DocumentPublished,
+    DocumentCommentAdded,
     TurnOpened,
     TurnTakenBack,
     TurnReached,
@@ -82,11 +90,14 @@ pub enum AuditActionDto {
     PasswordReset,
     AccountDeactivated,
     AccountReactivated,
+    AccountSignInsEnded,
     EmailChangeAsked,
     EmailChanged,
     EmailConfirmed,
     OperatorGranted,
     OperatorRemoved,
+    JiraLinked,
+    JiraUnlinked,
     /// An action this client doesn't know: one the server added later. Only read, never sent, so it isn't in the
     /// API's schema.
     #[serde(other, skip_serializing)]
@@ -104,6 +115,7 @@ impl From<AuditAction> for AuditActionDto {
             AuditAction::MemberRoleChanged => Self::MemberRoleChanged,
             AuditAction::MemberRemoved => Self::MemberRemoved,
             AuditAction::MemberLeft => Self::MemberLeft,
+            AuditAction::TeamAddBlockLifted => Self::TeamAddBlockLifted,
             AuditAction::MemberJoined => Self::MemberJoined,
             AuditAction::GroupMemberAdded => Self::GroupMemberAdded,
             AuditAction::GroupMemberRemoved => Self::GroupMemberRemoved,
@@ -112,8 +124,13 @@ impl From<AuditAction> for AuditActionDto {
             AuditAction::HeapContextUpdated => Self::HeapContextUpdated,
             AuditAction::HeapArchived => Self::HeapArchived,
             AuditAction::HeapUnarchived => Self::HeapUnarchived,
+            AuditAction::HeapParentChanged => Self::HeapParentChanged,
             AuditAction::HeapPriorityChanged => Self::HeapPriorityChanged,
             AuditAction::DefaultHeapChanged => Self::DefaultHeapChanged,
+            AuditAction::ItemOpeningChanged => Self::ItemOpeningChanged,
+            AuditAction::AgentHeapAdded => Self::AgentHeapAdded,
+            AuditAction::AgentHeapRemoved => Self::AgentHeapRemoved,
+            AuditAction::AgentRemoved => Self::AgentRemoved,
             AuditAction::ItemCreated => Self::ItemCreated,
             AuditAction::ItemUpdated => Self::ItemUpdated,
             AuditAction::ItemMoved => Self::ItemMoved,
@@ -125,6 +142,8 @@ impl From<AuditAction> for AuditActionDto {
             AuditAction::ReplyChanged => Self::ReplyChanged,
             AuditAction::QuestionWithdrawn => Self::QuestionWithdrawn,
             AuditAction::CommentAdded => Self::CommentAdded,
+            AuditAction::DocumentPublished => Self::DocumentPublished,
+            AuditAction::DocumentCommentAdded => Self::DocumentCommentAdded,
             AuditAction::TurnOpened => Self::TurnOpened,
             AuditAction::TurnTakenBack => Self::TurnTakenBack,
             AuditAction::TurnReached => Self::TurnReached,
@@ -151,11 +170,14 @@ impl From<AuditAction> for AuditActionDto {
             AuditAction::PasswordReset => Self::PasswordReset,
             AuditAction::AccountDeactivated => Self::AccountDeactivated,
             AuditAction::AccountReactivated => Self::AccountReactivated,
+            AuditAction::AccountSignInsEnded => Self::AccountSignInsEnded,
             AuditAction::EmailChangeAsked => Self::EmailChangeAsked,
             AuditAction::EmailChanged => Self::EmailChanged,
             AuditAction::EmailConfirmed => Self::EmailConfirmed,
             AuditAction::OperatorGranted => Self::OperatorGranted,
             AuditAction::OperatorRemoved => Self::OperatorRemoved,
+            AuditAction::JiraLinked => Self::JiraLinked,
+            AuditAction::JiraUnlinked => Self::JiraUnlinked,
         }
     }
 }
@@ -293,6 +315,26 @@ pub struct AuditEntryDto {
     #[serde(default)]
     #[schema(required = true)]
     pub run: Option<AuditRunDto>,
+    /// Where the change came from: `jira` for one the Jira sync brought back; null for an ordinary change.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub source: Option<AuditSourceDto>,
+}
+
+/// Where a change came from, when not from a person or an agent in the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = AuditSource)]
+pub enum AuditSourceDto {
+    Jira,
+}
+
+impl From<AuditSource> for AuditSourceDto {
+    fn from(source: AuditSource) -> Self {
+        match source {
+            AuditSource::Jira => Self::Jira,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

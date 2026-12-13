@@ -21,8 +21,9 @@ export default defineConfig({
   },
   projects,
   webServer: {
-    // The web app is embedded at compile time, so it's built first.
-    command: "npm run build && cd .. && cargo run --locked -q -p server",
+    // The web app is built first: a release server embeds it, a debug one reads web/dist. CI's job builds both in
+    // steps of their own and names the binary in E2E_SERVER_BINARY.
+    command: process.env.E2E_SERVER_BINARY ?? "npm run build && cd .. && cargo run --locked -q -p server",
     url: `${baseURL}/readyz`,
     timeout: 10 * 60 * 1000,
     reuseExistingServer: false,

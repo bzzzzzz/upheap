@@ -4,16 +4,20 @@
 //! extractor reads (`extract.rs`).
 
 use api_types::work::{
-    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, HandBackRequestDto, QueuedItemDto,
-    ReachedRequestDto, RunDto, WaitingInHeapDto, WatchDto, WatchRequestDto, WatchesDto, WorkItemDto, WorkNextDto,
-    WorkQueueDto,
+    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, HandBackRequestDto, NewCommentsDto,
+    QueuedItemDto, ReachedRequestDto, ReviewFinishRequestDto, RunDto, WaitingInHeapDto, WatchDto, WatchRequestDto,
+    WatchesDto, WorkItemDto, WorkNextDto, WorkQueueDto,
 };
 use axum::Json;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use domain::item::Stage;
-use domain::run::{PullRequestLink, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd};
+use domain::oauth::DeviceName;
+use domain::run::{
+    PullRequestLink, REVIEW_MAX_LINKS, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd,
+};
+use domain::validation::Field;
 use domain::{RunId, Timestamp, TurnId, ValidationError};
 use serde::Deserialize;
 use service::ServiceError;
@@ -23,9 +27,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::dto::to_item_heap_dto;
+use crate::dto::{to_comment_dto, to_item_heap_dto};
 use crate::error::Problem;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, CurrentUser};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, ClientTimeZone, CurrentUser, TimeZoneHeader, agent_name};
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -34,22 +38,31 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(queue_items))
         .routes(routes!(claim_run))
         .routes(routes!(heartbeat))
+        .routes(routes!(new_comments))
         .routes(routes!(reached))
         .routes(routes!(hand_back))
         .routes(routes!(watch))
         .routes(routes!(list_watches))
         .routes(routes!(fire_watch))
         .routes(routes!(finish_run))
+        .routes(routes!(start_review))
+        .routes(routes!(finish_review))
 }
 
 /// The heaps to look for work in.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct NextQuery {
-    /// One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+    /// Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+    /// your agent's heaps; a named heap outside them gives no work.
     #[param(example = "ops/backlog,ops/infra")]
     #[serde(default)]
     heaps: String,
+    /// The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+    /// has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`.
+    /// Never makes an agent.
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -122,6 +135,7 @@ fn run_dto(view: &RunView) -> RunDto {
             .unwrap_or_default(),
         failure: ended.and_then(|ended| ended.failure.clone()),
         cost_usd: run.cost_micro_usd.map(crate::dto::micro_usd_to_usd),
+        review: run.review.as_ref().map(crate::dto::to_run_review_dto),
     }
 }
 
@@ -130,13 +144,13 @@ fn parse_tool_time(millis: i64) -> Result<Timestamp, ServiceError> {
     Timestamp::from_millis(millis).ok_or_else(|| ValidationError::TimestampOutOfRange.into())
 }
 
-/// The first item of the queue over some heaps, and how many items wait for the person. Read-only: nothing is
-/// claimed. An item is in the queue when it is open and not blocked, in an active heap, has an open turn that isn't
-/// stuck, has no open question, and has no live run. Items come by their score in their own heap's ranking times your
-/// priority for that heap, times 3 when a run has already worked on this send of the item: its open turn, or an
-/// earlier stage of the same all-the-way send or the note it was split from (started work goes on first), highest
-/// first, then by heap name and the item's position. Any member who may edit items in every given heap may
-/// ask.
+/// The first item of the queue over some heaps (none means your agent's heaps), and how many items wait for the person.
+/// Read-only: nothing is claimed. The queue holds only turns you opened, in your agent's heaps. An item is in the queue
+/// when it is open and not blocked, in an active heap, has an open turn that isn't stuck, has no open question, and has
+/// no live run. Items come by their score in their own heap's ranking times your priority for that heap, times 3 when a
+/// run has already worked on this send of the item: its open turn, or an earlier stage of the same all-the-way send or
+/// the note it was split from (started work goes on first), highest first, then by heap name and the item's position.
+/// Any member who may edit items in every given heap may ask.
 #[utoipa::path(get, path = "/work/next", tag = "work", security(("session" = [])),
     params(NextQuery),
     responses(
@@ -145,7 +159,7 @@ fn parse_tool_time(millis: i64) -> Result<Timestamp, ServiceError> {
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse", body = Problem),
     ))]
 async fn next_item(
     State(state): State<AppState>,
@@ -153,7 +167,14 @@ async fn next_item(
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WorkNextDto>, ApiError> {
     let heaps = split_heaps(&query.heaps);
-    let queue = state.services.queue_for_agent(principal, &heaps).await?;
+    let queue = state
+        .services
+        .queue_for_agent(
+            principal,
+            &heaps,
+            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
+        )
+        .await?;
     Ok(Json(WorkNextDto {
         item: queue.items.first().map(|queued| work_item_dto(&queued.work)),
         waiting_count: queue.waiting_count,
@@ -161,10 +182,10 @@ async fn next_item(
     }))
 }
 
-/// The whole queue `GET /work/next` takes the first of, in the same order, with why each item stands where it does:
-/// its position in its heap's list, your priority for that heap, whether it is started work, and whether its last run
-/// was cut off by the usage limit. Read-only: nothing is claimed. Any member who may edit items in every given heap
-/// may ask.
+/// The whole queue `GET /work/next` takes the first of (only turns you opened, in your agent's heaps), in the same
+/// order, with why each item stands where it does: its position in its heap's list, your priority for that heap,
+/// whether it is started work, and whether its last run was cut off by the usage limit. Read-only: nothing is claimed.
+/// Any member who may edit items in every given heap may ask.
 #[utoipa::path(get, path = "/work/queue", tag = "work", security(("session" = [])),
     params(NextQuery),
     responses(
@@ -173,7 +194,7 @@ async fn next_item(
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse", body = Problem),
     ))]
 async fn queue_items(
     State(state): State<AppState>,
@@ -181,7 +202,14 @@ async fn queue_items(
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WorkQueueDto>, ApiError> {
     let heaps = split_heaps(&query.heaps);
-    let queue = state.services.queue_for_agent(principal, &heaps).await?;
+    let queue = state
+        .services
+        .queue_for_agent(
+            principal,
+            &heaps,
+            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
+        )
+        .await?;
     Ok(Json(WorkQueueDto {
         items: queue
             .items
@@ -207,10 +235,12 @@ fn split_heaps(raw: &str) -> Vec<String> {
     raw.split(',').map(|heap| heap.trim().to_owned()).collect()
 }
 
-/// Claims the next item of the queue over some heaps and starts a run on it, as `GET /work/next` chooses, under the
-/// locks of every given heap. Before choosing, it writes every run on those heaps that nobody has heard from for 30
-/// minutes as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or
-/// `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record.
+/// Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET
+/// /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
+/// nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
+/// `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
+/// are their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or
+/// not a run starts, and the run is recorded as the agent's.
 #[utoipa::path(post, path = "/work/runs", tag = "work", security(("session" = [])),
     request_body = ClaimRequestDto,
     responses(
@@ -219,15 +249,16 @@ fn split_heaps(raw: &str) -> Vec<String> {
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 403, description = "`forbidden`, or from inside a run `run_forbidden`", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
-        (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`)", body = Problem),
+        (status = 409, description = "`heap_archived`, or `too_many_agents`: `agent` names a new agent and you have 50", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `heaps` or `agent`)", body = Problem),
     ))]
 async fn claim_run(
     State(state): State<AppState>,
     CurrentUser(principal): CurrentUser,
     ApiJson(body): ApiJson<ClaimRequestDto>,
 ) -> Result<(StatusCode, Json<ClaimDto>), ApiError> {
-    let claim = state.services.claim_run(principal, &body.heaps).await?;
+    let agent = agent_name(body.agent.as_deref())?;
+    let claim = state.services.claim_run(principal, &body.heaps, agent).await?;
     let status = if claim.run.is_some() {
         StatusCode::CREATED
     } else {
@@ -257,6 +288,34 @@ async fn heartbeat(State(state): State<AppState>, path: RunPath) -> Result<Statu
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The comments the run's person wrote on its item since the run was last shown any, in number order, marked shown:
+/// each is returned once. The person is whoever the run belongs to; comments an agent wrote in a run are never
+/// returned. A run that has ended or lapsed gets none. A run starts having been shown the comments its item had at
+/// the claim. An end write (`reached`, `hand-back`, `watch`, a question) made in the run is refused as
+/// `unshown_comments` while a comment is unshown, and the refusal shows it.
+#[utoipa::path(post, path = "/work/runs/{run}/new-comments", tag = "work", security(("session" = [])),
+    params(RunParams, TimeZoneHeader),
+    responses(
+        (status = 200, body = NewCommentsDto),
+        (status = 404, description = "No such run, or not the caller's", body = Problem),
+    ))]
+async fn new_comments(
+    State(state): State<AppState>,
+    path: RunPath,
+    ClientTimeZone(tz): ClientTimeZone,
+) -> Result<Json<NewCommentsDto>, ApiError> {
+    let view = state.services.new_comments(path.principal, path.run_id).await?;
+    let now = state.services.now();
+    Ok(Json(NewCommentsDto {
+        key: view.key.to_string(),
+        comments: view
+            .comments
+            .into_iter()
+            .map(|comment| to_comment_dto(comment, now, &tz))
+            .collect(),
+    }))
+}
+
 /// Says the run reached the turn's goal. The item is checked as it is now: `with_context` needs an open item with a
 /// description and no open question; `defined` needs an open task with a description, a step that isn't dropped and no
 /// open question; `done` never passes until reviews exist. On a pass the run ends as `reached`, the turn ends, the
@@ -270,7 +329,7 @@ async fn heartbeat(State(state): State<AppState>, path: RunPath) -> Result<Statu
         (status = 200, body = RunDto),
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 404, description = "No such run, or not the caller's", body = Problem),
-        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back", body = Problem),
+        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`: the person commented while the run worked, and the refusal's title shows it", body = Problem),
         (status = 422, description = "`not_reached`, or invalid fields: a `result` that is empty or over 2,000 characters, more than 10 `links`, a link that isn't an absolute `http` or `https` address, or a `stage` that is below the turn's goal or given for a turn to `done`", body = Problem),
     ))]
 async fn reached(
@@ -302,7 +361,7 @@ async fn reached(
         (status = 200, body = RunDto),
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 404, description = "No such run, or not the caller's", body = Problem),
-        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back", body = Problem),
+        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`", body = Problem),
         (status = 422, description = "`field_empty` or `field_too_long` (`field` `reason`): empty or over 2,000 characters", body = Problem),
     ))]
 async fn hand_back(
@@ -327,7 +386,7 @@ async fn hand_back(
         (status = 200, body = RunDto),
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 404, description = "No such run, or not the caller's", body = Problem),
-        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; or `watch_while_asking`", body = Problem),
+        (status = 409, description = "`run_over`: the run has ended or lapsed, or its turn was taken back; `watch_while_asking`; or `unshown_comments`", body = Problem),
         (status = 422, description = "`field_empty`, `field_too_long` or `field_invalid` (`field` `url`): not an `http` or `https` address of a pull request, `/<owner>/<repo>/pull/<number>`", body = Problem),
     ))]
 async fn watch(
@@ -340,9 +399,9 @@ async fn watch(
     Ok(Json(run_dto(&view)))
 }
 
-/// Every open watch on an open item in the given heaps, and the heaps made from their items, as `GET /work/queue`
-/// reads them: the turn, the item's key, title and heap, the pull request and when the watch began. What the loop
-/// checks. Read-only. Any member who may edit items in every given heap may ask.
+/// Every open watch on a turn you opened, on an open item in the given heaps, and the heaps made from their items, as
+/// `GET /work/queue` reads them: the turn, the item's key, title and heap, the pull request and when the watch began.
+/// What the loop checks. Read-only. Any member who may edit items in every given heap may ask.
 #[utoipa::path(get, path = "/work/watches", tag = "work", security(("session" = [])),
     params(NextQuery),
     responses(
@@ -351,7 +410,7 @@ async fn watch(
         (status = 403, description = "`forbidden`: the caller can't edit items in a given heap", body = Problem),
         (status = 404, description = "A heap outside the caller's teams", body = Problem),
         (status = 409, description = "`heap_archived`", body = Problem),
-        (status = 422, description = "`invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap`", body = Problem),
+        (status = 422, description = "`invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse", body = Problem),
     ))]
 async fn list_watches(
     State(state): State<AppState>,
@@ -359,7 +418,14 @@ async fn list_watches(
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WatchesDto>, ApiError> {
     let heaps = split_heaps(&query.heaps);
-    let watches = state.services.list_watches(principal, &heaps).await?;
+    let watches = state
+        .services
+        .list_watches(
+            principal,
+            &heaps,
+            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
+        )
+        .await?;
     Ok(Json(WatchesDto {
         watches: watches
             .iter()
@@ -393,7 +459,7 @@ struct WatchParams {
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 403, description = "`forbidden`, or from inside a run `run_forbidden`", body = Problem),
         (status = 404, description = "No such turn, or not in the caller's teams", body = Problem),
-        (status = 409, description = "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`", body = Problem),
+        (status = 409, description = "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "`field_empty` or `field_too_long` (`field` `what`, or `body` when the whole comment is too long)", body = Problem),
     ))]
 async fn fire_watch(
@@ -416,6 +482,8 @@ async fn fire_watch(
 /// its end, and only the cost is recorded. The cost is set once: sending it for a run that has one is `run_cost_recorded`.
 /// The tool's start and exit times are each set once too, but sending them again changes nothing and is no error.
 /// The tool and the model, each trimmed and cut to 100 characters, replace what was recorded and are never refused.
+/// `limit_resets_at` and `limit_window` are kept only for a run this request ends as `limited`, and ignored otherwise;
+/// the window is trimmed and cut like the tool.
 #[utoipa::path(post, path = "/work/runs/{run}/finish", tag = "work", security(("session" = [])),
     params(RunParams), request_body = FinishRequestDto,
     responses(
@@ -441,6 +509,8 @@ async fn finish_run(
     let failure = body.failure.as_deref().and_then(cut_failure);
     let tool = body.tool.as_deref().and_then(cut_tool_text);
     let model = body.model.as_deref().and_then(cut_tool_text);
+    let limit_resets_at = body.limit_resets_at.map(parse_tool_time).transpose()?;
+    let limit_window = body.limit_window.as_deref().and_then(cut_tool_text);
     let view = state
         .services
         .finish_run(
@@ -453,7 +523,80 @@ async fn finish_run(
             model,
             failure,
             body.limited,
+            limit_resets_at,
+            limit_window,
         )
         .await?;
     Ok(Json(run_dto(&view)))
+}
+
+/// Starts the review of a run that has ended: a short second pass that may add items linked to the run, which a run
+/// that ended may no longer do. Allowed once per run, within an hour of its end, for any end (`reached`, `asked`,
+/// `failed`, `limited`, `taken_back`, `handed_back`, `watching`). Items are then added with the `Upheap-Review` header
+/// naming the run, for 30 minutes or until the review finishes: only `POST` of an item, with a context, no reminder, no
+/// send, and a need up to the run's item's. Only the run's own user, while they may still edit items in its heap, may
+/// start it, and not from inside a run or a review.
+#[utoipa::path(post, path = "/work/runs/{run}/review", tag = "work", security(("session" = [])),
+    params(RunParams),
+    responses(
+        (status = 200, body = RunDto),
+        (status = 400, description = "`invalid_header`", body = Problem),
+        (status = 403, description = "`run_forbidden`: sent with `Upheap-Run` or `Upheap-Review`", body = Problem),
+        (status = 404, description = "No such run, or not the caller's", body = Problem),
+        (status = 409, description = "`run_not_ended`: the run hasn't ended; `review_too_late`: it ended more than an hour ago; `review_started`: it already has a review", body = Problem),
+    ))]
+async fn start_review(State(state): State<AppState>, path: RunPath) -> Result<Json<RunDto>, ApiError> {
+    let view = state.services.start_review(path.principal, path.run_id).await?;
+    Ok(Json(run_dto(&view)))
+}
+
+/// Finishes the review of a run, and records what it cost, the model, why it failed and the links it left. Allowed after
+/// the 30 minutes: it only records. Called by the loop without the `Upheap-Review` header, which would refuse it.
+/// `model` and `failure` are cut as `finish` cuts them, and are never refused. Each link must be an `https` address.
+#[utoipa::path(post, path = "/work/runs/{run}/review/finish", tag = "work", security(("session" = [])),
+    params(RunParams), request_body = ReviewFinishRequestDto,
+    responses(
+        (status = 200, body = RunDto),
+        (status = 400, description = "`invalid_body`", body = Problem),
+        (status = 403, description = "`run_forbidden`: sent with `Upheap-Run` or `Upheap-Review`", body = Problem),
+        (status = 404, description = "No such run, or not the caller's", body = Problem),
+        (status = 409, description = "`review_over`: the run has no review, or its review is finished", body = Problem),
+        (status = 422, description = "`invalid_fields` (`field` `cost_usd`): not a number from 0 to 1,000,000; (`field` `links`) more than 3, or one that isn't an `https` address", body = Problem),
+    ))]
+async fn finish_review(
+    State(state): State<AppState>,
+    path: RunPath,
+    ApiJson(body): ApiJson<ReviewFinishRequestDto>,
+) -> Result<Json<RunDto>, ApiError> {
+    let cost = body
+        .cost_usd
+        .map(parse_cost_usd)
+        .transpose()
+        .map_err(ServiceError::from)?;
+    let links = parse_review_links(&body.links)?;
+    let model = body.model.as_deref().and_then(cut_tool_text);
+    let failure = body.failure.as_deref().and_then(cut_failure);
+    let view = state
+        .services
+        .finish_review(path.principal, path.run_id, cost, model, failure, links)
+        .await?;
+    Ok(Json(run_dto(&view)))
+}
+
+/// A review's links: at most [`REVIEW_MAX_LINKS`], each a [`RunLink`] with the `https` scheme, which a link of a run
+/// that reached need not have.
+fn parse_review_links(raw: &[String]) -> Result<Vec<RunLink>, ServiceError> {
+    let invalid = || ServiceError::from(ValidationError::FieldInvalid { field: Field::Links });
+    if raw.len() > REVIEW_MAX_LINKS {
+        return Err(invalid());
+    }
+    raw.iter()
+        .map(|link| {
+            let link = RunLink::parse(link).map_err(ServiceError::from)?;
+            match link.as_str().get(..8) {
+                Some(scheme) if scheme.eq_ignore_ascii_case("https://") => Ok(link),
+                _ => Err(invalid()),
+            }
+        })
+        .collect()
 }

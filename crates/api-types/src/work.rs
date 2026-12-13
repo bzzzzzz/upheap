@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::common::{KindDto, StageDto, StateDto};
+use crate::comments::CommentDto;
+use crate::common::{ItemRefDto, KindDto, StageDto, StateDto};
 use crate::turns::{GoalDto, ReachDto};
 use crate::waiting::ItemHeapDto;
 
@@ -46,8 +47,8 @@ pub struct WorkItemDto {
 pub struct WorkNextDto {
     /// `null` when nothing in the given heaps waits for an agent.
     pub item: Option<WorkItemDto>,
-    /// How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-    /// counts once.
+    /// How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+    /// and not held by someone else. An item counts once.
     pub waiting_count: u32,
     /// How many items wait for the person in each given heap that has any, in the queue's heap order; they add up to
     /// `waiting_count`.
@@ -61,8 +62,8 @@ pub struct WorkNextDto {
 pub struct WorkQueueDto {
     /// Every item in the given heaps that waits for an agent, the one a claim takes first.
     pub items: Vec<QueuedItemDto>,
-    /// How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-    /// counts once.
+    /// How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+    /// and not held by someone else. An item counts once.
     pub waiting_count: u32,
     /// How many items wait for the person in each given heap that has any, in the queue's heap order; they add up to
     /// `waiting_count`.
@@ -166,6 +167,27 @@ pub struct RunDto {
     pub failure: Option<String>,
     /// What the run cost in US dollars; `null` until `finish` sets it.
     pub cost_usd: Option<f64>,
+    /// The run's review; `null` until one starts. A run ended, and a short second pass may then add items linked to
+    /// it: within an hour of the run's end, once.
+    pub review: Option<RunReviewDto>,
+}
+
+/// A review of a run that ended.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = RunReview)]
+pub struct RunReviewDto {
+    /// UTC milliseconds. Items may be added in the run's name for 30 minutes after this, until the review finishes.
+    pub started_at: i64,
+    /// UTC milliseconds; `null` until the review finishes.
+    pub ended_at: Option<i64>,
+    /// What the review cost in US dollars; `null` when none was recorded.
+    pub cost_usd: Option<f64>,
+    /// The model it used; `null` when none was recorded.
+    pub model: Option<String>,
+    /// Why the review failed; `null` when it didn't.
+    pub failure: Option<String>,
+    /// Up to 3 `https` addresses the review left.
+    pub links: Vec<String>,
 }
 
 /// A run as an item's page lists it: when it ran, how it ended and what it cost.
@@ -203,6 +225,8 @@ pub struct ItemRunDto {
     pub failure: Option<String>,
     /// What the run cost in US dollars; `null` when it wasn't reported.
     pub cost_usd: Option<f64>,
+    /// The run's review; `null` when it has none.
+    pub review: Option<RunReviewDto>,
 }
 
 /// A claim: the run started on the first item of the queue.
@@ -223,8 +247,15 @@ pub struct ClaimDto {
 #[serde(deny_unknown_fields)]
 #[schema(as = ClaimRequest)]
 pub struct ClaimRequestDto {
-    /// One to 20 heaps, each `team/heap` by slug. A heap named twice counts once.
+    /// Up to 20 heaps, each `team/heap` by slug. A heap named twice counts once. None means all your agent's heaps; a
+    /// named heap outside them gives no work.
+    #[serde(default)]
     pub heaps: Vec<String>,
+    /// The agent's name: the host the loop runs on, trimmed, at most 64 characters, without control characters. The
+    /// claim makes the agent when it is new and records it on the run. Absent or blank means no agent: the claim takes
+    /// from your default set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Says a run reached the turn's goal.
@@ -328,4 +359,148 @@ pub struct FinishRequestDto {
     /// recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// When the usage limit the run stopped at resets, in UTC milliseconds. Kept only for a run this request ends as
+    /// `limited`, and ignored otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_at: Option<i64>,
+    /// Which window that limit is, such as `five_hour`. Trimmed and cut to 100 characters; blank is the same as left
+    /// out. Kept only for a run this request ends as `limited`, and ignored otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_window: Option<String>,
+}
+
+/// Finishes the review of a run, and records what it cost and left.
+#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = ReviewFinishRequest)]
+pub struct ReviewFinishRequestDto {
+    /// What the review cost in US dollars: from 0 to 1,000,000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    /// The model it used. Trimmed and cut to 100 characters; blank is the same as left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Why the review failed: plain text, cut to 2,000 characters; blank is the same as left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// Up to 3 `https` addresses the review left, each of up to 2,000 characters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+}
+
+/// A heap the agent takes work from, with how many open turns the caller opened in it.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentHeap)]
+pub struct AgentHeapDto {
+    #[serde(flatten)]
+    pub heap: ItemHeapDto,
+    /// Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.
+    pub held: u32,
+}
+
+/// The heaps a person's agent takes work from.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentHeaps)]
+pub struct AgentHeapsDto {
+    /// Heaps of the teams the person is in now, archived ones included, by team slug then heap slug.
+    pub heaps: Vec<AgentHeapDto>,
+}
+
+/// One of a person's agents.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Agent)]
+pub struct AgentDto {
+    pub id: Uuid,
+    /// The host name the loop sends when it claims.
+    pub name: String,
+    /// When the agent was made, in UTC milliseconds.
+    pub created_at: i64,
+    /// When a claim last named the agent, in UTC milliseconds; `null` if none has.
+    pub last_claim_at: Option<i64>,
+    /// How long ago a claim last named the agent, counted in calendar days in the request's timezone: "today",
+    /// "2 days ago", "3 weeks ago".
+    /// `null` if none has.
+    pub last_claim_label: Option<String>,
+    /// The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of
+    /// teams you are a member of now, archived ones included, ordered by team slug then heap slug.
+    pub heaps: Vec<AgentHeapDto>,
+    /// The agent's last run that ended at the agent tool's usage limit; `null` if none has. It is when the agent last
+    /// hit the limit, not whether it is held now: compare `resets_at` with the time.
+    pub last_limit: Option<AgentLimitDto>,
+}
+
+/// A run of an agent that ended at the agent tool's usage limit.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentLimit)]
+pub struct AgentLimitDto {
+    /// When the run ended, in UTC milliseconds.
+    pub at: i64,
+    /// When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept.
+    pub resets_at: Option<i64>,
+    /// Which window the limit is, such as `five_hour`; `null` if the tool didn't say.
+    pub window: Option<String>,
+    /// The item the run held; `null` when you are no longer a member of its heap's team.
+    pub item: Option<ItemRefDto>,
+    /// The heap that item is in, archived or not; `null` exactly when `item` is.
+    pub heap: Option<ItemHeapDto>,
+    /// Whether the agent is held by this limit now: its reset time is still ahead and the agent hasn't claimed since.
+    /// `false` when no reset time is known.
+    pub held: bool,
+    /// The limit with its window, in words: "5-hour usage limit", "weekly usage limit", or just "usage limit".
+    pub window_label: String,
+    /// How long ago the run ended, in the caller's timezone: "today", "yesterday", "4 days ago".
+    pub ago_label: String,
+    /// When the run ended, to the minute, in the caller's timezone: "yesterday at 09:12".
+    pub at_label: String,
+    /// When the limit resets, in the caller's timezone: "17:40" today, "Thu 09:00" this week, "12 Mar 09:00" later;
+    /// set exactly when `held` is.
+    pub resets_label: Option<String>,
+}
+
+/// A person's agents.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Agents)]
+pub struct AgentsDto {
+    /// Ordered by name, then ID.
+    pub agents: Vec<AgentDto>,
+}
+
+/// An item the agent holds, with where it is.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = HeldItem)]
+pub struct HeldItemDto {
+    pub key: String,
+    pub title: String,
+    pub team_slug: String,
+    pub heap_slug: String,
+}
+
+/// What adding a heap to the agent's heaps, or taking one out, or removing an agent, did.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentHeapChange)]
+pub struct AgentHeapChangeDto {
+    /// Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out).
+    pub changed: bool,
+    /// The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps
+    /// of the agent the request names. Empty for a request that removes an agent, previewed or done.
+    pub heaps: Vec<AgentHeapDto>,
+    /// The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
+    /// items that the set reached only through it. With `changed` false, what would be. Always present, and empty
+    /// when adding.
+    #[serde(default)]
+    pub taken_back: Vec<HeldItemDto>,
+    /// The items whose turns have a run going: they stay open until their last run ends, and are taken back then
+    /// unless the run ended the turn. Always present, and empty when adding.
+    #[serde(default)]
+    pub finishing: Vec<HeldItemDto>,
+}
+
+/// The person's comments a run has not been shown yet.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = NewComments)]
+pub struct NewCommentsDto {
+    /// The key of the run's item.
+    pub key: String,
+    /// The comments the item's person wrote since the run last was shown any, in number order. Each is returned once.
+    pub comments: Vec<CommentDto>,
 }

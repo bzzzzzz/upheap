@@ -15,8 +15,7 @@ use domain::invite_link::InviteToken;
 use serde::Deserialize;
 use service::ServiceError;
 use service::auth::Registration;
-use service::email_confirmation::Registered;
-use service::teams::{InvitationView, InviteViewer, MemberAdded};
+use service::teams::{InvitationView, InviteRegistered, InviteViewer, MemberAdded};
 use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -51,7 +50,6 @@ fn to_invitation_dto(view: InvitationView) -> InvitationDto {
     let viewer = view.viewer.map(|viewer| match viewer {
         InviteViewer::NotMember => (InviteViewerStatusDto::NotMember, None),
         InviteViewer::Member => (InviteViewerStatusDto::Member, Some(view.team.slug.as_str().to_owned())),
-        InviteViewer::Removed => (InviteViewerStatusDto::Removed, None),
     });
     InvitationDto {
         team_name: view.team.name.as_str().to_owned(),
@@ -89,22 +87,20 @@ async fn open_invite(
 
 /// Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's
 /// decision in their browser, not something a client holding a token can do for itself. The link must be working at
-/// this moment, and must not have been made before the caller was removed from the team. Answers `200` with the team
-/// unchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps
-/// working for others.
+/// this moment. Answers `200` with the team unchanged when the caller is already in it, as member or admin, whatever
+/// the link's state. The link keeps working for others.
 #[utoipa::path(post, path = "/invites/{token}/join", tag = "teams", security(("session" = [])),
     params(InviteTokenParams),
     responses(
         (status = 201, description = "Joined", body = TeamDto),
         (status = 200, description = "Already in the team", body = TeamDto),
         (status = 401, description = "`unauthenticated`: no session cookie, or the request carried a bearer token", body = Problem),
-        (status = 403, description = "`removed_from_team`: removed from the team after the link was made", body = Problem),
         (status = 404, description = "No such link", body = Problem),
         (status = 409, description = "`invite_link_ended`, `invite_link_revoked` or `team_group_managed`", body = Problem),
     ))]
 async fn join_by_invite(
     State(state): State<AppState>,
-    SessionUser(principal): SessionUser,
+    SessionUser(principal, _): SessionUser,
     path: ApiPath<InviteTokenParams>,
 ) -> Result<(StatusCode, Json<TeamDto>), ApiError> {
     let token = parse_token(path.0)?;
@@ -123,7 +119,9 @@ async fn join_by_invite(
 /// also taken. Sets the session cookie, replacing any the caller had. The link keeps working for others.
 ///
 /// On a server with mail set up nobody is signed in: the account is made and joined, a confirmation link is mailed
-/// to its address, and the answer is `202` with no cookie.
+/// to its address, and the answer is `202` with no cookie. An address that already has an account gets the same
+/// `202`: nothing is made, nobody joins, and its owner is mailed a notice, so the link can't be used to test
+/// addresses.
 #[utoipa::path(post, path = "/invites/{token}/register", tag = "auth", request_body = RegisterRequest,
     params(InviteTokenParams),
     responses(
@@ -131,7 +129,7 @@ async fn join_by_invite(
         (status = 202, description = "With mail set up: made and joined, and a confirmation link is mailed; not signed in", body = ConfirmationSentDto),
         (status = 403, description = "`password_sign_in_off`: the server signs in through its provider only", body = Problem),
         (status = 404, description = "No such link", body = Problem),
-        (status = 409, description = "`invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`), or `handle_taken` (`field` `username`)", body = Problem),
+        (status = 409, description = "`invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`)", body = Problem),
         (status = 422, description = "Invalid email, name or password, or `invalid_handle` with a `hint`", body = Problem),
     ))]
 async fn register_by_invite(
@@ -147,15 +145,16 @@ async fn register_by_invite(
         password: &body.password,
     };
     let cookies = &state.cookies;
-    let (registered, detail) = state.services.register_through_invite(&token, registration).await?;
-    Ok(match registered {
-        Registered::SignedIn(grant) => {
-            let answer = InviteRegistrationDto {
-                user: UserDto::from(&grant.user),
-                team: to_team_dto(detail),
-            };
-            signed_in_with(StatusCode::CREATED, &grant, cookies, answer)
-        }
-        Registered::ConfirmationSent(user) => confirmation_sent(&user),
-    })
+    Ok(
+        match state.services.register_through_invite(&token, registration).await? {
+            InviteRegistered::SignedIn(grant, detail) => {
+                let answer = InviteRegistrationDto {
+                    user: UserDto::from(&grant.user),
+                    team: to_team_dto(*detail),
+                };
+                signed_in_with(StatusCode::CREATED, &grant, cookies, answer)
+            }
+            InviteRegistered::ConfirmationSent(user) => confirmation_sent(&user),
+        },
+    )
 }

@@ -1,7 +1,8 @@
 //! Users and their credentials rules.
 
 use crate::handle::Handle;
-use crate::text::parse_required;
+use crate::ids::coded_enum;
+use crate::text::{parse_name, parse_required};
 use crate::validation::{Field, ValidationError};
 use crate::{Timestamp, UserId, Version};
 
@@ -21,7 +22,7 @@ impl Email {
         let well_formed = !local.is_empty()
             && !domain.is_empty()
             && !domain.contains('@')
-            && !normalised.chars().any(char::is_whitespace)
+            && !normalised.chars().any(|c| c.is_whitespace() || c.is_control())
             && normalised.chars().count() <= Self::MAX_CHARS;
         if !well_formed {
             return Err(ValidationError::EmailInvalid);
@@ -42,7 +43,7 @@ impl DisplayName {
     pub const MAX_CHARS: usize = 100;
 
     pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::DisplayName, Self::MAX_CHARS).map(Self)
+        parse_name(raw, Field::DisplayName, Self::MAX_CHARS).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
@@ -59,6 +60,26 @@ pub struct User {
     pub display_name: DisplayName,
     pub created_at: Timestamp,
     pub version: Version,
+}
+
+coded_enum! {
+    /// How an item opens from a list on a tablet or a wide screen: in the pane beside the list, or full screen.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum ItemOpening {
+        #[default]
+        Pane = "pane",
+        FullScreen = "full_screen",
+    }
+}
+
+impl ItemOpening {
+    /// The words the audit log shows the way in.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pane => "Beside the list",
+            Self::FullScreen => "Full screen",
+        }
+    }
 }
 
 /// The shortest text a user lookup matches on, so a lookup can't list every user one letter at a time.
@@ -97,12 +118,10 @@ impl UserQuery {
         self.0.chars().count() >= USER_QUERY_MIN_CHARS
     }
 
-    /// The query as the start of an email address, when it has the whole local part, the `@` and at least one
-    /// character of the domain. Emails match only then, so a lookup can't collect addresses by guessing a few
-    /// letters (`com`, `@gm`).
-    pub fn as_email_prefix(&self) -> Option<&str> {
-        let (local, domain) = self.0.split_once('@')?;
-        (!local.is_empty() && !domain.is_empty()).then_some(self.0.as_str())
+    /// The query as a whole email address, when it is one. Emails match only typed in full, so a lookup can't
+    /// collect addresses by guessing their start (`info@g`).
+    pub fn as_email(&self) -> Option<Email> {
+        Email::parse(&self.0).ok()
     }
 }
 
@@ -146,6 +165,19 @@ mod tests {
     }
 
     #[gtest]
+    fn email_with_a_control_character_is_rejected() {
+        for raw in [
+            "a\u{1b}b@x.io",
+            "a\0b@x.io",
+            "a\u{7}b@x.io",
+            "ab@x.io\u{7f}",
+            "a\u{85}b@x.io",
+        ] {
+            expect_that!(Email::parse(raw), err(eq(&ValidationError::EmailInvalid)), "{raw:?}");
+        }
+    }
+
+    #[gtest]
     fn user_query_needs_three_characters_or_a_whole_username() {
         expect_that!(
             UserQuery::parse(" a- "),
@@ -161,17 +193,16 @@ mod tests {
     }
 
     #[gtest]
-    fn only_a_local_part_and_some_domain_match_emails() {
-        let prefix = |raw: &str| {
+    fn only_a_whole_address_is_an_email() {
+        let email = |raw: &str| {
             UserQuery::parse(raw)
                 .ok()
-                .and_then(|q| q.as_email_prefix().map(str::to_owned))
+                .and_then(|q| q.as_email().map(|e| e.as_str().to_owned()))
         };
-        expect_that!(prefix("ada@e"), some(eq("ada@e")));
-        expect_that!(prefix("Ada@Example.test"), some(eq("ada@example.test")));
-        expect_that!(prefix("@gmail"), none());
-        expect_that!(prefix("ada@"), none());
-        expect_that!(prefix("com"), none());
+        expect_that!(email("Ada@Example.test"), some(eq("ada@example.test")));
+        expect_that!(email("@gmail"), none());
+        expect_that!(email("ada@"), none());
+        expect_that!(email("com"), none());
     }
 
     #[gtest]

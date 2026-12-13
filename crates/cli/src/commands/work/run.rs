@@ -16,36 +16,46 @@ use std::time::{Duration, SystemTime};
 
 use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
+use api_types::me::MeDto;
 use api_types::work::{
-    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, RunDto, RunEndDto, WatchDto, WatchesDto,
+    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, ReviewFinishRequestDto, RunDto, RunEndDto,
+    WatchDto, WatchesDto,
 };
 use clap::Args;
 use domain::comment::CommentBody;
+use domain::run::PullRequestLink;
 use futures_util::future::join_all;
 use reqwest::Url;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
+use uuid::Uuid;
 
-use super::brief::{BriefParts, KnownGoal, build_brief};
+use super::brief::{
+    AboveHeap, BriefParts, KnownGoal, ReviewBriefParts, SharedParts, build_brief, build_review_brief, random_marker,
+};
+use super::condense::{EMPTY, condense};
+use super::heaps::read_agent_heaps;
 use super::kept::{self, Kept, LiveDirs, Verdict};
 use super::logs;
 use super::watches::what_came;
+use super::worktrees;
 use super::{
-    HeapsArgs, NamedHeap, end_word, ended_journey, journey, missing_agents, resolve_named_heaps, waiting_by_heap_text,
-    waiting_text,
+    HeapsArgs, NamedHeap, add_to_agent_heaps, agent_name, end_word, ended_journey, journey, missing_agents,
+    named_heaps, own_agent, resolve_named_heaps, waiting_by_heap_text, waiting_text,
 };
 use crate::agent::leftovers;
 use crate::agent::{
     Access, AgentTools, Interrupt, PullRequests, Tool, ToolError, ToolReport, ToolStart, UsageLimit, WorkDeps,
     make_root,
 };
-use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
+use crate::commands::doc::AuthorMarks;
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::show::item_text;
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::server_key;
-use crate::lookup::HeapHandle;
+use crate::lookup::{HeapHandle, team_heaps};
 use crate::output::{Cell, Mode, Output, Tone, shorten, spoken_duration};
 use crate::{App, CliError};
 
@@ -57,6 +67,14 @@ const LIMIT_MARGIN: Duration = Duration::from_secs(60);
 
 /// How long the loop holds when the tool didn't say when its limit resets.
 const LIMIT_FALLBACK: Duration = Duration::from_secs(30 * 60);
+
+/// The longest the loop holds for a limit. The reset time comes from the tool's output, so a wrong or hostile one
+/// can't stop the loop for longer.
+const LIMIT_LONGEST: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The shortest run the loop reviews, by its tool's wall-clock time. A shorter one (a quick question, a hand-back, a
+/// fast failure) had little room to dig for anything, so its review would mostly spend a pass of the tool for nothing.
+const SHORTEST_REVIEWED: jiff::SignedDuration = jiff::SignedDuration::from_mins(2);
 
 /// The longest title a run's line shows, in characters.
 const TITLE_WIDTH: usize = 40;
@@ -84,7 +102,8 @@ pub struct RunArgs {
     pub once: bool,
     /// Run each item in a directory of its own under this one, `<team>/<heap>/<key>`, kept for its next run and made
     /// with the tool's instructions and settings for working there. Left out, every run starts in this directory, as
-    /// it is
+    /// it is. With it, the agent may run any command as you, with your sign-ins: read "What a run can reach, and who
+    /// can steer it" in docs/user/agents.md first
     #[arg(long, value_name = "DIR")]
     pub root: Option<PathBuf>,
     /// How many runs to keep going at once, each on its own item. Above 1, needs --root
@@ -95,6 +114,13 @@ pub struct RunArgs {
     /// one for this machine: they are joined in the order given. Read once, when the loop starts
     #[arg(long, value_name = "FILE")]
     pub instructions: Vec<PathBuf>,
+    /// Don't review each run after it ends. A review is a short second pass of the tool that files tasks for what the
+    /// run had to find out; see docs/user/agents.md
+    #[arg(long)]
+    pub no_review: bool,
+    /// The model each review uses. Left out, --model, else the tool's default
+    #[arg(long, value_name = "MODEL", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub review_model: Option<String>,
     /// An extra allow rule for the agent tool in every run, in the tool's own syntax, such as
     /// mcp__claude_ai_Claude_Docs or Bash(npm:*) for claude, shell(npm:*) for copilot. Repeat it for several
     #[arg(long, value_name = "RULE")]
@@ -148,8 +174,8 @@ impl AllowRules {
     /// The rules for a run with `access`: those for every run, then those for its access, each in the order given.
     fn for_access(&self, access: Access) -> Vec<String> {
         let own = match access {
-            Access::Prepare => &self.prepare,
-            Access::Do => &self.doing,
+            Access::Prepare | Access::Review => &self.prepare,
+            Access::Do | Access::ReviewWithPullRequests => &self.doing,
         };
         self.every.iter().chain(own).cloned().collect()
     }
@@ -174,11 +200,18 @@ impl AllowRules {
 /// With `--model`, every run's tool is started with `--model <model>`, the value as given. Each run records the tool
 /// and the model: the one the tool's own output names, else the one given, else none.
 ///
+/// After each run that ends, unless it hit the usage limit or was stopped, the loop reviews it: a short second pass of
+/// the tool, over the run's log, that may add tasks for what the run had to find out, and prints
+/// `14:05  k3x9a  review: added m2c9d  $0.09`. A run that left no log, one with nothing in it, or one whose tool took
+/// under 2 minutes, isn't reviewed.
+/// `--no-review` turns it off, and `--review-model` picks its model. A review never fails the loop: its errors are
+/// said on stderr.
+///
 /// A run whose tool stopped at the account's usage limit ends as `limited`, not failed. The loop then claims nothing
 /// until the limit resets and a minute more (30 minutes when the tool gave no time), by the wall clock, and says so;
 /// live runs end as usual. With `--once` it says when to run again and exits at once.
 pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> Result<(), CliError> {
-    if app.env.run.is_some() {
+    if app.env.run.is_some() || app.env.review.is_some() {
         return Err(UsageError::RunInRun.into());
     }
     if args.workers > 1 && args.root.is_none() {
@@ -196,13 +229,49 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
     let server = app.server(&args.shared)?;
     let client = app.client(server.clone())?;
     let token = app.access_token(&client).await?;
-    let heaps = resolve_named_heaps(&args.heaps, app, &client, &token).await?;
+    let (heaps, given) = resolve_named_heaps(&args.heaps, app, &client, &token).await?;
     work.tools.check(args.tool).await?;
     let root = args.root.as_deref().map(make_root).transpose()?;
     let instructions = read_instructions(args.instructions).await?;
+    // The host is the agent the loop claims as. Given heaps are the loop's, and go among its own heaps. Without them,
+    // the default heap joins the host's working set, its own heaps if it has some, else your default heaps, and the
+    // loop works in all of them.
+    let agent = agent_name(app);
+    let own = match (&agent, given) {
+        (Some(name), false) => own_agent(&client, &token, name).await?,
+        _ => None,
+    };
+    let target = agent.as_deref().filter(|_| given || own.is_some());
+    let (added, written) = add_to_agent_heaps(&heaps, target, &client, &token).await?;
+    let added: Vec<String> = added.into_iter().map(str::to_owned).collect();
+    let requested: Vec<String> = if given {
+        heaps.iter().map(|heap| heap.handle.clone()).collect()
+    } else {
+        Vec::new()
+    };
+    let heaps = if given {
+        heaps
+    } else {
+        // The write's answer is the whole set; with no default heap there was none, so the set is read.
+        let set = match (written, own) {
+            (Some(set), _) => set,
+            (None, Some(own)) => own.heaps,
+            (None, None) => read_agent_heaps(&client, &token).await?.value.heaps,
+        };
+        named_heaps(set)?
+    };
     let mode = out.mode();
     if mode == Mode::Human {
         out.line(&header(&heaps, args.tool, args.once, args.workers))?;
+        if agent.is_none() {
+            out.line("Can't read this machine's host name, so this loop takes work from your default heaps.")?;
+        }
+        for name in added {
+            match target {
+                Some(host) => out.line(&format!("Added {name} to {host}'s heaps."))?,
+                None => out.line(&format!("Added {name} to your default heaps."))?,
+            }
+        }
         if let Some(config_dir) = &app.env.config_dir {
             let note = format!(
                 "Each run's {} output is saved in {}, as <run id>.jsonl.",
@@ -229,6 +298,10 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
         server,
         tool: args.tool,
         model: args.model,
+        review: !args.no_review,
+        review_model: args.review_model,
+        requested,
+        agent,
         heaps: heaps.into_iter().map(|heap| heap.handle).collect(),
         once: args.once,
         workers: args.workers,
@@ -427,8 +500,17 @@ struct Shared<'a> {
     tool: Tool,
     /// The `--model` the tool is started with; `None` for the tool's own default.
     model: Option<String>,
+    /// Whether each run is reviewed after it ends.
+    review: bool,
+    /// The `--review-model` a review's tool is started with; `None` for `model`.
+    review_model: Option<String>,
     /// The heaps the queue is over, each as `team/heap`.
     heaps: Vec<String>,
+    /// The heaps its requests name: those given with `--heap` or `UPHEAP_HEAP`, or none, which the server takes as this
+    /// host's working set.
+    requested: Vec<String>,
+    /// The agent the loop claims as: this host's name; `None` when it can't be read.
+    agent: Option<String>,
     once: bool,
     /// How many workers there are.
     workers: u8,
@@ -685,7 +767,8 @@ impl Shared<'_> {
         let client = self.app.client(self.server.clone())?;
         let token = self.app.access_token(&client).await?;
         let body = ClaimRequestDto {
-            heaps: self.heaps.clone(),
+            heaps: self.requested.clone(),
+            agent: self.agent.clone(),
         };
         client
             .post::<ClaimDto>(&["work", "runs"], &body, &token)
@@ -718,13 +801,35 @@ impl Shared<'_> {
                 };
             }
         };
+        let above = self.read_above(&run, &handle.team, heap.parent_id).await;
+        let holder = item
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.opened_by.as_ref())
+            .map(|user| user.id);
+        let marker = match random_marker() {
+            Ok(marker) => marker,
+            Err(source) => {
+                let err = CliError::NoMarker(source);
+                let request = FinishRequestDto {
+                    cost_usd: None,
+                    failure: Some(format!("Couldn't start: {err}")),
+                    ..Default::default()
+                };
+                self.finish_and_print(&run, &request, None).await?;
+                return Err(err);
+            }
+        };
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,
             heap_name: &run.item.heap.name,
             heap_handle: &handle.to_string(),
             heap_context: heap.context.as_deref(),
-            item_text: &item_text(&item, self.app.now()),
+            heap_links: &heap.links,
+            above: &above,
+            item_text: &item_text(&item, self.app.now(), AuthorMarks::RelativeTo(holder)),
+            marker: &marker,
             line: run.item.line.as_deref(),
             runs: run.item.runs,
             failed_runs: run.item.failed_runs,
@@ -753,19 +858,23 @@ impl Shared<'_> {
         // Registered before the directory is made or touched, and kept until the run is recorded below, so a sweep
         // never takes the directory of a run that is starting or running.
         let dir = self.root.as_deref().map(|root| {
-            kept::item_directory(root, &handle.team, &handle.heap, &run.item.key).map_err(|source| {
-                ToolError::NoDirectory {
+            kept::item_directory(root, &handle.team, &handle.heap, &run.item.key)
+                .map(|dir| (root, dir))
+                .map_err(|source| ToolError::NoDirectory {
                     dir: root.to_owned(),
                     source,
-                }
-            })
+                })
         });
+        let item_dir = dir
+            .as_ref()
+            .and_then(|dir| dir.as_ref().ok())
+            .map(|(_, dir)| dir.clone());
         let _live = dir
             .as_ref()
             .and_then(|dir| dir.as_ref().ok())
-            .map(|dir| self.live_dirs.register(dir.clone()));
-        // The marker stays open and locked until the tool is gone, so no sweep, in this loop or another, takes the
-        // directory meanwhile.
+            .map(|(_, dir)| self.live_dirs.register(dir.clone()));
+        // The marker stays open and locked until the run is recorded and reviewed, so no sweep, in this loop or another,
+        // takes the directory, or the clone the review's worktrees belong to, meanwhile.
         let mut marker = None;
         let (driven, tool_started) = match dir {
             None => {
@@ -773,7 +882,7 @@ impl Shared<'_> {
                 let started = self.app.now();
                 (self.drive_tool(&run, start).await, Some(started))
             }
-            Some(Ok(dir)) => match self.prepare_directory(&run, &dir).await {
+            Some(Ok((root, dir))) => match self.prepare_directory(root, &run, &dir).await {
                 Ok(locked) => {
                     marker = Some(locked);
                     let start = ToolStart {
@@ -792,6 +901,7 @@ impl Shared<'_> {
         if matches!(driven, Driven::Over | Driven::Stopped) {
             self.tools.settled().await;
         }
+        let stopped = matches!(driven, Driven::Stopped);
         // The tool is gone: its own exit time, which a tool that never started doesn't have.
         let tool_ended = self.app.now();
         // What the tool started and left running would keep its CPU and ports and go on writing into the directory, so
@@ -810,7 +920,7 @@ impl Shared<'_> {
             ..request
         };
         // Used until now, so a run longer than the unused period doesn't lose its directory the moment it ends.
-        if let Some(marker) = marker
+        if let Some(marker) = &marker
             && let Err(err) = marker.set_modified(SystemTime::from(self.app.now()))
         {
             tracing::warn!(run_id = %run.id, error = %err, "couldn't mark the run's directory as used");
@@ -826,6 +936,8 @@ impl Shared<'_> {
                     limited: limit.is_some(),
                     failure: report.failure,
                     model: report.model,
+                    limit_resets_at: limit.as_ref().and_then(|l| l.resets_at).map(|at| at.as_millisecond()),
+                    limit_window: limit.as_ref().and_then(|l| l.window.clone()),
                     ..Default::default()
                 });
                 (request, None)
@@ -849,7 +961,7 @@ impl Shared<'_> {
         };
         // Held before the end is sent, so no other worker claims while it is on its way, and said after the run's line.
         let held = limit.as_ref().and_then(|limit| self.hold_for(limit));
-        self.finish_and_print(&run, &request, log.as_deref()).await?;
+        let recorded = self.finish_and_print(&run, &request, log.as_deref()).await?;
         // With `--once` the loop doesn't wait: it says when to run again instead.
         if let (Some(limit), Some(until)) = (&limit, held)
             && !self.once
@@ -860,21 +972,304 @@ impl Shared<'_> {
         if let Some(err) = not_started {
             return Err(err.into());
         }
+        // A person who pressed Ctrl-C asked to stop after the run, so a review would only make them wait.
+        let mut reviewed = self.review && tool_started.is_some() && limit.is_none() && !stopped && !self.is_stopping();
+        if reviewed && tool_started.is_some_and(|started| tool_ended.duration_since(started) < SHORTEST_REVIEWED) {
+            tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run took under 2 minutes");
+            reviewed = false;
+        }
+        // The marker is still held here, until the review is over.
+        if let Some(recorded) = recorded.filter(|_| reviewed)
+            && let Some(config_dir) = self.app.env.config_dir.as_deref()
+        {
+            // A review is limited by the same account as the runs: the next claim would be limited at once.
+            limit = self.review_run(&recorded, goal, config_dir, item_dir.as_deref()).await;
+        }
         Ok(limit.map_or(Next::Again, Next::Hold))
+    }
+
+    /// Reviews the run that ended: reads its log, starts the review on the server, runs the tool over the log in an
+    /// empty directory (under `--root`, one with worktrees of the item's clones; see [`Self::run_review_tool`]),
+    /// records how it ended and says how it went. Never fails: every error is said and logged, and
+    /// the loop goes on. Returns the usage limit the review's tool stopped at, with the hold for it set and said, as
+    /// for a run that hit it.
+    ///
+    /// The log is read before the review starts, since the server allows one review a run: a run that left no log
+    /// (its tool never wrote one) or one that holds nothing (a tool that failed at once) has nothing to learn from,
+    /// and isn't reviewed at all.
+    async fn review_run(
+        &self,
+        run: &RunDto,
+        goal: KnownGoal,
+        config_dir: &Path,
+        item_dir: Option<&Path>,
+    ) -> Option<UsageLimit> {
+        let id = run.id.to_string();
+        let log = {
+            let (path, tool) = (logs::log_path(config_dir, &id), self.tool);
+            // Lossy: a tool stopped mid-line can leave half a character at the end of its log.
+            tokio::task::spawn_blocking(move || {
+                std::fs::read(path).map(|log| condense(&String::from_utf8_lossy(&log), tool))
+            })
+            .await
+            .unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
+        };
+        let log = match log {
+            Ok(log) if log != EMPTY => log,
+            Ok(_) => {
+                tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run's log holds nothing");
+                return None;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tracing::info!(run_id = %run.id, item = %run.item.key, "no review: the run left no log");
+                return None;
+            }
+            Err(err) => {
+                self.warn_review(run, "couldn't read the run's log", &err);
+                return None;
+            }
+        };
+        if let Err(err) = self.start_review(&id).await {
+            self.warn_review(run, "couldn't start the review", &err);
+            return None;
+        }
+        let review_log = logs::review_log_path(config_dir, &id);
+        let report = match self.run_review_tool(run, goal, &log, &review_log, item_dir).await {
+            Ok(report) => report,
+            Err(failure) => ToolReport {
+                failure: Some(failure),
+                ..ToolReport::default()
+            },
+        };
+        let request = ReviewFinishRequestDto {
+            cost_usd: report.cost_usd,
+            model: report.model.clone().or_else(|| self.review_tool_model()),
+            failure: report.failure.clone(),
+            links: review_links(report.last_message.as_deref()),
+        };
+        // Held before the end is sent, so no other worker claims while it is on its way, as for a run.
+        let held = report.limit.as_ref().and_then(|limit| self.hold_for(limit));
+        if let Err(err) = self.finish_review(&id, &request).await {
+            self.warn_review(run, "couldn't record the review", &err);
+        } else {
+            tracing::info!(run_id = %run.id, item = %run.item.key, failure = ?report.failure, "run reviewed");
+            self.print_review(run, &report, &review_log);
+        }
+        // Said after the review's line, which it explains. With `--once` the loop says when to run again instead.
+        if let (Some(limit), Some(until)) = (&report.limit, held)
+            && !self.once
+        {
+            self.note_hold(limit, until);
+        }
+        report.limit
+    }
+
+    /// The model a review's tool is started with: `--review-model`, else `--model`, else none.
+    fn review_tool_model(&self) -> Option<String> {
+        self.review_model.clone().or_else(|| self.model.clone())
+    }
+
+    /// Starts the review on the server, as `work review-start` does: a plain client, not in the run.
+    async fn start_review(&self, id: &str) -> Result<(), CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        client
+            .post::<RunDto>(&["work", "runs", id, "review"], &serde_json::json!({}), &token)
+            .await
+            .map_err(|err| missing_agents(err, Some(id)))?;
+        Ok(())
+    }
+
+    /// Records the review's end on the server, as `work review-finish` does. One try.
+    async fn finish_review(&self, id: &str, request: &ReviewFinishRequestDto) -> Result<(), CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        client
+            .post::<RunDto>(&["work", "runs", id, "review", "finish"], request, &token)
+            .await
+            .map_err(|err| missing_agents(err, Some(id)))?;
+        Ok(())
+    }
+
+    /// Runs the tool of the review of `run` to its end. The failure text when the review couldn't be made or run: the
+    /// item couldn't be read, no directory, the tool wouldn't start, or the person stopped it. `log` is the run's log,
+    /// condensed.
+    ///
+    /// The review works in a temporary directory outside the item's, so it reads none of the item's instructions.
+    /// Under `--root`, `item_dir` is the item's directory, and when it holds clones the review's directory holds a
+    /// fresh worktree of each, and the review has the access of a run: it may open docs pull requests without touching
+    /// the clone. What it left running is ended, and the directory and the worktrees go once the tool is gone,
+    /// whatever became of it. With no worktree the directory is empty and the review may only add items.
+    async fn run_review_tool(
+        &self,
+        run: &RunDto,
+        goal: KnownGoal,
+        log: &str,
+        review_log: &Path,
+        item_dir: Option<&Path>,
+    ) -> Result<ToolReport, String> {
+        let handle = HeapHandle {
+            team: run.item.heap.team_slug.clone(),
+            heap: run.item.heap.slug.clone(),
+        };
+        // Read again, so what the person corrected since the run started is in.
+        let (heap, item) = self
+            .read_heap_and_item(run, &handle)
+            .await
+            .map_err(|err| format!("Couldn't read the item for the review: {err}"))?;
+        let above = self.read_above(run, &handle.team, heap.parent_id).await;
+        let holder = item
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.opened_by.as_ref())
+            .map(|user| user.id);
+        let marker =
+            random_marker().map_err(|err| format!("Couldn't start the review: {}", CliError::NoMarker(err)))?;
+        let run_id = run.id.to_string();
+        // Outside the item's directory, so the review reads none of the item's instructions. It goes when `temp` does.
+        let temp = tempfile::Builder::new()
+            .prefix("upheap-review-")
+            .tempdir()
+            .map_err(|err| format!("Couldn't make a directory for the review: {err}"))?;
+        let dir = temp.path().to_owned();
+        let made = match item_dir {
+            Some(item_dir) => {
+                let (item_dir, review_dir, id) = (item_dir.to_owned(), dir.clone(), run_id.clone());
+                tokio::task::spawn_blocking(move || worktrees::make(&item_dir, &review_dir, &id))
+                    .await
+                    .unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
+                    .map_err(|err| format!("Couldn't make the review's worktrees: {err}"))?
+            }
+            None => Vec::new(),
+        };
+        // With no worktree (no `--root`, no clone, or none could be made) it is a review as without `--root`.
+        let access = if made.is_empty() {
+            Access::Review
+        } else {
+            Access::ReviewWithPullRequests
+        };
+        let names: Vec<String> = made.iter().map(|worktree| worktree.name.clone()).collect();
+        let brief = build_review_brief(&ReviewBriefParts {
+            runner_instructions: &self.instructions,
+            shared: SharedParts {
+                heap_name: &run.item.heap.name,
+                heap_handle: &handle.to_string(),
+                heap_context: heap.context.as_deref(),
+                heap_links: &heap.links,
+                above: &above,
+                item_text: &item_text(&item, self.app.now(), AuthorMarks::RelativeTo(holder)),
+                marker: &marker,
+            },
+            log,
+            run_id: &run_id,
+            item_key: &run.item.key,
+            goal,
+            end: end_word(run.end).unwrap_or("ended"),
+            failure: run.failure.as_deref().filter(|_| run.end == Some(RunEndDto::Failed)),
+            worktrees: &names,
+        });
+        let start = ToolStart {
+            tool: self.tool,
+            access,
+            brief,
+            env: vec![
+                ("UPHEAP_REVIEW".to_owned(), run_id.clone()),
+                ("UPHEAP_SERVER".to_owned(), self.server.to_string()),
+                ("UPHEAP_HEAP".to_owned(), handle.to_string()),
+            ],
+            dir: Some(dir.clone()),
+            allow: self.allow.for_access(access),
+            log: Some(review_log.to_owned()),
+            model: self.review_tool_model(),
+        };
+        tracing::info!(run_id = %run.id, item = %run.item.key, "starting the review");
+        let result = self.drive_review_tool(start).await;
+        if !made.is_empty() {
+            // What the review started and left running would keep writing into the directory being removed.
+            let removed = tokio::task::spawn_blocking(move || {
+                leftovers::end_inside(&dir);
+                worktrees::remove(&dir, &made, &run_id);
+            })
+            .await;
+            if let Err(err) = removed {
+                tracing::warn!(run_id = %run.id, error = %err, "removing the review's worktrees failed");
+            }
+        }
+        drop(temp);
+        result
+    }
+
+    /// Runs the review's tool until it ends or the person stops it; the tool is gone when this returns.
+    async fn drive_review_tool(&self, start: ToolStart) -> Result<ToolReport, String> {
+        let mut tool = self.tools.run(start);
+        let ended = tokio::select! {
+            result = &mut tool => Some(result),
+            () = self.stop_reaches(Stop::Now) => None,
+        };
+        // Dropping the tool stops it; the directory goes only once it is gone.
+        drop(tool);
+        let Some(result) = ended else {
+            self.tools.settled().await;
+            return Err("Stopped by the person.".to_owned());
+        };
+        result.map_err(|err| err.failure_text())
+    }
+
+    /// Says how the review went on stdout, in human mode only: `14:05  k3x9a  review: added m2c9d  $0.09`, and for a
+    /// failed one `review failed: <why>` with its log under it when the file is there.
+    fn print_review(&self, run: &RunDto, report: &ToolReport, review_log: &Path) {
+        if self.mode != Mode::Human {
+            return;
+        }
+        let (what, failed) = match report.failure.as_deref() {
+            Some(failure) => (format!("review failed: {}", one_line(failure)), true),
+            None => (
+                format!("review: {}", what_was_added(report.last_message.as_deref())),
+                false,
+            ),
+        };
+        let cost = report.cost_usd.map(|cost| format!("  ${cost:.2}")).unwrap_or_default();
+        let at = self.local_time(self.app.now().as_millisecond());
+        let tone = if failed { Tone::Alert } else { Tone::Plain };
+        // Nowhere left to say it if stdout is gone.
+        let _ = self.write(|out| {
+            out.line_parts(&[
+                (at.as_str(), Tone::Dim),
+                ("  ", Tone::Plain),
+                (run.item.key.as_str(), Tone::Strong),
+                ("  ", Tone::Plain),
+                (format!("{what}{cost}").as_str(), tone),
+            ])?;
+            if failed && review_log.exists() {
+                out.line(&format!("               Log: {}", review_log.display()))?;
+            }
+            Ok::<_, std::io::Error>(())
+        });
+    }
+
+    /// `14:05  k3x9a  warning: couldn't start the review: <why>`, on stderr in every mode, and logged.
+    fn warn_review(&self, run: &RunDto, what: &str, err: &dyn std::fmt::Display) {
+        tracing::warn!(run_id = %run.id, item = %run.item.key, error = %err, "{what}");
+        self.note(&format!(
+            "{}  {}  warning: {what}: {}",
+            self.local_time(self.app.now().as_millisecond()),
+            run.item.key,
+            one_line(&err.to_string()),
+        ));
     }
 
     /// Makes `dir` if it isn't there and writes the marker that says a run started in it now. Returns the marker, which
     /// holds a lock for as long as it is kept.
-    async fn prepare_directory(&self, run: &RunDto, dir: &Path) -> Result<std::fs::File, ToolError> {
+    async fn prepare_directory(&self, root: &Path, run: &RunDto, dir: &Path) -> Result<std::fs::File, ToolError> {
         let (id, started) = (
             run.id.to_string(),
             jiff::Timestamp::from_second(self.app.now().as_second()),
         );
         let made = {
-            let dir = dir.to_owned();
+            let (root, dir) = (root.to_owned(), dir.to_owned());
             let started = started.map_or_else(|_| String::new(), |at| at.to_string());
             let server = server_key(&self.server);
-            tokio::task::spawn_blocking(move || kept::prepare(&dir, &id, &started, &server)).await
+            tokio::task::spawn_blocking(move || kept::prepare(&root, &dir, &id, &started, &server)).await
         };
         made.unwrap_or_else(|panicked| Err(std::io::Error::other(panicked)))
             .map_err(|source| ToolError::NoDirectory {
@@ -946,14 +1341,20 @@ impl Shared<'_> {
     async fn list_watches(&self) -> Result<Fetched<WatchesDto>, CliError> {
         let client = self.app.client(self.server.clone())?;
         let token = self.app.access_token(&client).await?;
-        let query = [("heaps", self.heaps.join(","))];
+        let mut query = vec![("heaps", self.requested.join(","))];
+        query.extend(self.agent.clone().map(|name| ("agent", name)));
         Ok(client.get::<WatchesDto>(&["work", "watches"], &query, &token).await?)
     }
 
     /// Reads one watched pull request with `gh`, and when something came since the watch began, fires the watch. A
     /// pull request `gh` can't read, or a watch the server can't be told of, is left for the next check.
     async fn check_watch(&self, watch: &WatchDto) {
-        let json = match self.pull_requests.view(&watch.url).await {
+        // The address goes to `gh` only once it parses: a watch stored with an `@` in its authority is never read.
+        let link = match PullRequestLink::parse(&watch.url) {
+            Ok(link) => link,
+            Err(err) => return self.note_unreadable(&watch.url, &err.to_string()),
+        };
+        let json = match self.pull_requests.view(link.as_str()).await {
             Ok(json) => json,
             Err(err) => return self.note_unreadable(&watch.url, &err.to_string()),
         };
@@ -1007,14 +1408,10 @@ impl Shared<'_> {
             tokio::task::spawn_blocking(move || {
                 // What an interrupted sweep renamed and did not finish deleting.
                 for left in kept::leftovers(&root) {
-                    let removed = if left.is_dir() {
-                        // Its delete most likely failed because something still wrote into it.
-                        leftovers::end_inside(&left);
-                        kept::delete(&left)
-                    } else {
-                        std::fs::remove_file(&left)
-                    };
-                    match removed {
+                    // A directory's delete most likely failed because something still wrote into it.
+                    match kept::clear_leftover(&left, |dir| {
+                        leftovers::end_inside(dir);
+                    }) {
                         Ok(()) => tracing::info!(dir = %left.display(), "cleared a half-removed directory"),
                         Err(err) => {
                             tracing::warn!(dir = %left.display(), error = %err, "couldn't clear a half-removed directory");
@@ -1120,9 +1517,12 @@ impl Shared<'_> {
             let away = away.clone();
             // What still works in the directory is ended first, or it keeps writing into it and the delete fails with
             // "Directory not empty". Done after the rename, which is what the lock covers.
+            // What was renamed is looked at again, not followed: the directory may have been swapped for a link since
+            // the sweep listed it.
             tokio::task::spawn_blocking(move || {
-                leftovers::end_inside(&away);
-                kept::delete(&away)
+                kept::clear_leftover(&away, |dir| {
+                    leftovers::end_inside(dir);
+                })
             })
             .await
         };
@@ -1144,14 +1544,8 @@ impl Shared<'_> {
 
     /// The heap, for its context, and the item, as they are now.
     async fn read_heap_and_item(&self, run: &RunDto, handle: &HeapHandle) -> Result<(HeapDto, ItemDto), CliError> {
+        let heap = self.read_heap(handle).await?;
         let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: handle,
-        };
-        let heap = api.get::<HeapDto>(&[], NO_QUERY).await?;
         // A token for each request, so a long loop never keeps one past its expiry.
         let token = self.app.access_token(&client).await?;
         let api = HeapApi {
@@ -1160,7 +1554,78 @@ impl Shared<'_> {
             heap: handle,
         };
         let item = api.get_item(&run.item.key, &run.item.key).await?;
-        Ok((heap.value, item.value))
+        Ok((heap, item.value))
+    }
+
+    /// The heaps above the one under `parent`, the team's root first, for their contexts. The team's tree comes from
+    /// `/me`, and each heap is read for its context. The contexts only add to the brief, so a heap that can't be read
+    /// is left out, and the walk stops at a heap the caller can't see; a run never fails for them.
+    async fn read_above(&self, run: &RunDto, team: &str, mut parent: Option<Uuid>) -> Vec<AboveHeap> {
+        if parent.is_none() {
+            return Vec::new();
+        }
+        let me = match self.read_me().await {
+            Ok(me) => me,
+            Err(err) => {
+                self.warn_left_out(run, "the heaps above it", &err);
+                return Vec::new();
+            }
+        };
+        let heaps = team_heaps(&me, team);
+        let mut above = Vec::new();
+        let mut walked = 0;
+        // A tree has no cycles; the bound only keeps a broken answer from looping.
+        while let Some(id) = parent.take()
+            && walked < heaps.len()
+            && let Some(found) = heaps.iter().find(|heap| heap.heap.id == id)
+        {
+            walked += 1;
+            parent = found.parent_id;
+            let handle = HeapHandle {
+                team: team.to_owned(),
+                heap: found.heap.slug.clone(),
+            };
+            match self.read_heap(&handle).await {
+                Ok(heap) => above.push(AboveHeap {
+                    name: heap.name,
+                    handle: handle.to_string(),
+                    context: heap.context,
+                    links: heap.links,
+                }),
+                Err(err) => self.warn_left_out(run, &handle.to_string(), &err),
+            }
+        }
+        above.reverse();
+        above
+    }
+
+    /// Says on stderr that the brief of `run` goes without the contexts of `what`, which couldn't be read.
+    fn warn_left_out(&self, run: &RunDto, what: &str, err: &CliError) {
+        tracing::warn!(run_id = %run.id, item = %run.item.key, error = %err, "left out the context of {what}");
+        self.note(&format!(
+            "{}  {}  warning: started without the context of {what}: {}",
+            self.local_time(self.app.now().as_millisecond()),
+            run.item.key,
+            one_line(&err.to_string()),
+        ));
+    }
+
+    /// The caller's teams and the heaps they see in each, with their parents.
+    async fn read_me(&self) -> Result<MeDto, CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        Ok(client.get::<MeDto>(&["me"], NO_QUERY, &token).await?.value)
+    }
+
+    async fn read_heap(&self, handle: &HeapHandle) -> Result<HeapDto, CliError> {
+        let client = self.app.client(self.server.clone())?;
+        let token = self.app.access_token(&client).await?;
+        let api = HeapApi {
+            client: &client,
+            token: &token,
+            heap: handle,
+        };
+        Ok(api.get::<HeapDto>(&[], NO_QUERY).await?.value)
     }
 
     /// Waits for the tool, and while it runs says every `heartbeat_every` that the run is alive. The time is kept by
@@ -1250,7 +1715,7 @@ impl Shared<'_> {
     /// A client in `run` and a token for its heartbeat. Kept apart from sending it: getting the token may refresh the
     /// sign-in, which spends the old refresh token, so it must never be cut off halfway, while the heartbeat itself
     /// can be dropped at any point and simply sent again.
-    async fn heartbeat_client(&self, run: &RunDto) -> Result<(ApiClient, String), CliError> {
+    async fn heartbeat_client(&self, run: &RunDto) -> Result<(ApiClient, Credential), CliError> {
         let client = self.app.client(self.server.clone())?.in_run(Some(run.id.to_string()));
         let token = self.app.access_token(&client).await?;
         Ok((client, token))
@@ -1258,7 +1723,7 @@ impl Shared<'_> {
 
     /// Sends a heartbeat for `run` and says how it went. Any failure but the run being over is returned for the
     /// caller to report, since the agent's own writes keep the claim alive too.
-    async fn send_heartbeat(client: &ApiClient, token: &str, run: &RunDto) -> Heartbeat {
+    async fn send_heartbeat(client: &ApiClient, token: &Credential, run: &RunDto) -> Heartbeat {
         let id = run.id.to_string();
         match client.post_empty(&["work", "runs", &id, "heartbeat"], token).await {
             Ok(()) => Heartbeat::Heard,
@@ -1279,24 +1744,26 @@ impl Shared<'_> {
         }
     }
 
-    /// Records the end of `run` and prints its line. When the end can't be recorded: with `--once` and the server out
-    /// of reach, the error ends the worker; otherwise a warning says so, and the run lapses on the server. `log` is the
-    /// run's log, which a failed run's line points to when the file is there.
+    /// Records the end of `run` and prints its line, and returns the run as the server recorded it. When the end can't
+    /// be recorded: with `--once` and the server out of reach, the error ends the worker; otherwise a warning says so,
+    /// the run lapses on the server, and there is no run to return. `log` is the run's log, which a failed run's line
+    /// points to when the file is there.
     async fn finish_and_print(
         &self,
         run: &RunDto,
         request: &FinishRequestDto,
         log: Option<&Path>,
-    ) -> Result<(), CliError> {
+    ) -> Result<Option<RunDto>, CliError> {
         match self.finish_with_retry(run, request).await {
             Ok(finished) => {
                 tracing::info!(run_id = %run.id, end = ?finished.value.end, "run ended");
-                self.print_run(&finished, log).map_err(CliError::from)
+                self.print_run(&finished, log)?;
+                Ok(Some(finished.value))
             }
             Err(err) if self.once && is_unreachable(&err) => Err(err),
             Err(err) => {
                 self.note(&format!("warning: couldn't record the end of run {}: {err}", run.id));
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -1564,13 +2031,15 @@ impl Shared<'_> {
 
 /// When claiming may start again after `limit`: a minute past its reset, or half an hour from `now` without one. Never
 /// less than a minute from `now`: a reset that has passed by this machine's clock (a skewed clock, a stale time) would
-/// otherwise start run after run at the limit, and a limited run never makes its turn stuck.
+/// otherwise start run after run at the limit, and a limited run never makes its turn stuck. Never more than
+/// [`LIMIT_LONGEST`] from `now`.
 fn hold_end(limit: &UsageLimit, now: jiff::Timestamp) -> jiff::Timestamp {
     let after = |from: jiff::Timestamp, wait: Duration| from.checked_add(wait).unwrap_or(from);
-    match limit.resets_at {
+    let end = match limit.resets_at {
         Some(at) => after(at.max(now), LIMIT_MARGIN),
         None => after(now, LIMIT_FALLBACK),
-    }
+    };
+    end.min(after(now, LIMIT_LONGEST))
 }
 
 /// Locks `mutex`. A worker that panicked while writing leaves nothing half-done worth refusing for, so poison is
@@ -1603,6 +2072,35 @@ pub(crate) fn format_duration(ms: i64) -> String {
     }
 }
 
+/// What a review added, from its last message: `added m2c9d, p7k1x` for `Added: m2c9d, p7k1x`, on one line and at most
+/// 60 characters; `nothing to add`; anything else, or no message, is `done`.
+fn what_was_added(last_message: Option<&str>) -> String {
+    let first = last_message.and_then(|message| message.trim_start().lines().next());
+    match first {
+        Some(line) if line.starts_with("Nothing to add") => "nothing to add".to_owned(),
+        Some(line) => line.strip_prefix("Added:").map_or_else(
+            || "done".to_owned(),
+            |keys| format!("added {}", shorten(&one_line(keys), 60)),
+        ),
+        None => "done".to_owned(),
+    }
+}
+
+/// The `https://` entries of the first line of a review's last message, `Added: m2c9d, https://github.com/o/r/pull/9`:
+/// the pull requests it opened. The keys of the items it added are not links.
+fn review_links(last_message: Option<&str>) -> Vec<String> {
+    let first = last_message.and_then(|message| message.trim_start().lines().next());
+    let Some(entries) = first.and_then(|line| line.strip_prefix("Added:")) else {
+        return Vec::new();
+    };
+    entries
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| entry.starts_with("https://"))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `text` on one line, so it can't forge another row.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1626,11 +2124,51 @@ mod tests {
                 highest: None,
                 merge_reach: None,
                 parameter_merge_reach: None,
+                descendants: None,
                 reason: None,
                 request_id: None,
             }),
             body: String::new(),
         })
+    }
+
+    #[gtest]
+    fn what_a_review_added_is_read_from_the_first_line_of_its_last_message() {
+        let long = format!("Added: {}", ["k3x9a"; 20].join(", "));
+        let cases = [
+            (Some("Added: m2c9d, p7k1x"), "added m2c9d, p7k1x".to_owned()),
+            (Some("\nAdded: m2c9d\nand more"), "added m2c9d".to_owned()),
+            (Some("Nothing to add."), "nothing to add".to_owned()),
+            (Some("I added two items."), "done".to_owned()),
+            (Some(""), "done".to_owned()),
+            (None, "done".to_owned()),
+            (Some(long.as_str()), format!("added {}…", &long[7..7 + 59])),
+        ];
+        for (message, expected) in cases {
+            expect_that!(what_was_added(message), eq(&expected), "{message:?}");
+        }
+    }
+
+    #[gtest]
+    fn a_reviews_links_are_the_https_entries_of_the_first_added_line() {
+        let cases = [
+            (
+                Some("Added: m2c9d, https://github.com/o/r/pull/9"),
+                vec!["https://github.com/o/r/pull/9"],
+            ),
+            (
+                Some("\nAdded: https://a.test/1 ,m2c9d,  https://a.test/2\nAdded: https://a.test/3"),
+                vec!["https://a.test/1", "https://a.test/2"],
+            ),
+            (Some("Added: m2c9d, http://a.test/1"), vec![]),
+            (Some("Nothing to add."), vec![]),
+            (Some("See https://a.test/1"), vec![]),
+            (Some(""), vec![]),
+            (None, vec![]),
+        ];
+        for (message, expected) in cases {
+            expect_that!(review_links(message), eq(&expected), "{message:?}");
+        }
     }
 
     #[gtest]
@@ -1708,10 +2246,18 @@ mod tests {
         let heaps = vec![
             NamedHeap {
                 handle: "ada/work".to_owned(),
+                path: HeapHandle {
+                    team: "ada".to_owned(),
+                    heap: "work".to_owned(),
+                },
                 name: "Work".to_owned(),
             },
             NamedHeap {
                 handle: "ada/house".to_owned(),
+                path: HeapHandle {
+                    team: "ada".to_owned(),
+                    heap: "house".to_owned(),
+                },
                 name: "House".to_owned(),
             },
         ];
@@ -1766,6 +2312,20 @@ mod tests {
         expect_that!(hold_end(&limit(Some(later(3600))), now), eq(later(3660)));
         expect_that!(hold_end(&limit(Some(later(-3600))), now), eq(later(60)));
         expect_that!(hold_end(&limit(None), now), eq(later(30 * 60)));
+    }
+
+    #[gtest]
+    fn a_reset_a_year_away_holds_for_at_most_a_week() {
+        let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        let limit = UsageLimit {
+            resets_at: Some(now.checked_add(jiff::SignedDuration::from_hours(365 * 24)).unwrap()),
+            window: None,
+        };
+
+        expect_that!(
+            hold_end(&limit, now),
+            eq(now.checked_add(jiff::SignedDuration::from_hours(7 * 24)).unwrap())
+        );
     }
 
     #[gtest]

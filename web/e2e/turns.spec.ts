@@ -3,6 +3,7 @@
 // an item an agent already has send it through the API. Server build only.
 import type { Locator, Page } from "@playwright/test";
 
+import { watchCsp } from "./csp";
 import {
   addItem,
   expect,
@@ -13,6 +14,7 @@ import {
   markDoneFromList,
   moreEntry,
   openHistory,
+  openChildHeap,
   openMore,
   PASSWORD,
   row,
@@ -253,6 +255,23 @@ test("taking back asks first: Cancel keeps it, Take back removes the chip and fo
   await expect(page.getByRole("status").filter({ hasText: "agent" })).toHaveCount(0);
 });
 
+test("my item that no run has taken yet says so and since when, with Take back", async ({ page, heapPath }) => {
+  const { key } = await seed(page, heapPath, "Rotate the certs", true);
+  await open(page, heapPath, key, "Rotate the certs");
+  const banner = itemPane(page).getByRole("region", { name: "Who holds it" });
+  await expect(banner).toHaveText(
+    /^With your agent, queued since .+\. No run has taken it yet: start one in a terminal with upheap work run\.Take back$/,
+  );
+
+  await banner.getByRole("button", { name: "Take back", exact: true }).click();
+  const ask = banner.getByRole("alertdialog");
+  await expect(ask).toContainText("Take this back from the agent? It stops, and what it changed stays.");
+  await ask.getByRole("button", { name: "Take back", exact: true }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(chip(page)).toHaveCount(0);
+  await expect(sendButton(page)).toBeVisible();
+});
+
 test("an item an agent has asks before Start and Done in the item, and Blocked doesn't ask", async ({
   page,
   heapPath,
@@ -320,7 +339,7 @@ test("an admin turns on Agents prepare new notes, and a note added from Add show
   await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
   await expect(
     page.getByText(
-      "Each note added here is sent to an agent to fill in its context, or to make it a defined task when it's small and clear, then comes back to you.",
+      "Each note added here goes to the agent of whoever adds it, when their agent takes work from this heap. It fills in the note's context, or makes it a defined task when it's small and clear, then gives it back to them.",
     ),
   ).toBeVisible();
   await expect(prepare).not.toBeChecked();
@@ -346,6 +365,7 @@ test("an admin turns on Agents prepare new notes, and a note added from Add show
 test("a member who is not an admin reads the prepare setting as text, with no switch", async ({
   page,
   browser,
+  cspViolations,
 }, testInfo) => {
   const created = await page.request.post("/api/v1/teams", {
     headers,
@@ -358,6 +378,7 @@ test("a member who is not an admin reads the prepare setting as text, with no sw
   const { slug: heapSlug } = (await heap.json()) as { slug: string };
 
   const context = await browser.newContext(testInfo.project.use);
+  watchCsp(context, cspViolations);
   try {
     const user = uniqueUser();
     const registered = await context.request.post("/api/v1/auth/register", {
@@ -422,7 +443,8 @@ test("on a phone the row carries the agent mark and the forms open as sheets tha
   await expect(who(page)).toBeVisible();
 });
 
-test("the item in an archived heap shows no agent chip", async ({ page, heapPath }) => {
+test("the item in an archived heap shows no agent chip", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   const { key } = await seed(page, heapPath, "Rotate the certs", true);
   await open(page, heapPath, key, "Rotate the certs");
   await expect(chip(page)).toBeVisible();
@@ -479,31 +501,30 @@ test("a phone's row swipes left to Agent, which sends one step at once", async (
   await expect(heldRow(page, "Rotate the certs")).toBeVisible();
 });
 
-test("a blocked item has Unblock in its row, no robot and no Send button, and can't be sent", async ({
-  page,
-  heapPath,
-}) => {
+test("a blocked item can be sent, waits until unblocked, and is queued once it's open", async ({ page, heapPath }) => {
   const { key, item } = await seed(page, heapPath, "Rotate the certs");
   await setState(page, item, "blocked");
   // Blocked items are hidden from the list unless it shows them.
   await page.goto(`${heapPath}?blocked=shown`);
 
-  // The first button is the state button.
-  const unblock = row(page, "Rotate the certs").getByRole("button", { name: "Unblock Rotate the certs" });
+  // The first button is the state button, and the robot is there as on an open row.
   await expect(row(page, "Rotate the certs").getByRole("button").first()).toHaveAccessibleName(
     "Unblock Rotate the certs",
   );
-  await expect(robot(page, "Rotate the certs")).toHaveCount(0);
+  if (!isPhone(page)) await expect(robot(page, "Rotate the certs")).toBeVisible();
+
   await open(page, heapPath, key, "Rotate the certs");
   await expect(itemPane(page).getByRole("group", { name: "Status" })).toContainText("Blocked");
-  await expect(sendButton(page)).toHaveCount(0);
-  // The server refuses it too.
-  const refused = await page.request.post(`${item}/turn`, { headers, data: { reach: "one" } });
-  expect(refused.status()).toBe(409);
-  expect((await refused.json()).code).toBe("turn_item_blocked");
+  await openSendForm(page);
+  await sendForm(page).getByRole("button", { name: "Send", exact: true }).click();
+  // Only the saved turn brings the chip, and it says the turn is held.
+  await expect(chip(page)).toHaveAccessibleName(/waits until unblocked/);
 
   await page.goto(`${heapPath}?blocked=shown`);
-  await unblock.click();
+  await expect(
+    row(page, "Rotate the certs").getByRole("link", { name: /, with an agent, waits until unblocked, going to / }),
+  ).toBeVisible();
+  await row(page, "Rotate the certs").getByRole("button", { name: "Unblock Rotate the certs" }).click();
   await expect(page.getByRole("status").filter({ hasText: "“Rotate the certs” is open." })).toBeVisible();
-  if (!isPhone(page)) await expect(robot(page, "Rotate the certs")).toBeVisible();
+  await expect(heldRow(page, "Rotate the certs")).toBeVisible();
 });

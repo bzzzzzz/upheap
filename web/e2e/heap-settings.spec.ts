@@ -1,7 +1,8 @@
 // The heap's settings (ux.md, Heap settings): General, Context, Tags, Parameters and Ranking as tabs, each at its own path.
-import { addHeaps, addItem, expect, expectOrder, fillEditor, goTo, test } from "./fixtures";
+import { addHeaps, addItem, expect, expectOrder, fillEditor, goTo, openChildHeap, test } from "./fixtures";
 
-test("General renames the heap, changes its link name and archives it", async ({ page, heapPath }) => {
+test("General renames the heap, changes its link name and archives it", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   await goTo(page, "Settings");
   await expect(page).toHaveURL(new RegExp(`${heapPath}/settings$`));
   const tabs = page.getByRole("navigation", { name: "Settings" });
@@ -40,7 +41,17 @@ test("General renames the heap, changes its link name and archives it", async ({
   await expect(page.getByRole("button", { name: "Archive heap" })).toBeVisible();
 });
 
+test("the team's root heap follows the team: its name is read-only and it can't be archived", async ({ page }) => {
+  await goTo(page, "Settings");
+  await expect(page.getByLabel("Heap name")).toHaveCount(0);
+  await expect(page.getByLabel("Heap link name")).toHaveCount(0);
+  await expect(page.getByText("Follows the team's name. Rename the team to change it.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Parent", exact: true })).toContainText("The team's root heap");
+  await expect(page.getByRole("button", { name: "Archive heap" })).toHaveCount(0);
+});
+
 test("saving the link name keeps a name being typed beside it", async ({ page }) => {
+  await openChildHeap(page);
   await goTo(page, "Settings");
   const name = page.getByLabel("Heap name");
   await name.fill("Allotment");
@@ -265,6 +276,22 @@ test("General has no Context card, and Context is a tab between General and Tags
   await expect(page.getByRole("region", { name: "Context", exact: true })).toBeVisible();
 });
 
+test("the context link beside the heap name opens the Context tab in one click, and Back returns to the list", async ({
+  page,
+  heapPath,
+}) => {
+  const link = page.getByRole("link", { name: "Heap context" });
+  await expect(link).toHaveAttribute("title", "Context");
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}/settings/context$`));
+  await expect(page.getByRole("region", { name: "Context", exact: true })).toBeVisible();
+  // Not on the Settings page itself, on a phone's top bar either: it belongs to the list.
+  await expect(link).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${heapPath}$`));
+  await expect(link).toBeVisible();
+});
+
 test("the context renders as Markdown, and never runs what it holds", async ({ page }) => {
   await goTo(page, "Context");
   const card = page.getByRole("region", { name: "Context", exact: true });
@@ -287,7 +314,8 @@ test("the context renders as Markdown, and never runs what it holds", async ({ p
   await expect(card).toContainText("x");
 });
 
-test("an archived heap shows the context rendered, without Edit", async ({ page, heapPath }) => {
+test("an archived heap shows the context rendered, without Edit", async ({ page }) => {
+  const heapPath = await openChildHeap(page);
   await goTo(page, "Context");
   const card = page.getByRole("region", { name: "Context", exact: true });
   await card.getByRole("button", { name: "Edit" }).click();
@@ -345,6 +373,58 @@ test("the heap's context is written on the Context tab: Edit, Save, Cancel and c
   await expect(edit).toBeFocused();
 });
 
+test("the heap's links are edited on the Context tab: add, reorder, remove, Save and Cancel", async ({ page }) => {
+  await goTo(page, "Context");
+  const card = page.getByRole("region", { name: "Links", exact: true });
+  const edit = card.getByRole("button", { name: "Edit" });
+  await expect(card.getByText("Named links to where this heap's work lives")).toBeVisible();
+
+  // Edit on a heap with no links opens with no rows and focus on "Add a link".
+  await edit.click();
+  await expect(card.getByRole("button", { name: "Add a link" })).toBeFocused();
+  await card.getByRole("button", { name: "Add a link" }).click();
+  await expect(card.getByLabel("Link 1 name")).toBeFocused();
+  await card.getByLabel("Link 1 name").fill("Docs");
+  await card.getByLabel("Link 1 address").fill("https://example.com/docs");
+  await card.getByRole("button", { name: "Add a link" }).click();
+  await expect(card.getByLabel("Link 2 name")).toBeFocused();
+  await card.getByLabel("Link 2 name").fill("Repo");
+  await card.getByLabel("Link 2 address").fill("https://example.com/repo");
+  await card.getByRole("button", { name: "Move link 2 up" }).click();
+  await expect(card.getByLabel("Link 1 name")).toHaveValue("Repo");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeFocused();
+  const links = card.getByRole("link");
+  await expect(links).toHaveText(["Repo", "Docs"]);
+  await expect(links.first()).toHaveAttribute("href", "https://example.com/repo");
+  await expect(links.first()).toHaveAttribute("target", "_blank");
+
+  // An address without a scheme is refused in the card's own words; the form stays, and fixing it saves.
+  await edit.click();
+  await card.getByLabel("Link 2 address").fill("github.com/x/y");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByRole("alert")).toHaveText("An address must start with https:// or http://.");
+  await card.getByLabel("Link 2 address").fill("https://github.com/x/y");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeFocused();
+  await expect(links.last()).toHaveAttribute("href", "https://github.com/x/y");
+
+  // Remove moves focus to the next row's name; Save keeps the one left.
+  await edit.click();
+  await card.getByRole("button", { name: "Remove link 1" }).click();
+  await expect(card.getByLabel("Link 1 name")).toHaveValue("Docs");
+  await expect(card.getByLabel("Link 1 name")).toBeFocused();
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(links).toHaveText(["Docs"]);
+
+  // Cancel drops the draft.
+  await edit.click();
+  await card.getByRole("button", { name: "Add a link" }).click();
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(edit).toBeFocused();
+  await expect(links).toHaveText(["Docs"]);
+});
+
 test("a context saved by someone else meanwhile is shown above the draft, which a second Save then saves", async ({
   page,
   heapPath,
@@ -355,7 +435,7 @@ test("a context saved by someone else meanwhile is shown above the draft, which 
   await card.getByRole("button", { name: "Edit" }).click();
   await fillEditor(field, "My version");
 
-  // Another member saves a context while the form is open, through the API with the page's session.
+  // Someone else saves a context while the form is open, through the API with the page's session.
   const url = `/api/v1${heapPath}`;
   const current = await page.request.get(url);
   expect(current.ok()).toBe(true);

@@ -1,9 +1,9 @@
 //! Heaps: reading, renaming, archiving and unarchiving them, and writing their context.
 
-use domain::heap::HeapPolicy;
+use domain::heap::{HeapLink, HeapPolicy};
 use domain::permission::HeapAction;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::common::double_option;
@@ -17,8 +17,10 @@ pub enum HeapActionDto {
     Rename,
     Archive,
     Unarchive,
-    /// Write the heap's context, on `PATCH` with `context`. Every member has it while the heap is active.
+    /// Write the heap's context, on `PATCH` with `context`. Offered to admins while the heap is active.
     EditContext,
+    /// Change the heap's links, on `PATCH` with `links`. Offered to admins while the heap is active.
+    EditLinks,
     /// Change the heap's weights and its parameters' weights, on `PATCH …/weights`.
     EditWeights,
     /// Set whether agents prepare new notes, on `PATCH` with `agents_prepare`. Offered to admins while the heap is
@@ -37,6 +39,7 @@ impl From<HeapAction> for HeapActionDto {
             HeapAction::Archive => Self::Archive,
             HeapAction::Unarchive => Self::Unarchive,
             HeapAction::EditContext => Self::EditContext,
+            HeapAction::EditLinks => Self::EditLinks,
             HeapAction::EditWeights => Self::EditWeights,
             HeapAction::SetAgentsPrepare => Self::SetAgentsPrepare,
             HeapAction::SetPriority => Self::SetPriority,
@@ -76,6 +79,25 @@ impl From<&HeapPolicy> for HeapWeightsDto {
     }
 }
 
+/// A named place that may be useful for the heap's work: a repository, docs, a dashboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[schema(as = HeapLink)]
+pub struct HeapLinkDto {
+    /// 1 to 200 characters, one line. Unique within the heap.
+    pub name: String,
+    /// An absolute `http` or `https` address of up to 2,000 characters.
+    pub url: String,
+}
+
+impl From<&HeapLink> for HeapLinkDto {
+    fn from(link: &HeapLink) -> Self {
+        Self {
+            name: link.name().to_owned(),
+            url: link.url().to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Heap)]
 pub struct HeapDto {
@@ -87,6 +109,13 @@ pub struct HeapDto {
     /// What the project is, where its knowledge lives, where work is reviewed and what finishing a piece means, as
     /// written, in Markdown. `null` when nobody has written one.
     pub context: Option<String>,
+    /// Named places useful for the heap's work, in the order saved. Empty when there are none. Set with `PATCH` and
+    /// `links`.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub links: Vec<HeapLinkDto>,
     /// Whether every item added to the heap is sent to an agent to take it one stable state forward: a note to with
     /// context, a task to defined. Off for a new heap.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
@@ -117,11 +146,25 @@ pub struct HeapDto {
     pub priority: u8,
     /// Send back in `If-Match` when renaming or changing the context or weights.
     pub version: u32,
+    /// The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
+    /// Set with `PATCH` and `parent_id`.
+    // Decoding tolerates an older server that doesn't send it (as the root); every response of this server does, so
+    // the schema says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<Uuid>,
     /// The note this heap was made from (`POST /teams/{team}/heaps` with `origin_id`), in the heap's team. `null` for a
     /// heap that wasn't made from a note, and in lists, which don't look it up: one heap's own read does.
     #[serde(default)]
     #[schema(required = true)]
     pub origin: Option<crate::common::ItemOriginDto>,
+    /// The Jira epic the heap is mirrored to; `null` without a link, and on a server with no Jira sync. Set with
+    /// `PUT …/jira`.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub jira_link: Option<crate::jira::JiraLinkDto>,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<HeapActionDto>,
 }
@@ -138,14 +181,66 @@ pub struct HeapPatchDto {
     /// slug stop working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
-    /// At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug
-    /// need an admin.
+    /// At most 20,000 characters, trimmed; blank or `null` clears it. Needs an admin.
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable)]
     pub context: Option<Option<String>>,
+    /// The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Needs an
+    /// admin. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
+    /// `http` or `https` one of up to 2,000 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<HeapLinkDto>>,
     /// Whether agents prepare new notes. Needs an admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_prepare: Option<bool>,
+    /// The heap of the same team to put this one under. `null` is refused (`heap_needs_parent`) unless the heap is
+    /// the team's root, which has no parent and so is unchanged. Needs an admin. The parent must be active, and not
+    /// this heap or one under it.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Uuid>, nullable)]
+    pub parent_id: Option<Option<Uuid>>,
+}
+
+/// Archiving a heap that has heaps under it.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ArchiveQuery {
+    /// Archive the heaps under it with it, at every depth. Without it, a heap with active heaps under it is refused
+    /// with `heap_has_descendants`, which lists them. Defaults to false.
+    #[serde(default)]
+    pub with_descendants: bool,
+}
+
+/// Which set a heap is added to.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AddAgentHeapQuery {
+    /// The host name of one of your agents: the heap joins that agent's own heaps. The agent is made when it is new,
+    /// and brought back when it was removed. Without it, or blank, the heap joins your default set.
+    pub agent: Option<String>,
+}
+
+/// Taking a heap out of the agent's heaps when its items are held.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RemoveAgentHeapQuery {
+    /// The host name of one of your agents: the heap is taken out of that agent's own heaps. Without it, or blank,
+    /// out of your default set.
+    pub agent: Option<String>,
+    /// Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a
+    /// heap where your agent holds items is not taken out. Defaults to false.
+    #[serde(default)]
+    pub take_back: bool,
+}
+
+/// Removing an agent when its items are held.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RemoveAgentQuery {
+    /// Take back the turns your agent holds in its heaps (see the answer's `taken_back`), and go on. Without it, an
+    /// agent holding items is not removed. Defaults to false.
+    #[serde(default)]
+    pub take_back: bool,
 }
 
 /// New weights for the heap and its parameters, saved together. Leave a weight out to keep it.

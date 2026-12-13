@@ -1,17 +1,20 @@
 //! Waiting for me: every open question on an open item, every item whose agent turn is stuck, and every blocked item
-//! whose blocker is gone, across the caller's heaps, most important first.
+//! whose blocker is gone, across the caller's heaps, most important first. An item whose open turn is held by someone
+//! else, or that is held with the note it was split from, waits for them, so it is left out.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, ItemSummary, Title};
-use domain::permission::{ItemAction, Permission, allowed_item_actions, allowed_question_actions};
+use domain::permission::{ItemAction, OpenTurn, Permission, allowed_item_actions, allowed_question_actions};
 use domain::step::StepNumber;
 use domain::team::{Role, Team};
 use domain::turn::{Goal, Turn, with_agent};
 use domain::user::User;
 use domain::{HeapId, ItemId, Timestamp, TurnId, UserId};
 
+use crate::access::list_held_elsewhere;
+use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
 use crate::{Principal, ServiceError, Services};
 
@@ -26,6 +29,10 @@ pub struct WaitingView {
     pub count: u32,
     /// The first [`MAX_WAITING_ROWS`] of them, most important first.
     pub rows: Vec<WaitingRow>,
+    /// How many heaps with something waiting, over
+    /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST), were left out: those with the caller's
+    /// lowest heap priority. Their rows are not in `rows` or `count`.
+    pub heaps_left_out: u32,
 }
 
 /// One thing that waits for the person, with the item and heap it is on.
@@ -153,8 +160,14 @@ impl Services {
     /// ranks by right now. A reminder to come has no score: its rows come after the ranked ones, by the reminder's
     /// date, soonest first.
     ///
-    /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked. Any member
-    /// may ask; nobody sees a heap outside their teams.
+    /// An item whose open turn is held by someone other than the caller, or that is held with the note it was split
+    /// from, has no rows, whatever it waits for; an item with no open turn, or one whose holder can't be traced, waits
+    /// for every member.
+    ///
+    /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked, and at most
+    /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest
+    /// heap priorities are kept, ties by heap order, and the rows of the others are left out of the list and the
+    /// count. Any member may ask; nobody sees a heap outside their teams.
     pub async fn list_waiting(&self, principal: Principal) -> Result<WaitingView, ServiceError> {
         self.list_waiting_capped(principal, MAX_WAITING_ROWS).await
     }
@@ -182,23 +195,50 @@ impl Services {
             .filter(|run| run.is_lapsed(as_of))
             .map(|run| run.turn_id)
             .collect();
-        let mut stuck: Vec<(HeapId, Turn)> = store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false)
-            .await?
+        let open_turns: Vec<(HeapId, Turn)> =
+            store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false).await?;
+        let held_elsewhere =
+            list_held_elsewhere(&self.db, open_turns.iter().map(|(_, turn)| turn), principal.user_id).await?;
+        waiting.retain(|(_, question)| !held_elsewhere.contains(&question.item_id));
+        let mut stuck: Vec<(HeapId, Turn)> = open_turns
             .into_iter()
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
-            .filter(|(_, turn)| turn.is_stuck())
+            .filter(|(_, turn)| turn.is_stuck() && !held_elsewhere.contains(&turn.item_id))
             .collect();
         let mut gone = list_gone_blockers(&self.db, &heap_ids).await?;
+        gone.retain(|(item, ..)| !held_elsewhere.contains(&item.id));
         if waiting.is_empty() && stuck.is_empty() && gone.is_empty() {
             return Ok(WaitingView {
                 count: 0,
                 rows: Vec::new(),
+                heaps_left_out: 0,
             });
         }
 
         let priorities = store::heap_priorities::list_heap_priorities(&self.db, principal.user_id, &heap_ids).await?;
+        let with_rows: HashSet<HeapId> = waiting
+            .iter()
+            .map(|(heap_id, _)| *heap_id)
+            .chain(stuck.iter().map(|(heap_id, _)| *heap_id))
+            .chain(gone.iter().map(|(item, ..)| item.heap_id))
+            .collect();
+        let ranked_candidates: Vec<_> = heaps
+            .iter()
+            .enumerate()
+            .filter(|(_, heap)| with_rows.contains(&heap.id))
+            .map(|(heap_index, heap)| {
+                (
+                    heap_index,
+                    priorities.get(&heap.id).copied().unwrap_or(HeapPriority::DEFAULT),
+                )
+            })
+            .collect();
+        let (kept, heaps_left_out) = heaps_to_rank(&ranked_candidates, self.max_heaps_per_request);
         let mut candidates = Vec::with_capacity(waiting.len());
         for (heap_index, heap) in heaps.iter().enumerate() {
+            if !kept.contains(&heap_index) {
+                continue;
+            }
             let priority = priorities.get(&heap.id).copied().unwrap_or(HeapPriority::DEFAULT);
             let (mine, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(id, _)| *id == heap.id);
             waiting = rest;
@@ -373,7 +413,14 @@ impl Services {
                             .step
                             .and_then(|step| step_titles.get(&(candidate.item.id, step)).cloned());
                         let view = QuestionView {
-                            allowed_actions: allowed_question_actions(&candidate.item, heap, role, question.state()),
+                            // Waiting for me already leaves out every item held by someone else (`held_elsewhere`).
+                            allowed_actions: allowed_question_actions(
+                                &candidate.item,
+                                heap,
+                                role,
+                                question.state(),
+                                false,
+                            ),
                             asked_by: question.asked_by.and_then(|id| users.get(&id).cloned()),
                             replied_by: None,
                             changed_since_last_run: false,
@@ -384,10 +431,19 @@ impl Services {
                         (WaitingSubject::Question(Box::new(view)), step_title, 1, false)
                     }
                     CandidateSubject::Stuck(stuck_turn) => {
-                        let allowed_actions = allowed_item_actions(&candidate.item, heap, role, true, true, as_of)
-                            .into_iter()
-                            .filter(|action| matches!(action, ItemAction::Retry | ItemAction::TakeBack))
-                            .collect();
+                        let allowed_actions = allowed_item_actions(
+                            &candidate.item,
+                            heap,
+                            role,
+                            Some(OpenTurn {
+                                stuck: true,
+                                held_by_another: false,
+                            }),
+                            as_of,
+                        )
+                        .into_iter()
+                        .filter(|action| matches!(action, ItemAction::Retry | ItemAction::TakeBack))
+                        .collect();
                         let view = StuckView {
                             failed_runs: stuck_turn.failed_runs,
                             reason: turn.as_ref().and_then(|turn| turn.stuck_reason.clone()),
@@ -398,11 +454,19 @@ impl Services {
                     }
                     CandidateSubject::BlockerGone(blocker, gone) => {
                         // Unblock is a change of state; Open needs nothing but the item.
-                        let allowed_actions =
-                            allowed_item_actions(&candidate.item, heap, role, turn.is_some(), turn_is_stuck, as_of)
-                                .into_iter()
-                                .filter(|action| matches!(action, ItemAction::ChangeState))
-                                .collect();
+                        let allowed_actions = allowed_item_actions(
+                            &candidate.item,
+                            heap,
+                            role,
+                            turn.as_ref().map(|_| OpenTurn {
+                                stuck: turn_is_stuck,
+                                held_by_another: false,
+                            }),
+                            as_of,
+                        )
+                        .into_iter()
+                        .filter(|action| matches!(action, ItemAction::ChangeState))
+                        .collect();
                         let view = BlockerGoneView {
                             blocker,
                             gone,
@@ -433,7 +497,11 @@ impl Services {
             .collect();
 
         tracing::debug!(user_id = %principal.user_id, count, "listed waiting");
-        Ok(WaitingView { count, rows })
+        Ok(WaitingView {
+            count,
+            rows,
+            heaps_left_out,
+        })
     }
 }
 

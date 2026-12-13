@@ -9,6 +9,7 @@ pub struct Model {
     pub user_id: String,
     pub client_id: String,
     pub created_at: i64,
+    pub signed_in_at: i64,
     pub revoked_at: Option<i64>,
     pub device_name: Option<String>,
     pub revoke_reason: Option<String>,

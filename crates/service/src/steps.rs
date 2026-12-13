@@ -12,7 +12,7 @@ use domain::step::{
 use domain::{ItemId, StepId, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::{describe_new_step, diff_steps};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
 use crate::{Principal, ServiceError, Services};
@@ -57,6 +57,7 @@ impl Services {
             })?;
         // A run may add steps to an item it added, as well as to its own.
         self.check_run_step_add(&txn, principal, &found, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -69,7 +70,15 @@ impl Services {
         if let Some(previous) = placement.position.checked_sub(1) {
             store::steps::shift_positions_after(&txn, item.id, previous).await?;
         }
-        let step = Step::new(StepId::from_uuid(self.new_id(now)), item.id, placement, fields, now);
+        let step = Step::new(
+            StepId::from_uuid(self.new_id(now)),
+            item.id,
+            placement,
+            fields,
+            principal.user_id,
+            principal.run,
+            now,
+        );
         store::steps::insert_step(&txn, &step).await?;
         let entry = self.item_audit_entry(
             &access.heap,
@@ -120,6 +129,7 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -144,6 +154,13 @@ impl Services {
             None => None,
         };
         let mut edited = current.apply_patch(&patch);
+        // Changing the words makes the caller their last writer; ticking, dropping or moving a step doesn't.
+        if let Some(step) = edited.as_mut()
+            && (step.title != current.title || step.context != current.context)
+        {
+            step.edited_by = Some(principal.user_id);
+            step.edited_run_id = principal.run;
+        }
         if let Some(moves) = &reordered {
             let moved = edited.get_or_insert_with(|| current.clone());
             if let Some((_, position)) = moves.iter().find(|(id, _)| *id == current.id) {

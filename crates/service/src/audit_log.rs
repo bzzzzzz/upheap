@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::{AuditAction, AuditField, AuditSource, EntityType};
 use domain::due::{describe_due_date, describe_time};
 use domain::heap::Heap;
 use domain::item::{Due, Kind, Need, Size, Stage, StateKind};
@@ -16,8 +16,9 @@ use domain::question::QuestionKind;
 use domain::step::StepState;
 use domain::tag::TagColor;
 use domain::team::{Role, Team};
-use domain::text_diff::{WordDiff, diff_words};
+use domain::text_diff::WordDiff;
 use domain::turn::{Goal, Reach, TakeBackWhy, TurnSource};
+use domain::user::ItemOpening;
 use domain::{HeapId, ItemId, RunId, SavedViewId, TeamId, Timestamp, UserId};
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value};
@@ -27,6 +28,7 @@ use store::audit::{AuditEntry, AuditQuery, AuditScope};
 use uuid::Uuid;
 
 use crate::access::{authorize_heap, authorize_team};
+use crate::diff_budget::{DiffBudget, run_off_workers};
 use crate::items::{ItemOrigin, find_viewable_item};
 use crate::{Principal, ServiceError, Services};
 
@@ -83,6 +85,8 @@ pub struct AuditEntryView {
     pub diff: Value,
     /// The run an agent made the change in; `None` for a person's own change.
     pub run: Option<AuditRun>,
+    /// Where the change came from, when not from a person or an agent in the app.
+    pub source: Option<AuditSource>,
 }
 
 /// The run an audit entry was made in.
@@ -163,7 +167,7 @@ impl Services {
         self.insert_saved_view_names(&mut names, &entries, heap_id).await?;
         self.insert_user_names(&mut names, &entries).await?;
         let runs = self.find_audit_runs(principal.user_id, &entries).await?;
-        Ok(present_page(entries, next, &names, &runs, tz))
+        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
     /// Adds what entries made in heaps name: the heaps, their tags, parameters and options, and the items. `home` is
@@ -302,7 +306,7 @@ impl Services {
                     .map(|viewable| (viewable.heap.clone(), viewable.team.clone()))
             })
             .collect();
-        let page = present_page(entries, next, &names, &runs, tz);
+        let page = present_page_off_workers(entries, next, names, runs, tz).await;
         Ok(AcrossHeapsAuditPage {
             rows: page
                 .entries
@@ -375,12 +379,16 @@ impl Services {
         if let Some(team) = store::teams::find_team(&self.db, team_id).await? {
             names.insert(*team.id.as_uuid(), team.name.as_str());
         }
-        // A priority or default heap change sits in the person's personal team but names a heap of any of their
-        // teams. Only the heaps of teams they're in now are named; the rest read as unknown.
+        // A priority, default heap or agent heap change sits in the person's personal team but names a heap of any of
+        // their teams. Only the heaps of teams they're in now are named; the rest read as unknown.
         let teams = if entries.iter().any(|entry| {
             matches!(
                 entry.action,
-                AuditAction::HeapPriorityChanged | AuditAction::DefaultHeapChanged
+                AuditAction::HeapPriorityChanged
+                    | AuditAction::DefaultHeapChanged
+                    | AuditAction::AgentHeapAdded
+                    | AuditAction::AgentHeapRemoved
+                    | AuditAction::AgentRemoved
             )
         }) {
             store::teams::list_teams_for_user(&self.db, principal.user_id)
@@ -404,7 +412,7 @@ impl Services {
         self.insert_user_names(&mut names, &entries).await?;
         self.insert_invite_link_names(&mut names, team_id, &entries).await?;
         let runs = self.find_audit_runs(principal.user_id, &entries).await?;
-        Ok(present_page(entries, next, &names, &runs, tz))
+        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
     /// Names the invite links `entries` are about after their makers' display names now: "Ana's invite link".
@@ -527,6 +535,18 @@ fn collect_referenced_items(entries: &[AuditEntry]) -> BTreeSet<Uuid> {
     collect_entity_ids(entries, EntityType::Item).chain(blockers).collect()
 }
 
+/// [`present_page`] off the async workers, since its word diffs may take up to a read's diff budget.
+async fn present_page_off_workers(
+    entries: Vec<AuditEntry>,
+    next: Option<AuditCursor>,
+    names: Names,
+    runs: HashMap<RunId, AuditRun>,
+    tz: &TimeZone,
+) -> AuditPage {
+    let tz = tz.clone();
+    run_off_workers(move || present_page(entries, next, &names, &runs, &tz)).await
+}
+
 fn present_page(
     entries: Vec<AuditEntry>,
     next: Option<AuditCursor>,
@@ -534,6 +554,7 @@ fn present_page(
     runs: &HashMap<RunId, AuditRun>,
     tz: &TimeZone,
 ) -> AuditPage {
+    let budget = DiffBudget::start();
     let entries = entries
         .into_iter()
         .map(|entry| {
@@ -557,9 +578,10 @@ fn present_page(
                 entity_type: entry.entity_type,
                 entity_id: entry.entity_id,
                 entity_label: names.get(entry.entity_id).unwrap_or("Unknown").to_owned(),
-                changes: describe_changes(&entry, names, tz),
+                changes: describe_changes(&entry, names, tz, &budget),
                 diff: entry.diff,
                 run: entry.run_id.and_then(|id| runs.get(&id).cloned()),
+                source: entry.source,
             }
         })
         .collect();
@@ -609,13 +631,33 @@ fn describe_phrase(
     {
         return (Cow::Borrowed("was made an admin by whoever runs the server"), false);
     }
+    if action == AuditAction::AccountSignInsEnded
+        && diff.get(AuditField::MadeBy.code()).and_then(Value::as_str) == Some("startup")
+    {
+        return (
+            Cow::Borrowed("had every sign-in ended when the server started, as password sign-in was off"),
+            false,
+        );
+    }
     if is_operators_account_change(action, diff) {
         let phrase = match action {
             AuditAction::AccountDeactivated => "was turned off by whoever runs the server",
             AuditAction::AccountReactivated => "was turned back on by whoever runs the server",
+            AuditAction::AccountSignInsEnded => "had every sign-in ended by whoever runs the server",
             _ => "had a reset link made by whoever runs the server",
         };
         return (Cow::Borrowed(phrase), false);
+    }
+    if let Some(agent) = diff.get(AuditField::Agent.code()).and_then(Value::as_str) {
+        let phrase = match action {
+            AuditAction::AgentHeapAdded => Some(format!("added a heap to the heaps of their agent {agent}")),
+            AuditAction::AgentHeapRemoved => Some(format!("took a heap out of the heaps of their agent {agent}")),
+            AuditAction::AgentRemoved => Some(format!("removed their agent {agent}")),
+            _ => None,
+        };
+        if let Some(phrase) = phrase {
+            return (Cow::Owned(phrase), names_entity);
+        }
     }
     let (lead, key) = match action {
         AuditAction::GroupMemberAdded => ("joined through", AuditField::Groups),
@@ -637,18 +679,21 @@ fn describe_phrase(
     (Cow::Owned(format!("{lead} the {noun} group")), names_entity)
 }
 
-/// Whether the entry is an operator turning an account off or on, or making it a reset link. Its actor is the
+/// Whether the entry is an operator turning an account off or on, ending its sign-ins, or making it a reset link. Its actor is the
 /// operator, or the person for the server's shell, and the entity is the account, which the line is about.
 fn is_operators_account_change(action: AuditAction, diff: &Value) -> bool {
     matches!(
         action,
-        AuditAction::AccountDeactivated | AuditAction::AccountReactivated | AuditAction::PasswordResetLinkMade
+        AuditAction::AccountDeactivated
+            | AuditAction::AccountReactivated
+            | AuditAction::AccountSignInsEnded
+            | AuditAction::PasswordResetLinkMade
     ) && diff.get(AuditField::MadeBy.code()).and_then(Value::as_str) == Some("operator")
 }
 
 /// What `action` says, read after the actor's name, and whether the entity's name follows it. `about_actor` is
 /// whether the entry is about the actor themselves, such as joining a team on creating it.
-const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static str, bool) {
+pub(crate) const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static str, bool) {
     match (action, about_actor) {
         (AuditAction::UserRegistered, _) => ("signed up", false),
         (AuditAction::UserUpdated, true) => ("updated their profile", false),
@@ -662,6 +707,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::MemberRemoved, _) => ("removed member", true),
         // Only the member themselves leaves.
         (AuditAction::MemberLeft, _) => ("left the team", false),
+        (AuditAction::TeamAddBlockLifted, _) => ("lifted their block on being added", false),
         // The entry is about the link, so the line reads "Sam joined through Ana's invite link".
         (AuditAction::MemberJoined, _) => ("joined through", true),
         // The entry is about the person signing in; `describe_phrase` names the groups.
@@ -672,6 +718,7 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::HeapContextUpdated, _) => ("changed the context of heap", true),
         (AuditAction::HeapArchived, _) => ("archived heap", true),
         (AuditAction::HeapUnarchived, _) => ("unarchived heap", true),
+        (AuditAction::HeapParentChanged, _) => ("moved heap", true),
         (AuditAction::ItemCreated, _) => ("added item", true),
         (AuditAction::ItemUpdated, _) => ("edited item", true),
         (AuditAction::ItemMoved, _) => ("moved item", true),
@@ -684,6 +731,8 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::ReplyChanged, _) => ("changed the reply to a question on", true),
         (AuditAction::QuestionWithdrawn, _) => ("withdrew a question on", true),
         (AuditAction::CommentAdded, _) => ("commented on", true),
+        (AuditAction::DocumentPublished, _) => ("published a document on", true),
+        (AuditAction::DocumentCommentAdded, _) => ("commented on a document on", true),
         (AuditAction::TurnOpened, _) => ("opened a turn on", true),
         (AuditAction::TurnTakenBack, _) => ("took back a turn on", true),
         (AuditAction::TurnReached, _) => ("reached the goal of a turn on", true),
@@ -707,16 +756,23 @@ const fn describe_action(action: AuditAction, about_actor: bool) -> (&'static st
         (AuditAction::InviteLinkRevoked, _) => ("revoked", true),
         (AuditAction::HeapPriorityChanged, _) => ("changed their priority for a heap", false),
         (AuditAction::DefaultHeapChanged, _) => ("changed their default heap", false),
+        (AuditAction::ItemOpeningChanged, _) => ("changed how items open", false),
+        (AuditAction::AgentHeapAdded, _) => ("added a heap to their agent's heaps", false),
+        (AuditAction::AgentHeapRemoved, _) => ("took a heap out of their agent's heaps", false),
+        (AuditAction::AgentRemoved, _) => ("removed one of their agents", false),
         (AuditAction::PasswordChanged, _) => ("changed their password", false),
         (AuditAction::PasswordResetLinkMade, _) => ("got a reset link", false),
         (AuditAction::PasswordReset, _) => ("set a new password with a reset link", false),
         (AuditAction::AccountDeactivated, _) => ("was turned off by the sign-in provider", false),
         (AuditAction::AccountReactivated, _) => ("was turned back on by the sign-in provider", false),
+        (AuditAction::AccountSignInsEnded, _) => ("had every sign-in ended by whoever runs the server", false),
         (AuditAction::EmailChangeAsked, _) => ("asked to change their email address", false),
         (AuditAction::EmailChanged, _) => ("changed their email address", false),
         (AuditAction::EmailConfirmed, _) => ("confirmed their email address", false),
         (AuditAction::OperatorGranted, _) => ("was made an operator", false),
         (AuditAction::OperatorRemoved, _) => ("was no longer an operator", false),
+        (AuditAction::JiraLinked, _) => ("linked a Jira epic to heap", true),
+        (AuditAction::JiraUnlinked, _) => ("unlinked the Jira epic from heap", true),
     }
 }
 
@@ -745,6 +801,8 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::QuestionAnswered
         | AuditAction::QuestionWithdrawn
         | AuditAction::CommentAdded
+        | AuditAction::DocumentPublished
+        | AuditAction::DocumentCommentAdded
         | AuditAction::TurnOpened
         | AuditAction::TurnTakenBack
         | AuditAction::TurnHandedBack
@@ -754,25 +812,36 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         | AuditAction::SavedViewCreated
         | AuditAction::ParameterCreated
         | AuditAction::InviteLinkCreated
+        | AuditAction::TeamAddBlockLifted
         | AuditAction::PasswordChanged
         | AuditAction::PasswordResetLinkMade
         | AuditAction::PasswordReset
         | AuditAction::AccountDeactivated
         | AuditAction::AccountReactivated
+        | AuditAction::AccountSignInsEnded
         | AuditAction::EmailChangeAsked
         | AuditAction::EmailConfirmed
         | AuditAction::OperatorGranted
         | AuditAction::OperatorRemoved => DiffShape::Created,
-        AuditAction::MemberRemoved | AuditAction::MemberLeft | AuditAction::GroupMemberRemoved => DiffShape::Ended,
+        AuditAction::MemberRemoved
+        | AuditAction::MemberLeft
+        | AuditAction::GroupMemberRemoved
+        | AuditAction::AgentRemoved => DiffShape::Ended,
         AuditAction::UserUpdated
         | AuditAction::TeamUpdated
         | AuditAction::MemberRoleChanged
         | AuditAction::HeapUpdated
         | AuditAction::HeapContextUpdated
+        | AuditAction::JiraLinked
+        | AuditAction::JiraUnlinked
         | AuditAction::HeapArchived
         | AuditAction::HeapUnarchived
+        | AuditAction::HeapParentChanged
         | AuditAction::HeapPriorityChanged
         | AuditAction::DefaultHeapChanged
+        | AuditAction::ItemOpeningChanged
+        | AuditAction::AgentHeapAdded
+        | AuditAction::AgentHeapRemoved
         | AuditAction::ItemUpdated
         | AuditAction::ItemMoved
         | AuditAction::ItemPlaced
@@ -806,7 +875,7 @@ fn changed_values<'a>(shape: &DiffShape, value: &'a Value) -> (&'a Value, &'a Va
     }
 }
 
-fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone) -> Vec<AuditChange> {
+fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone, budget: &DiffBudget) -> Vec<AuditChange> {
     // The phrase says it all ("made an invite link"), and the diff holds a raw end time and link states, which
     // have no short form worth showing.
     if entry.entity_type == EntityType::InviteLink {
@@ -848,7 +917,7 @@ fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone) -> Vec<Aud
         let before = describe_value(form, before, names, tz);
         let after = describe_value(form, after, names, tz);
         let text_diff = match (&shape, &before, &after) {
-            (DiffShape::Changed, Some(before), Some(after)) if diffed => diff_words(before, after),
+            (DiffShape::Changed, Some(before), Some(after)) if diffed => budget.diff(before, after),
             _ => None,
         };
         let change = AuditChange {
@@ -926,6 +995,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::QuestionRound => "Round",
         AuditField::Comment | AuditField::ReplyComment => "Comment",
         AuditField::CommentText => "Comment text",
+        AuditField::Document => "Document",
+        AuditField::DocumentVersion => "Version",
         AuditField::Reply => "Reply",
         AuditField::Reach => "Reach",
         AuditField::Goal => "Goal",
@@ -948,6 +1019,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Description => "Description",
         AuditField::Color => "Colour",
         AuditField::Context => "Context",
+        AuditField::Links => "Links",
+        AuditField::JiraEpic => "Jira epic",
         AuditField::State => "State",
         AuditField::BlockedBy => "Blocked by",
         AuditField::Origin => "Made from",
@@ -958,6 +1031,7 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Due => "Due",
         AuditField::Tags => "Tags",
         AuditField::Role => "Role",
+        AuditField::BlockAdds => "Blocked being added again",
         AuditField::Weight => "Weight",
         AuditField::NeedWeight => "Need weight",
         AuditField::AgeWeight => "Age weight",
@@ -978,6 +1052,8 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Email => "Email",
         AuditField::Url => "Pull request",
         AuditField::Used => "Used in the heap",
+        AuditField::Parent => "Under heap",
+        AuditField::ArchivedWith => "Archived with",
         // Never shown as changes of their own (see `reading`): the phrase names the groups.
         AuditField::Groups => "Groups",
         AuditField::By => "By",
@@ -985,6 +1061,9 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Merged => "Merged",
         // Never shown as one change of their own (see `reading`).
         AuditField::ArchivedAt | AuditField::Parameters => field.code(),
+        // Never shown as a change (see `reading`): the phrase names the agent.
+        AuditField::Agent => "Agent",
+        AuditField::ItemOpening => "Open items",
     }
 }
 
@@ -1013,6 +1092,8 @@ enum Form {
     Step,
     /// A question or comment, by its number after a prefix: `q2`, `c3`.
     Numbered(char),
+    /// A heap recorded as `{"id", "name"}`: its name as it was then.
+    HeapByName,
     /// A list of strings, joined.
     Joined,
     /// A recorded due date.
@@ -1043,8 +1124,10 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::ArchivedAt | AuditField::EndsAt => Reading::Unshown,
         // Group membership entries say the groups in their phrase, and `by` is always the provider's groups.
         AuditField::Groups | AuditField::By => Reading::Unshown,
-        // A heap priority change, the only entry about a user with a name, records the heap's for account history;
-        // its `heap_id` already names the heap here.
+        // The agent an own-heap entry or a removal is about; `describe_phrase` names it.
+        AuditField::Agent => Reading::Unshown,
+        // A heap priority or default heap change, the only entries about a user with a name, records the heap's for
+        // account history; its `heap_id` already names the heap here.
         AuditField::Name if entity_type == EntityType::User => Reading::Unshown,
         // The name the log of the team an item left keeps for it; the phrase and the heap say the rest.
         AuditField::ItemTitle => Reading::Unshown,
@@ -1066,11 +1149,13 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Effort | AuditField::Impact => coded(|code| Size::from_code(code).map(Size::label)),
         AuditField::Color => coded(|code| TagColor::from_code(code).map(TagColor::label)),
         AuditField::Role => coded(|code| Role::from_code(code).map(Role::label)),
+        AuditField::ItemOpening => coded(|code| ItemOpening::from_code(code).map(ItemOpening::label)),
         AuditField::StepPlace => shown(Form::Place),
         AuditField::Step => shown(Form::Step),
         AuditField::Question => shown(Form::Numbered('q')),
         AuditField::Comment => shown(Form::Numbered('c')),
-        AuditField::QuestionChoices => shown(Form::Joined),
+        AuditField::Document => shown(Form::Numbered('d')),
+        AuditField::QuestionChoices | AuditField::Links => shown(Form::Joined),
         AuditField::Due => shown(Form::Due),
         AuditField::BlockedBy | AuditField::Origin | AuditField::BlockerDone => shown(Form::Named("Unknown item")),
         AuditField::Heap | AuditField::HeapId => shown(Form::Named("Unknown heap")),
@@ -1081,6 +1166,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         AuditField::Merged if entity_type == EntityType::Parameter => shown(Form::MergedParameters),
         AuditField::Merged => shown(Form::MergedTags),
         AuditField::ListView => shown(Form::NoShort),
+        AuditField::Parent | AuditField::ArchivedWith => shown(Form::HeapByName),
         AuditField::Title | AuditField::Description | AuditField::StepTitle | AuditField::StepContext => {
             Reading::Shown {
                 form: Form::Plain,
@@ -1099,6 +1185,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::QuestionPiece
         | AuditField::QuestionRound
         | AuditField::CommentText
+        | AuditField::DocumentVersion
         | AuditField::Reply
         | AuditField::ReplyComment
         | AuditField::Line
@@ -1109,6 +1196,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::BlockedReason
         | AuditField::Weight
         | AuditField::Used
+        | AuditField::BlockAdds
         | AuditField::NeedWeight
         | AuditField::AgeWeight
         | AuditField::DeadlineWeight
@@ -1120,6 +1208,7 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::Slug
         | AuditField::Username
         | AuditField::Email
+        | AuditField::JiraEpic
         | AuditField::Url => shown(Form::Plain),
     }
 }
@@ -1147,6 +1236,7 @@ fn describe_value(form: Form, value: &Value, names: &Names, tz: &TimeZone) -> Op
             number => format!("after step {number}"),
         },
         Form::Step => value.get("title")?.as_str()?.to_owned(),
+        Form::HeapByName => value.get("name")?.as_str()?.to_owned(),
         Form::Numbered(prefix) => format!("{prefix}{}", value.as_u64()?),
         Form::Joined => join(value.as_array()?.iter().filter_map(Value::as_str).map(str::to_owned))?,
         Form::Due => describe_recorded_due(value, tz)?,
@@ -1205,11 +1295,13 @@ fn describe_recorded_due(value: &Value, tz: &TimeZone) -> Option<String> {
     Some(describe_due_date(Due { at, firm }, tz))
 }
 
-/// Who made a reset link, as the entry's `made_by` records it (see `password_reset.rs`), in account history's words.
+/// Who made an account change (a reset link, a turn-off, ended sign-ins), as the entry's `made_by` records it, in
+/// account history's words.
 fn describe_made_by(code: &str) -> Option<&'static str> {
     match code {
         "operator" => Some("Whoever runs the server"),
         "mail" => Some("Mail, asked on the sign-in page"),
+        "startup" => Some("The server, when it started"),
         _ => None,
     }
 }
@@ -1239,11 +1331,15 @@ fn insert_parameter_names(names: &mut Names, parameters: Vec<domain::parameter::
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use domain::text_diff::{DiffPiece, DiffPieceKind};
     use googletest::prelude::*;
     use serde_json::json;
 
     use super::*;
+    use crate::diff_budget::READ_DIFF_BUDGET;
+    use crate::diff_budget::costly::{SLACK, random_words, reordered_pair};
 
     fn piece(kind: DiffPieceKind, text: &str) -> DiffPiece {
         DiffPiece {
@@ -1263,8 +1359,14 @@ mod tests {
             entity_id: Uuid::from_u128(4),
             diff,
             run_id: None,
+            source: None,
             created_at: Timestamp::EPOCH,
         }
+    }
+
+    /// The changes of one entry, with a page's budget for its word diffs.
+    fn describe_changes(entry: &AuditEntry, names: &Names, tz: &TimeZone) -> Vec<AuditChange> {
+        super::describe_changes(entry, names, tz, &DiffBudget::start())
     }
 
     fn change(field: &str, label: &str, before: Option<&str>, after: Option<&str>) -> AuditChange {
@@ -1364,6 +1466,54 @@ mod tests {
     }
 
     #[gtest]
+    fn a_parent_change_and_an_archive_with_another_heap_name_the_heaps() {
+        let names = Names::default();
+        let moved_under = describe_changes(
+            &entry(
+                AuditAction::HeapParentChanged,
+                EntityType::Heap,
+                json!({ "parent": { "before": null, "after": { "id": "a", "name": "Home" } } }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+        let moved_out = describe_changes(
+            &entry(
+                AuditAction::HeapParentChanged,
+                EntityType::Heap,
+                json!({ "parent": { "before": { "id": "a", "name": "Home" }, "after": null } }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+        let archived = describe_changes(
+            &entry(
+                AuditAction::HeapArchived,
+                EntityType::Heap,
+                json!({
+                    "archived_at": { "before": null, "after": 5 },
+                    "archived_with": { "id": "a", "name": "Home" },
+                }),
+            ),
+            &names,
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            moved_under,
+            elements_are![eq(&change("parent", "Under heap", None, Some("Home")))]
+        );
+        expect_that!(
+            moved_out,
+            elements_are![eq(&change("parent", "Under heap", Some("Home"), None))]
+        );
+        expect_that!(
+            archived,
+            elements_are![eq(&change("archived_with", "Archived with", None, Some("Home")))]
+        );
+    }
+
+    #[gtest]
     fn an_option_archiving_counts_the_switched_items() {
         let diff = json!({
             "options": { "before": [{ "id": "a", "label": "Low" }, { "id": "b", "label": "High" }], "after": [{ "id": "b", "label": "High" }] },
@@ -1445,6 +1595,14 @@ mod tests {
         expect_that!(
             describe_action(AuditAction::MemberJoined, false),
             eq(("joined through", true))
+        );
+    }
+
+    #[gtest]
+    fn removing_an_agent_has_a_static_phrase() {
+        expect_that!(
+            describe_action(AuditAction::AgentRemoved, false),
+            eq(("removed one of their agents", false))
         );
     }
 
@@ -1599,6 +1757,32 @@ mod tests {
                     WordDiff.pieces,
                     contains(eq(&piece(DiffPieceKind::Added, "whole ")))
                 ))
+            )]
+        );
+    }
+
+    #[gtest]
+    fn a_heaps_links_read_as_the_joined_strings() {
+        let diff = json!({ "links": {
+            "before": [],
+            "after": ["Repo <https://github.com/x/y>", "Docs <https://docs.example.com>"],
+        } });
+
+        let changes = describe_changes(
+            &entry(AuditAction::HeapContextUpdated, EntityType::Heap, diff),
+            &Names::default(),
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            changes,
+            elements_are![all!(
+                field!(AuditChange.label, eq("Links")),
+                field!(AuditChange.before, none()),
+                field!(
+                    AuditChange.after,
+                    some(eq("Repo <https://github.com/x/y>, Docs <https://docs.example.com>"))
+                )
             )]
         );
     }
@@ -1783,6 +1967,76 @@ mod tests {
     }
 
     #[gtest]
+    fn an_item_opening_change_names_the_way_before_and_after() {
+        let diff = json!({ "item_opening": { "before": "pane", "after": "full_screen" } });
+
+        let changes = describe_changes(
+            &entry(AuditAction::ItemOpeningChanged, EntityType::User, diff),
+            &Names::default(),
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            changes,
+            elements_are![eq(&change(
+                "item_opening",
+                "Open items",
+                Some("Beside the list"),
+                Some("Full screen")
+            ))]
+        );
+    }
+
+    #[gtest]
+    fn an_agent_heap_added_names_the_heap() {
+        let heap = Uuid::from_u128(22);
+        let mut names = Names::default();
+        names.insert(heap, "Launch");
+        let diff = json!({ "heap_id": { "before": null, "after": heap.to_string() } });
+
+        let changes = describe_changes(
+            &entry(AuditAction::AgentHeapAdded, EntityType::User, diff),
+            &names,
+            &TimeZone::UTC,
+        );
+
+        expect_that!(
+            changes,
+            elements_are![eq(&change("heap_id", "Heap", None, Some("Launch")))]
+        );
+    }
+
+    #[gtest]
+    fn an_own_heap_entry_names_the_heap_and_the_agent_in_its_phrase_not_as_a_change() {
+        let heap = Uuid::from_u128(22);
+        let mut names = Names::default();
+        names.insert(heap, "Launch");
+        let added = json!({ "heap_id": { "before": null, "after": heap.to_string() }, "agent": "laptop" });
+        let removed = json!({ "heap_id": { "before": heap.to_string(), "after": null }, "agent": "laptop" });
+
+        let changes = |action, diff: &Value| {
+            describe_changes(&entry(action, EntityType::User, diff.clone()), &names, &TimeZone::UTC)
+        };
+        expect_that!(
+            changes(AuditAction::AgentHeapAdded, &added),
+            elements_are![eq(&change("heap_id", "Heap", None, Some("Launch")))]
+        );
+        expect_that!(
+            changes(AuditAction::AgentHeapRemoved, &removed),
+            elements_are![eq(&change("heap_id", "Heap", Some("Launch"), None))]
+        );
+        let phrase = |action, diff: &Value| describe_phrase(action, EntityType::User, true, diff).0;
+        expect_that!(
+            phrase(AuditAction::AgentHeapAdded, &added),
+            eq("added a heap to the heaps of their agent laptop")
+        );
+        expect_that!(
+            phrase(AuditAction::AgentHeapRemoved, &removed),
+            eq("took a heap out of the heaps of their agent laptop")
+        );
+    }
+
+    #[gtest]
     fn a_group_membership_names_the_groups_in_its_phrase() {
         let phrase = |action, groups: Value| {
             describe_phrase(
@@ -1874,6 +2128,15 @@ mod tests {
             ))]
         );
         expect_that!(
+            made_by("startup"),
+            elements_are![eq(&change(
+                "made_by",
+                "Made by",
+                None,
+                Some("The server, when it started")
+            ))]
+        );
+        expect_that!(
             made_by("robot"),
             elements_are![eq(&change("made_by", "Made by", None, Some("robot")))]
         );
@@ -1893,8 +2156,22 @@ mod tests {
             eq(&(Cow::Borrowed("was turned back on by whoever runs the server"), false))
         );
         expect_that!(
+            phrase(AuditAction::AccountSignInsEnded, &operator),
+            eq(&(
+                Cow::Borrowed("had every sign-in ended by whoever runs the server"),
+                false
+            ))
+        );
+        expect_that!(
             phrase(AuditAction::PasswordResetLinkMade, &operator),
             eq(&(Cow::Borrowed("had a reset link made by whoever runs the server"), false))
+        );
+        expect_that!(
+            phrase(AuditAction::AccountSignInsEnded, &json!({ "made_by": "startup" })),
+            eq(&(
+                Cow::Borrowed("had every sign-in ended when the server started, as password sign-in was off"),
+                false
+            ))
         );
         // The provider's own pushes keep their words.
         expect_that!(
@@ -1918,6 +2195,32 @@ mod tests {
         expect_that!(
             matches!(reading(AuditField::EndsAt, EntityType::InviteLink), Reading::Unshown),
             eq(true)
+        );
+    }
+
+    #[gtest]
+    fn a_page_of_costly_edits_gives_up_its_diffs_within_the_budget() {
+        // 10,000 one-letter words, the most a description holds, and the same words in reverse order: every word is
+        // shared, so the count lets it through, and a full diff takes about a second.
+        let (before, after) = reordered_pair(&random_words(10_000), 10_000);
+        let edit = entry(
+            AuditAction::ItemUpdated,
+            EntityType::Item,
+            json!({ "description": { "before": before, "after": after } }),
+        );
+        let entries = vec![edit; usize::try_from(MAX_AUDIT_PAGE).unwrap_or(0)];
+        let started = Instant::now();
+
+        let page = present_page(entries, None, &Names::default(), &HashMap::new(), &TimeZone::UTC);
+
+        // The budget, and time to read the texts and present the page around it (see SLACK).
+        expect_that!(started.elapsed(), lt(READ_DIFF_BUDGET + SLACK));
+        expect_that!(
+            page.entries,
+            each(field!(
+                AuditEntryView.changes,
+                elements_are![field!(AuditChange.text_diff, none())]
+            ))
         );
     }
 }

@@ -1,10 +1,13 @@
 //! Resource scoping and permission checks shared by the use cases.
 
+use std::collections::HashSet;
+
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::permission::Permission;
 use domain::team::Membership;
-use domain::{HeapId, ItemId, TeamId, Version};
+use domain::turn::Turn;
+use domain::{HeapId, ItemId, TeamId, UserId, Version};
 use store::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, StoreError, TransactionTrait};
 
 use crate::{Principal, ServiceError};
@@ -108,7 +111,7 @@ pub(crate) async fn find_item_locking_in(
     Ok(item)
 }
 
-/// Begins a write to a team's tags or parameters: a transaction holding the lock of every heap of the team, in heap
+/// Begins a write that reaches every heap of a team (its tags, its parameters, or its heap tree): a transaction holding the lock of every heap of the team, in heap
 /// ID order, with the caller's membership and the heaps as read under those locks.
 ///
 /// The heap IDs are read before the transaction, so the locks come before every other read in it (on MySQL a
@@ -168,7 +171,7 @@ pub(crate) async fn lower_team_heap(
     Ok(lowest.filter(|lowest| *lowest != heap_id))
 }
 
-/// For a write to a team's tags or parameters: locks each heap of the team (`heap_ids`, from [`team_heap_ids`]) in
+/// For a write that reaches every heap of a team (its tags, its parameters, or its heap tree): locks each heap of the team (`heap_ids`, from [`team_heap_ids`]) in
 /// heap ID order, then checks the caller holds `permission`. Returns the heaps as read under their locks.
 ///
 /// A merge writes items, parameters, views and heaps in every heap of the team, so it waits for the item writes in
@@ -222,4 +225,97 @@ pub(crate) async fn authorize_heap_write_under_team(
         heap,
         membership: access.membership,
     })
+}
+
+/// The open turn of the note `item` was split from, when the item was made in a split. It holds the item while the
+/// item has none of its own (architecture.md, Held items). `None` for an item added without a split, and when the
+/// note has no open turn. `lock` reads it with a locking read (see [`store::turns::find_open_turn_locking`]).
+pub(crate) async fn find_origin_turn(
+    db: &impl ConnectionTrait,
+    item: &Item,
+    lock: bool,
+) -> Result<Option<Turn>, StoreError> {
+    let Some(origin) = item.origin_id.filter(|_| item.made_in_split) else {
+        return Ok(None);
+    };
+    if lock {
+        store::turns::find_open_turn_locking(db, origin).await
+    } else {
+        store::turns::find_open_turn(db, origin).await
+    }
+}
+
+/// The items held by someone other than `user`, given every open turn of the heaps looked at: the items of the turns
+/// someone else opened, and the items split from those notes that have no open turn of their own, which are held with
+/// the note (architecture.md, Held items). Waiting for me and the agents' queue leave them out: they wait for the
+/// holder. A made item in a heap whose turns weren't given is counted as having none of its own.
+pub(crate) async fn list_held_elsewhere<'a>(
+    db: &impl ConnectionTrait,
+    turns: impl IntoIterator<Item = &'a Turn>,
+    user: UserId,
+) -> Result<HashSet<ItemId>, StoreError> {
+    let mut with_turn = HashSet::new();
+    let mut held = HashSet::new();
+    for turn in turns {
+        with_turn.insert(turn.item_id);
+        if turn.is_held_by_another(user) {
+            held.insert(turn.item_id);
+        }
+    }
+    if held.is_empty() {
+        return Ok(held);
+    }
+    let notes: Vec<ItemId> = held.iter().copied().collect();
+    let made = store::items::list_items_made_from(db, &notes, false).await?;
+    held.extend(
+        made.into_iter()
+            .map(|item| item.id)
+            .filter(|id| !with_turn.contains(id)),
+    );
+    Ok(held)
+}
+
+/// Refuses a write to `item` when another person's agent has it: its open turn was opened by someone other than the
+/// caller ([`ServiceError::ItemHeld`], naming them).
+///
+/// An item split from a note that has no open turn of its own is held with the note: the open turn of its origin is
+/// checked the same way. The holder's agent acts on what the holder sent, and its `became` may pass the turn on to
+/// the items made from the note. An item with an open turn of its own is held by that turn alone, so whoever holds
+/// it keeps working on it; `became` leaves such an item as it is. An item added without a split isn't held through
+/// its origin.
+///
+/// The turns are read with locking reads, and this must run after the heap lock: several writes read before taking
+/// it, and on MySQL a plain read fixes the transaction's snapshot, so it could miss a turn opened meanwhile. Under
+/// the lock, a turn opened by the transaction that ended an all-the-way send's previous stage is always seen. The
+/// origin may be in another heap (a heap made from the note), whose lock most writes don't take: a note sent in the
+/// same instant may be missed, and the write then stands as if made just before the send. Adding an item split from
+/// the note does lock that heap, in heap ID order, so a send of the note is seen ([`crate::Services::create_item`]).
+pub(crate) async fn ensure_not_held(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    item: &Item,
+) -> Result<(), ServiceError> {
+    let Some(turn) = find_holding_turn(db, item).await? else {
+        return Ok(());
+    };
+    let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(principal.user_id)) else {
+        return Ok(());
+    };
+    let holder = store::users::find_user(db, holder)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    Err(ServiceError::ItemHeld {
+        key: item.key,
+        holder: Box::new(holder),
+    })
+}
+
+/// The open turn that holds `item`: its own, or else that of the note it was split from ([`ensure_not_held`] says
+/// when). Read with locking reads, so it too must run after the heap lock.
+pub(crate) async fn find_holding_turn(db: &impl ConnectionTrait, item: &Item) -> Result<Option<Turn>, StoreError> {
+    let turn = store::turns::find_open_turn_locking(db, item.id).await?;
+    if turn.is_some() {
+        return Ok(turn);
+    }
+    find_origin_turn(db, item, true).await
 }

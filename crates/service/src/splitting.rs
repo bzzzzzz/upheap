@@ -21,7 +21,8 @@ use domain::turn::{TakeBackWhy, TurnSource};
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held};
+use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
 use crate::work::RunScope;
@@ -44,11 +45,22 @@ impl Services {
     /// heaps are locked with the note's, in heap ID order. Otherwise each of those tasks becomes
     /// defined, the note closes as became, and the run and the turn end as reached; no next turn opens on the note.
     /// Each of those tasks with an open turn that defined meets has it ended as reached, as a person's stage edit
-    /// would ([`Services::end_met_turn`], how `became`). When the note's turn was sent all the way, each of those
-    /// tasks that isn't started and has no open turn gets one of its own ([`domain::turn::Turn::passed_on`]),
+    /// would ([`Services::end_met_turn`], how `became`); one whose open turn someone else holds is left as it is,
+    /// its stage and its turn. When the note's turn was sent all the way, each of those
+    /// tasks that the holder made, isn't started, has no open turn and had no turn of anyone else's open since the
+    /// send began gets one of its own
+    /// ([`domain::turn::Turn::passed_on`]),
     /// including one whose ended turn was the heap's prepare turn, which the person didn't send; one whose ended
     /// turn the person sent on stays as they left it, with no turn or with that turn's own follow-on.
     pub async fn became_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
+        let became = self.became_item_in_txn(principal, item_id).await;
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, became).await,
+            None => became,
+        }
+    }
+
+    async fn became_item_in_txn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -89,6 +101,10 @@ impl Services {
             .collect();
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        if let Some(scope) = &scope {
+            self.ensure_comments_shown(&txn, &scope.run).await?;
+        }
+        ensure_not_held(&txn, principal, &found).await?;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?
             .filter(|note| note.heap_id == heap.id)
@@ -111,6 +127,7 @@ impl Services {
         let mut turns_taken_back = 0_usize;
         let mut questions_withdrawn = 0_usize;
         let mut defined: Vec<&Item> = Vec::new();
+        let mut tasks_defined = 0_usize;
         let mut turns_opened = 0_usize;
         let mut turns_ended = 0_usize;
         let mut sent_on: Vec<ItemId> = Vec::new();
@@ -145,6 +162,15 @@ impl Services {
                     .filter(|item| to_define(item, &defining) && item.stage != Stage::Defined),
             );
             for task in &defined {
+                let open_turn = store::turns::find_open_turn_locking(&txn, task.id).await?;
+                // A task another person's agent holds is left as it is: its stage, its turn.
+                if open_turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.is_held_by_another(principal.user_id))
+                {
+                    continue;
+                }
+                tasks_defined += 1;
                 let edited = Item {
                     stage: Stage::Defined,
                     ..(*task).clone()
@@ -165,9 +191,7 @@ impl Services {
                     now,
                 );
                 store::audit::insert_audit_entry(&txn, &entry).await?;
-                let met = store::turns::find_open_turn_locking(&txn, saved.id)
-                    .await?
-                    .filter(|turn| turn.goal_met_by(saved.stage));
+                let met = open_turn.filter(|turn| turn.goal_met_by(saved.stage));
                 if let Some(turn) = met {
                     if turn.source == TurnSource::GoAhead {
                         sent_on.push(saved.id);
@@ -242,31 +266,52 @@ impl Services {
             // All the way §2: sent all the way, the note's turn goes on to the tasks it became, each defined by now.
             // One the person has started or sent on already stays as the person left it, even when became just ended
             // that turn.
-            for task in made.iter().filter(|item| {
-                open_task_in(item, heap.id) && item.state.kind() != StateKind::InProgress && !sent_on.contains(&item.id)
-            }) {
-                if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
-                    continue;
+            // Only where the holder's agent takes work from the note's heap.
+            if holder_takes_work_from(&txn, scope.turn.opened_by, heap.id).await? {
+                // The send began with its first turn: for a note, the turn itself, but an earlier stage of an
+                // all-the-way send may have run on it, and those stages copy the first turn's ID.
+                let send_opened_at = store::turns::find_turn(&txn, scope.turn.send_id)
+                    .await?
+                    .ok_or(ServiceError::NotFound)?
+                    .opened_at;
+                for task in made.iter().filter(|item| {
+                    open_task_in(item, heap.id)
+                        && item.state.kind() != StateKind::InProgress
+                        && !sent_on.contains(&item.id)
+                        && item.created_by == scope.turn.opened_by
+                }) {
+                    if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
+                        continue;
+                    }
+                    // A task someone else had a turn on while the note was sent may hold their text, which the
+                    // holder's agent mustn't take over: it stays as it is, unsent.
+                    let turns = store::turns::list_turns_for_item(&txn, task.id).await?;
+                    if turns
+                        .iter()
+                        .any(|turn| turn.was_held_by_another_since(scope.turn.opened_by, send_opened_at))
+                    {
+                        continue;
+                    }
+                    let task = Item {
+                        stage: Stage::Defined,
+                        ..task.clone()
+                    };
+                    let Some(turn) = scope.turn.passed_on(TurnId::from_uuid(self.new_id(now)), &task, now) else {
+                        // A turn of one state passes nothing on, to any task.
+                        break;
+                    };
+                    store::turns::insert_turn(&txn, &turn).await?;
+                    let entry = self.item_audit_entry(
+                        heap,
+                        principal,
+                        AuditAction::TurnOpened,
+                        &task,
+                        describe_new_turn(&turn),
+                        now,
+                    );
+                    store::audit::insert_audit_entry(&txn, &entry).await?;
+                    turns_opened += 1;
                 }
-                let task = Item {
-                    stage: Stage::Defined,
-                    ..task.clone()
-                };
-                let Some(turn) = scope.turn.passed_on(TurnId::from_uuid(self.new_id(now)), &task, now) else {
-                    // A turn of one state passes nothing on, to any task.
-                    break;
-                };
-                store::turns::insert_turn(&txn, &turn).await?;
-                let entry = self.item_audit_entry(
-                    heap,
-                    principal,
-                    AuditAction::TurnOpened,
-                    &task,
-                    describe_new_turn(&turn),
-                    now,
-                );
-                store::audit::insert_audit_entry(&txn, &entry).await?;
-                turns_opened += 1;
             }
         }
 
@@ -279,7 +324,7 @@ impl Services {
             item_id = %item_id,
             user_id = %principal.user_id,
             made = made.len(),
-            tasks_defined = defined.len(),
+            tasks_defined,
             turns_taken_back,
             turns_ended,
             turns_opened,
@@ -309,6 +354,19 @@ impl Services {
         item_id: ItemId,
         task_id: ItemId,
     ) -> Result<ItemView, ServiceError> {
+        let became = self.note_to_step_in_txn(principal, item_id, task_id).await;
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, became).await,
+            None => became,
+        }
+    }
+
+    async fn note_to_step_in_txn(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        task_id: ItemId,
+    ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
@@ -318,6 +376,10 @@ impl Services {
             .map_err(|error| in_run(principal, error))?;
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
+        if let Some(scope) = &scope {
+            self.ensure_comments_shown(&txn, &scope.run).await?;
+        }
+        ensure_not_held(&txn, principal, &found).await?;
         let heap = &access.heap;
         let note = store::items::find_item_locking(&txn, item_id)
             .await?
@@ -330,6 +392,7 @@ impl Services {
             .await?
             .filter(|task| task.heap_id == heap.id)
             .ok_or(ServiceError::StepTaskNotInHeap { item_id: task_id })?;
+        ensure_not_held(&txn, principal, &task).await?;
         check_steps_editable(&task)?;
         let steps = store::steps::list_steps_locking(&txn, task.id).await?;
         let placement = place_step(&task, &steps, None)?;
@@ -364,9 +427,21 @@ impl Services {
                 .flatten(),
             after: None,
         };
+        // The step's words are the note's, so its author is the note's (unknown when the note's is); who converted
+        // it is in the audit entry.
         let step = Step {
             origin_id: Some(note.id),
-            ..Step::new(StepId::from_uuid(self.new_id(now)), task.id, placement, fields, now)
+            created_by: note.created_by,
+            run_id: note.created_run_id,
+            ..Step::new(
+                StepId::from_uuid(self.new_id(now)),
+                task.id,
+                placement,
+                fields,
+                principal.user_id,
+                principal.run,
+                now,
+            )
         };
         store::steps::insert_step(&txn, &step).await?;
         let entry = self.item_audit_entry(

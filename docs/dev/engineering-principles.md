@@ -285,6 +285,8 @@ and use cases. **Operations** are functions that do one job and return a result.
 2. **Async tests use `#[tokio::test]` and return `Result<()>`.**
 3. **Arrange, Act, Assert,** in that order, visibly.
 4. **Assertions use `googletest` matchers,** so a failure shows both sides.
+   A test that uses `expect_that!` is marked `#[gtest]`, above `#[tokio::test]` for an async one; without it the
+   test panics with "No test context found".
 5. **Tracing in tests is initialised once per test binary,** through a `std::sync::Once` in the shared harness, with
    the level from `RUST_LOG`. Not `ctor`: it expands to `unsafe`, which `forbid(unsafe_code)` rejects.
 6. **Property tests with `proptest`** for invariants; **table tests** for access control and anything with a matrix
@@ -337,6 +339,11 @@ and use cases. **Operations** are functions that do one job and return a result.
 7. **Focus moves after a render, never on a timer.** After a dialog, sheet, menu or form closes, move focus with
    `useFocusAfterRender` (or an effect keyed on the state that brings the target), not with `setTimeout` or a guessed
    number of animation frames: those race React Aria's own focus restore, and lose on a slow machine.
+8. **To change a shared class string, override with the same variant, not just a later class.** There is no
+   tailwind-merge, so when two utilities set the same property, their order in Tailwind's generated CSS decides,
+   not their order in `className`: `${rowClass} rounded-none` keeps `rowClass`'s `rounded-xl` below `sm`. Match
+   each variant the shared string uses (`max-sm:rounded-none sm:rounded-none`), use `!`, or give the place its own
+   class string.
 
 #### Tests
 
@@ -481,7 +488,8 @@ and use cases. **Operations** are functions that do one job and return a result.
 1. **Human output by default:** aligned columns, colour when stdout is a terminal and `NO_COLOR` isn't set.
 2. **Every control character in text from the server is shown as U+FFFD** before it reaches a terminal, stdout or
    stderr. Names and titles come from other people, and an escape sequence would run in the reader's terminal or a
-   newline forge a row. `--json` prints bytes unchanged when piped; on a terminal it escapes the controls JSON
+   newline forge a row. So are the bidi embeddings, overrides and isolates, which reorder how a row reads, and the
+   zero-width space, word joiner and BOM, which hide a difference between names. `--json` prints bytes unchanged when piped; on a terminal it escapes the controls JSON
    doesn't (`\u007f` to `\u009f`), the same value with nothing to interpret.
 3. **Results go to stdout; warnings and errors go to stderr.** A reader that stops early (`| head -1`) isn't an
    error: exit 0, no message.
@@ -724,9 +732,12 @@ saying so.
 
 1. **Tightens [Data](#data) §4 from prefer to must.** Nothing a person made is deleted: archive columns and state
    transitions, never `DELETE`, and no `ON DELETE CASCADE`. The one exception in domain data is a team membership,
-   whose removal deletes the row while the audit log keeps the history ([architecture.md](architecture.md#data-model)).
-   Authentication plumbing that isn't domain data, ended sessions, sign-in attempt counts, sign-ins in flight through
-   the identity provider, and ended OAuth codes and token families with their tokens, may be deleted.
+   whose removal deletes the row while the audit log keeps the history, and with it a person's block on a team adding
+   them again ([architecture.md](architecture.md#data-model)).
+   Authentication plumbing that isn't domain data, ended sessions, sign-in attempt counts, identity-provider sign-ins
+   waiting for a username, and ended OAuth codes and token families with their tokens, may be deleted. So may a
+   never-confirmed account with nothing in it, and a document image no version of its item names
+   ([architecture.md](architecture.md#principles), Principles §4).
 
 ### Personal tokens
 

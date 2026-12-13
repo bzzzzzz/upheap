@@ -1,9 +1,11 @@
+import { Link } from "@tanstack/react-router";
 import { Bot } from "lucide-react";
 import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { Button, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
 
 import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
-import type { Goal, Item, Reach, Turn } from "../api/schema";
+import type { Goal, Item, Reach, Turn, UserRef } from "../api/schema";
+import { useMe } from "../api/queries/me";
 import { useRedoTurn, useSendToAgent, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
 import { chipClass, compactButtonClass } from "./buttons";
@@ -11,9 +13,11 @@ import { InlineConfirm } from "./InlineConfirm";
 import { itemProblem } from "./itemProblems";
 import { GOAL_LABELS, STAGE_LABELS } from "./labels";
 import { PHONE, useMedia } from "./media";
+import { useOverListLink } from "./overList";
 import { PopoverSheet } from "./PopoverSheet";
 import { Saving } from "./Saving";
 import { Sheet } from "./Sheet";
+import { heapNameOf } from "./teamName";
 import { useToast } from "./UndoToast";
 import { useConfirmation } from "./useConfirmation";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -28,17 +32,33 @@ export const fieldClass =
   "field-sizing-content min-h-20 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
 
 /**
- * What the agent chip reads (ux.md, The item §15): where the turn is going, that it waits for the person, or that it is
- * stuck. A turn sent all the way names its reach: its goal is only the first stop, so "to with context" would mislead.
+ * Who holds the item when it is someone else's agent, else `null` (ux.md, The list §14, The item §15): the item has a
+ * turn, its holder isn't the viewer. While the viewer isn't known yet it is `null`, so everything reads as for one's own.
  */
-const chipText = (item: Item, turn: Turn) =>
-  turn.stuck
-    ? "Agent stuck"
+export function useHeldBy(item: Item): UserRef | null {
+  const { data: me } = useMe();
+  return item.turn && item.holder && me && item.holder.id !== me.user.id ? item.holder : null;
+}
+
+/**
+ * What the agent chip reads (ux.md, The item §15): where the turn is going, that it waits for the person, or that it is
+ * stuck, or that it waits until the item is unblocked. A turn sent all the way names its reach: its goal is only the first stop, so "to with context" would mislead.
+ * Someone else's agent is named instead of "Agent".
+ */
+const chipText = (item: Item, turn: Turn, heldBy: UserRef | null) => {
+  const agent = heldBy ? `${heldBy.display_name}'s agent` : "Agent";
+  return turn.stuck
+    ? heldBy
+      ? `${agent} · stuck`
+      : "Agent stuck"
     : item.waits_for_you
       ? "Agent · waiting for you"
-      : turn.reach === "all_the_way"
-        ? "Agent · all the way"
-        : `Agent · to ${GOAL_LABELS[turn.goal]}`;
+      : item.agent_state === "blocked"
+        ? `${agent} · waits until unblocked`
+        : turn.reach === "all_the_way"
+          ? `${agent} · all the way`
+          : `${agent} · to ${GOAL_LABELS[turn.goal]}`;
+};
 
 /**
  * Who has the item, when an agent does (ux.md, The item §15): a chip in the status line that opens a popover on a wide
@@ -55,10 +75,12 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
   const focusAfterRender = useFocusAfterRender();
   const [open, setOpen] = useState(false);
   const { confirming, ask, cancel, dismiss, buttonRef: takeBackButton } = useConfirmation();
+  const heldBy = useHeldBy(item);
   const turn = item.turn;
   if (!turn) return null;
 
-  const canTakeBack = item.allowed_actions.includes("take_back") && !turn.stuck;
+  // On someone else's agent's item the held banner holds Take back, so the popover doesn't offer it twice.
+  const canTakeBack = item.allowed_actions.includes("take_back") && !turn.stuck && !heldBy;
   const confirmingTakeBack = canTakeBack && confirming;
   const close = () => {
     dismiss();
@@ -83,14 +105,14 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         data-agent-chip=""
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Who has it: ${chipText(item, turn)}`}
+        aria-label={`Who has it: ${chipText(item, turn, heldBy)}`}
         onClick={() => {
           takeBack.reset();
           setOpen(true);
         }}
         className={`${chipClass} ${turn.stuck ? "border-accent bg-accent/10 font-medium text-accent-ink" : ""}`}
       >
-        {chipText(item, turn)}
+        {chipText(item, turn, heldBy)}
       </button>
       {/* On a phone the question is a sheet of its own in place of the sheet that asked it. */}
       <PopoverSheet
@@ -101,7 +123,7 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         placement="bottom start"
         size="narrow"
       >
-        <TurnText item={item} turn={turn} />
+        <TurnText item={item} turn={turn} agent={heldBy ? `${heldBy.display_name}'s agent` : "an agent"} />
         {canTakeBack &&
           (confirmingTakeBack && !phone ? (
             <InlineConfirm
@@ -172,33 +194,144 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
   );
 }
 
+const heldBannerClass = "flex flex-col gap-2.5 rounded-lg border border-agent/30 bg-agent-soft/50 px-3 py-2.5";
+
+/**
+ * Says who holds the item (ux.md, The item §15), with Take back for whoever may: always when it is someone else's
+ * agent, who and since when; and when it is the viewer's own agent but no run has taken it yet, that it is queued and
+ * since when, so an item waiting for a loop that isn't running doesn't look like work in progress. Take back asks
+ * first, inline, at every width. An item split from a note someone else's agent has, with no turn of its own, is
+ * held with the note: the banner names the note, linked, and has no Take back, which is done on the note.
+ * `onTakenBack` runs once the turn is taken back, which removes the banner, so the caller that stays moves focus on.
+ */
+export function HeldBanner({ heapRef, item, onTakenBack }: { heapRef: HeapRef; item: Item; onTakenBack: () => void }) {
+  const takeBack = useTakeBack(heapRef);
+  const { confirming, ask, cancel, buttonRef } = useConfirmation();
+  const { data: me } = useMe();
+  const heldBy = useHeldBy(item);
+  const turn = item.turn;
+  if (!turn) return item.held_with_note ? <HeldWithNoteBanner item={item} held={item.held_with_note} /> : null;
+  const noRunYet = item.agent_state === "queued" && turn.runs === 0;
+  const mine = !heldBy && noRunYet && item.holder != null && item.holder.id === me?.user.id;
+  if (!heldBy && !mine) return null;
+  const name = heldBy?.display_name;
+  const canTakeBack = item.allowed_actions.includes("take_back");
+  return (
+    <section aria-label="Who holds it" className={heldBannerClass}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-60 items-start gap-2">
+          <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-agent" />
+          <p className="text-sm break-words">
+            {name === undefined ? (
+              <>
+                <b className="font-semibold">With your agent, queued since {turn.opened_label}.</b> No run has taken it
+                yet: start one in a terminal with <code className="font-mono text-[13px]">upheap work run</code>.
+              </>
+            ) : (
+              <>
+                <b className="font-semibold">
+                  {noRunYet
+                    ? `Waits for ${name}'s agent since ${turn.opened_label}. No run has taken it yet.`
+                    : `${name}'s agent has this item since ${turn.opened_label}.`}
+                </b>{" "}
+                Only {name} can change it until the turn ends.
+              </>
+            )}
+          </p>
+        </div>
+        {canTakeBack && !confirming && (
+          <Button
+            ref={buttonRef}
+            onPress={() => {
+              takeBack.reset();
+              ask();
+            }}
+            className={`${compactButtonClass.bordered} ${focusClass}`}
+          >
+            Take back
+          </Button>
+        )}
+      </div>
+      {canTakeBack && confirming && (
+        <div className="border-t border-agent/30 pt-2.5">
+          <InlineConfirm
+            question={
+              name === undefined
+                ? TAKE_BACK_QUESTION
+                : `Take it back from ${name}'s agent? Its run stops and the questions it asked are withdrawn.`
+            }
+            confirmLabel="Take back"
+            pending={takeBack.isPending}
+            error={takeBack.error}
+            onConfirm={() => void takeBack.mutateAsync(item).then(onTakenBack, () => undefined)}
+            onCancel={cancel}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
 /**
  * Sends an item to an agent and says so (ux.md, The item §15): a toast naming where the turn is going, with Undo, which
  * takes the turn back (recorded in the item's history, with no second toast), or an error toast. The one place that
  * builds that toast, for the item's form and the list row's quick send. `sendWithUndo` resolves with the item the
  * server answered, or `undefined` when the send failed. The form says a failure in itself instead (`toastErrors` off),
- * from the returned `error`.
+ * from the returned `error`. The send carries the item's `changed_at`, so one made after someone else changed the item is
+ * refused; a list row's item has none, and its send goes on.
  */
 export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
-  const send = useSendToAgent(heapRef);
+  const send = useSendToAgent();
   const takeBack = useTakeBack(heapRef);
   const setToast = useToast();
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
-  const sendWithUndo = (item: Item, reach: Reach, line: string | null, goal?: Goal) =>
-    send.mutateAsync({ item, body: goal ? { reach, goal, line } : { reach, line } }).then(
-      (saved) => {
-        setToast({
-          message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
-          undo: () => void takeBack.mutateAsync(saved).then(undefined, failed),
-        });
-        return saved;
-      },
-      (error: Error) => {
-        if (toastErrors) failed(error);
-        return undefined;
-      },
-    );
+  const { data: me } = useMe();
+  const sendWithUndo = (
+    item: Item,
+    reach: Reach,
+    line: string | null,
+    goal?: Goal,
+    acceptHeap?: boolean,
+  ): Promise<Item | undefined> =>
+    send
+      .mutateAsync({
+        heap: heapRef,
+        item,
+        body: {
+          reach,
+          line,
+          changed_at: item.changed_at,
+          ...(goal && { goal }),
+          ...(acceptHeap && { accept_heap: true }),
+        },
+      })
+      .then(
+        (saved) => {
+          setToast({
+            message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
+            undo: () =>
+              void takeBack
+                .mutateAsync(saved)
+                .then(undefined, (error: Error) =>
+                  setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) }),
+                ),
+          });
+          return saved;
+        },
+        (error: Error) => {
+          if (!toastErrors) return undefined;
+          if (error instanceof ApiProblem && error.code === "heap_not_agents") {
+            const heapName = heapNameOf(me, heapRef);
+            setToast({
+              message: `Your agent doesn't take work from ${heapName}.`,
+              action: {
+                label: `Add ${heapName} and send`,
+                run: () => void sendWithUndo(item, reach, line, goal, true),
+              },
+            });
+          } else setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+          return undefined;
+        },
+      );
   return { sendWithUndo, pending: send.isPending, error: send.error };
 }
 
@@ -276,10 +409,19 @@ function SendToAgent({
   // The form's draft lives here, not in the form the popover unmounts, so closing it keeps the draft (ux.md, Rules
   // §1). Send and Cancel clear it.
   const [draft, setDraft] = useState<SendDraft>(emptySendDraft);
+  const { data: me } = useMe();
+  // The send was refused because the heap isn't one of the agent's: the form offers to add it. It stays offered while
+  // the send that adds it is on its way, when the mutation has no error to show.
+  const refused = error instanceof ApiProblem && error.code === "heap_not_agents";
+  const [adding, setAdding] = useState(false);
+  const offered = refused || adding;
 
   const sendNow = (reach: Reach, line: string, picked?: Goal) => {
     sent.current = false;
-    return sendWithUndo(item, reach, line.trim() === "" ? null : line, picked).then((saved) => {
+    const acceptHeap = offered;
+    setAdding(acceptHeap);
+    return sendWithUndo(item, reach, line.trim() === "" ? null : line, picked, acceptHeap).then((saved) => {
+      setAdding(false);
       if (!saved) return;
       sent.current = true;
       setDraft(emptySendDraft);
@@ -303,6 +445,7 @@ function SendToAgent({
         goalChoices={goalChoices}
         pending={pending}
         draft={draft}
+        acceptHeap={offered ? heapNameOf(me, heapRef) : undefined}
         onDraftChange={setDraft}
         onSend={(reach, line, picked) => void sendNow(reach, line, picked)}
         onCancel={() => {
@@ -310,7 +453,7 @@ function SendToAgent({
           onClose(false);
         }}
       />
-      {error && (
+      {error && !refused && (
         <>
           <p role="alert" className="text-sm text-overdue-ink">
             {itemProblem(error)}
@@ -326,16 +469,17 @@ function SendToAgent({
  * What an agent having the item means: since when, where it is going, the pull request it watches, what the person
  * said and how it began.
  */
-function TurnText({ item, turn }: { item: Item; turn: Turn }) {
+function TurnText({ item, turn, agent }: { item: Item; turn: Turn; agent: string }) {
   const goal = GOAL_LABELS[turn.goal];
+  const Agent = agent.charAt(0).toUpperCase() + agent.slice(1);
   return (
     <>
       <p className="text-sm">
         {turn.stuck
-          ? `An agent is stuck, going to: ${goal}.`
+          ? `${Agent} is stuck, going to: ${goal}.`
           : item.waits_for_you
             ? `An agent is waiting for your answer, going to: ${goal}.`
-            : `With an agent since ${turn.opened_label}, going to: ${goal}${turn.reach === "all_the_way" ? ", all the way" : ""}`}
+            : `With ${agent} since ${turn.opened_label}, going to: ${goal}${turn.reach === "all_the_way" ? ", all the way" : ""}`}
       </p>
       {item.agent_state === "watching" && turn.watch && (
         <p className="text-sm">
@@ -389,6 +533,7 @@ function SendForm({
   goalChoices,
   pending,
   draft,
+  acceptHeap,
   onDraftChange,
   onSend,
   onCancel,
@@ -397,6 +542,8 @@ function SendForm({
   goalChoices: Goal[];
   pending: boolean;
   draft: SendDraft;
+  /** The name of the heap the send was refused in, which the button row then offers to add. */
+  acceptHeap?: string | undefined;
   onDraftChange: (draft: SendDraft) => void;
   onSend: (reach: Reach, line: string, goal?: Goal) => void;
   onCancel: () => void;
@@ -436,10 +583,15 @@ function SendForm({
         <Label className={labelClass}>A line for the agent (optional)</Label>
         <TextArea rows={3} className={fieldClass} />
       </TextField>
+      {acceptHeap !== undefined && (
+        <p role="alert" className="text-sm break-words">
+          Your agent doesn't take work from {acceptHeap}.
+        </p>
+      )}
       <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
         <Button type="submit" isPending={pending} className={`${compactButtonClass.primary} ${focusClass}`}>
           <Saving pending={pending} />
-          Send
+          {acceptHeap === undefined ? "Send" : `Add ${acceptHeap} and send`}
         </Button>
         <Button onPress={onCancel} className={`${compactButtonClass.quiet} ${focusClass}`}>
           Cancel
@@ -474,7 +626,7 @@ export function ChangesAskedButton({ heapRef, item, onSent }: { heapRef: HeapRef
   };
   const send = (line: string) => {
     sent.current = false;
-    return redo.mutateAsync({ item, line }).then(
+    return redo.mutateAsync({ item, line, changed_at: item.changed_at }).then(
       () => {
         sent.current = true;
         setLine("");
@@ -591,5 +743,41 @@ function ChangesAskedForm({
         </>
       )}
     </form>
+  );
+}
+
+/** The banner of an item held with the note it was split from: who holds the note and since when, and a link to it. */
+function HeldWithNoteBanner({ item, held }: { item: Item; held: NonNullable<Item["held_with_note"]> }) {
+  const overList = useOverListLink();
+  const { origin } = item;
+  const name = held.holder.display_name;
+  return (
+    <section aria-label="Who holds it" className={heldBannerClass}>
+      <div className="flex min-w-0 items-start gap-2">
+        <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-agent" />
+        <p className="text-sm break-words">
+          <b className="font-semibold">
+            {origin ? (
+              <>
+                Held with its note,{" "}
+                <Link
+                  to="/teams/$team/heaps/$heap/items/$item"
+                  params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
+                  {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
+                  className="text-accent-ink underline"
+                >
+                  “{origin.title}”
+                </Link>
+                ,
+              </>
+            ) : (
+              "Held with the note it was split from,"
+            )}{" "}
+            which {name}'s agent has since {held.opened_label}.
+          </b>{" "}
+          Only {name} can change it until that turn ends.
+        </p>
+      </div>
+    </section>
   );
 }

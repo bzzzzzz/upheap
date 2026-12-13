@@ -1,9 +1,9 @@
 //! The signed-in user and what they can reach.
 
 use domain::audit::{AuditAction, AuditField, EntityType};
-use domain::heap::Heap;
+use domain::heap::{Heap, open_counts_with_below};
 use domain::team::{Role, Team};
-use domain::user::{DisplayName, User};
+use domain::user::{DisplayName, ItemOpening, User};
 use domain::{HeapId, TeamId, Version};
 use serde_json::json;
 use store::{StoreError, TransactionTrait};
@@ -24,6 +24,8 @@ pub struct MeView {
     pub operator: bool,
     /// The heap the user marked as their default, as stored: it may be archived or no longer theirs.
     pub default_heap: Option<HeapId>,
+    /// How the user opens items from a list.
+    pub item_opening: ItemOpening,
     pub teams: Vec<TeamView>,
 }
 
@@ -45,6 +47,8 @@ pub struct HeapOverview {
     pub heap: Heap,
     /// Items its list shows by default, before filters: open and in progress ones.
     pub open_count: u32,
+    /// `open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.
+    pub total_open_count: u32,
 }
 
 impl Services {
@@ -67,10 +71,12 @@ impl Services {
             .map(|(team, role)| {
                 let (own, rest): (Vec<Heap>, Vec<Heap>) = heaps.drain(..).partition(|heap| heap.team_id == team.id);
                 heaps = rest;
+                let totals = open_counts_with_below(&own, &open_counts);
                 let heaps = own
                     .into_iter()
                     .map(|heap| HeapOverview {
                         open_count: open_counts.get(&heap.id).copied().unwrap_or(0),
+                        total_open_count: totals.get(&heap.id).copied().unwrap_or(0),
                         heap,
                     })
                     .collect();
@@ -89,6 +95,7 @@ impl Services {
             can_change_email: has_password && self.has_mail(),
             operator: store::users::is_operator(&self.db, principal.user_id).await?,
             default_heap: store::users::find_default_heap(&self.db, principal.user_id).await?,
+            item_opening: store::users::find_item_opening(&self.db, principal.user_id).await?,
             teams,
         })
     }
@@ -164,5 +171,39 @@ impl Services {
 
         tracing::info!(user_id = %principal.user_id, "display name changed");
         Ok(saved)
+    }
+}
+
+impl Services {
+    /// Sets how the caller opens items from a list. Setting the way they already have succeeds and writes nothing. A
+    /// change is recorded in the caller's personal team, as for the default heap.
+    pub async fn set_item_opening(&self, principal: Principal, item_opening: ItemOpening) -> Result<(), ServiceError> {
+        let user = store::users::find_user(&self.db, principal.user_id)
+            .await?
+            .ok_or(ServiceError::Unauthenticated)?;
+        let personal_team = self.load_personal_team(&self.db, &user).await?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        // The personal team first, for the lock order and so each entry's "before" is the value it replaced.
+        store::teams::lock_team(&txn, personal_team).await?;
+        let before = store::users::find_item_opening(&txn, principal.user_id).await?;
+        if before == item_opening {
+            return Ok(());
+        }
+        store::users::set_item_opening(&txn, principal.user_id, item_opening).await?;
+        let entry = self.team_audit_entry(
+            principal,
+            personal_team,
+            AuditAction::ItemOpeningChanged,
+            EntityType::User,
+            *principal.user_id.as_uuid(),
+            json!({
+                AuditField::ItemOpening.code(): { "before": before.code(), "after": item_opening.code() },
+            }),
+            self.now(),
+        );
+        store::audit::insert_audit_entry(&txn, &entry).await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        tracing::info!(user_id = %principal.user_id, item_opening = item_opening.code(), "item opening changed");
+        Ok(())
     }
 }

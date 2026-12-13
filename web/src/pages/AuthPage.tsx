@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Tab, TabList, TabPanel, Tabs, type Key } from "react-aria-components";
 
+import { apiUrl } from "../api/address";
 import { ApiProblem } from "../api/client";
 import { useOidcProvider, useRegister, useRegistrationOptions, useSignIn, type Registered } from "../api/queries/auth";
 import { usePasswordResetOptions, useRequestPasswordReset } from "../api/queries/passwordReset";
@@ -8,7 +9,7 @@ import { BASE } from "../basePath";
 import { Field } from "../components/Field";
 import { Logo } from "../components/Logo";
 import { OperatorContact } from "../components/OperatorContact";
-import { ACCOUNT_DEACTIVATED, problemMessage } from "../components/ProblemText";
+import { ACCOUNT_DEACTIVATED, ACCOUNT_TURNED_OFF, problemMessage } from "../components/ProblemText";
 import { RequestId } from "../components/RequestId";
 import { CheckMail, type CheckMailCause } from "./CheckMail";
 import { Saving } from "../components/Saving";
@@ -61,6 +62,8 @@ function refusalLine(
       return `${label} can't be reached right now. Try again in a minute.`;
     case "account_deactivated":
       return ACCOUNT_DEACTIVATED;
+    case "account_turned_off":
+      return ACCOUNT_TURNED_OFF;
     default:
       return undefined;
   }
@@ -97,6 +100,11 @@ export type RegisterRequest = {
  * When the server signs in through its provider only (`password_sign_in` off), the card holds the header, the
  * notice, the refusal line and the provider button, and nothing else. While the provider or the server's registration
  * setting is loading, it holds the header and the notice only.
+ *
+ * When the server signs people in from a sign-on proxy's header (`proxy`), the card holds the header, the notice, a
+ * line saying the single sign-on didn't sign the person in, the operator's contact and Try again, a link that loads
+ * `providerRedirect` (or the start page) afresh, so the proxy signs the person in on the way; a request that still
+ * lacks the header sends them back here. There is no form, switch or provider button.
  *
  * When the server has registration closed, the sign-in page (the one without a `register` request of its own) has no
  * switch and no Create account: the Sign in form shows alone, and without a provider (whose first sign-in makes an
@@ -238,9 +246,10 @@ export function AuthPage({
           {refusalText}
         </p>
       )}
-      {refusalText && refusal === "email_taken" && !provider?.password_sign_in && (
-        <OperatorContact className="text-sm text-ink-soft" />
-      )}
+      {refusalText &&
+        ((refusal === "email_taken" && !provider?.password_sign_in) || refusal === "account_turned_off") && (
+          <OperatorContact className="text-sm text-ink-soft" />
+        )}
     </>
   );
   // Until the server says how it signs in and whether it takes registrations, neither the forms nor the button: a
@@ -249,6 +258,22 @@ export function AuthPage({
   // page is never left empty.
   if (providerQuery.isPending || (registerOverride === undefined && registrationQuery.isPending)) {
     return <AuthCard>{intro}</AuthCard>;
+  }
+  if (provider?.proxy) {
+    return (
+      <AuthCard>
+        {intro}
+        <p className="text-sm text-ink-soft">
+          This server signs you in through your organisation's single sign-on, which didn't sign you in. Try again, or
+          ask whoever runs this server.
+        </p>
+        <OperatorContact className="text-sm text-ink-soft" />
+        {/* A page load, not a move inside the app: only a load sends the proxy through its own sign-in again. */}
+        <a href={`${BASE}${providerRedirect ?? "/"}`} className={authButtonClass}>
+          Try again
+        </a>
+      </AuthCard>
+    );
   }
   if (checkMail) {
     return (
@@ -342,7 +367,7 @@ function ProviderButton({ label, redirect }: { label: string; redirect: string |
   const query = redirect === undefined ? "" : `?${new URLSearchParams({ redirect })}`;
   return (
     <a
-      href={`${BASE}/api/v1/auth/oidc/start${query}`}
+      href={apiUrl(`/api/v1/auth/oidc/start${query}`)}
       className="flex h-[52px] w-full items-center justify-center rounded-[14px] border border-line-strong bg-surface text-base font-semibold text-ink sm:h-11 sm:rounded-[10px] sm:text-sm"
     >
       Sign in with {label}

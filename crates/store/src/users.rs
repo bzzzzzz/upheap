@@ -6,10 +6,10 @@
 use std::collections::HashMap;
 
 use domain::handle::Handle;
-use domain::user::{DisplayName, Email, User, UserQuery};
+use domain::user::{DisplayName, Email, ItemOpening, User, UserQuery};
 use domain::{HeapId, Timestamp, UserId, Version};
 use sea_orm::ExprTrait;
-use sea_orm::sea_query::{BinOper, Expr, Func, LikeExpr};
+use sea_orm::sea_query::{BinOper, Expr, Func};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -35,6 +35,7 @@ pub async fn insert_user(db: &impl ConnectionTrait, user: &User) -> Result<(), S
         deactivated_at: Set(None),
         last_sign_in_at: Set(None),
         default_heap_id: Set(None),
+        item_opening: Set(ItemOpening::default().code().to_owned()),
     };
     users::Entity::insert(row).exec_without_returning(db).await?;
     Ok(())
@@ -80,6 +81,7 @@ pub async fn list_users(db: &impl ConnectionTrait, ids: &[UserId]) -> Result<Vec
 }
 
 /// Up to `limit` users with a word of their display name starting with `query`, ignoring case, by display name.
+/// Only users whose address is confirmed are returned.
 ///
 /// Both the name and the pattern go through the database's `LOWER`, so they are lowercased alike: ASCII only on
 /// SQLite, all of Unicode on Postgres and MySQL.
@@ -104,24 +106,9 @@ pub async fn find_users_by_name(
                 .add(name().binary(BinOper::Like, like(format!("{text}%"))))
                 .add(name().binary(BinOper::Like, like(format!("% {text}%")))),
         )
+        .filter(users::Column::UnconfirmedSince.is_null())
         .order_by_asc(users::Column::DisplayName)
         .order_by_asc(users::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await?;
-    to_users(db, rows).await
-}
-
-/// Up to `limit` users whose email starts with `prefix`, by email. Emails are stored lowercased.
-pub async fn find_users_by_email_prefix(
-    db: &impl ConnectionTrait,
-    prefix: &str,
-    limit: u64,
-) -> Result<Vec<User>, StoreError> {
-    let pattern = format!("{}%", escape_like(prefix));
-    let rows = users::Entity::find()
-        .filter(Expr::col(users::Column::Email).like(LikeExpr::new(pattern).escape('\\')))
-        .order_by_asc(users::Column::Email)
         .limit(limit)
         .all(db)
         .await?;
@@ -351,6 +338,31 @@ pub async fn set_default_heap(
             users::Column::DefaultHeapId,
             Expr::value(heap_id.map(|id| id_to_db(id.as_uuid()))),
         )
+        .filter(users::Column::Id.eq(id_to_db(user_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// How the user opens items from a list. A missing user has the default.
+pub async fn find_item_opening(db: &impl ConnectionTrait, user_id: UserId) -> Result<ItemOpening, StoreError> {
+    let id = id_to_db(user_id.as_uuid());
+    let row = users::Entity::find_by_id(id.clone()).one(db).await?;
+    let read = RowReader { table: TABLE, id: &id };
+    row.map_or(Ok(ItemOpening::default()), |row| {
+        ItemOpening::from_code(&row.item_opening)
+            .ok_or_else(|| read.corrupt(format!("unknown item_opening {:?}", row.item_opening)))
+    })
+}
+
+/// Sets how the user opens items from a list. Doesn't touch the user's `version`.
+pub async fn set_item_opening(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    item_opening: ItemOpening,
+) -> Result<(), StoreError> {
+    users::Entity::update_many()
+        .col_expr(users::Column::ItemOpening, Expr::value(item_opening.code()))
         .filter(users::Column::Id.eq(id_to_db(user_id.as_uuid())))
         .exec(db)
         .await?;

@@ -11,10 +11,14 @@ makes to a user are in [product.md](../product.md), under Notifications.
 3. A notification says what waits and links to it. Acting on it happens in Upheap.
 4. Mail is optional on a server, and goes out over plain SMTP ([product.md](../product.md#email) §1,
    [decisions.md](../decisions.md) §37).
-5. The production server does no work between requests; timed work there is an outside scheduler calling an
-   endpoint ([decisions.md](../decisions.md) §20).
+5. Timed work runs as jobs of the tick: `POST /internal/tick`, which a scheduler calls, and an optional timer in the
+   server that calls the same function, with a lease so two ticks never run a job twice
+   ([decisions.md](../decisions.md) §62, [architecture.md](../architecture.md#the-tick)). The Jira sync is its only
+   job today.
 6. Nothing stores a person's timezone ([decisions.md](../decisions.md) §2).
 7. There are no assignees: what waits in a team's heap waits for every member who can see it.
+8. The app already has a list called Notifications, under the bell ([ux.md](../ux.md#notifications)). Its one kind
+   is an admin adding the person to a team. It is fetched while the app is open and never sent.
 
 ## 1. Value
 
@@ -73,7 +77,8 @@ Not core: a page listing every item a person asked about, and turning one off wi
   request was put on it, its agent's turn is stuck, or its blocker is gone. Pending, then sent or dropped.
 - **Channel:** a way a notification reaches the person. Mail is the only one. A notification goes out on every
   channel the server has.
-- **Tick:** one run of the server's timed work. Sending pending notifications is its first job.
+- **Tick:** one run of the server's timed work (constraint 5). Sending pending notifications is a new job of it,
+  beside the Jira sync.
 
 ### Rules
 
@@ -97,9 +102,9 @@ Not core: a page listing every item a person asked about, and turning one off wi
 9. **Late.** A tick that comes late, after the server was down or asleep, sends what is still pending. A date's
    notification names the date.
 10. **Once.** Two ticks at the same moment, on one instance or two, send each notification once.
-11. **Two sources, one tick.** The server runs the tick itself, every minute, unless the operator turns that off.
-    An endpoint guarded by a secret runs the same tick for a scheduler to call. A server that sleeps between
-    requests uses the second.
+11. **Two sources, one tick.** As built: a self-run server sets the tick's interval and runs it on its own timer; a
+    server that sleeps between requests has a scheduler call the endpoint. Notifications ask a tick of a minute or
+    so; without any tick nothing is sent, and the operator's pages say so.
 12. **No channel, no notifications.** On a server without mail Notify me can't be set, and nothing is recorded as
     pending.
 13. **The mail** is plain text: for each notification its reason, the item's title, its heap, a question's short
@@ -136,8 +141,11 @@ Not core: a page listing every item a person asked about, and turning one off wi
 - **Every notification goes through the tick,** also the ones known at once. Sending inside the request would be
   faster by a minute, and would give two ways to send, no retry, no gathering into one mail, and a request that
   waits on SMTP.
-- **The server's own timer and an endpoint.** The endpoint alone would make a self-run server set up cron; the
-  timer alone doesn't run on a server that sleeps. Decision 20's consequence stands as written.
+- **A job of the existing tick,** not a timer of its own: decision 62 already gives one place for timed work, on a
+  self-run server and on one that sleeps.
+- **Mail, not the bell.** The bell's list is fetched only while the app is open, so it reaches nobody who isn't
+  looking, which is the whole point here. Whether a notification should also show under the bell is left out
+  for now.
 - **A wish of the person's, not the Critical need.** The need says skipping the item does damage, and ranks it
   for everyone. Whether to interrupt is each person's call.
 - **The item only.** A switch on a heap, or a choice of kinds of event, would catch what an agent asks on an item
@@ -156,7 +164,7 @@ No choice here is costly enough to reverse to need an entry in decisions.md.
 | Item: Notify me | asking later, stopping | Sometimes | Core: the only way to stop, and to mark a task |
 | The mail | getting it | Daily at most | Core |
 | CLI: the same switch | adding from a terminal or a script | Weekly | Enabler: reminders are often added there |
-| Operator: turning the timer off, the tick's endpoint and secret | setup of a sleeping server | Once | Core there, unused elsewhere |
+| Operator: the tick's interval, or a scheduler calling its endpoint | setup | Once | Core: without a tick nothing is sent |
 | A page of everything I asked to be notified about | recovery | Sometimes | Nice to have: left out |
 
 On a server without mail the switch doesn't show, as the Email card doesn't.
@@ -202,21 +210,21 @@ upheap item add "Renew the certificate" --reminder 2027-03-03 --notify
 upheap item edit <item> --notify | --no-notify
 ```
 
-The item is a layout used many times a session, so its switch gets an approved mockup before it is built.
+The item is a layout used many times a session, so its switch gets an approved mockup, an Upheap document on the
+item that builds it, before it is built.
 
 ## 6. Stages
 
-**Stage 1: a reminder's notification, end to end.** One pull request each, in order.
+**Stage 1: a reminder's notification, end to end.** One pull request each, in order. The tick itself is built
+(constraint 5), with its lease (rule 10).
 
-1. **The tick.** The timed run in the server, its own timer, the endpoint and its secret, the settings, and the
-   operator's pages. Done when a tick runs on the timer and through the endpoint, two at once do a job once, and
-   the operator's docs say how to set up each kind of server. Covers rules 10 and 11.
-2. **Notify me on an item, and the date's notification.** The wish, the pending notification, the mail, the
-   tick's job, in the API. Done when a reminder with Notify me on is mailed on its morning, and scenarios 1, 4, 5
-   and 6 pass as tests. Covers rules 1 to 3, 5 to 9, 12 and 13.
-3. **The web app:** the Add dialog's box and the item's switch, after the mockup. Done when the golden path works
+1. **Notify me on an item, and the date's notification.** The wish, the pending notification, the mail, the
+   `notifications` tick job, in the API, and the operator's pages: `mail.md`, which today says the server never
+   mails about items, and how often the tick must run. Done when a reminder with Notify me on is mailed on its
+   morning, and scenarios 1, 4, 5 and 6 pass as tests. Covers rules 1 to 3, 5 to 9 and 11 to 13.
+2. **The web app:** the Add dialog's box and the item's switch, after the mockup. Done when the golden path works
    in a browser.
-4. **The CLI:** the item's two flags, and the user's pages. Done when the golden path works from a terminal.
+3. **The CLI:** the item's two flags, and the user's pages. Done when the golden path works from a terminal.
 
 **Stage 2:** notifications for what starts waiting on a marked item (rule 4, scenarios 2, 3 and 7).
 
@@ -230,4 +238,4 @@ Not part of this design.
 - An hour of the person's choosing, and quiet hours.
 - A page on Account listing every item with Notify me on.
 - A default that ticks Notify me on every new reminder.
-- Other timed work for the tick, such as clearing expired sign-ins and links.
+- Showing these notifications under the bell as well as by mail.

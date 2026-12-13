@@ -55,7 +55,7 @@ fn every_command_is_listed_with_its_inputs_and_its_own_flags() {
     expect_that!(
         guide,
         contains_substring(
-            "  upheap item add <TITLE> [heap]: Add an item\n      <TITLE>                    What needs doing\n"
+            "  upheap item add <TITLE> [heap]: Add an item\n      <TITLE>                    What needs doing, 1 to 300 characters\n"
         )
     );
     expect_that!(
@@ -147,6 +147,23 @@ fn the_instructions_follow_the_commands() {
     // Assert
     expect_that!(guide, ends_with("  upheap item done k3x9a"));
     expect_that!(guide, contains_substring("\n\nFor agents\n\nNaming\n"));
+}
+
+#[gtest]
+fn the_instructions_say_what_a_held_item_means_and_that_taking_it_back_is_the_persons() {
+    // Arrange
+    let root = Cli::command();
+
+    // Act
+    let guide = render(&root);
+
+    // Assert
+    expect_that!(guide, contains_substring("\n\nHeld items\n"));
+    expect_that!(guide, contains_substring("item_held"));
+    expect_that!(guide, contains_substring("in its Agent row"));
+    expect_that!(guide, contains_substring("Don't work around a hold"));
+    expect_that!(guide, contains_substring("`upheap item take-back <item>`"));
+    expect_that!(guide, contains_substring("is the person's call"));
 }
 
 #[gtest]

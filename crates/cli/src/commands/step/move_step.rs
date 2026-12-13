@@ -38,12 +38,10 @@ pub async fn run(args: MoveArgs, app: &App, out: &mut Output) -> Result<(), CliE
     let name = StepName::parse(&args.step)?;
     let after = args.after.as_deref().map(StepRef::parse).transpose()?;
     let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
+    let after = after.map(|after| after.number_in(&name.item_typed, &at)).transpose()?;
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let heap = at.heap.resolve(&client, &token).await?;
-    let after = after
-        .map(|after| after.number_in(&name.item_typed, &at.key, &heap))
-        .transpose()?;
     let api = HeapApi {
         client: &client,
         token: &token,

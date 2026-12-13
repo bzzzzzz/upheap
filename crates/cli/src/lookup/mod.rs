@@ -3,7 +3,7 @@
 
 use api_types::common::{DueInputDto, ItemDto};
 use api_types::due_choices::DueChoicesDto;
-use api_types::me::MeDto;
+use api_types::me::{HeapOverviewDto, MeDto};
 use api_types::parameters::{
     ArchivedOptionDto, OptionDto, ParameterDto, ParameterListDto, TeamParameterDto, TeamParameterListDto,
 };
@@ -59,6 +59,16 @@ pub struct QuestionName {
     pub number: u32,
 }
 
+/// A document as the user named it: an item and the document's number, as `k3x9a.d1`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentName {
+    /// The item part as typed, which messages name the item by.
+    pub item_typed: String,
+    pub item: ItemName,
+    /// The document's number: a positive integer.
+    pub number: u32,
+}
+
 /// A due time as the user typed it for `--due`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DueWhen {
@@ -78,6 +88,8 @@ pub enum LookupError {
     MalformedStep { name: String },
     #[error("`{name}` isn't a question: give its item and number, such as k3x9a.q2")]
     MalformedQuestion { name: String },
+    #[error("`{name}` isn't a document: give its item and number, such as k3x9a.d1")]
+    MalformedDocument { name: String },
     #[error("{question} has no choice `{typed}`; its choices: {}", known.join(", "))]
     UnknownChoice {
         question: String,
@@ -92,6 +104,18 @@ pub enum LookupError {
     UnknownDueChoice { typed: String, known: Vec<String> },
     #[error("you have no heap `{name}`; `upheap heap list` lists yours")]
     UnknownHeap { name: String },
+    #[error("--parent names a heap of another team; a heap's parent must be in its team, {team}")]
+    ParentInOtherTeam { team: String },
+    #[error(
+        "{heap} is its team's root heap, which sits under no other heap: every other heap of the team sits under it"
+    )]
+    RootHasNoParent { heap: String },
+    #[error("{heap} is its team's root heap, which can't be archived; archive the heaps under it instead")]
+    RootNotArchived { heap: String },
+    #[error(
+        "every heap sits under its team's root heap, so --no-parent is gone; to put {heap} there, give --parent {root}"
+    )]
+    NoTopLevel { heap: String, root: String },
     #[error("you have no personal team: say which team with --team")]
     NoPersonalTeam,
     #[error("more than one of your teams has a heap `{slug}`: say which with {}", candidates.join(" or "))]
@@ -118,6 +142,12 @@ pub enum LookupError {
         name: String,
         heap: String,
         ids: Vec<String>,
+    },
+    #[error("{heap} has no link `{name}`{}", known_list(known))]
+    UnknownLink {
+        name: String,
+        heap: String,
+        known: Vec<String>,
     },
     #[error("{heap} has no parameter `{name}`{}", known_list(known))]
     UnknownParameter {
@@ -267,6 +297,19 @@ impl QuestionName {
     }
 }
 
+impl DocumentName {
+    /// Reads `<item>.d<number>`; see [`split_numbered`].
+    pub fn parse(raw: &str) -> Result<Self, LookupError> {
+        let (item_typed, item, number) =
+            split_numbered(raw, ".d").ok_or_else(|| LookupError::MalformedDocument { name: raw.to_owned() })?;
+        Ok(Self {
+            item_typed,
+            item,
+            number,
+        })
+    }
+}
+
 /// The 0-based indices into `choices` of what `typed` picks, for `question` (named in errors, as `k3x9a.q2`). Each
 /// is a choice's label ignoring case, trimmed, or else a 1-based number; a label wins over a number. A choice picked
 /// twice counts once, at its first place. The server owns whether one pick or many are allowed.
@@ -360,7 +403,31 @@ fn normalize_label(label: &str) -> String {
 /// The caller's heap that `name` names, among the teams and heaps of `me`. A bare slug works when only one of the
 /// caller's teams has a heap by it.
 pub fn resolve_heap(name: HeapName<'_>, me: &MeDto) -> Result<HeapHandle, LookupError> {
-    let found: Vec<HeapHandle> = me
+    find_heap(name, me).map(|(handle, _)| handle)
+}
+
+/// The root heap among a team's `heaps`: the one with no parent. `None` when there isn't exactly one, which only a
+/// server older than root heaps returns: then nothing is marked or refused. A team of such a server with one top-level
+/// heap reads as having a root.
+pub fn root_heap(heaps: &[HeapOverviewDto]) -> Option<&HeapOverviewDto> {
+    let mut roots = heaps.iter().filter(|heap| heap.parent_id.is_none());
+    match (roots.next(), roots.next()) {
+        (Some(root), None) => Some(root),
+        _ => None,
+    }
+}
+
+/// The heaps of the team `team` in `me`, none when the caller isn't in it.
+pub fn team_heaps<'m>(me: &'m MeDto, team: &str) -> &'m [HeapOverviewDto] {
+    me.teams
+        .iter()
+        .find(|candidate| candidate.slug == team)
+        .map_or(&[], |team| team.heaps.as_slice())
+}
+
+/// The heap `name` names among the caller's, as [`resolve_heap`] finds it, with its overview from `me`.
+pub fn find_heap<'m>(name: HeapName<'_>, me: &'m MeDto) -> Result<(HeapHandle, &'m HeapOverviewDto), LookupError> {
+    let found: Vec<(HeapHandle, &HeapOverviewDto)> = me
         .teams
         .iter()
         .flat_map(|team| team.heaps.iter().map(move |heap| (team, heap)))
@@ -368,21 +435,24 @@ pub fn resolve_heap(name: HeapName<'_>, me: &MeDto) -> Result<HeapHandle, Lookup
             HeapName::Full { team: t, heap: h } => team.slug == t && heap.heap.slug == h,
             HeapName::Bare(h) => heap.heap.slug == h,
         })
-        .map(|(team, heap)| HeapHandle {
-            team: team.slug.clone(),
-            heap: heap.heap.slug.clone(),
+        .map(|(team, heap)| {
+            let handle = HeapHandle {
+                team: team.slug.clone(),
+                heap: heap.heap.slug.clone(),
+            };
+            (handle, heap)
         })
         .collect();
     let typed = || match name {
         HeapName::Full { team, heap } => format!("{team}/{heap}"),
         HeapName::Bare(heap) => heap.to_owned(),
     };
-    match <[HeapHandle; 1]>::try_from(found) {
-        Ok([handle]) => Ok(handle),
+    match <[(HeapHandle, &HeapOverviewDto); 1]>::try_from(found) {
+        Ok([found]) => Ok(found),
         Err(found) if found.is_empty() => Err(LookupError::UnknownHeap { name: typed() }),
         Err(found) => Err(LookupError::AmbiguousHeap {
             slug: typed(),
-            candidates: found.iter().map(ToString::to_string).collect(),
+            candidates: found.iter().map(|(handle, _)| handle.to_string()).collect(),
         }),
     }
 }
@@ -644,14 +714,10 @@ fn is_named(typed: &str, name: &str, id: Uuid) -> bool {
     typed.to_lowercase() == name.to_lowercase() || typed.parse::<Uuid>().is_ok_and(|typed| typed == id)
 }
 
-/// Whether `item`'s title or description contains `text`, ignoring case: the client's one kind of filtering.
+/// Whether `item`'s title contains `text`, ignoring case: the client's one kind of filtering. Lists carry no
+/// descriptions, so the title is all there is to match.
 pub fn matches_text(item: &ItemDto, text: &str) -> bool {
-    let text = text.to_lowercase();
-    item.title.to_lowercase().contains(&text)
-        || item
-            .description
-            .as_deref()
-            .is_some_and(|description| description.to_lowercase().contains(&text))
+    item.title.to_lowercase().contains(&text.to_lowercase())
 }
 
 #[cfg(test)]

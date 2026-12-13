@@ -43,6 +43,7 @@ import { cardClass, dangerTextButtonClass, moreButtonClass, roleButtonClass, sec
 import { TeamNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
+import { avatarClass, initials } from "../components/userName";
 
 /** Name and link name forms in the design tokens, as on Account. */
 const nameFormClasses: NameFormClasses = {
@@ -56,7 +57,7 @@ const nameFormClasses: NameFormClasses = {
  * A team's heaps, tags and members, by its slug `team` (S-team: WideTeam, PhoneTeam). What each person can change comes from
  * `allowed_actions`, so a personal team shows no member controls, no link name and no Rename.
  */
-export function TeamPage({ team: slug }: { team: string }) {
+export function TeamPage({ team: slug, leaveOpen = false }: { team: string; leaveOpen?: boolean }) {
   const team = useTeam(slug);
   const phone = useMedia(PHONE);
 
@@ -83,7 +84,7 @@ export function TeamPage({ team: slug }: { team: string }) {
       <TagsSection team={data} />
       <ParametersSection team={data} />
       <MembersSection team={data} phone={phone} />
-      <LeaveTeam team={data} />
+      <LeaveTeam team={data} open={leaveOpen} />
     </main>
   );
 }
@@ -423,7 +424,7 @@ type HeapAction = "rename" | "slug" | "archive" | "history";
  */
 function HeapRow({ team, heap, phone }: { team: string; heap: Heap; phone: boolean }) {
   const update = useUpdateHeap(team);
-  const { archive, unarchive, mutation: setArchived } = useArchiveHeap(team);
+  const { archive, unarchive, mutation: setArchived, confirm } = useArchiveHeap(team);
   const [editing, setEditing] = useState<TeamEdit | null>(null);
   const [history, setHistory] = useState(false);
   // After Save, Cancel or Escape, focus goes back to the ⋯ the editor came from.
@@ -519,6 +520,7 @@ function HeapRow({ team, heap, phone }: { team: string; heap: Heap; phone: boole
         )}
       </div>
       <ProblemText error={setArchived.error} className="px-2 pb-2 text-overdue-ink max-sm:px-3.5" />
+      {confirm}
       {history && (
         <div className="px-2 pb-2 max-sm:px-3.5">
           <AuditHistory scope={{ team }} entityId={heap.id} />
@@ -563,17 +565,19 @@ function HeapActions({
 }
 
 /**
- * "Remove Sam Ortiz from Acme? They lose access to Launch and Support. Their items stay." Only the heaps still in use
- * are named, or counted when there are many. Removing a member deletes only their membership.
+ * "Remove Sam Ortiz from Acme? They lose access to Launch and Support. Their items stay. Acme's invite links
+ * stop working." Only the heaps still in use are named, or counted when there are many. Removing a member deletes their
+ * membership and revokes the team's working invite links, so they can't come back through one.
  */
 function removeQuestion(member: TeamMember, team: Team): string {
   const heaps = team.heaps.filter((heap) => heap.archived_at === null).map((heap) => heap.name);
   const access =
     heaps.length === 0 ? "" : ` They lose access to ${heaps.length > 3 ? `its ${heaps.length} heaps` : listOf(heaps)}.`;
-  // Their groups decide who is in the team, and the server can't say who signs in through the provider.
+  // Their groups decide who is in the team, and the server can't say who signs in through the provider. Its invite
+  // links admit nobody, so ending them isn't news.
   const back = team.managed_by_groups
     ? " If their groups still include this team, they come back at their next sign-in."
-    : "";
+    : ` ${team.name}'s invite links stop working.`;
   return `Remove ${member.display_name} from ${team.name}?${access} Their items stay.${back}`;
 }
 
@@ -722,35 +726,36 @@ function MembersSection({ team, phone }: { team: Team; phone: boolean }) {
 
 /** Initials in a coloured circle, the colour picked by the user so it stays the same. Decorative. */
 export function Avatar({ name, id }: { name: string; id: string }) {
-  const words = name.trim().split(/\s+/);
-  const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
-    .map((word) => Array.from(word ?? "")[0] ?? "")
-    .join("")
-    .toUpperCase();
-  const hue = [...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % AVATAR_CLASSES.length;
   return (
     <span
       aria-hidden="true"
-      className={`flex size-[30px] shrink-0 items-center justify-center rounded-full text-xs font-semibold ${AVATAR_CLASSES[hue]}`}
+      className={`flex size-[30px] shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarClass(id)}`}
     >
-      {initials}
+      {initials(name)}
     </span>
   );
 }
-
-const AVATAR_CLASSES = [
-  "bg-avatar-1 text-avatar-1-ink",
-  "bg-avatar-2 text-avatar-2-ink",
-  "bg-avatar-3 text-avatar-3-ink",
-  "bg-avatar-4 text-avatar-4-ink",
-  "bg-avatar-5 text-avatar-5-ink",
-];
 
 function RoleBadge({ role }: { role: TeamMember["role"] }) {
   return role === "admin" ? (
     <span className="shrink-0 rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-ink">Admin</span>
   ) : (
     <span className="shrink-0 rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-soft">Member</span>
+  );
+}
+
+/** Why a member is marked added. Shown as text, not a tooltip, so touch, keyboard and screen readers get it too. */
+const ADDED_EXPLANATION = "Added by an admin. Hasn't acted in the team yet.";
+
+/** The "Added" badge on a wide row; `describedBy` names the row's visible explanation. */
+function AddedBadge({ describedBy }: { describedBy: string }) {
+  return (
+    <span
+      aria-describedby={describedBy}
+      className="shrink-0 rounded-md border border-dashed border-line bg-surface px-2 py-0.5 text-xs text-ink-soft"
+    >
+      Added
+    </span>
   );
 }
 
@@ -784,6 +789,7 @@ function MemberRow({
   const [history, setHistory] = useState(false);
   const can = (action: TeamMember["allowed_actions"][number]) => member.allowed_actions.includes(action);
   const roleChange = can("promote") ? "admin" : can("demote") ? "member" : null;
+  const explanationId = useId();
 
   return (
     <li className="flex flex-col">
@@ -791,8 +797,17 @@ function MemberRow({
         <Avatar name={member.display_name} id={member.user_id} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="font-medium break-words">{memberName(member, you)}</span>
-          <span className="text-xs break-words text-muted">@{member.username}</span>
+          <span className="text-xs break-words text-muted">
+            @{member.username}
+            {member.added && (
+              <>
+                {" · "}
+                <span id={explanationId}>{ADDED_EXPLANATION}</span>
+              </>
+            )}
+          </span>
         </div>
+        {member.added && <AddedBadge describedBy={explanationId} />}
         <RoleBadge role={member.role} />
         {roleChange && (
           <button
@@ -865,6 +880,7 @@ function PhoneMemberRow({
   const [asked, setAsked] = useState<Asking["kind"] | null>(null);
   const [history, setHistory] = useState(false);
   const questionId = useId();
+  const explanationId = useId();
   const can = (action: TeamMember["allowed_actions"][number]) => member.allowed_actions.includes(action);
   const roleChange = can("promote") ? "admin" : can("demote") ? "member" : null;
   // Giving up your own admin role asks first.
@@ -876,7 +892,7 @@ function PhoneMemberRow({
   const confirming = asked === "demote" && !asksFirst ? null : asked;
   const { ref: removeRow, returnFocus: returnToRemoveRow } = useReturnFocus<HTMLButtonElement>(confirming === "remove");
   const { ref: demoteRow, returnFocus: returnToDemoteRow } = useReturnFocus<HTMLButtonElement>(confirming === "demote");
-  const roleLabel = member.role === "admin" ? "Admin" : "Member";
+  const roleLabel = `${member.role === "admin" ? "Admin" : "Member"}${member.added ? " · added" : ""}`;
   const name = memberName(member, you);
   const close = () => {
     setOpen(false);
@@ -906,11 +922,16 @@ function PhoneMemberRow({
         onClose={close}
         showTitle={false}
         role={confirming ? "alertdialog" : "dialog"}
-        describedBy={confirming ? questionId : undefined}
+        describedBy={confirming ? questionId : member.added ? explanationId : undefined}
       >
         <p className="px-3 pt-2.5 pb-1.5 text-[13px] break-words text-muted">
           {member.display_name} · @{member.username} · {roleLabel}
         </p>
+        {member.added && (
+          <p id={explanationId} className="-mt-1 px-3 pb-1.5 text-[13px] break-words text-muted">
+            {ADDED_EXPLANATION}
+          </p>
+        )}
         {confirming ? (
           <div className="flex flex-col gap-2 px-1 pb-1">
             <p id={questionId} className="px-2 pb-1 text-[15px] text-ink">
@@ -1142,9 +1163,28 @@ function AddMember({ team, phone }: { team: Team; phone: boolean }) {
   );
 }
 
-function LeaveTeam({ team }: { team: Team }) {
+/**
+ * `open` is a one-shot signal from a link (ux.md, Notifications): it opens the confirm and is then taken off the
+ * address, so Cancel, a reload or Back don't open it again, and the same link works again on this page.
+ */
+function LeaveTeam({ team, open }: { team: Team; open: boolean }) {
   const leave = useLeaveTeam(team);
+  const navigate = useNavigate();
   const { confirming, ask, cancel, buttonRef: leaveButton } = useConfirmation();
+  const [blockAdds, setBlockAdds] = useState(false);
+  const blockAddsHintId = useId();
+  useEffect(() => {
+    if (!open) return;
+    ask();
+    void navigate({
+      to: "/teams/$team",
+      params: { team: team.slug },
+      search: (previous) => ({ ...previous, leave: undefined }),
+      replace: true,
+    });
+    // `ask` is new on every render; the signal alone decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!team.allowed_actions.includes("leave")) {
     // Only worth saying where someone else could be made an admin.
@@ -1160,7 +1200,11 @@ function LeaveTeam({ team }: { team: Team }) {
         <button
           ref={leaveButton}
           type="button"
-          onClick={ask}
+          onClick={() => {
+            // Unticked each time the confirm opens.
+            setBlockAdds(false);
+            ask();
+          }}
           className={`${compactButtonClass.bordered} py-1.5 text-[13px] text-overdue-ink max-sm:min-h-11`}
         >
           Leave team
@@ -1188,13 +1232,31 @@ function LeaveTeam({ team }: { team: Team }) {
           autoFocus
           disabled={leave.isPending}
           aria-busy={leave.isPending || undefined}
-          onClick={() => leave.mutate()}
+          onClick={() => leave.mutate(blockAdds && !team.managed_by_groups)}
           className={`${compactButtonClass.danger} py-1.5 text-[13px] max-sm:min-h-11`}
         >
           <Saving pending={leave.isPending} />
           Leave
         </button>
       </div>
+      {/* The server ignores a block on a team whose members come from groups, so there it would promise nothing. */}
+      {!team.managed_by_groups && (
+        <div className="basis-full text-ink">
+          <label className="flex items-center gap-2.5 pointer-coarse:min-h-11">
+            <input
+              type="checkbox"
+              checked={blockAdds}
+              onChange={(event) => setBlockAdds(event.target.checked)}
+              aria-describedby={blockAddsHintId}
+              className="size-4 shrink-0 accent-ink pointer-coarse:size-5"
+            />
+            Don't let this team add me again
+          </label>
+          <p id={blockAddsHintId} className="pl-6.5 text-xs text-muted pointer-coarse:pl-7.5">
+            Its admins can't add you back. You can lift this in account settings, or by joining through an invite link.
+          </p>
+        </div>
+      )}
       <ProblemText error={leave.error} className="text-overdue-ink" />
     </div>
   );

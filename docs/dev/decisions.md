@@ -135,7 +135,8 @@ Access tokens last 15 minutes, refresh tokens 30 days from their issue.
 
 **Instead of.** Long-lived access tokens, or refresh tokens that stay valid after use.
 
-**Consequences.** A client in use stays signed in indefinitely; a copied token ends the sign-in for everyone,
+**Consequences.** A client in use stays signed in indefinitely, except a provider account's, which ends 90 days after
+the last provider sign-in in the browser and goes back to the browser; a copied token ends the sign-in for everyone,
 which the real user notices and repairs by signing in again. Revocation and refresh serialise on the family row.
 Tokens carry the user's full permissions; scopes can be added later since they would only narrow a role.
 
@@ -163,23 +164,28 @@ case-insensitive uniqueness a lowercased key column, not a collation.
 
 **Instead of.** Native UUID, timestamp and JSON types, and each database's own search.
 
-**Consequences.** Every query works everywhere, and CI runs the suites on all three. The Postgres port needed only
-small fixes, listed under "Portable SQL in practice" in [architecture.md](architecture.md#data-model). Full-text
-search, if ever needed, is the one place a per-database path is planned.
+**Consequences.** Every query works everywhere, and CI runs the suites on all three: on every push to main, which
+Deploy waits for, and on a pull request that changes `crates/store` or `crates/api`. Other pull requests run them on
+SQLite only, because the MySQL and Postgres runs took most of CI's time and SQL lives in those two crates; a
+portability bug from elsewhere, such as SQL built in another crate, is caught on main before it deploys. A pull
+request that changes the root `Cargo.toml` or `Cargo.lock` runs them too, since pull requests merge without review
+(decision 60). The Postgres port needed only small fixes, listed under "Portable SQL in practice" in
+[architecture.md](architecture.md#data-model). Full-text search, if ever needed, is the one place a per-database path
+is planned.
 
-## 13. Migrations run at startup, with an advisory lock on Postgres
+## 13. Migrations run at startup, with a lock on Postgres and MySQL
 
 **Context.** The server is one binary, and on Cloud Run several instances may start at once.
 
 **Decision.** The server runs pending migrations before it listens, and `/readyz` answers only after they finish.
-On Postgres the run holds a transaction-scoped advisory lock, so instances starting together apply each migration
-once.
+On Postgres the run holds a transaction-scoped advisory lock, and on MySQL a named lock, so instances starting
+together apply each migration once.
 
 **Instead of.** A separate migrate step in the deploy, or an init container.
 
 **Consequences.** Deploying is one image and one command. The lock is transaction-scoped because Neon's pooler
-runs in transaction mode, where a session lock could be taken and released on different connections. MySQL and
-SQLite have no such lock and aren't run with several instances.
+runs in transaction mode, where a session lock could be taken and released on different connections. SQLite has no
+lock and isn't run with several instances.
 
 ## 15. Every handle follows a fixed word in the URL, and short links are expanded by the client
 
@@ -221,9 +227,9 @@ joined the supported databases and the CI matrix.
 **Instead of.** A machine with SQLite or MySQL on a disk, or a serverless MySQL such as TiDB or Aiven.
 
 **Consequences.** An external database and a small pool per instance; TLS at Cloud Run with no reverse proxy; no
-background work between requests, so any timer would have to be Cloud Scheduler calling an endpoint; cold starts of
-about a second. Neon's pooler runs in transaction mode, which is why the migration lock is transaction-scoped
-(decision 13). Running the suites on Postgres found four portability fixes, listed in
+background work between requests, so any timer would have to be Cloud Scheduler calling an endpoint, which is the tick
+(decision 62); cold starts of about a second. Neon's pooler runs in transaction mode, which is why the migration lock is
+transaction-scoped (decision 13). Running the suites on Postgres found four portability fixes, listed in
 [architecture.md](architecture.md#data-model). The setup is in [operations.md](../operator/operations.md).
 
 ## 22. One React app for every width
@@ -295,6 +301,9 @@ Linux), a GitHub Release, and a cask pushed to `bzzzzzz/homebrew-tap`.
 versioned names; shipping the server binary too, which stays Docker-only.
 
 **Consequences.** A published release's assets are never replaced: a bad release is fixed by a new patch version.
+GitHub enforces it (immutable releases), and each archive carries a build provenance attestation that the install
+commands check against the release workflow run from a `v*` tag, which only the owner can create. So writing to the
+repository isn't enough to change what an install gets.
 The tap needs a write deploy key, kept as a secret ([operations.md](../operator/operations.md#releasing-the-cli-and-the-server)).
 Release builds use no cache, so they take a few minutes longer.
 
@@ -398,8 +407,13 @@ account by choosing its address.
 
 **Consequences.** A person with both a local account and a provider account can't merge them yet; they sign in with
 the one that exists, and a provider user has no password. Changing the configured issuer makes everyone known at the
-old one new at the new one, and their emails then clash with their own accounts. The identity table keys on the issuer
-string, so it must be kept exactly as the provider names itself ([architecture.md](architecture.md#authentication-and-authorization)
+old one new at the new one, and their emails then clash with their own accounts. A local account whose address was
+never confirmed, such as one someone registered under another person's address, blocks that person's provider sign-in
+too, until an operator frees the address (`upheap-server user free-address`). We kept the refusal there rather than
+hand the address to the provider sign-in: that would trust the provider's "verified" again, and an operator's look
+costs little. Only an unconfirmed address can be freed, since a confirmed one was proven by its owner. An account
+made while the server had no mail counts as confirmed, so on such a server it can't be freed and keeps blocking the
+provider sign-in for its address; the operator settles it with whoever holds the account. The identity table keys on the issuer string, so it must be kept exactly as the provider names itself ([architecture.md](architecture.md#authentication-and-authorization)
 §3).
 
 ## 39. Machines without a browser sign in with a personal token, not a device code
@@ -665,3 +679,194 @@ the first or leaves the person to split their attention by hand.
 **Consequences.** The top of every heap gets attention, and one number moves a heap. It assumes scores from
 different heaps can be compared as they are, which holds while heaps keep similar factor weights. A heap with
 unusual weights or many custom parameters sits higher or lower than it should, and its priority is the correction.
+
+## 53. Heaps form a tree of groups; each keeps its own list
+
+**Context.** A project grows out of a heap, or a note becomes a heap, and related heaps have nowhere to sit together.
+
+**Decision.** A heap can sit under another heap of the same team, at any depth. The tree only groups heaps and
+navigates between them: each heap keeps its own ranking, tags, parameters and list.
+
+**Instead of.** A parent that ranks its descendants' items, a roll-up of the whole subtree; or a hierarchy of items,
+which §36 rejected for the same reason.
+
+**Consequences.** A roll-up mixes heaps with different weights, tags and parameters into one order that no policy
+describes. With a tree that only groups, nothing about ranking changes, and a heap moves under another without
+touching its items. (56 adds a merge of the direct children's items that each person can choose to see.)
+
+## 54. A document comment is anchored to a block by a key made from a hash of its text
+
+**Context.** A document is published in versions and reviewed passage by passage, so a comment must say where it is, and
+the agent that wrote the document reads it back by that place.
+
+**Decision.** A block of a version has a key, a hash of its text, stored when the version is published. A comment
+names a version and a block key. A block whose text didn't change has the same key in the next version, so its comments
+show there; an edited block has a new key, and its comments stay on the version they were made on, listed apart.
+
+**Instead of.** Anchors to words or a selection, keys the agent writes into the Markdown, or matching an edited block to
+its predecessor by similarity so that comments follow it.
+
+**Consequences.** Nothing guesses where a comment went, and a comment's anchor never moves, even if the Markdown parser
+changes (the blocks' places are stored too). An edit to a block leaves its comments behind on the earlier version, to be
+read there. Stored anchors depend on the hash and the key's form, so changing either means keeping both.
+
+## 55. A document's images are stored in the database, by item and hash of their bytes
+
+**Context.** Documents carry images (mockups, screenshots), and the server runs on hosts with no lasting disk.
+
+**Decision.** An image is uploaded to an item and stored in the database, named by the SHA-256 of its bytes. A
+document's source names it `image:<sha256>`. The operator limits an image's size and how many a version names.
+
+**Instead of.** Files on the server's disk or in an object store; images sent inside the version's request, or named
+per version.
+
+**Consequences.** One backup holds everything, and it works on every host the server runs on today. The limits keep
+the database's size sane. An unchanged image keeps its block's key across versions, and a source read back with
+`doc show` publishes again with no upload. Moving the bytes to a disk or an object store later is a migration of every
+stored image. Uploads no version names stay until the operator removes them with the command.
+
+## 56. A heap's list can include its direct children's items, by each person's choice
+
+**Context.** Since 53, related heaps sit in a tree. Seeing what's next across a project and the heaps under it means
+opening each one, or using the list across all heaps, which mixes in every other heap too.
+
+**Decision.** A field of the list view adds the items of a heap's active direct children to its list, merged by the
+rule of 52: score in its own heap times the person's heap priority. It is off unless the person chooses it in a
+view; nothing is stored per person. The tree itself still only groups, and each heap keeps its own ranking.
+
+**Instead of.** A parent that always ranks its subtree, which 53 rejected; or a heap setting that turns the merge on
+for everyone in the heap.
+
+**Consequences.** The merge takes on 52's assumption that scores compare across heaps, with the person's heap
+priorities as the correction, and no new ranking rule. A filter on the parent's own tag or parameter matches nothing
+in the children. Heaps further down are left out.
+
+## 57. HTML blocks run in an opaque-origin sandbox on the same host, not on a separate origin
+
+**Context.** Agents write mockups and widgets as HTML, and teammates need to use them in the document, with hover, tabs
+and a phone's width. What an agent writes must never act as the reader, and a script in it must not send data out: it
+can over WebRTC, and no CSP directive or sandbox flag stops that in any browser tested (Chromium, WebKit).
+
+**Decision.** An `html` fence is served from its own API address with `Content-Security-Policy: sandbox allow-scripts`
+and no loads but `data:` images, and the document page frames it in `<iframe sandbox="allow-scripts">`. The page has an
+opaque origin: no cookies or storage, no calls as the reader, no reach into the app. The block's own scripts don't
+run: the policy allows only Upheap's height script, by its hash. Interaction comes from CSS only (`:hover`,
+`:checked`, `<details>`).
+
+**Instead of.** A separate origin that the operator sets up, which is stronger against browser bugs and side channels,
+but every operator would need a second DNS name and certificate. `srcdoc`, which has no policy of its own. Serving the
+block's address to a tab as well, which would let the block navigate the tab to any site with what the reader typed:
+the address answers frames only, and the full-width view is a page of the app that frames it.
+
+**Consequences.** Isolation rests on the browser's sandbox and CSP, with no second line of defence behind a flaw in
+either. Mockups lose JavaScript interactivity. Nothing to set up, except that a reverse proxy leaves `/api/v1/` headers
+alone. If scripts are ever wanted back, a separate origin is the answer, with a way to stop WebRTC; moving to it changes
+only the address the frame loads.
+
+## 58. Every team has one root heap, marked by having no parent
+
+**Context.** A team could have many top-level heaps, and a new team had none, so nothing was the team's one home heap or
+the one parent of its tree.
+
+**Decision.** Every team has exactly one root heap: its only heap with no parent, named after the team (a personal
+team's is "Personal"), with the team's slug where it is free, and every other heap sits under it. The service keeps it
+one: `create_team` makes the root, no write clears a heap's parent, and the root can't be renamed or archived on its
+own.
+
+**Instead of.** A `teams.root_heap_id`, or a flag column on heaps.
+
+**Consequences.** There is no circular reference between teams and heaps, and one fact lives in one place. Because no
+heap but the root lacks a parent, "no parent" is exact. A partial unique index for one root per team isn't portable
+across SQLite, MySQL and Postgres, so the service keeps it, and an older server run on the migrated data could make
+top-level heaps again with nothing to repair them.
+
+## 59. An agent is named by its host, and falls back to the default set
+
+**Context.** One person runs loops on several hosts and wants each to take work from its own heaps. Until now a
+person's agent was every run under their sign-in, with one set of heaps.
+
+**Decision.** There is one agent per person and name, the host name the CLI sends, made by its first claim. An agent
+with no own heaps takes work from the person's default set. Turns are still held by the person: any agent whose
+working set reaches the heap may take it.
+
+**Instead of.** One shared set per person, as before; or nothing until a heap is assigned to an agent.
+
+**Consequences.** Existing loops keep working with no name and no setup. A send checks the person's reach (the default
+set and every agent's own heaps), not one agent.
+
+## 60. The owner's pull requests merge and deploy once CI passes, with no review
+
+**Context.** One person builds Upheap, often through coding agents that work under that person's GitHub login. Branch
+protection on `main` requires CI but no approving review, and the auto-merge workflow turns auto-merge on for every
+ready pull request the owner opens from a branch of this repository. A merge to `main` deploys to production, where
+the server holds the database, and changes the plugin's skills, which every plugin user's Claude Code fetches from
+`main` and runs with that user's own shell and credentials. So a pull request an agent opens or marks ready under the
+owner's login reaches production and every plugin user without a person reading it.
+
+**Decision.** Keep it that way: the owner's pull requests, including the ones an agent opens, merge and deploy once CI
+passes, with no review required. The reason is speed on a one-person project: a required review would put the owner
+in front of every merge, where most changes are small and already checked by CI.
+
+**Instead of.** A label the owner applies by hand before auto-merge turns on; a required approval from a second
+account or an approvals bot; or auto-merge with the plugin, release, packaging and lockfile paths left out.
+
+**Consequences.** Production and every plugin user get a change nobody read, and CI runs code the pull request
+controls, so a passing CI only proves that what the pull request chose to run passed. What still guards a merge: the
+token that enables auto-merge can't merge a change to a workflow file, so those are merged by hand; every required
+check must pass; and a pull request that changes the root `Cargo.toml` or `Cargo.lock` runs the MySQL and Postgres
+suites too, so a database driver bump can't merge on SQLite alone (narrowing decision 12). Serving the plugin from a
+release instead of `main` would take plugin users out of this path. Revisit this when a second person works on the
+repository, or when agents run with less supervision than they do now.
+
+## 61. A run's knowledge is reviewed on the person's machine, after the run
+
+**Context.** What a run learned, and the wrong turns it took, are worth keeping as tasks. Upheap runs no model, and
+a run's transcript never leaves the person's machine, so the server can't read it.
+
+**Decision.** The review is a second pass of the person's own tool, started by `work run` after the run ends. It
+writes through a grant tied to the ended run: once, within an hour of the run's end, items only, for 30 minutes.
+
+**Instead of.** The server reading logs, which it doesn't have; a review run as its own turn on the server; or only
+the working agent noting what it learned, which is lost when a run fails and admits no wrong turns.
+
+**Consequences.** Reviews happen only where `work run` runs. A review's cost is the person's, recorded on the run.
+Heap contexts stay admin-only, so the review proposes changes to them as tasks; repository knowledge becomes a docs
+pull request only under `--root`, where the loop gives the review worktrees of the item's clones, and a task
+otherwise.
+
+## 62. Scheduled work runs from one tick a scheduler calls
+
+**Context.** Syncing with Jira needs work between requests, and Cloud Run pauses the CPU between them (decision 20), so
+the only trigger there is Cloud Scheduler calling an endpoint. The server has to run on a plain host too, where a
+timer is the natural trigger.
+
+**Decision.** One endpoint, `POST /internal/tick`, runs every job of a list the server owns, and an optional timer in
+the server calls the same function. Each job is taken with a lease on its row in `tick_jobs`, so two ticks never run
+a job twice, and a job that wants to run less often than the tick decides that itself.
+
+**Instead of.** A scheduler job and an endpoint for each task, which puts the list of tasks and their cadence in the
+operator's cloud project, where adding a task needs a deploy and a gcloud command; or doing the work during requests,
+which makes a person's request pay for it and runs nothing when nobody is using the server.
+
+**Consequences.** The operator sets up one scheduler job, and without it no scheduled work runs. The cadence of every
+job is at most the tick's. A job killed midway is taken again once its lease, its time budget and a minute, ends.
+
+## 63. The Jira sync runs on the server from an outbox, with one Jira account from a deployment secret
+
+**Context.** A heap can be mirrored into a Jira epic so colleagues see the work and its progress there. Something
+has to hold the Jira credentials, notice every change to an item, and call Jira, and Jira can be slow or down.
+
+**Decision.** The server does it. Every audit entry about an item in a linked heap marks the item in an outbox,
+inside the same transaction, from the one function that writes audit entries, so no use case can forget to. The
+tick's Jira job pushes the marked items: it makes or edits the issue, moves its status by category, and deletes the
+mark if nothing changed it meanwhile. The credentials are one Jira account's email and API token from the
+deployment's secrets, and one configured person, the Jira owner, is the only one who can link.
+
+**Instead of.** A sync run by the CLI on the person's machine, which stops when the laptop closes and can't be seen by
+the heap's other members. A token each person sends for the server to store and encrypt, which puts a secret in the
+database and needs a key to manage. Calling Jira during the request, which makes a request wait on Jira, fails an
+Upheap write when Jira is down, and can't be trusted on Cloud Run, which pauses the CPU once a response is sent.
+
+**Consequences.** A change reaches Jira within a tick, never during the request, and a change the transaction rolls
+back is never sent. One Jira account and one owner per server; a redeploy changes the token. A pass runs once at a
+time, so the push needs no lock of its own.

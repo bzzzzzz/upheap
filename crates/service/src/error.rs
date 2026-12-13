@@ -1,8 +1,10 @@
 use domain::comment::CommentError;
 use domain::email_change::EmailChangeLinkError;
-use domain::handle::Handle;
+use domain::handle::{Handle, ItemKey};
+use domain::heap::{Heap, HeapParentError, MAX_TEAM_HEAPS};
 use domain::invite_link::InviteLinkError;
 use domain::item::ItemError;
+use domain::item::MAX_HEAP_OPEN_ITEMS;
 use domain::oauth::{AuthorizationError, GrantError, RevokeReason};
 use domain::parameter::ParameterError;
 use domain::password_reset::ResetLinkError;
@@ -13,10 +15,14 @@ use domain::run::{NotReached, RunError};
 use domain::step::StepError;
 use domain::team::TeamError;
 use domain::turn::TurnError;
+use domain::user::User;
 use domain::validation::Field;
-use domain::{Duration, HeapId, ItemId, OptionId, ParameterId, SavedViewId, TagId, UserId, ValidationError, Version};
+use domain::{
+    Duration, HeapId, ItemId, OptionId, ParameterId, SavedViewId, TagId, Timestamp, UserId, ValidationError, Version,
+};
 use store::StoreError;
 
+use crate::oidc::OidcRefusal;
 use crate::parameters::ParameterMergeReach;
 use crate::tags::MergeReach;
 
@@ -41,13 +47,29 @@ pub enum ServiceError {
     /// The identity provider turned the person's access off over SCIM, so no sign-in opens a session for them.
     #[error("the account is deactivated")]
     AccountDeactivated,
-    /// An operator turned the local account off, so no sign-in opens a session for the person. A code of its own beside
+    /// An operator turned the account off, so no sign-in opens a session for the person. A code of its own beside
     /// [`ServiceError::AccountDeactivated`], so the web app can say who turned it off.
     #[error("the account is turned off")]
     AccountTurnedOff,
-    /// An operator action on an account whose state the sign-in provider owns.
+    /// The ID token a sign-on proxy forwarded isn't good: bad signature, issuer, audience, time or subject claim.
+    #[error("the sign-on proxy's ID token is not valid")]
+    ProxyAuthInvalid,
+    /// The sign-on proxy's issuer can't be reached for the keys that tell a token good or bad.
+    #[error("the sign-on proxy's issuer is unavailable; try again shortly")]
+    ProxyIssuerUnavailable,
+    /// A good ID token from the sign-on proxy whose subject has no account yet: the person picks a username.
+    #[error("no account for this sign-on yet")]
+    ProxyAccountNeeded,
+    /// The sign-on proxy's token can't make a new account, for the reason given.
+    #[error("the sign-on can't make an account: {}", .0.code())]
+    ProxySignInRefused(OidcRefusal),
+    /// An operator action on an account whose state the sign-in provider owns, or a password for such an account,
+    /// which has none in Upheap.
     #[error("the account is managed by the sign-in provider")]
     AccountProviderManaged,
+    /// An operator freeing the address of an account whose address is confirmed: whoever confirmed it owns it.
+    #[error("the address is confirmed, so it can't be freed")]
+    AddressConfirmed,
     /// An operator turning off their own account, which would lock them out.
     #[error("an operator can't turn off their own account")]
     OwnAccount,
@@ -69,6 +91,9 @@ pub enum ServiceError {
     /// The account used up its address changes for now, which each mail a link.
     #[error("too many address changes for this account; try again in {}", in_minutes(*retry_after))]
     TooManyAddressChanges { retry_after: Duration },
+    /// Too many password hashes or diffs are running; try again.
+    #[error("the server is busy; try again shortly")]
+    Busy { retry_after: Duration },
     #[error("an account with this email already exists")]
     EmailTaken,
     /// Another user or team has the username or team slug, or another heap of the team has the heap slug. `hint` is
@@ -88,6 +113,61 @@ pub enum ServiceError {
     PasswordSignInOff { label: String },
     #[error("heap {heap_id} is archived")]
     HeapArchived { heap_id: HeapId },
+    /// A send, or a request for changes, in a heap the sender's agent doesn't take work from.
+    #[error("your agent doesn't take work from heap {heap_id}")]
+    HeapNotAgents { heap_id: HeapId },
+    /// A write to an item whose open turn another person opened: it is theirs until the turn ends.
+    #[error("{}'s agent has this item", .holder.display_name.as_str())]
+    ItemHeld { key: ItemKey, holder: Box<User> },
+    /// A send, or a request for changes, with a `changed_at` older than someone else's change to the item. The message
+    /// is the newest such change, and how many more there were; `changed_at` is the item's newest entry now.
+    #[error("{title}")]
+    ItemChanged { title: String, changed_at: Timestamp },
+    /// The heap asked to be a parent can't be one.
+    #[error(transparent)]
+    HeapParent(#[from] HeapParentError),
+    /// Publishing a document on an item that has the most documents it may.
+    #[error("an item can have at most {} documents", domain::document::MAX_DOCUMENTS)]
+    TooManyDocuments,
+    /// Publishing a version of a document that has the most versions it may.
+    #[error("a document can have at most {} versions", domain::document::MAX_VERSIONS)]
+    TooManyVersions,
+    /// Uploading a new image to an item that stores the most images it may.
+    #[error("an item can hold at most {max} images")]
+    TooManyItemImages { max: u32 },
+    /// Uploading a new image that would take an item's images past the most bytes they may take together.
+    #[error("an item's images can take at most {max_bytes} bytes together")]
+    ItemImagesTooLarge { max_bytes: u64 },
+    /// Making a personal token for a user who has the most live ones they may.
+    #[error("you have {max} live personal tokens, the most you can have; revoke one first")]
+    TooManyPersonalTokens { max: u64 },
+    /// Naming a new agent (or bringing a removed one back) for a user who has the most live agents they may.
+    #[error("you have {max} agents, the most you can have; remove one first")]
+    TooManyAgents { max: usize },
+    /// Making a personal token that never expires for a provider account, whose tokens must expire.
+    #[error("A provider account's token must expire: pick 30 days, 90 days or 1 year.")]
+    TokenExpiryNotOffered,
+    /// Making a heap in a team that has the most heaps it may.
+    #[error("a team may have at most {} heaps", MAX_TEAM_HEAPS)]
+    TooManyHeaps,
+    /// Adding, reopening or moving an item into a heap that has the most non-closed items it may.
+    #[error(
+        "a heap may hold at most {} items that aren't closed; close some first",
+        MAX_HEAP_OPEN_ITEMS
+    )]
+    HeapFull,
+    /// Archiving a heap without the request saying its active descendants go with it; `heaps` are those, in the
+    /// order of the walk below the heap.
+    #[error("This heap has heaps under it; archive them with it or move them first")]
+    HeapHasDescendants { heaps: Vec<Heap> },
+    /// Renaming or archiving a team's root heap, which follows the team.
+    #[error(
+        "The team's root heap follows the team: it can't be renamed or archived on its own; rename the team instead"
+    )]
+    RootHeapFixed,
+    /// Unarchiving a heap whose parent is still archived.
+    #[error("The heap this one is under is archived; unarchive that one first")]
+    HeapParentArchived,
     #[error("this changed since you loaded it (version {} expected, {} current)", expected.get(), current.get())]
     VersionConflict { expected: Version, current: Version },
     #[error(transparent)]
@@ -166,6 +246,12 @@ pub enum ServiceError {
     /// The user to add to a team doesn't exist.
     #[error("there is no user {user_id}")]
     UserNotFound { user_id: UserId },
+    /// The user to add to a team hasn't confirmed their address.
+    #[error("user {user_id} hasn't confirmed their address")]
+    UserUnconfirmed { user_id: UserId },
+    /// The user to add to a team can't be added to it. The message doesn't say why.
+    #[error("user {user_id} can't be added to the team")]
+    UserNotAddable { user_id: UserId },
     /// An archived saved view can't be changed.
     #[error("saved view {view_id} is archived")]
     SavedViewArchived { view_id: SavedViewId },
@@ -201,6 +287,23 @@ pub enum ServiceError {
     RandomSource(String),
     #[error("password hashing failed: {0}")]
     PasswordHashing(String),
+    #[error("a blocking task failed: {0}")]
+    BlockingTask(String),
+    /// The epic to link a heap to isn't there for the server's Jira account.
+    #[error("Jira has no issue {key}, or the account can't see it")]
+    JiraEpicNotFound { key: String },
+    /// The issue to link a heap to isn't an epic.
+    #[error("{key} is a {issue_type}, not an epic")]
+    JiraNotAnEpic { key: String, issue_type: String },
+    /// Jira can't be asked, or refused. The message is Jira's error with its causes, never the token.
+    #[error("{message}")]
+    JiraUnavailable { message: String },
+    /// The heap has no Jira epic linked, for an unlink or a sync.
+    #[error("The heap isn't linked to a Jira epic")]
+    JiraNotLinked,
+    /// A sync asked for while the Jira job's lease is held.
+    #[error("A sync is running already; try again in a minute")]
+    JiraSyncRunning,
     #[error("storage failed")]
     Store(#[from] StoreError),
 }

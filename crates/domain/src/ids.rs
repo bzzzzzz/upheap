@@ -74,13 +74,18 @@ id_type!(ItemId);
 id_type!(StepId);
 id_type!(QuestionId);
 id_type!(CommentId);
+id_type!(DocumentId);
+id_type!(DocumentVersionId);
+id_type!(DocumentCommentId);
 id_type!(TurnId);
 id_type!(RunId);
+id_type!(AgentId);
 id_type!(TagId);
 id_type!(SavedViewId);
 id_type!(InviteLinkId);
 id_type!(ParameterId);
 id_type!(OptionId);
+id_type!(NotificationId);
 id_type!(
     /// A personal token (`domain::personal_token`).
     PersonalTokenId
@@ -97,13 +102,15 @@ mod tests {
     use crate::audit::{AuditAction, AuditField, EntityType};
     use crate::invite_link::InviteLinkState;
     use crate::item::{Kind, Need, Size, Stage, StateKind};
-    use crate::list_view::{BlockedLayout, RemindersMode, StateMode};
+    use crate::list_view::{BlockedLayout, ChildrenMode, RemindersMode, StateMode};
+    use crate::notification::NotificationKind;
     use crate::question::{QuestionKind, QuestionState};
     use crate::run::{RunEnd, RunReached};
     use crate::step::StepState;
     use crate::tag::TagColor;
     use crate::team::Role;
     use crate::turn::{Goal, Reach, TakeBackWhy, TurnEnd, TurnSource};
+    use crate::user::ItemOpening;
 
     /// Pins an enum's codes, written out here, in order: a new variant, a changed code or a reorder fails. Every
     /// value must also read back from its code.
@@ -129,6 +136,7 @@ mod tests {
                 "member_role_changed",
                 "member_removed",
                 "member_left",
+                "team_add_block_lifted",
                 "member_joined",
                 "group_member_added",
                 "group_member_removed",
@@ -137,8 +145,13 @@ mod tests {
                 "heap_context_updated",
                 "heap_archived",
                 "heap_unarchived",
+                "heap_parent_changed",
                 "heap_priority_changed",
                 "default_heap_changed",
+                "item_opening_changed",
+                "agent_heap_added",
+                "agent_heap_removed",
+                "agent_removed",
                 "item_created",
                 "item_updated",
                 "item_moved",
@@ -150,6 +163,8 @@ mod tests {
                 "reply_changed",
                 "question_withdrawn",
                 "comment_added",
+                "document_published",
+                "document_comment_added",
                 "turn_opened",
                 "turn_taken_back",
                 "turn_reached",
@@ -176,11 +191,14 @@ mod tests {
                 "password_reset",
                 "account_deactivated",
                 "account_reactivated",
+                "account_sign_ins_ended",
                 "email_change_asked",
                 "email_changed",
                 "email_confirmed",
                 "operator_granted",
-                "operator_removed"
+                "operator_removed",
+                "jira_linked",
+                "jira_unlinked"
             ]
         );
         pinned!(
@@ -200,6 +218,8 @@ mod tests {
                 "question_step",
                 "comment",
                 "comment_text",
+                "document",
+                "document_version",
                 "reply",
                 "reply_comment",
                 "reach",
@@ -222,6 +242,7 @@ mod tests {
                 "description",
                 "color",
                 "context",
+                "links",
                 "state",
                 "blocked_by",
                 "origin",
@@ -233,6 +254,7 @@ mod tests {
                 "tags",
                 "parameters",
                 "role",
+                "block_adds",
                 "weight",
                 "need_weight",
                 "age_weight",
@@ -261,7 +283,12 @@ mod tests {
                 "merged",
                 "email",
                 "url",
-                "used"
+                "used",
+                "parent",
+                "archived_with",
+                "agent",
+                "item_opening",
+                "jira_epic"
             ]
         );
         pinned!(
@@ -285,11 +312,16 @@ mod tests {
             StateKind,
             ["open", "in_progress", "blocked", "done", "wont_do", "became"]
         );
-        pinned!(QuestionKind, ["question", "request", "review", "done_proposal"]);
+        pinned!(
+            QuestionKind,
+            ["question", "request", "review", "document_review", "done_proposal"]
+        );
+        pinned!(NotificationKind, ["team_added"]);
         pinned!(QuestionState, ["open", "answered", "withdrawn"]);
         pinned!(StateMode, ["pinned", "shown", "hidden"]);
         pinned!(BlockedLayout, ["grouped", "mixed"]);
         pinned!(RemindersMode, ["hidden", "shown"]);
+        pinned!(ChildrenMode, ["off", "direct"]);
         pinned!(
             RunEnd,
             [
@@ -315,12 +347,15 @@ mod tests {
                 "closed",
                 "heap_archived",
                 "moved",
+                "agent_heap_removed",
+                "access_lost",
                 "goal_met",
                 "handed_back"
             ]
         );
         pinned!(StepState, ["open", "ticked", "dropped"]);
         pinned!(Role, ["admin", "member"]);
+        pinned!(ItemOpening, ["pane", "full_screen"]);
         pinned!(
             TagColor,
             ["blue", "sky", "teal", "green", "lime", "rose", "pink", "grey"]

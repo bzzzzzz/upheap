@@ -297,7 +297,7 @@ fn views_resolve_by_name_and_say_when_two_share_it() -> googletest::Result<()> {
 }
 
 #[gtest]
-fn text_matches_title_or_description_ignoring_case() -> googletest::Result<()> {
+fn text_matches_title_ignoring_case() -> googletest::Result<()> {
     let item: ItemDto = serde_json::from_value(json!({
         "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Rotate the staging certs",
         "description": "Before they expire in March", "kind": "note", "stage": "as_written", "stage_choices": [], "state": "open", "blocked_by": null, "need": "expected",
@@ -307,7 +307,7 @@ fn text_matches_title_or_description_ignoring_case() -> googletest::Result<()> {
     }))?;
 
     verify_that!(matches_text(&item, "STAGING"), eq(true))?;
-    verify_that!(matches_text(&item, "march"), eq(true))?;
+    verify_that!(matches_text(&item, "march"), eq(false))?;
     verify_that!(matches_text(&item, "prod"), eq(false))
 }
 
@@ -573,6 +573,37 @@ fn anything_else_names_no_question() {
     }
 }
 
+#[gtest]
+fn a_document_is_named_by_its_item_and_number() -> googletest::Result<()> {
+    verify_that!(
+        DocumentName::parse("k3x9a.d1")?,
+        eq(&DocumentName {
+            item_typed: "k3x9a".to_owned(),
+            item: ItemName::Key("k3x9a".to_owned()),
+            number: 1,
+        })
+    )?;
+    verify_that!(
+        DocumentName::parse("t/h/k3x9a.d12")?,
+        eq(&DocumentName {
+            item_typed: "t/h/k3x9a".to_owned(),
+            item: item_in("t", "h", "k3x9a"),
+            number: 12,
+        })
+    )
+}
+
+#[gtest]
+fn anything_else_names_no_document() {
+    for bad in ["", "k3x9a", "k3x9a.d0", "k3x9a.d", "k3x9a.q1", "k3x9a.D1", ".d1"] {
+        expect_that!(
+            DocumentName::parse(bad),
+            err(matches_pattern!(LookupError::MalformedDocument { .. })),
+            "{bad:?}"
+        );
+    }
+}
+
 fn picks(typed: &[&str], choices: &[&str]) -> Result<Vec<u32>, LookupError> {
     let strings = |texts: &[&str]| texts.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
     match_choices("k3x9a.q2", &strings(typed), &strings(choices))
@@ -628,4 +659,50 @@ fn a_choice_question_needs_a_pick() {
             ..
         }))
     );
+}
+
+/// Heaps of one team: the first has no parent, and each listed after it sits under the first unless `top` says it is
+/// at the top level too.
+fn tree(slugs: &[&str], top: &[&str]) -> googletest::Result<Vec<HeapOverviewDto>> {
+    let first = Uuid::new_v4();
+    let heaps = slugs
+        .iter()
+        .enumerate()
+        .map(|(index, slug)| {
+            let mut heap = heap(slug);
+            if index == 0 {
+                heap["id"] = json!(first);
+            } else if !top.contains(slug) {
+                heap["parent_id"] = json!(first);
+            }
+            heap
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::from_value(json!(heaps))?)
+}
+
+#[gtest]
+fn the_root_heap_is_the_one_heap_with_no_parent() -> googletest::Result<()> {
+    let heaps = tree(&["infra", "ops", "backlog"], &[])?;
+
+    expect_that!(root_heap(&heaps).map(|root| root.heap.slug.as_str()), some(eq("infra")));
+    Ok(())
+}
+
+#[gtest]
+fn several_heaps_with_no_parent_have_no_root_as_from_an_older_server() -> googletest::Result<()> {
+    let heaps = tree(&["infra", "ops"], &["ops"])?;
+
+    expect_that!(root_heap(&heaps), none());
+    expect_that!(root_heap(&[]), none());
+    Ok(())
+}
+
+#[gtest]
+fn team_heaps_are_none_for_a_team_the_caller_isnt_in() -> googletest::Result<()> {
+    let me = me()?;
+
+    expect_that!(team_heaps(&me, "infra").len(), eq(2));
+    expect_that!(team_heaps(&me, "elsewhere").is_empty(), eq(true));
+    Ok(())
 }

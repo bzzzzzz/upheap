@@ -2,7 +2,8 @@
 // imported from `./schema` under their own names.
 import createClient, { type Middleware } from "openapi-fetch";
 
-import type { MergeReach, ParameterMergeReach, paths, Problem } from "./schema";
+import { API_ROOT } from "./address";
+import type { HeapSummary, MergeReach, ParameterMergeReach, paths, Problem } from "./schema";
 
 /** The list view parameters of the ranked list, without `as_of`. */
 export type ListViewQuery = Omit<
@@ -34,6 +35,8 @@ export class ApiProblem extends Error {
   readonly retryAfter: number | undefined;
   /** What making a heap parameter a team parameter would merge, on `parameter_merge_unconfirmed`. */
   readonly parameterMergeReach: ParameterMergeReach | undefined;
+  /** The active heaps under a heap an archive was refused for, on `heap_has_descendants`. */
+  readonly descendants: HeapSummary[] | undefined;
 
   constructor(
     status: number,
@@ -45,6 +48,7 @@ export class ApiProblem extends Error {
     mergeReach?: MergeReach,
     retryAfter?: number,
     parameterMergeReach?: ParameterMergeReach,
+    descendants?: HeapSummary[],
   ) {
     super(message);
     this.status = status;
@@ -55,6 +59,7 @@ export class ApiProblem extends Error {
     this.mergeReach = mergeReach;
     this.retryAfter = retryAfter;
     this.parameterMergeReach = parameterMergeReach;
+    this.descendants = descendants;
   }
 }
 
@@ -119,7 +124,7 @@ const networkProblems: Middleware = {
 };
 
 export const api = createClient<paths>({
-  baseUrl: window.location.origin,
+  baseUrl: API_ROOT,
   credentials: "same-origin",
   // List parameters are comma-separated (`tag=a,b`), as the spec declares with `explode: false`.
   querySerializer: { array: { style: "form", explode: false } },
@@ -156,6 +161,7 @@ function toProblem(error: unknown, response: Response): ApiProblem {
       error.merge_reach ?? undefined,
       retryAfter,
       error.parameter_merge_reach ?? undefined,
+      error.descendants ?? undefined,
     );
   }
   if (isProxyFailure(response)) {
@@ -172,16 +178,35 @@ function toProblem(error: unknown, response: Response): ApiProblem {
 }
 
 /**
- * Whether the request had no live session. By `code`: a wrong password at sign-in is a `401` too
+ * Whether the request had no live session: an ended one, or, behind a sign-on proxy, a request without the proxy's
+ * ID token or with one that doesn't verify. By `code`: a wrong password at sign-in is a `401` too
  * (`invalid_credentials`), and isn't this.
  */
 export function isUnauthenticated(error: unknown): boolean {
+  return (
+    error instanceof ApiProblem &&
+    (isSessionEnded(error) || error.code === "proxy_auth_missing" || error.code === "proxy_auth_invalid")
+  );
+}
+
+/** Whether the request's session ended or was never there (`unauthenticated`), not counting the sign-on proxy's codes. */
+export function isSessionEnded(error: unknown): boolean {
   return error instanceof ApiProblem && error.code === "unauthenticated";
+}
+
+/** Whether the request came through the sign-on proxy from a person who has no account yet (`proxy_account_needed`). */
+export function isAccountNeeded(error: unknown): boolean {
+  return error instanceof ApiProblem && error.code === "proxy_account_needed";
 }
 
 /** Whether the server answered `404`: the team, heap or item isn't there, or isn't the user's. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiProblem && error.status === 404;
+}
+
+/** Whether the server answered `422`: the request was understood, but what it names isn't valid. */
+export function isUnprocessable(error: unknown): boolean {
+  return error instanceof ApiProblem && error.status === 422;
 }
 
 /** The request ID of a failed call, if the server sent one. */

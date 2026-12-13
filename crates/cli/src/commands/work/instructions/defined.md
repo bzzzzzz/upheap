@@ -5,7 +5,7 @@ other commands.
 
 If the item has no context yet (a note as written sent straight to defined), write it first: what it is about and
 why it matters, what is known, what is still open, and where the material lives (files, links, related items). Look
-at the heap's context and at what it points to.
+at the heaps' contexts and at what they point to.
 
 Then look at the context's "Still open" section, when it has one: what could wait when the context was written.
 Settle what you can from the code, the docs and the web, and mark those as assumptions. Ask only what is left, in

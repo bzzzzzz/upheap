@@ -89,6 +89,8 @@ pub enum ScimError {
     InvalidSyntax(&'static str),
     #[error("{0}")]
     NoTarget(&'static str),
+    #[error("{0}")]
+    InvalidPath(&'static str),
     #[error(transparent)]
     Service(#[from] ServiceError),
 }
@@ -112,6 +114,9 @@ impl From<patch::PatchError> for ScimError {
             patch::PatchError::Value(detail) => Self::InvalidValue(detail),
             patch::PatchError::Filter => Self::InvalidFilter,
             patch::PatchError::NoTarget => Self::NoTarget("remove needs a path"),
+            patch::PatchError::Path => {
+                Self::InvalidPath("active is understood only as active, or with the core schema in front")
+            }
         }
     }
 }
@@ -195,6 +200,9 @@ fn parse_user(body: &Value) -> Result<UserInput, ScimError> {
     let active = match map.get("active") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(active)) => *active,
+        // Microsoft Entra sends "True" and "False" unless its tenant URL opts in to booleans.
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("true") => true,
+        Some(Value::String(text)) if text.eq_ignore_ascii_case("false") => false,
         Some(_) => return Err(ScimError::InvalidValue("active must be true or false")),
     };
     Ok(UserInput {
@@ -649,12 +657,31 @@ impl Services {
                 let personal_team = self.lock_personal_team(txn, user_id).await?;
                 if !person.active {
                     let ended_sign_ins = self.end_sign_ins(txn, user_id, None, None, now).await?;
+                    crate::email_change::cancel_address_links(txn, user_id, now).await?;
                     tracing::info!(%user_id, ended_sign_ins, "ended the sign-ins of a person the provider deactivated");
                     if !off_before {
+                        self.release_lost_access(
+                            txn,
+                            user_id,
+                            None,
+                            Principal {
+                                user_id,
+                                run: None,
+                                review: None,
+                                source: None,
+                            },
+                            now,
+                        )
+                        .await?;
                         let diff = json!({ AuditField::EndedSignIns.code(): ended_sign_ins });
                         self.record_account_change(
                             txn,
-                            Principal { user_id, run: None },
+                            Principal {
+                                user_id,
+                                run: None,
+                                review: None,
+                                source: None,
+                            },
                             user_id,
                             personal_team,
                             AuditAction::AccountDeactivated,
@@ -666,7 +693,12 @@ impl Services {
                 } else if off_before {
                     self.record_account_change(
                         txn,
-                        Principal { user_id, run: None },
+                        Principal {
+                            user_id,
+                            run: None,
+                            review: None,
+                            source: None,
+                        },
                         user_id,
                         personal_team,
                         AuditAction::AccountReactivated,
@@ -784,10 +816,10 @@ impl Services {
 
     /// The account whose identity at the configured provider has `subject`.
     async fn linked_user(&self, db: &impl ConnectionTrait, subject: &str) -> Result<Option<UserId>, ServiceError> {
-        let Some(oidc) = &self.settings.oidc else {
+        let Some(issuer) = self.identity_issuer() else {
             return Ok(None);
         };
-        Ok(store::identities::find_identity_user(db, oidc.issuer(), subject).await?)
+        Ok(store::identities::find_identity_user(db, issuer, subject).await?)
     }
 
     /// The mapped teams that are pushed: every one of the team's groups is the display name or external ID of a
@@ -888,10 +920,10 @@ impl Services {
             tracing::info!(%user_id, "sign-in refused: an operator turned the account off");
             return Err(ServiceError::AccountTurnedOff);
         }
-        let (Some(_), Some(oidc)) = (&self.settings.scim, &self.settings.oidc) else {
+        let (Some(_), Some(issuer)) = (&self.settings.scim, self.identity_issuer()) else {
             return Ok(());
         };
-        let Some(subject) = store::identities::find_identity_subject(db, oidc.issuer(), user_id).await? else {
+        let Some(subject) = store::identities::find_identity_subject(db, issuer, user_id).await? else {
             return Ok(());
         };
         if self.is_scim_inactive(db, &subject).await? {

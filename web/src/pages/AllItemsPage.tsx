@@ -7,8 +7,8 @@ import type { AcrossHeapsItem, AcrossHeapsList, RankedList } from "../api/schema
 import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
-import { focusFirstRow, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
-import { ItemPane, useFullScreenShown } from "../components/ItemPane";
+import { focusFirstRow, type HeapLabel, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
+import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { FilterChips, ListControls, type Panel, type TeamScope } from "../components/ListControls";
 import { useListSearch } from "../components/listSearch";
 import {
@@ -101,9 +101,10 @@ export function AllItemsPage({
     // A team's tags and parameters' options mean nothing in another team's list.
     onChange: (slug) => onViewChange({ ...view, team: slug, tag: undefined, param: undefined }),
   };
-  const heapLabel = (row: AcrossHeapsItem) => {
-    const team = manyTeams && !chosen ? titleTeam(me, heapOf(row)) : undefined;
-    return team ? `${row.heap.name} · ${team}` : row.heap.name;
+  const heapLabel = (row: AcrossHeapsItem): HeapLabel => {
+    const heap = heapOf(row);
+    const team = manyTeams && !chosen ? titleTeam(me, heap) : undefined;
+    return { text: team ? `${row.heap.name} · ${team}` : row.heap.name, heap };
   };
 
   const data = list.data;
@@ -240,6 +241,13 @@ export function AllItemsPage({
                   Showing the {listed} most important of {data.count}.
                 </p>
               )}
+
+              {data.heaps_left_out > 0 && (
+                <p className="mt-6 text-[13px] text-muted">
+                  {data.heaps_left_out === 1 ? "1 heap isn't" : `${data.heaps_left_out} heaps aren't`} in this list.
+                  {!view.team && " Pick a team to see theirs."}
+                </p>
+              )}
             </>
           )}
         </main>
@@ -265,12 +273,13 @@ function AcrossRow({
   selected: boolean;
   itemOpen: boolean;
   compact: boolean;
-  heapLabel: string;
+  heapLabel: HeapLabel;
 }) {
   const heapRef = heapOf(row);
   const changeState = useChangeState(heapRef, undefined);
   const agentConfirm = useConfirmAgentStateChange(changeState.run);
   const item = addressOf(row);
+  const opensFull = useOpensFullScreen();
   return (
     <>
       <ItemRow
@@ -280,7 +289,7 @@ function AcrossRow({
         itemOpen={itemOpen}
         compact={compact}
         heapLabel={heapLabel}
-        link={{ to: "/all", search: (prev) => ({ ...prev, item }) }}
+        link={{ to: "/all", search: (prev) => ({ ...prev, item, ...(opensFull && { full: 1 as const }) }) }}
         onChangeState={agentConfirm.onChangeState}
       />
       {agentConfirm.confirm}

@@ -15,6 +15,11 @@ request.
 
 `status` and `do-next` take a heap (`/upheap:status bzzzz/personal`) or `all`.
 
+These skills run in your own session, where you see what Claude does. An agent loop (`upheap work run`) runs Claude
+with nobody watching, on text your team wrote: read
+[What a run can reach, and who can steer it](agents.md#what-a-run-can-reach-and-who-can-steer-it) before you start
+one.
+
 ```
 /plugin marketplace add bzzzzzz/upheap
 /plugin install upheap@upheap

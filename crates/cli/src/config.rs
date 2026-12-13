@@ -2,11 +2,14 @@
 //! combine into the server and heap a command uses: a flag beats `UPHEAP_SERVER` and `UPHEAP_HEAP`, which beat the
 //! file.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+
+use crate::client::ClientIdentity;
 
 /// `config.toml` in the CLI's config directory: what `upheap auth login --server` and `upheap heap use` write.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +21,57 @@ pub struct ConfigFile {
     /// The default heap, as `team/heap`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heap: Option<String>,
+    /// How to sign in to a server behind a sign-on proxy, by [`server_key`]. A server with a table here is signed in
+    /// to at its identity provider, and one without at the server itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: BTreeMap<String, ServerSettings>,
+}
+
+/// One server's identity provider sign-in, as `upheap auth login` found out and wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    /// The identity provider's issuer URL.
+    pub provider_issuer: String,
+    /// The CLI's public client ID at the provider.
+    pub provider_client_id: String,
+    /// The request header the ID token goes in.
+    pub id_token_header: String,
+    /// The request header the access token goes in, when the proxy wants it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_token_header: Option<String>,
+    /// The scopes asked for, separated by spaces.
+    pub scopes: String,
+    /// The client certificate presented to the server, a PEM file, for a proxy that demands mutual TLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<PathBuf>,
+    /// Its private key, a PEM file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<PathBuf>,
+    /// Whether requests to the identity provider present the certificate too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_cert_for_provider: bool,
+    /// The hosts, other than the issuer's, that the provider's endpoints were on at sign-in, such as a token endpoint
+    /// on another domain. Later requests to an endpoint on any other host are refused. Empty when all were on the
+    /// issuer's host, and then not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_hosts: Vec<String>,
+}
+
+impl ServerSettings {
+    /// The certificate and key requests to the server present, when there are both.
+    pub fn client_identity(&self) -> Option<ClientIdentity> {
+        Some(ClientIdentity {
+            cert: self.client_cert.clone()?,
+            key: self.client_key.clone()?,
+        })
+    }
+
+    /// The certificate and key requests to the identity provider present: the server's, when the provider wants it
+    /// too.
+    pub fn provider_client_identity(&self) -> Option<ClientIdentity> {
+        self.client_cert_for_provider.then(|| self.client_identity()).flatten()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,7 +132,7 @@ pub async fn update_config<T: Send + 'static>(
 fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -> Result<T, ConfigError> {
     let lock_path = dir.join("config.lock");
     let lock = || -> std::io::Result<std::fs::File> {
-        std::fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
         let file = std::fs::File::options()
             .create(true)
             .truncate(false)
@@ -95,8 +149,8 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
     let changed = change(&mut config);
     let path = dir.join(CONFIG_FILE);
     let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
-        // Two plain strings always serialize.
+        create_private_dir(dir)?;
+        // Plain strings and tables of them always serialize.
         let text = toml::to_string(&config).map_err(std::io::Error::other)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         std::io::Write::write_all(&mut file, text.as_bytes())?;
@@ -111,6 +165,32 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
 }
 
 const CONFIG_FILE: &str = "config.toml";
+
+/// Makes `dir` and its parents if they aren't there, readable by this user only on Unix. A directory an older version
+/// made with wider permissions is tightened too.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)
+}
+
+/// Opens the log at `path` for appending, making it if it isn't there, readable by this user only on Unix. A log an
+/// older version made with wider permissions is tightened too.
+pub fn open_private_log(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(file)
+}
 
 /// Why the command line, environment and config file don't say what a command needs. These are checked before any
 /// request.
@@ -264,6 +344,7 @@ mod tests {
         let config = ConfigFile {
             server: Some("https://example.test".to_owned()),
             heap: Some("team/heap".to_owned()),
+            servers: BTreeMap::new(),
         };
         update_config_now(&dir.path().join("nested"), |file| *file = config.clone())?;
         verify_that!(load_config(&dir.path().join("nested"))?, eq(&config))
@@ -287,8 +368,85 @@ mod tests {
             eq(&ConfigFile {
                 server: Some("https://example.test".to_owned()),
                 heap: Some("team/heap".to_owned()),
+                servers: BTreeMap::new(),
             })
         )
+    }
+
+    #[gtest]
+    fn a_servers_table_round_trips_and_a_file_without_one_still_loads() -> googletest::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let settings = ServerSettings {
+            provider_issuer: "https://sso.example.test/realm".to_owned(),
+            provider_client_id: "upheap-cli".to_owned(),
+            id_token_header: "x-cli-id-token".to_owned(),
+            access_token_header: None,
+            scopes: "openid email".to_owned(),
+            client_cert: Some(PathBuf::from("/etc/upheap/client.pem")),
+            client_key: Some(PathBuf::from("/etc/upheap/client.key")),
+            client_cert_for_provider: true,
+            provider_hosts: Vec::new(),
+        };
+        let plain = ServerSettings {
+            client_cert: None,
+            client_key: None,
+            client_cert_for_provider: false,
+            ..settings.clone()
+        };
+        std::fs::write(dir.path().join(CONFIG_FILE), "server = \"https://example.test\"\n")?;
+        verify_that!(load_config(dir.path())?.servers, is_empty())?;
+
+        update_config_now(dir.path(), |file| {
+            file.servers.insert("https://example.test".to_owned(), settings.clone());
+        })?;
+
+        let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE))?;
+        verify_that!(text, contains_substring("[servers.\"https://example.test\"]"))?;
+        verify_that!(text, not(contains_substring("access_token_header")))?;
+        verify_that!(text, contains_substring("client_cert = \"/etc/upheap/client.pem\""))?;
+        verify_that!(text, contains_substring("client_key = \"/etc/upheap/client.key\""))?;
+        verify_that!(text, contains_substring("client_cert_for_provider = true"))?;
+        verify_that!(
+            load_config(dir.path())?.servers.get("https://example.test"),
+            some(eq(&settings))
+        )?;
+
+        update_config_now(dir.path(), |file| {
+            file.servers.insert("https://example.test".to_owned(), plain.clone());
+        })?;
+
+        let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE))?;
+        verify_that!(text, not(contains_substring("client_cert")))?;
+        verify_that!(text, not(contains_substring("client_key")))?;
+        verify_that!(
+            load_config(dir.path())?.servers.get("https://example.test"),
+            some(eq(&plain))
+        )
+    }
+
+    #[gtest]
+    fn the_provider_gets_the_certificate_only_when_the_setting_says_so() -> googletest::Result<()> {
+        let mut settings = ServerSettings {
+            provider_issuer: "https://sso.example.test/realm".to_owned(),
+            provider_client_id: "upheap-cli".to_owned(),
+            id_token_header: "x-cli-id-token".to_owned(),
+            access_token_header: None,
+            scopes: "openid".to_owned(),
+            client_cert: Some(PathBuf::from("/c.pem")),
+            client_key: Some(PathBuf::from("/k.pem")),
+            client_cert_for_provider: false,
+            provider_hosts: Vec::new(),
+        };
+        let identity = ClientIdentity {
+            cert: PathBuf::from("/c.pem"),
+            key: PathBuf::from("/k.pem"),
+        };
+
+        verify_that!(settings.client_identity(), some(eq(&identity)))?;
+        verify_that!(settings.provider_client_identity(), none())?;
+
+        settings.client_cert_for_provider = true;
+        verify_that!(settings.provider_client_identity(), some(eq(&identity)))
     }
 
     #[gtest]
@@ -314,5 +472,29 @@ mod tests {
             load_config(dir.path()),
             err(matches_pattern!(ConfigError::Parse { .. }))
         )
+    }
+
+    #[cfg(unix)]
+    #[gtest]
+    fn a_new_log_and_directory_are_private_and_older_ones_are_tightened() -> googletest::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.permissions().mode() & 0o777);
+        let root = tempfile::tempdir()?;
+        let nested = root.path().join("a/b");
+        let log = nested.join("upheap.log");
+
+        create_private_dir(&nested)?;
+        open_private_log(&log)?;
+
+        verify_that!(mode(&nested)?, eq(0o700))?;
+        verify_that!(mode(&log)?, eq(0o600))?;
+
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644))?;
+        create_private_dir(&nested)?;
+        open_private_log(&log)?;
+
+        verify_that!(mode(&nested)?, eq(0o700))?;
+        verify_that!(mode(&log)?, eq(0o600))
     }
 }

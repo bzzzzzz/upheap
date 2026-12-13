@@ -21,6 +21,7 @@ use clap::Args;
 use super::common::{is_stale_or_closed, locate_item};
 use crate::client::ApiClient;
 use crate::client::ClientError;
+use crate::client::Credential;
 use crate::client::Fetched;
 use crate::client::NO_QUERY;
 use crate::commands::heap_api::{HeapApi, resolve_heap_handle};
@@ -88,7 +89,7 @@ async fn move_one(args: &MoveArgs, typed: &str, app: &App) -> Result<Moved, CliE
     let target_name = HeapName::parse(&args.to)?;
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
-    let (client, token) = (&client, token.as_str());
+    let (client, token) = (&client, &token);
     let heap = at.heap.resolve(client, token).await?;
     let target = resolve_target(target_name, &heap, client, token).await?;
     let api = HeapApi {
@@ -115,7 +116,7 @@ async fn move_one(args: &MoveArgs, typed: &str, app: &App) -> Result<Moved, CliE
 }
 
 /// The ID of the target heap: the body of a move names the heap by ID, which its path doesn't give.
-async fn target_id(target: &HeapHandle, client: &ApiClient, token: &str) -> Result<uuid::Uuid, CliError> {
+async fn target_id(target: &HeapHandle, client: &ApiClient, token: &Credential) -> Result<uuid::Uuid, CliError> {
     let api = HeapApi {
         client,
         token,
@@ -126,7 +127,7 @@ async fn target_id(target: &HeapHandle, client: &ApiClient, token: &str) -> Resu
 
 /// Moves several items with one request. Everything that doesn't depend on an item is settled first, and every item
 /// is read before any moves, so a failure of either fails the command with nothing moved. Every item is sent, one in
-/// the target heap already too, which the server answers as moved and unchanged, so `--json` lists them all.
+/// the target heap already too, which the server answers as unchanged, so `--json` lists them all.
 async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let target_name = HeapName::parse(&args.to)?;
     let mut located = Vec::new();
@@ -136,7 +137,7 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
     }
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
-    let (client, token) = (&client, token.as_str());
+    let (client, token) = (&client, &token);
     let mut places = Vec::new();
     for (typed, at) in located {
         places.push((typed, at.key, at.heap.resolve(client, token).await?));
@@ -180,20 +181,21 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
     let target_text = target.to_string();
     let mut first_failure = None;
     let mut moved_count = 0;
-    // The server answers both lists in the order of the request, so each item takes the next answer for its ID: an
+    // The server answers each list in the order of the request, so each item takes the next answer for its ID: an
     // item named twice is moved once and refused once, as it was.
     let mut moved = answer.value.moved.iter().peekable();
+    let mut unchanged = answer.value.unchanged.iter().peekable();
     let mut not_moved = answer.value.not_moved.iter().peekable();
     for (before, heap) in &sent {
-        if let Some(after) = moved.next_if(|after| after.id == before.id) {
+        let done = if let Some(after) = moved.next_if(|after| after.id == before.id) {
             moved_count += 1;
-            // A move changes the item, so one the server left as it was is in the heap already, whichever handle
-            // named it.
-            let lines = if after.version == before.version {
-                vec![format!("{} is already in {target_text}.", after.key)]
-            } else {
-                moved_lines(before, after, &target_text)
-            };
+            Some((after, moved_lines(before, after, &target_text)))
+        } else {
+            unchanged
+                .next_if(|after| after.id == before.id)
+                .map(|after| (after, vec![format!("{} is already in {target_text}.", after.key)]))
+        };
+        if let Some((after, lines)) = done {
             match out.mode() {
                 Mode::Json => {}
                 Mode::Quiet => out.line(&after.key)?,
@@ -257,7 +259,7 @@ async fn resolve_target(
     name: HeapName<'_>,
     item_heap: &HeapHandle,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<HeapHandle, CliError> {
     if let HeapName::Bare(slug) = name {
         let me = client.get::<MeDto>(&["me"], NO_QUERY, token).await?;

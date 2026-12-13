@@ -30,7 +30,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`", body = Problem),
+        (status = 409, description = "`heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (an `after` of 0) or `step_not_in_item` (`field` `after`)", body = Problem),
     ))]
 async fn add_step(
@@ -52,7 +52,7 @@ async fn add_step(
         (status = 200, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, description = "No such item, or no step with that number", body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed` or `heap_archived`", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields or `value_unknown` (a `state` the server doesn't know)", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]

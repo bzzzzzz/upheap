@@ -8,7 +8,7 @@
 
 use domain::audit::AuditAction;
 use domain::heap::Heap;
-use domain::item::{Item, ItemError, Kind, Stage, StateKind};
+use domain::item::{Item, ItemError, Kind, Stage};
 use domain::permission::Permission;
 use domain::run::{Run, RunEnd};
 use domain::turn::{
@@ -17,37 +17,46 @@ use domain::turn::{
 use domain::{ItemId, Timestamp, TurnId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
+use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_goal_met, describe_new_turn, describe_reached, describe_redone, describe_retry,
     describe_take_back, describe_withdrawal,
 };
+use crate::audit_log::describe_action;
 use crate::items::{ItemChildren, ItemView, build_item_view};
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
-    /// Sends an item to an agent: opens a turn of `reach` with an optional `line` from the person, going to the
-    /// next stable state, or to the `goal` the person picked (see [`pick_goal`]: a note as written may go straight to
-    /// defined, and opens there when sent all the way). Any member may.
+    /// Sends an item to an agent, `send` being its `reach`, `goal`, `line` and `accept_heap` as [`Self::create_item`]
+    /// takes them: opens a turn of `reach` with an optional `line` from the person, going to the next stable state, or
+    /// to the `goal` the person picked (see [`pick_goal`]: a note as written may go straight to defined, and opens
+    /// there when sent all the way). Any member may.
     ///
     /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::NeedsNoteOrTask`] on a reminder, to come or
-    /// not (it must become a task first), [`TurnError::Blocked`] on a blocked item (it must be unblocked first),
+    /// not (it must become a task first),
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::AlreadyOpen`] when an agent already has
-    /// the item. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
+    /// the item. A blocked item may be sent: the turn opens and waits until the item is unblocked. A heap the sender's agent doesn't take work from fails with [`ServiceError::HeapNotAgents`], or,
+    /// with `accept_heap`, is added to the sender's agent heaps in the same transaction. An item with an open question may be sent: the turn opens, and the item waits as before. A `goal` the
     /// item can't be sent to fails with a validation error on the goal, after those refusals.
+    ///
+    /// With `changed_at`, the time of the newest history entry of the item the sender read, a later entry by someone
+    /// else fails with [`ServiceError::ItemChanged`], after those refusals and before anything is written. Without it
+    /// the send goes on whatever changed.
     pub async fn send_to_agent(
         &self,
         principal: Principal,
         item_id: ItemId,
-        reach: Reach,
-        goal: Option<Goal>,
-        line: Option<TurnLine>,
+        send: (Reach, Option<Goal>, Option<TurnLine>, bool),
+        changed_at: Option<Timestamp>,
     ) -> Result<ItemView, ServiceError> {
+        let (reach, goal, line, accept_heap) = send;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -57,15 +66,15 @@ impl Services {
         if item.kind == Kind::Reminder {
             return Err(TurnError::NeedsNoteOrTask { item_id: item.id }.into());
         }
-        if item.state.kind() == StateKind::Blocked {
-            return Err(TurnError::Blocked { item_id: item.id }.into());
-        }
         if store::turns::find_open_turn_locking(&txn, item.id).await?.is_some() {
             return Err(TurnError::AlreadyOpen { item_id: item.id }.into());
         }
         let goal = pick_goal(&item, reach, goal)?;
+        ensure_unchanged_since(&txn, principal, &item, changed_at).await?;
 
         let now = self.now();
+        self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
+            .await?;
         let turn = Turn::open(
             TurnId::from_uuid(self.new_id(now)),
             &item,
@@ -134,14 +143,17 @@ impl Services {
     }
 
     /// Lets the agents try again at an item whose turn is stuck: the count of failed runs goes back to 0, so the item is
-    /// in the queue again, and `turn_retried` is recorded. Any member may. Fails with [`TurnError::NotStuck`] when the
-    /// item has no open turn or its turn is not stuck, and with [`ServiceError::HeapArchived`] in an archived heap.
+    /// in the queue again, and `turn_retried` is recorded. Any member may. A turn in a heap its holder's agent no longer
+    /// takes work from is taken back instead, by writing its lapsed run (see [`Services::end_lapsed_run`]), and nothing
+    /// is retried. Fails with [`TurnError::NotStuck`] when the item has no open turn or its turn is not stuck, and with
+    /// [`ServiceError::HeapArchived`] in an archived heap.
     pub async fn retry_turn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         let now = self.now();
         let open = store::turns::find_open_turn_locking(&txn, item.id)
@@ -158,21 +170,25 @@ impl Services {
         }
         // A lapsed run counts as failed until it is written, so write it: left unended it would count again after
         // the reset.
+        let mut taken_back = false;
         for run in &lapsed {
-            self.end_lapsed_run(&txn, run, now).await?;
+            taken_back |= self.end_lapsed_run(&txn, &access.heap, run, now).await?;
         }
-        if !store::turns::set_failed_runs(&txn, turn.id, 0).await? {
-            return Err(TurnError::NotStuck { item_id: item.id }.into());
+        // A turn its holder's agent no longer takes work from is taken back by writing its lapse: nothing to retry.
+        if !taken_back {
+            if !store::turns::set_failed_runs(&txn, turn.id, 0).await? {
+                return Err(TurnError::NotStuck { item_id: item.id }.into());
+            }
+            let entry = self.item_audit_entry(
+                &access.heap,
+                principal,
+                AuditAction::TurnRetried,
+                &item,
+                describe_retry(&turn),
+                now,
+            );
+            store::audit::insert_audit_entry(&txn, &entry).await?;
         }
-        let entry = self.item_audit_entry(
-            &access.heap,
-            principal,
-            AuditAction::TurnRetried,
-            &item,
-            describe_retry(&turn),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read_locking(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, &access.membership, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
@@ -182,6 +198,7 @@ impl Services {
             item_id = %item_id,
             user_id = %principal.user_id,
             failed_runs = turn.failed_runs,
+            taken_back,
             "turn retried"
         );
         Ok(view)
@@ -209,14 +226,19 @@ impl Services {
     /// goal with the person's `line`. The kind isn't changed back, and what the agent wrote (context, steps) stays.
     /// `turn_redone` and `turn_opened` are recorded. Any member who may edit items may.
     ///
-    /// Fails with [`ItemError::Closed`] on a closed item, [`TurnError::Blocked`] on a blocked one,
+    /// Fails with [`ItemError::Closed`] on a closed item,
     /// [`ServiceError::HeapArchived`] in an archived heap, and [`TurnError::NothingToRedo`] when the item is a
-    /// reminder, has an open turn, or its latest turn wasn't reached or is redone already.
+    /// reminder, has an open turn, or its latest turn wasn't reached or is redone already. As for
+    /// [`Self::send_to_agent`], a heap the asker's agent doesn't take work from fails with
+    /// [`ServiceError::HeapNotAgents`] unless `accept_heap` adds it. `changed_at` is checked as for
+    /// [`Self::send_to_agent`], after the refusals of the item and its turn.
     pub async fn redo_turn(
         &self,
         principal: Principal,
         item_id: ItemId,
         line: TurnLine,
+        accept_heap: bool,
+        changed_at: Option<Timestamp>,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let found = store::items::find_item(&txn, item_id)
@@ -229,8 +251,11 @@ impl Services {
             RedoError::Item(error) => ServiceError::Item(error),
             RedoError::Turn(error) => ServiceError::Turn(error),
         })?;
+        ensure_unchanged_since(&txn, principal, &item, changed_at).await?;
 
         let now = self.now();
+        self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
+            .await?;
         let earliest = store::runs::find_earliest_run_for_turn_locking(&txn, reached.id).await?;
         let before = item.stage;
         let after = redo_stage(&item, earliest.as_ref());
@@ -387,7 +412,12 @@ impl Services {
         store::audit::insert_audit_entry(txn, &entry).await?;
         self.release_turn_work(txn, heap, principal, turn, TakeBackWhy::GoalMet, now)
             .await?;
-        let next = turn.follow_on(TurnId::from_uuid(self.new_id(now)), item_after, now);
+        // The next stage opens only where the holder's agent takes work.
+        let next = if holder_takes_work_from(txn, turn.opened_by, heap.id).await? {
+            turn.follow_on(TurnId::from_uuid(self.new_id(now)), item_after, now)
+        } else {
+            None
+        };
         if let Some(next) = &next {
             store::turns::insert_turn(txn, next).await?;
             let entry = self.item_audit_entry(
@@ -450,4 +480,49 @@ impl Services {
         }
         Ok(())
     }
+}
+
+/// Refuses with [`ServiceError::ItemChanged`] when `changed_at` is given and someone other than the caller made an
+/// entry about `item` after it, naming the newest such entry and counting the rest. Run it under the heap lock: the
+/// read is a locking one, so it sees what committed while this waited. The one read gets every entry after
+/// `changed_at`, the caller's own included, so the newest of them is the value to repeat with, and a read of its own
+/// couldn't be stale.
+async fn ensure_unchanged_since(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    item: &Item,
+    changed_at: Option<Timestamp>,
+) -> Result<(), ServiceError> {
+    let Some(changed_at) = changed_at else {
+        return Ok(());
+    };
+    let entries = store::audit::list_entries_after_locking(db, *item.id.as_uuid(), changed_at).await?;
+    let Some(latest) = entries.first().map(|entry| entry.created_at) else {
+        return Ok(());
+    };
+    let others: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.actor != principal.user_id)
+        .collect();
+    let Some(newest) = others.first() else {
+        return Ok(());
+    };
+    let actor = store::users::find_user(db, newest.actor)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    let mut title = format!(
+        "{} {} \"{}\" since you read it",
+        actor.display_name.as_str(),
+        describe_action(newest.action, false).0,
+        item.title.as_str()
+    );
+    match others.len() - 1 {
+        0 => {}
+        1 => title.push_str(", and 1 more change"),
+        more => title.push_str(&format!(", and {more} more changes")),
+    }
+    Err(ServiceError::ItemChanged {
+        title,
+        changed_at: latest,
+    })
 }

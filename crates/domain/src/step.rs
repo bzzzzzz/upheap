@@ -6,7 +6,7 @@
 use crate::ids::coded_enum;
 use crate::item::{Item, ItemError, Kind, Title};
 use crate::text::{Context, parse_positive};
-use crate::{ItemId, StepId, Timestamp, Version};
+use crate::{ItemId, RunId, StepId, Timestamp, UserId, Version};
 
 /// The most steps one task has, dropped ones included. This is the size assumption that lets every response that
 /// carries an item carry all of its steps (architecture.md, Data model).
@@ -81,6 +81,16 @@ pub struct Step {
     pub state: StepState,
     /// The note this step was made from, when a note became it. Never changed.
     pub origin_id: Option<ItemId>,
+    /// Who wrote it: who added it, or the note's author for a step made from a note. `None` when unknown, as for a
+    /// step added before steps recorded it.
+    pub created_by: Option<UserId>,
+    /// The run `created_by` wrote it in, which for a step made from a note is the run that added the note, maybe on
+    /// another item; `None` for one a person wrote, or an unknown one.
+    pub run_id: Option<RunId>,
+    /// Who last changed its title or context; `None` when nobody has since it was added, or since steps recorded it.
+    pub edited_by: Option<UserId>,
+    /// The run its title or context was last changed in; `None` when a person changed them, or nobody has.
+    pub edited_run_id: Option<RunId>,
     pub created_at: Timestamp,
     pub version: Version,
 }
@@ -124,8 +134,16 @@ pub enum StepError {
 }
 
 impl Step {
-    /// A step added at `placement` at `now`.
-    pub fn new(id: StepId, item_id: ItemId, placement: StepPlacement, fields: NewStep, now: Timestamp) -> Self {
+    /// A step added by `created_by`, in `run_id` when an agent's run added it, at `placement` at `now`.
+    pub fn new(
+        id: StepId,
+        item_id: ItemId,
+        placement: StepPlacement,
+        fields: NewStep,
+        created_by: UserId,
+        run_id: Option<RunId>,
+        now: Timestamp,
+    ) -> Self {
         Self {
             id,
             item_id,
@@ -135,6 +153,10 @@ impl Step {
             context: fields.context,
             state: StepState::Open,
             origin_id: None,
+            created_by: Some(created_by),
+            run_id,
+            edited_by: None,
+            edited_run_id: None,
             created_at: now,
             version: Version::INITIAL,
         }
@@ -326,6 +348,10 @@ mod tests {
             context: None,
             state,
             origin_id: None,
+            created_by: None,
+            run_id: None,
+            edited_by: None,
+            edited_run_id: None,
             created_at: Timestamp::EPOCH,
             version: Version::INITIAL,
         }

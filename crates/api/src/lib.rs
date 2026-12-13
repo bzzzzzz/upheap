@@ -1,5 +1,5 @@
 //! The HTTP API of Upheap, served under `/api/v1`, plus the health probes and, when the operator sets a token, the
-//! SCIM endpoints under `/scim/v2`.
+//! SCIM endpoints under `/scim/v2` and the scheduled tick at `/internal/tick`.
 //!
 //! The request and response types are in `api_types`, which clients share. Handlers translate HTTP to use-case
 //! calls and back; they never check permissions or compute anything about items themselves. Errors become
@@ -9,6 +9,7 @@ mod audit;
 mod auth;
 mod comments;
 mod data;
+mod documents;
 mod dto;
 mod due_choices;
 mod email_changes;
@@ -19,6 +20,7 @@ mod health;
 mod heaps;
 mod invites;
 mod items;
+mod jira;
 mod me;
 mod oauth;
 mod operator;
@@ -31,6 +33,7 @@ mod scim;
 mod steps;
 mod tags;
 mod teams;
+mod tick;
 mod turns;
 mod users;
 mod views;
@@ -47,6 +50,7 @@ use axum::middleware;
 use service::Services;
 use tower::ServiceBuilder;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
@@ -64,10 +68,11 @@ pub struct AppState {
     pub cookies: CookieSettings,
 }
 
-/// How the session cookie is issued.
+/// How the session cookie, and the provider sign-in's, are issued.
 #[derive(Clone, Debug)]
 pub struct CookieSettings {
-    /// Adds the `Secure` attribute. On unless the server is reached over plain HTTP.
+    /// Adds the `Secure` attribute and the `__Host-` prefix to the names. On unless the server is reached over plain
+    /// HTTP.
     pub secure: bool,
     /// Lifetime of the cookie; matches the session lifetime.
     pub max_age: Duration,
@@ -87,6 +92,7 @@ pub struct CookieSettings {
         (name = "tags", description = "A heap's tags and a team's"),
         (name = "teams", description = "Teams and their members"),
         (name = "heaps", description = "Creating, renaming and archiving heaps"),
+        (name = "jira", description = "The Jira account the server is set up with. Answers `404 not_found` when the server has no Jira sync."),
         (name = "operator", description = "What an operator of the server does about accounts. Every endpoint answers `404 not_found` to anyone who isn't one."),
         (name = "users", description = "Finding users to add to a team"),
         (name = "views", description = "A heap's saved views"),
@@ -105,18 +111,28 @@ impl utoipa::Modify for SessionCookieScheme {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
             "session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(extract::SESSION_COOKIE))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                extract::SESSION_COOKIE,
+                "Named `__Host-heap_session` when the server is reached over HTTPS.",
+            ))),
         );
     }
 }
 
 /// Routes that take `SessionUser`, the cookie only: the bearer scheme is not added to them. Beside the OAuth prefix,
-/// which is skipped the same way.
+/// which is skipped the same way. `the_bearer_scheme_is_offered_exactly_where_a_token_is_taken` in the access control
+/// tests fails when this list and the handlers disagree.
 const SESSION_ONLY_PATHS: &[&str] = &[
     "/api/v1/invites/{token}/join",
+    "/api/v1/me/email-changes",
     "/api/v1/me/password",
     "/api/v1/me/personal-tokens",
     "/api/v1/me/personal-tokens/{id}",
+    "/api/v1/operator/accounts/{user_id}/deactivate",
+    "/api/v1/operator/accounts/{user_id}/end-sign-ins",
+    "/api/v1/operator/accounts/{user_id}/free-address",
+    "/api/v1/operator/accounts/{user_id}/reactivate",
+    "/api/v1/operator/accounts/{user_id}/reset-link",
 ];
 
 /// Declares the bearer scheme, and offers it beside the session cookie wherever an operation takes the cookie,
@@ -167,15 +183,19 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(me::password::routes())
         .merge(me::email::routes())
         .merge(me::personal_tokens::routes())
+        .merge(me::team_blocks::routes())
+        .merge(me::notifications::routes())
         .merge(me::history::routes())
         .merge(operator::routes());
     let v1 = v1.merge(turns::routes()).merge(work::routes());
     let v1 = v1
         .merge(me::routes())
         .merge(due_choices::routes())
+        .merge(jira::routes())
         .merge(items::routes())
         .merge(questions::routes())
         .merge(comments::routes())
+        .merge(documents::routes())
         .merge(steps::routes())
         .merge(tags::routes())
         .merge(teams::routes())
@@ -203,11 +223,21 @@ fn split_api_router() -> (Router<AppState>, utoipa::openapi::OpenApi) {
     (api, spec)
 }
 
-/// The API and health routes with request IDs, tracing and the request timeout applied.
+/// The API and health routes with request IDs, tracing and the request timeout applied. Every response gets `nosniff`,
+/// and `no-store` unless the handler set a `Cache-Control`.
 pub fn router(state: AppState) -> Router {
     let (api, spec) = split_api_router();
     let spec_json = serde_json::to_string(&spec).unwrap_or_default();
     let observed = ServiceBuilder::new()
+        .layer(SetResponseHeaderLayer::overriding(
+            axum::http::header::X_CONTENT_TYPE_OPTIONS,
+            axum::http::HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        ))
+        .layer(middleware::map_request(request_id::drop_foreign_request_id))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request| {
             let route = request.extensions().get::<MatchedPath>().map_or(request.uri().path(), MatchedPath::as_str);
@@ -221,6 +251,9 @@ pub fn router(state: AppState) -> Router {
     let mut app = Router::new().merge(api);
     if state.services.scim_enabled() {
         app = app.merge(scim::routes(&state));
+    }
+    if state.services.tick_enabled() {
+        app = app.merge(tick::routes(&state));
     }
     app.route(
         "/api/v1/openapi.json",

@@ -13,6 +13,10 @@ pub const ACCESS_TOKEN_LIFETIME: Duration = Duration::from_minutes(15);
 /// How long a refresh token can be used, counted from when it was issued. Each refresh issues a new one, so a client
 /// in use stays signed in and one left alone for this long has to sign in again.
 pub const REFRESH_TOKEN_LIFETIME: Duration = Duration::from_days(30);
+/// How long a provider account's sign-in by a client lasts in all, counted from the last time the provider signed the
+/// person in in the browser, however often it is refreshed. The provider is asked only at a browser sign-in, so this
+/// bounds how long someone removed there keeps a command-line sign-in when nothing else ends it.
+pub const PROVIDER_SIGN_IN_MAX_AGE: Duration = Duration::from_days(90);
 /// How long an ended code or sign-in is kept before an exchange removes it, so a retry within it still hears why it
 /// was refused ("expired", "revoked") and ending a sign-in again still succeeds.
 pub const KEEP_ENDED_GRANTS_FOR: Duration = Duration::from_days(1);
@@ -265,7 +269,7 @@ pub struct DeviceNameError;
 /// It comes with the code exchange, not the authorization request, so the consent page never shows it: a familiar
 /// name there could make a phishing request look legitimate.
 ///
-/// Trimmed, at most 64 characters and without control characters. A blank one is no name.
+/// Trimmed, at most 64 characters and without control characters or bidi overrides. A blank one is no name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceName(String);
 
@@ -278,7 +282,7 @@ impl DeviceName {
         if trimmed.is_empty() {
             return Ok(None);
         }
-        if trimmed.chars().count() > Self::MAX_CHARS || trimmed.chars().any(char::is_control) {
+        if trimmed.chars().count() > Self::MAX_CHARS || trimmed.chars().any(|c| c.is_control() || is_bidi_control(c)) {
             return Err(DeviceNameError);
         }
         Ok(Some(Self(trimmed.to_owned())))
@@ -287,6 +291,11 @@ impl DeviceName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The embeddings, overrides and isolates that reorder how the text around them reads.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
@@ -322,6 +331,13 @@ mod tests {
     #[gtest]
     fn a_device_name_with_a_control_character_is_refused() {
         for raw in ["ada\nlaptop", "ada\u{7}", "a\u{9f}b"] {
+            expect_that!(DeviceName::parse(raw), err(eq(&DeviceNameError)), "{raw:?}");
+        }
+    }
+
+    #[gtest]
+    fn a_device_name_with_a_bidi_control_is_refused() {
+        for raw in ["a\u{202e}b", "a\u{2066}b", "a\u{202a}b", "a\u{2069}b"] {
             expect_that!(DeviceName::parse(raw), err(eq(&DeviceNameError)), "{raw:?}");
         }
     }

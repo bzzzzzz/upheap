@@ -5,7 +5,7 @@
 
 use crate::heap::Heap;
 use crate::ids::coded_enum;
-use crate::item::{Item, ItemError, Kind, Stage, StateKind};
+use crate::item::{Item, ItemError, Kind, Stage};
 use crate::run::{PullRequestLink, Run, STUCK_AFTER};
 use crate::text::parse_optional;
 use crate::validation::Field;
@@ -122,6 +122,10 @@ coded_enum! {
         HeapArchived = "heap_archived",
         /// The item moved to a team whose heap its person may not edit items in.
         Moved = "moved",
+        /// The heap was taken out of the holder's agent heaps.
+        AgentHeapRemoved = "agent_heap_removed",
+        /// The holder lost access to the heap.
+        AccessLost = "access_lost",
         /// Only for withdrawn questions: the turn ended because the item reached its goal.
         GoalMet = "goal_met",
         /// Only for withdrawn questions: the run handed the turn back.
@@ -138,6 +142,8 @@ impl TakeBackWhy {
             Self::Closed => "Closed",
             Self::HeapArchived => "Heap archived",
             Self::Moved => "Moved to another team",
+            Self::AgentHeapRemoved => "Heap taken out of the agent's heaps",
+            Self::AccessLost => "Access to the heap ended",
             Self::GoalMet => "Goal met",
             Self::HandedBack => "Handed back",
         }
@@ -223,9 +229,6 @@ pub enum TurnError {
     /// A go-ahead on a reminder. It must become a task first.
     #[error("item {item_id} is a reminder; make it a task before sending it to an agent")]
     NeedsNoteOrTask { item_id: ItemId },
-    /// A go-ahead on a blocked item. It must be unblocked first.
-    #[error("item {item_id} is blocked; unblock it before sending it to an agent")]
-    Blocked { item_id: ItemId },
     /// Changes asked on an item whose latest turn didn't end as reached, or was redone already, or that has an open
     /// turn, or is a reminder.
     #[error("item {item_id} has no reached turn to ask changes of")]
@@ -235,15 +238,12 @@ pub enum TurnError {
 /// Checks that changes may be asked on `item`, whose latest turn (by when it opened, then by ID) is `latest`, and
 /// returns that turn. The heap being active and the caller's role are checked by the caller.
 ///
-/// Fails with [`ItemError::Closed`] on a closed item, with [`TurnError::Blocked`] on a blocked one, and with
+/// Fails with [`ItemError::Closed`] on a closed item, and with
 /// [`TurnError::NothingToRedo`] on a reminder, an item with no turn, one whose latest turn is open, was taken back or
 /// is redone already.
 pub fn check_redo<'a>(item: &Item, latest: Option<&'a Turn>) -> Result<&'a Turn, RedoError> {
     if item.is_closed() {
         return Err(ItemError::Closed { item_id: item.id }.into());
-    }
-    if item.state.kind() == StateKind::Blocked {
-        return Err(TurnError::Blocked { item_id: item.id }.into());
     }
     latest
         .filter(|turn| item.kind != Kind::Reminder && turn.is_redoable())
@@ -298,6 +298,19 @@ impl Turn {
 
     pub const fn is_open(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// Whether the turn is open and held by someone other than `user`: its opener is known and is not `user`. A turn
+    /// whose opener can't be traced is held by nobody.
+    pub fn is_held_by_another(&self, user: UserId) -> bool {
+        self.is_open() && self.opened_by.is_some_and(|holder| holder != user)
+    }
+
+    /// Whether someone other than `holder` had the turn at any time since `since`: it was open then or opened later,
+    /// and `holder` didn't open it. Unlike [`Self::is_held_by_another`], a turn whose opener can't be traced counts as
+    /// someone else's, so a check that keeps `holder` off another person's work errs on the safe side.
+    pub fn was_held_by_another_since(&self, holder: Option<UserId>, since: Timestamp) -> bool {
+        self.opened_by != holder && self.ended.is_none_or(|ended| ended.at >= since)
     }
 
     /// Where the turn ends, as a list filter reads it: its goal, except that a turn sent all the way goes to done.
@@ -524,6 +537,8 @@ pub enum AgentState {
     Running,
     /// With an agent, and no run is live.
     Queued,
+    /// With an agent, but the item is blocked: no run starts until it's unblocked.
+    Blocked,
     /// An open turn that waits for the person: an open question or a blocker that is gone.
     Waits,
     /// With an agent, whose run ended by watching a pull request: not in the queue until the watch fires.
@@ -535,14 +550,16 @@ pub enum AgentState {
 }
 
 /// The [`AgentState`] of a listed item. `with_agent` is [`with_agent`]'s answer and `running` whether the open turn
-/// has a live run, and `watching` whether it has a watch. Stuck wins over waits, and waits over watching, running and
-/// queued, so an item that waits for the person is never the agent's.
+/// has a live run, `watching` whether it has a watch, and `blocked` whether the item is blocked. Stuck wins over
+/// waits, and waits over watching, running, blocked and queued, so an item that waits for the person is never the
+/// agent's.
 pub const fn agent_state(
     has_open_turn: bool,
     stuck: bool,
     with_agent: bool,
     running: bool,
     watching: bool,
+    blocked: bool,
 ) -> AgentState {
     if !has_open_turn {
         AgentState::None
@@ -554,6 +571,8 @@ pub const fn agent_state(
         AgentState::Watching
     } else if running {
         AgentState::Running
+    } else if blocked {
+        AgentState::Blocked
     } else {
         AgentState::Queued
     }
@@ -608,10 +627,13 @@ mod tests {
             name: Name::parse("Ops").expect("valid"),
             policy: crate::heap::HeapPolicy::default(),
             context: None,
+            links: Vec::new(),
             tag_order: Vec::new(),
             agents_prepare: false,
             origin_id: None,
             archived_at: archived.then_some(Timestamp::EPOCH),
+            parent_id: None,
+            archived_with_id: None,
             version: Version::INITIAL,
         }
     }
@@ -778,16 +800,49 @@ mod tests {
 
     #[gtest]
     fn the_agent_state_splits_with_agent_by_a_live_run() {
-        expect_that!(agent_state(false, false, false, false, false), eq(AgentState::None));
-        expect_that!(agent_state(true, true, false, false, false), eq(AgentState::Stuck));
-        expect_that!(agent_state(true, false, true, true, false), eq(AgentState::Running));
-        expect_that!(agent_state(true, false, true, false, false), eq(AgentState::Queued));
-        expect_that!(agent_state(true, false, false, false, false), eq(AgentState::Waits));
+        expect_that!(
+            agent_state(false, false, false, false, false, false),
+            eq(AgentState::None)
+        );
+        expect_that!(
+            agent_state(true, true, false, false, false, false),
+            eq(AgentState::Stuck)
+        );
+        expect_that!(
+            agent_state(true, false, true, true, false, false),
+            eq(AgentState::Running)
+        );
+        expect_that!(
+            agent_state(true, false, true, false, false, false),
+            eq(AgentState::Queued)
+        );
+        expect_that!(
+            agent_state(true, false, false, false, false, false),
+            eq(AgentState::Waits)
+        );
         // An item that waits for the person isn't the agent's even with a live run.
-        expect_that!(agent_state(true, false, false, true, false), eq(AgentState::Waits));
+        expect_that!(
+            agent_state(true, false, false, true, false, false),
+            eq(AgentState::Waits)
+        );
         // A watch is the agent's, but not running or queued; a question still wins.
-        expect_that!(agent_state(true, false, true, false, true), eq(AgentState::Watching));
-        expect_that!(agent_state(true, false, false, false, true), eq(AgentState::Waits));
+        expect_that!(
+            agent_state(true, false, true, false, true, false),
+            eq(AgentState::Watching)
+        );
+        expect_that!(
+            agent_state(true, false, false, false, true, false),
+            eq(AgentState::Waits)
+        );
+        // A blocked item with a turn is the agent's, but a live run still shows as running.
+        expect_that!(
+            agent_state(true, false, true, false, false, true),
+            eq(AgentState::Blocked)
+        );
+        expect_that!(
+            agent_state(true, false, true, true, false, true),
+            eq(AgentState::Running)
+        );
     }
 
     #[gtest]
@@ -1040,7 +1095,7 @@ mod tests {
     }
 
     #[gtest]
-    fn a_closed_or_blocked_item_is_not_redone() {
+    fn a_closed_item_is_not_redone() {
         let mut closed = item(Kind::Note, Stage::AsWritten);
         closed.state = ItemState::Done {
             closed_at: Timestamp::EPOCH,
@@ -1051,15 +1106,17 @@ mod tests {
             check_redo(&closed, Some(&reached)),
             err(eq(RedoError::Item(ItemError::Closed { item_id: closed.id })))
         );
+    }
+
+    #[gtest]
+    fn a_blocked_item_is_redone() {
         let mut blocked = item(Kind::Note, Stage::AsWritten);
         blocked.state = ItemState::Blocked {
             by: Some(ItemId::from_uuid(Uuid::from_u128(99))),
             reason: None,
         };
-        expect_that!(
-            check_redo(&blocked, Some(&reached)),
-            err(eq(RedoError::Turn(TurnError::Blocked { item_id: blocked.id })))
-        );
+        let reached = reached_turn(&blocked);
+        expect_that!(check_redo(&blocked, Some(&reached)), ok(anything()));
     }
 
     #[gtest]
@@ -1143,6 +1200,42 @@ mod run_tests {
                 .is_stuck(),
             eq(false)
         );
+    }
+
+    #[gtest]
+    fn an_open_turn_is_held_by_another_unless_the_user_opened_it_or_nobody_did() {
+        let ada = UserId::from_uuid(Uuid::from_u128(10));
+        let ben = UserId::from_uuid(Uuid::from_u128(11));
+        let mut turn = open_turn();
+
+        expect_that!(turn.is_held_by_another(ben), eq(true));
+        expect_that!(turn.is_held_by_another(ada), eq(false));
+        turn.opened_by = None;
+        expect_that!(turn.is_held_by_another(ben), eq(false));
+        // An ended turn is held by nobody.
+        expect_that!(
+            open_turn().take_back(ada, Timestamp::EPOCH).is_held_by_another(ben),
+            eq(false)
+        );
+    }
+
+    #[gtest]
+    fn a_turn_was_held_by_another_since_a_time_if_someone_else_had_it_open_then_or_after() {
+        let ada = UserId::from_uuid(Uuid::from_u128(10));
+        let ben = UserId::from_uuid(Uuid::from_u128(11));
+        let start = Timestamp::EPOCH;
+        let later = start.checked_add(crate::Duration::from_minutes(1)).expect("in range");
+
+        expect_that!(open_turn().was_held_by_another_since(Some(ben), later), eq(true));
+        expect_that!(open_turn().was_held_by_another_since(Some(ada), start), eq(false));
+        let ended = open_turn().take_back(ada, later);
+        expect_that!(ended.was_held_by_another_since(Some(ben), later), eq(true));
+        expect_that!(ended.was_held_by_another_since(Some(ben), start), eq(true));
+        let ended_before = open_turn().take_back(ada, start);
+        expect_that!(ended_before.was_held_by_another_since(Some(ben), later), eq(false));
+        let mut untraced = open_turn();
+        untraced.opened_by = None;
+        expect_that!(untraced.was_held_by_another_since(Some(ben), start), eq(true));
     }
 
     #[gtest]

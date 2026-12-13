@@ -6,13 +6,16 @@
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
+use domain::heap::{Heap, HeapPolicy};
+use domain::notification::NotificationKind;
 use domain::permission::Permission;
 use domain::team::{Membership, Role, Team, ensure_admin_remains};
 use domain::text::Name;
 use domain::user::User;
 use domain::validation::Field;
-use domain::{TeamId, UserId, Version};
+use domain::{HeapId, NotificationId, TeamId, Timestamp, UserId, Version};
 use serde_json::json;
+use store::notifications::Notification;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use super::{TeamDetail, load_team_detail};
@@ -76,8 +79,8 @@ impl LockedTeam {
 }
 
 impl Services {
-    /// Creates a team with the caller as its only admin. The team has no heaps yet. Without a `slug`, one is made
-    /// from the name. Fails with [`ServiceError::HandleTaken`] when the slug is taken, by a team or a username.
+    /// Creates a team with the caller as its only admin, and its root heap, named and slugged after the team. Without
+    /// a `slug`, one is made from the name. Fails with [`ServiceError::HandleTaken`] when the slug is taken, by a team or a username.
     pub async fn create_team(
         &self,
         principal: Principal,
@@ -122,6 +125,23 @@ impl Services {
             .await
             .map_err(|e| handle_taken_on_duplicate(e, Field::Slug))?;
         store::teams::insert_membership(&txn, &membership).await?;
+        let root = Heap {
+            id: HeapId::from_uuid(self.new_id(now)),
+            team_id: team.id,
+            slug: team.slug.clone(),
+            name: team.name.clone(),
+            policy: HeapPolicy::default(),
+            tag_order: Vec::new(),
+            context: None,
+            links: Vec::new(),
+            agents_prepare: false,
+            origin_id: None,
+            archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
+            version: Version::INITIAL,
+        };
+        store::heaps::insert_heap(&txn, &root, now).await?;
         let entries = [
             self.team_audit_entry(
                 principal,
@@ -130,6 +150,13 @@ impl Services {
                 EntityType::Team,
                 *team.id.as_uuid(),
                 json!({ AuditField::Slug.code(): team.slug.as_str(), AuditField::Name.code(): team.name.as_str() }),
+                now,
+            ),
+            self.heap_audit_entry(
+                principal,
+                &root,
+                AuditAction::HeapCreated,
+                json!({ AuditField::Slug.code(): root.slug.as_str(), AuditField::Name.code(): root.name.as_str() }),
                 now,
             ),
             self.team_audit_entry(
@@ -145,7 +172,15 @@ impl Services {
         for entry in &entries {
             store::audit::insert_audit_entry(&txn, entry).await?;
         }
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(team_id = %detail.team.id, user_id = %principal.user_id, "team created");
@@ -155,7 +190,7 @@ impl Services {
     /// Changes the team's name or slug if it is still at version `expected`. A patch that changes nothing succeeds
     /// without an audit entry, so sending a personal team's stored name back is allowed. A new name or slug fails
     /// with [`domain::team::TeamError::PersonalTeam`] on a personal team, and a slug that is taken with
-    /// [`ServiceError::HandleTaken`].
+    /// [`ServiceError::HandleTaken`]. The team's root heap takes the new name and slug in the same transaction.
     pub async fn update_team(
         &self,
         principal: Principal,
@@ -163,7 +198,17 @@ impl Services {
         patch: TeamPatch,
         expected: Version,
     ) -> Result<TeamDetail, ServiceError> {
+        // The root heap is locked before the team row, the order every write takes (architecture.md, Cycle detection
+        // and locking): an item write in the root holds its row and then needs the team row's key. It is found before
+        // the transaction, so no plain read inside it fixes the snapshot on MySQL; the root of a team never changes.
+        let root_id = store::heaps::find_root_heap(&self.db, team_id)
+            .await?
+            .map(|root| root.id);
         let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let root = match root_id {
+            Some(root_id) => store::heaps::lock_heap(&txn, root_id).await?,
+            None => None,
+        };
         let locked = lock_team_for(&txn, principal, team_id, Permission::ManageTeam).await?;
         let current = locked.team;
         if current.version != expected {
@@ -175,7 +220,15 @@ impl Services {
         let name = patch.name.filter(|name| *name != current.name);
         let slug = patch.slug.filter(|slug| *slug != current.slug);
         if name.is_none() && slug.is_none() {
-            return load_team_detail(&txn, &self.settings.group_teams, principal, current, self.now()).await;
+            return load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                current,
+                self.now(),
+            )
+            .await;
         }
         current.ensure_shared()?;
         if slug.is_some() {
@@ -208,6 +261,9 @@ impl Services {
                 current: expected.next(),
             })?;
         let now = self.now();
+        let root = root.ok_or(ServiceError::NotFound)?;
+        self.follow_team_in_root(&txn, principal, root, &current, &saved, now)
+            .await?;
         let entry = self.team_audit_entry(
             principal,
             team_id,
@@ -218,15 +274,79 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, saved, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            saved,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, user_id = %principal.user_id, "team updated");
         Ok(detail)
     }
 
+    /// Carries the team's new name and slug to its root heap, which the caller has locked. A slug another heap of the
+    /// team holds gives the root the first free `-2`, `-3`, ... instead.
+    async fn follow_team_in_root(
+        &self,
+        txn: &store::DatabaseTransaction,
+        principal: Principal,
+        root: Heap,
+        before: &Team,
+        after: &Team,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
+        let mut renamed = root.clone();
+        let mut diff = serde_json::Map::new();
+        if after.name != before.name {
+            renamed.name = after.name.clone();
+            diff.insert(
+                AuditField::Name.code().into(),
+                json!({ "before": root.name.as_str(), "after": renamed.name.as_str() }),
+            );
+        }
+        if after.slug != before.slug {
+            let mut slug = after.slug.clone();
+            let mut n = 1;
+            while store::heaps::find_heap_by_slug(txn, after.id, &slug)
+                .await?
+                .is_some_and(|holder| holder.id != root.id)
+            {
+                n += 1;
+                slug = after.slug.with_suffix(n);
+            }
+            if slug != root.slug {
+                diff.insert(
+                    AuditField::Slug.code().into(),
+                    json!({ "before": root.slug.as_str(), "after": slug.as_str() }),
+                );
+                renamed.slug = slug;
+            }
+        }
+        if diff.is_empty() {
+            return Ok(());
+        }
+        self.write_heap(
+            txn,
+            principal,
+            &renamed,
+            root.version,
+            AuditAction::HeapUpdated,
+            serde_json::Value::Object(diff),
+            now,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Adds an existing user to the team as a member. Adding someone who is already a member changes nothing and
-    /// succeeds. Fails with [`ServiceError::UserNotFound`] when there is no such user, and with
+    /// succeeds. Fails with [`ServiceError::UserNotFound`] when there is no such user, with
+    /// [`ServiceError::UserNotAddable`] when the user blocked the team from adding them,
+    /// [`ServiceError::UserUnconfirmed`] when the user hasn't confirmed their address, and with
     /// [`domain::team::TeamError::PersonalTeam`] on a personal team and [`domain::team::TeamError::GroupManaged`] on
     /// a group-managed one.
     pub async fn add_member(
@@ -240,12 +360,26 @@ impl Services {
         locked.team.ensure_shared()?;
         self.ensure_not_group_managed(team_id)?;
         if locked.find(user_id).is_some() {
-            let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
+            let detail = load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                locked.team,
+                self.now(),
+            )
+            .await?;
             return Ok((detail, MemberAdded::AlreadyMember));
         }
         store::users::find_user(&txn, user_id)
             .await?
             .ok_or(ServiceError::UserNotFound { user_id })?;
+        if store::team_add_blocks::is_blocked(&txn, team_id, user_id).await? {
+            return Err(ServiceError::UserNotAddable { user_id });
+        }
+        if !store::users::is_email_confirmed(&txn, user_id).await? {
+            return Err(ServiceError::UserUnconfirmed { user_id });
+        }
 
         let now = self.now();
         let membership = Membership {
@@ -265,7 +399,24 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
+        let notification = Notification {
+            id: NotificationId::from_uuid(self.new_id(now)),
+            kind: NotificationKind::TeamAdded,
+            team_id: Some(team_id),
+            actor_id: Some(principal.user_id),
+            created_at: now,
+            acknowledged_at: None,
+        };
+        store::notifications::insert_notification(&txn, user_id, &notification).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            locked.team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, member_id = %user_id, user_id = %principal.user_id, "member added");
@@ -286,7 +437,15 @@ impl Services {
         let locked = lock_team_for(&txn, principal, team_id, Permission::ManageTeam).await?;
         let target = locked.find(user_id).ok_or(ServiceError::NotFound)?;
         if target.role == role {
-            return load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await;
+            return load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                locked.team,
+                self.now(),
+            )
+            .await;
         }
         ensure_admin_remains(team_id, &locked.members, user_id, Some(role))?;
 
@@ -302,7 +461,15 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, locked.team, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            locked.team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, member_id = %user_id, user_id = %principal.user_id, role = role.code(), "member role changed");
@@ -345,6 +512,8 @@ impl Services {
             Principal {
                 user_id: user.id,
                 run: None,
+                review: None,
+                source: None,
             },
             team.id,
             AuditAction::MemberRoleChanged,
@@ -367,7 +536,8 @@ impl Services {
         })
     }
 
-    /// Takes `user_id` out of the team. Removing someone who isn't a member succeeds. Fails with
+    /// Takes `user_id` out of the team, and revokes every working invite link of the team, unless `user_id` is the
+    /// caller, which is leaving. Removing someone who isn't a member succeeds. Fails with
     /// [`domain::team::TeamError::PersonalTeam`] on a personal team, whoever is named, and with
     /// [`domain::team::TeamError::LastAdmin`] for the last admin.
     pub async fn remove_member(
@@ -388,15 +558,23 @@ impl Services {
         } else {
             AuditAction::MemberRemoved
         };
-        self.end_membership(txn, principal, &locked, target, action).await
+        self.end_membership(txn, principal, &locked, target, action, false)
+            .await
     }
 
-    /// Takes the caller out of the team. Fails with [`domain::team::TeamError::LastAdmin`] for the last admin.
-    pub async fn leave_team(&self, principal: Principal, team_id: TeamId) -> Result<(), ServiceError> {
+    /// Takes the caller out of the team, and with `block_adds`, stops the team from adding them again until they lift
+    /// the block or join through an invite link. Fails with [`domain::team::TeamError::LastAdmin`] for the last
+    /// admin, and then blocks nothing.
+    pub async fn leave_team(
+        &self,
+        principal: Principal,
+        team_id: TeamId,
+        block_adds: bool,
+    ) -> Result<(), ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let locked = lock_team_for(&txn, principal, team_id, Permission::LeaveTeam).await?;
         let target = locked.find(principal.user_id).ok_or(ServiceError::NotFound)?;
-        self.end_membership(txn, principal, &locked, target, AuditAction::MemberLeft)
+        self.end_membership(txn, principal, &locked, target, AuditAction::MemberLeft, block_adds)
             .await
     }
 
@@ -407,24 +585,41 @@ impl Services {
         locked: &LockedTeam,
         target: Membership,
         action: AuditAction,
+        block_adds: bool,
     ) -> Result<(), ServiceError> {
         let team_id = locked.team.id;
         locked.team.ensure_shared()?;
         ensure_admin_remains(team_id, &locked.members, target.user_id, None)?;
+        let now = self.now();
         store::teams::delete_membership(&txn, team_id, target.user_id).await?;
+        if block_adds {
+            store::team_add_blocks::insert_block(&txn, team_id, target.user_id, now).await?;
+        }
+        self.release_lost_access(&txn, target.user_id, Some(team_id), principal, now)
+            .await?;
+        // Leaving by choice ends no link; a removal ends them all, so the person can't come back through one.
+        let links_revoked = if action == AuditAction::MemberRemoved {
+            self.revoke_working_links(&txn, principal, team_id, now).await?
+        } else {
+            0
+        };
+        let mut diff = json!({ AuditField::Role.code(): target.role.code() });
+        if block_adds {
+            diff[AuditField::BlockAdds.code()] = json!(true);
+        }
         let entry = self.team_audit_entry(
             principal,
             team_id,
             action,
             EntityType::User,
             *target.user_id.as_uuid(),
-            json!({ AuditField::Role.code(): target.role.code() }),
-            self.now(),
+            diff,
+            now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
-        tracing::info!(%team_id, member_id = %target.user_id, user_id = %principal.user_id, action = action.code(), "membership ended");
+        tracing::info!(%team_id, member_id = %target.user_id, user_id = %principal.user_id, action = action.code(), links_revoked, "membership ended");
         Ok(())
     }
 }

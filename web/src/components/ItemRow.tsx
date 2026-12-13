@@ -1,13 +1,13 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Bot, Check, Eye, GripVertical } from "lucide-react";
-import { animate, motion, useMotionValue, type PanInfo } from "motion/react";
+import { animate, motion, useIsPresent, useMotionValue, type PanInfo } from "motion/react";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Button, Menu, MenuTrigger } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import { useSavingFields } from "../api/queries/items";
-import type { Item, ItemState, RankedItem, RankedList, Turn } from "../api/schema";
-import { useSendWithUndo } from "./ItemTurn";
+import type { Item, ItemState, RankedItem, RankedList, Turn, UserRef } from "../api/schema";
+import { useHeldBy, useSendWithUndo } from "./ItemTurn";
 import { Kbd } from "./Kbd";
 import { KindIcon, StageIcon, TargetIcon } from "./kindIcons";
 import { GOAL_LABELS, STAGE_LABELS, STATE_LABELS } from "./labels";
@@ -19,6 +19,7 @@ import { formatDate } from "./reminders";
 import { Saving } from "./Saving";
 import { TagChips } from "./TagChips";
 import { useFocusAfterRender } from "./useFocusAfterRender";
+import { avatarClass, initials } from "./userName";
 
 /**
  * Changes an item's state from the list, and says so with an undo toast. `onError` runs if it fails, for a row to
@@ -37,16 +38,24 @@ export type RowFilters = {
   toggleOption: (optionId: string) => void;
 };
 
+/**
+ * Which heap a row is in, on a page that lists the items of several heaps: the name as the row shows it, and the heap
+ * whose list it opens.
+ */
+export type HeapLabel = { text: string; heap: HeapRef };
+
 /** How wide one of a row's swipe actions is, and how far right a swipe marks the item done. */
 const ACTION_WIDTH = 88;
 const DONE_DISTANCE = 96;
 
 /** What marks a row's link, for moving between rows with the arrow keys. */
 const ROW_LINK = "data-row-link";
+/** The links of the rows on screen, but not of a row fading out after it left, which is inert. */
+const LIVE_ROW_LINK = `[${ROW_LINK}]:not([inert] *)`;
 
 /** Focuses the row link `step` rows away from `from`, across the list's sections, and returns it. */
 function focusRow(from: HTMLElement, step: number) {
-  const links = [...document.querySelectorAll<HTMLElement>(`[${ROW_LINK}]`)];
+  const links = [...document.querySelectorAll<HTMLElement>(LIVE_ROW_LINK)];
   const row = links[links.indexOf(from) + step];
   row?.focus();
   return row;
@@ -54,7 +63,7 @@ function focusRow(from: HTMLElement, step: number) {
 
 /** Focuses the first row, for the arrow keys when nothing is focused yet. */
 export function focusFirstRow() {
-  document.querySelector<HTMLElement>(`[${ROW_LINK}]`)?.focus();
+  document.querySelector<HTMLElement>(LIVE_ROW_LINK)?.focus();
 }
 
 /** Focuses the row of the item with `key`, for when its item closes. */
@@ -64,7 +73,7 @@ export function focusRowOf(key: string) {
 
 /** The link of the row of the item with `key`, if it is in the list. */
 export function rowOf(key: string) {
-  return document.querySelector<HTMLElement>(`[${ROW_LINK}="${CSS.escape(key)}"]`);
+  return document.querySelector<HTMLElement>(`${LIVE_ROW_LINK}[${ROW_LINK}="${CSS.escape(key)}"]`);
 }
 
 /**
@@ -88,7 +97,8 @@ export function rowOf(key: string) {
  * move it with the keyboard.
  *
  * Another page can show the row for its own list: `link` opens the item there instead of over its heap's list,
- * `heapLabel` says which heap it is in, and without `filters` the row shows no tag or parameter chips.
+ * `heapLabel` says which heap it is in, as a link to that heap's list, and without `filters` the row shows no tag or
+ * parameter chips.
  */
 export function ItemRow({
   entry,
@@ -110,12 +120,16 @@ export function ItemRow({
   compact?: boolean;
   filters?: RowFilters;
   link?: LinkProps;
-  heapLabel?: string;
+  heapLabel?: HeapLabel;
   selection?: { selected: boolean; onToggle: (range: boolean) => void };
   place?: RowPlace;
   onChangeState: ChangeState;
 }) {
   const { item, contributors } = entry;
+  // A row that left its section, or the list, stays on screen while it fades out, and the item may already have its
+  // new row in another section. The leaving one is inert, so no screen reader, focus or arrow key finds it (see
+  // `LIVE_ROW_LINK`), and the item is in one place at a time.
+  const present = useIsPresent();
   const showContributors = !compact && contributors.length > 0;
   const canChangeState = item.allowed_actions.includes("change_state");
   const canSend = !item.turn && item.allowed_actions.includes("send_to_agent");
@@ -193,9 +207,14 @@ export function ItemRow({
   const agentDoing =
     item.agent_state === "running"
       ? "running now"
-      : item.turn?.watch
-        ? `watching pull request ${item.turn.watch.number}`
-        : item.agent_state;
+      : item.agent_state === "blocked"
+        ? "waits until unblocked"
+        : item.turn?.watch
+          ? `watching pull request ${item.turn.watch.number}`
+          : item.agent_state;
+  const heldBy = useHeldBy(item);
+  // Who holds an item with no turn of its own through the note it was split from.
+  const heldWithNote = item.held_with_note?.holder ?? null;
   const readAloud = (
     <span className="sr-only">
       {item.kind === "task" && ", task"}
@@ -204,10 +223,20 @@ export function ItemRow({
       {item.stage && item.stage !== "as_written" && `, ${STAGE_LABELS[item.stage].toLowerCase()}`}
       {item.step_progress && `, ${item.step_progress.ticked} of ${item.step_progress.total} steps ticked`}
       {item.waits_for_you && ", waits for you"}
-      {item.turn &&
-        (item.agent_state === "running" || item.agent_state === "queued" || item.agent_state === "watching") &&
-        `, with an agent, ${agentDoing}, going to ${GOAL_LABELS[item.turn.going_to]}`}
-      {item.agent_state === "stuck" && ", agent stuck"}
+      {item.turn && heldBy ? (
+        `, with ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "pull request ")}, going to ${GOAL_LABELS[item.turn.going_to]}`
+      ) : (
+        <>
+          {item.turn &&
+            (item.agent_state === "running" ||
+              item.agent_state === "queued" ||
+              item.agent_state === "blocked" ||
+              item.agent_state === "watching") &&
+            `, with an agent, ${agentDoing}, going to ${GOAL_LABELS[item.turn.going_to]}`}
+          {item.agent_state === "stuck" && ", agent stuck"}
+        </>
+      )}
+      {heldWithNote && `, held with its note by ${heldWithNote.display_name}'s agent`}
     </span>
   );
   const coverClass =
@@ -225,6 +254,8 @@ export function ItemRow({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.25 }}
+      inert={!present}
+      aria-hidden={present ? undefined : true}
       // A lifted row follows the pointer over the others, with its shadow showing.
       style={place?.lift == null ? undefined : { y: place.lift }}
       className={`relative isolate rounded-lg has-[[data-row-link]:focus-visible]:outline-2 lg:pointer-fine:scroll-mb-12 has-[[data-row-link]:focus-visible]:outline-accent ${
@@ -279,8 +310,14 @@ export function ItemRow({
           </span>
           <span className="relative size-6 shrink-0 max-sm:hidden">
             {!selection &&
-              (item.turn ? (
-                <RobotMark item={item} turn={item.turn} link={link} itemOpen={itemOpen} />
+              (item.turn || heldWithNote ? (
+                <RobotMark
+                  item={item}
+                  turn={item.turn}
+                  heldBy={heldBy ?? heldWithNote}
+                  link={link}
+                  itemOpen={itemOpen}
+                />
               ) : (
                 canSend && <RobotButton item={item} sending={sending} onPress={onSend} />
               ))}
@@ -293,10 +330,13 @@ export function ItemRow({
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
             )}
             {/* The same slot says an agent has the item, with a mark: the two never show together. */}
-            {item.turn &&
-              (item.agent_state === "running" || item.agent_state === "queued" || item.agent_state === "watching") && (
-                <PhoneMark item={item} turn={item.turn} />
-              )}
+            {item.turn
+              ? (heldBy ||
+                  item.agent_state === "running" ||
+                  item.agent_state === "queued" ||
+                  item.agent_state === "blocked" ||
+                  item.agent_state === "watching") && <PhoneMark item={item} turn={item.turn} heldBy={heldBy} />
+              : heldWithNote && <PhoneMark item={item} turn={null} heldBy={heldWithNote} />}
             {/* The link covers the whole row, under the buttons and tags. */}
             {selection ? (
               <button
@@ -315,7 +355,12 @@ export function ItemRow({
               <Link
                 {...link}
                 replace={itemOpen}
-                state={(prev) => ({ ...prev, closesBack: itemOpen ? prev.closesBack : true })}
+                state={(prev) => ({
+                  ...prev,
+                  // A child's item opens over the list outside select mode.
+                  ...(heapLabel !== undefined && { selecting: undefined }),
+                  closesBack: itemOpen ? prev.closesBack : true,
+                })}
                 // The item opens over the list, which stays mounted, so the page keeps its place rather than going back
                 // to the top as a move to another page does.
                 resetScroll={false}
@@ -345,16 +390,24 @@ export function ItemRow({
                 className="hidden lg:inline-flex"
               />
             )}
-            {heapLabel && <span className="text-xs text-muted max-sm:hidden">{heapLabel}</span>}
+            {heapLabel && <HeapLink label={heapLabel} plain={!!selection} className="max-sm:hidden" />}
           </div>
           {showContributors ? (
             <p className="mt-0.5 text-xs text-muted">
-              {heapLabel && <span className="sm:hidden">{heapLabel} · </span>}
+              {heapLabel && (
+                <span className="sm:hidden">
+                  <HeapLink label={heapLabel} plain={!!selection} /> ·{" "}
+                </span>
+              )}
               {contributors.map((c) => c.label).join(" · ")}
             </p>
           ) : (
             // On a phone the heap label has the second line to itself.
-            heapLabel && <p className="mt-0.5 text-xs text-muted sm:hidden">{heapLabel}</p>
+            heapLabel && (
+              <p className="mt-0.5 text-xs text-muted sm:hidden">
+                <HeapLink label={heapLabel} plain={!!selection} />
+              </p>
+            )
           )}
           {/* Under the contributors on a phone or tablet, where the first line has no room for them. */}
           {filters && (
@@ -482,12 +535,17 @@ export function ComingRow({
   selected,
   itemOpen,
   filters,
+  link = { to: "/teams/$team/heaps/$heap/items/$item", params: { ...heapRef, item: item.key }, search: true },
+  heapLabel,
 }: {
   item: Item;
   heapRef: HeapRef;
   selected: boolean;
   itemOpen: boolean;
   filters: RowFilters;
+  /** Opens the item somewhere other than over its heap's list, as `ItemRow`'s `link` does. */
+  link?: LinkProps;
+  heapLabel?: HeapLabel;
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -513,9 +571,7 @@ export function ComingRow({
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
             )}
             <Link
-              to="/teams/$team/heaps/$heap/items/$item"
-              params={{ ...heapRef, item: item.key }}
-              search={true}
+              {...link}
               replace={itemOpen}
               state={(prev) => ({ ...prev, selecting: undefined, closesBack: itemOpen ? prev.closesBack : true })}
               resetScroll={false}
@@ -537,6 +593,7 @@ export function ComingRow({
               </span>
             )}
             <TagChips tags={item.tags} active={filters.tags} onToggle={filters.toggleTag} />
+            {heapLabel && <HeapLink label={heapLabel} />}
           </div>
         </div>
         {item.waits_for_you && (
@@ -546,6 +603,28 @@ export function ComingRow({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * The name of the heap a row is in, as a link to that heap's list in its own view. It sits above the row's link, so a
+ * click on the name opens the heap and a click anywhere else on the row opens the item. Closed's rows use it too. Muted, as the row's other
+ * quiet text, until hovered. The padding widens what a finger can hit without moving the text.
+ */
+export function HeapLink({ label, plain, className = "" }: { label: HeapLabel; plain?: boolean; className?: string }) {
+  // In select mode a tap anywhere on the row selects it, the name too, so the name is plain text.
+  if (plain) return <span className={`text-xs text-muted ${className}`}>{label.text}</span>;
+  return (
+    <Link
+      to="/teams/$team/heaps/$heap"
+      params={label.heap}
+      aria-label={`Open heap ${label.text}`}
+      // A swipe moves the row, not a dragged copy of the link.
+      draggable={false}
+      className={`relative z-10 -mx-1 -my-1 rounded-sm px-1 py-1 text-xs text-muted outline-none hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent ${className}`}
+    >
+      {label.text}
+    </Link>
   );
 }
 
@@ -834,21 +913,68 @@ function RobotButton({ item, sending, onPress }: { item: Item; sending: boolean;
   );
 }
 
+/** What the turn of an item held by someone else is doing, for its mark's tooltip and the row's spoken name. */
+function heldDoing(item: Item, heldBy: UserRef, pr: "PR #" | "pull request "): string {
+  switch (item.agent_state) {
+    case "running":
+      return "in a run";
+    case "queued":
+      return "queued";
+    case "blocked":
+      return "waits until unblocked";
+    case "waits":
+      return `waits for ${heldBy.display_name}`;
+    case "watching":
+      return item.turn?.watch ? `watching ${pr}${item.turn.watch.number}` : "watching";
+    case "stuck":
+      return "stuck";
+    case "none":
+      return "";
+  }
+}
+
+/** The holder's initials in a pill in their avatar colour, for the mark of an item someone else's agent holds. */
+function Initials({ user, className }: { user: UserRef; className: string }) {
+  return (
+    <span className={`${avatarClass(user.id)} flex items-center justify-center rounded-full font-bold ${className}`}>
+      {initials(user.display_name)}
+    </span>
+  );
+}
+
 /**
  * Says an agent has the item: a blue robot on a blue tint, so it reads as on in either theme, apart from the quiet robot
  * that sends and from the accent that marks in progress. A run that is live turns the tile solid. An accent dot says the
  * agent waits for the person, and a badge in the corner says where the turn goes, or an eye that it watches a pull
- * request. The tooltip is for the mouse; the
+ * request. When someone else's agent holds the item, the badge is their initials in their avatar colour, and the top
+ * right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches (ux.md,
+ * The list §14). An item held with its note has no turn: the mark is the same without the dot, the eye or the
+ * state, and its tooltip says the note holds it. The tooltip is for the mouse; the
  * row's own link says the same in words. The tile is a second link to the item, above the row's link so the tooltip
  * shows, and a click on it opens the item as a click on the row does. Only the row's link takes the focus.
  */
-function RobotMark({ item, turn, link, itemOpen }: { item: Item; turn: Turn; link: LinkProps; itemOpen: boolean }) {
+function RobotMark({
+  item,
+  turn,
+  heldBy,
+  link,
+  itemOpen,
+}: {
+  item: Item;
+  turn: Turn | null;
+  heldBy: UserRef | null;
+  link: LinkProps;
+  itemOpen: boolean;
+}) {
   const running = item.agent_state === "running";
-  const target = GOAL_LABELS[turn.going_to];
-  const title =
-    item.agent_state === "stuck"
-      ? `Agent stuck: ${turn.failed_runs} runs failed`
-      : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
+  const target = turn && GOAL_LABELS[turn.going_to];
+  const title = !turn
+    ? `Held with its note by ${heldBy?.display_name}'s agent`
+    : heldBy
+      ? `With ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "PR #")} · going to: ${target}`
+      : item.agent_state === "stuck"
+        ? `Agent stuck: ${turn.failed_runs} runs failed`
+        : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : item.agent_state === "blocked" ? "Waits until unblocked" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
   return (
     <Link
       {...link}
@@ -866,23 +992,45 @@ function RobotMark({ item, turn, link, itemOpen }: { item: Item; turn: Turn; lin
       }`}
     >
       <Bot className={running ? "size-5" : "size-5 fill-agent/20"} />
-      {item.waits_for_you && <span className="absolute top-0 right-0 size-2 rounded-full bg-accent" />}
-      <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-canvas">
-        {item.agent_state === "watching" ? (
-          <Eye className="size-[11px] text-agent" />
-        ) : (
-          <TargetIcon goal={turn.going_to} className="size-[11px] text-agent" />
-        )}
-      </span>
+      {heldBy ? (
+        <>
+          {item.agent_state === "waits" && <span className="absolute top-0 right-0 size-2 rounded-full bg-muted" />}
+          {item.agent_state === "stuck" && (
+            <span className="absolute top-0 right-0 size-2 rounded-full bg-overdue-ink" />
+          )}
+          {item.agent_state === "watching" && (
+            <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-canvas">
+              <Eye className="size-[11px] text-agent" />
+            </span>
+          )}
+          <Initials
+            user={heldBy}
+            className="absolute -right-1.5 -bottom-1.5 h-3.5 min-w-3.5 border-2 border-canvas px-0.5 text-[9px] leading-none"
+          />
+        </>
+      ) : (
+        <>
+          {item.waits_for_you && <span className="absolute top-0 right-0 size-2 rounded-full bg-accent" />}
+          <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-canvas">
+            {item.agent_state === "watching" ? (
+              <Eye className="size-[11px] text-agent" />
+            ) : (
+              turn && <TargetIcon goal={turn.going_to} className="size-[11px] text-agent" />
+            )}
+          </span>
+        </>
+      )}
     </Link>
   );
 }
 
 /**
  * The phone's mark for an item with an agent, in the dot's slot before the title: a small robot, on a solid tile while
- * a run is live, then where the turn goes, or an eye while it watches a pull request.
+ * a run is live, then where the turn goes, or an eye while it watches a pull request. For an item someone else's agent
+ * holds it shows in every agent state, and the holder's initials stand in place of where the turn goes (ux.md, The
+ * list §14). An item held with its note has no turn: the mark is the robot and the holder's initials.
  */
-function PhoneMark({ item, turn }: { item: Item; turn: Turn }) {
+function PhoneMark({ item, turn, heldBy }: { item: Item; turn: Turn | null; heldBy: UserRef | null }) {
   return (
     <span aria-hidden="true" className="flex shrink-0 items-center gap-1 sm:hidden">
       {item.agent_state === "running" ? (
@@ -892,10 +1040,12 @@ function PhoneMark({ item, turn }: { item: Item; turn: Turn }) {
       ) : (
         <Bot className="size-3.5 text-agent" />
       )}
-      {item.agent_state === "watching" ? (
+      {heldBy ? (
+        <Initials user={heldBy} className="h-4 min-w-4 px-1 text-[9px] leading-none" />
+      ) : item.agent_state === "watching" ? (
         <Eye className="size-[13px] text-agent" />
       ) : (
-        <TargetIcon goal={turn.going_to} className="size-[13px] text-agent" />
+        turn && <TargetIcon goal={turn.going_to} className="size-[13px] text-agent" />
       )}
     </span>
   );

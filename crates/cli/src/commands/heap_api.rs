@@ -1,20 +1,23 @@
 //! What the commands that work in a heap share: the calls under the heap's path, finding the heap a command names,
 //! and the description and context a flag gives.
 
+use std::path::{Path, PathBuf};
+
 use api_types::me::MeDto;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
-use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
 use crate::commands::UsageError;
 use crate::config::SettingError;
-use crate::lookup::{HeapHandle, HeapName, resolve_heap};
-use crate::{App, CliError};
+use crate::lookup::{HeapHandle, HeapName, LookupError, find_heap, resolve_heap};
+use crate::{App, CliError, Environment};
 
 /// The calls under one heap's path, as one caller.
 pub(crate) struct HeapApi<'a> {
     pub client: &'a ApiClient,
-    pub token: &'a str,
+    pub token: &'a Credential,
     pub heap: &'a HeapHandle,
 }
 
@@ -109,7 +112,7 @@ impl HeapApi<'_> {
 /// The calls under one team's path, as one caller.
 pub(crate) struct TeamApi<'a> {
     pub client: &'a ApiClient,
-    pub token: &'a str,
+    pub token: &'a Credential,
     pub team: &'a str,
 }
 
@@ -210,7 +213,7 @@ pub(crate) fn is_not_found(err: &ClientError) -> bool {
 pub(crate) async fn resolve_heap_handle(
     name: HeapName<'_>,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<HeapHandle, CliError> {
     if let Some(handle) = name.to_handle() {
         return Ok(handle);
@@ -223,6 +226,23 @@ pub(crate) async fn resolve_heap_handle(
 pub(crate) fn named_heap<'a>(flag: Option<&'a str>, app: &'a App) -> Result<HeapName<'a>, CliError> {
     let typed = app.heap_name(flag).ok_or(SettingError::NoHeap)?;
     Ok(HeapName::parse(typed)?)
+}
+
+/// The heap `--parent` names, among the caller's, with its ID for the request. The caller checks its team against the
+/// child's with [`ensure_same_team`].
+pub(crate) fn resolve_parent(typed: &str, me: &MeDto) -> Result<(HeapHandle, Uuid), CliError> {
+    let (handle, heap) = find_heap(HeapName::parse(typed)?, me)?;
+    let id = heap.heap.id;
+    Ok((handle, id))
+}
+
+/// Refuses a parent that isn't in `team`, the team of the heap going under it, before the server says `not_found`.
+pub(crate) fn ensure_same_team(parent: &HeapHandle, team: &str) -> Result<(), LookupError> {
+    if parent.team == team {
+        Ok(())
+    } else {
+        Err(LookupError::ParentInOtherTeam { team: team.to_owned() })
+    }
 }
 
 /// The description a flag gives: its text, or all of stdin for `-`, less the newline that ends it.
@@ -250,14 +270,53 @@ pub(crate) async fn read_text_file(path: &str, flag: &'static str, app: &App) ->
     if path == "-" {
         return Ok(app.read_stdin(flag).await?);
     }
-    std::fs::read_to_string(path).map_err(|source| {
-        UsageError::UnreadableFile {
-            flag,
-            path: path.to_owned(),
-            source,
+    let unreadable = |source| UsageError::UnreadableFile {
+        flag,
+        path: path.to_owned(),
+        source,
+    };
+    let readable = match run_readable(Path::new(path), &app.env) {
+        Ok(readable) => readable,
+        Err(RunPathError::Unreadable(source)) => return Err(unreadable(source).into()),
+        Err(RunPathError::Outside { dir }) => {
+            return Err(UsageError::FileOutsideWorkingDir {
+                flag,
+                path: path.to_owned(),
+                dir,
+            }
+            .into());
         }
-        .into()
-    })
+    };
+    std::fs::read_to_string(readable).map_err(|source| unreadable(source).into())
+}
+
+/// Why a run can't read a file.
+pub(crate) enum RunPathError {
+    /// The file is not under the working directory, which is named here.
+    Outside { dir: String },
+    /// The file can't be found.
+    Unreadable(std::io::Error),
+}
+
+/// The path to read for the file `path`. Outside a run or a review, `path` as it is. In a run or a review, the
+/// canonical path of `path` (relative to the working directory), which must be under the working directory: a `..`
+/// or a symlink that leads out of it is refused. Reading the canonical path, not `path`, closes the ordinary symlink case; a file swapped for
+/// a symlink between this check and the read is not handled.
+pub(crate) fn run_readable(path: &Path, env: &Environment) -> Result<PathBuf, RunPathError> {
+    if env.run.is_none() && env.review.is_none() {
+        return Ok(path.to_path_buf());
+    }
+    let dir = env.working_dir.as_deref();
+    let outside = || RunPathError::Outside {
+        dir: dir.map_or_else(|| "the working directory".to_owned(), |dir| dir.display().to_string()),
+    };
+    let root = dir.and_then(|dir| dir.canonicalize().ok()).ok_or_else(outside)?;
+    let canonical = root.join(path).canonicalize().map_err(RunPathError::Unreadable)?;
+    if canonical.starts_with(&root) {
+        Ok(canonical)
+    } else {
+        Err(outside())
+    }
 }
 
 /// A context's lines for printing under a heading, each indented two spaces. One line at a time, so the newlines

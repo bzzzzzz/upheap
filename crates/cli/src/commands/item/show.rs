@@ -4,12 +4,13 @@ use api_types::audit::{AuditLogDto, AuditQueryDto};
 use api_types::common::{
     BlockerGoneHowDto, ItemDto, MadeItemDto, MadeStepDto, QuestionDto, QuestionKindDto, QuestionStateDto, StepStateDto,
 };
-use api_types::turns::{GoalDto, ReachDto, TurnDto, TurnSourceDto};
-use api_types::work::ItemRunDto;
+use api_types::turns::{AgentStateDto, GoalDto, ItemTurnDto, ReachDto, TurnDto, TurnEndDto, TurnSourceDto};
+use api_types::work::{ItemRunDto, RunReviewDto};
 use clap::Args;
 
-use super::common::{locate_item, with_agent_text};
+use super::common::locate_item;
 use crate::commands::comment::comment_lines;
+use crate::commands::doc::{AuthorMarks, author_mark, document_rows, publisher};
 use crate::commands::heap_api::{HeapApi, indented_context};
 use crate::commands::work::end_word;
 use crate::commands::work::run::format_duration;
@@ -64,7 +65,8 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
             history.body.trim()
         ))?,
         (Mode::Human, history) => {
-            render_item(&item.value, app.env.now, out)?;
+            let marks = AuthorMarks::for_run(app, item.value.holder.as_ref());
+            render_item(&item.value, app.env.now, marks, out)?;
             if let Some(history) = history {
                 render_history(&history.value, out)?;
             }
@@ -73,12 +75,13 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
     Ok(())
 }
 
-/// What `item show` prints for `item` in human mode, without colour: the text an agent's brief carries.
-pub(crate) fn item_text(item: &ItemDto, now: jiff::Timestamp) -> String {
-    human_text(|out| render_item(item, now, out))
+/// What `item show` prints for `item` in human mode, without colour: the text an agent's brief carries. With marks,
+/// its comments, replies and document rows say who wrote them.
+pub(crate) fn item_text(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks) -> String {
+    human_text(|out| render_item(item, now, marks, out))
 }
 
-fn render_item(item: &ItemDto, now: jiff::Timestamp, out: &mut Output) -> std::io::Result<()> {
+fn render_item(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     let head = [vec![
         Cell::toned(item.key.clone(), Tone::Strong),
         Cell::new(item.title.clone()),
@@ -125,15 +128,113 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, out: &mut Output) -> std::i
             out.line(&line)?;
         }
     }
-    render_comments(item, out)?;
-    render_steps(item, out)?;
-    render_questions(item, out)?;
+    render_documents(item, marks, out)?;
+    render_comments(item, marks, out)?;
+    render_steps(item, marks, out)?;
+    render_questions(item, marks, out)?;
+    render_turns(item, out)?;
     render_runs(item, out)
+}
+
+/// The item's turns, newest first, when it has any: a heading with their count, and a line for each with when it
+/// opened, where it went, who held it and how it ended.
+fn render_turns(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+    // `null` (a list row) reads as no turns; `item show` reads a single item, which always has the array.
+    let turns = item.turns.as_deref().unwrap_or_default();
+    if turns.is_empty() {
+        return Ok(());
+    }
+    out.line("")?;
+    out.line_toned(&format!("Turns {}", turns.len()), Tone::Strong)?;
+    let rows: Vec<Vec<Cell>> = turns
+        .iter()
+        .map(|turn| {
+            let reach = if turn.reach == ReachDto::AllTheWay {
+                ", all the way"
+            } else {
+                ""
+            };
+            let held_by = turn
+                .held_by
+                .as_ref()
+                .map(|user| format!("held by {}", user.display_name))
+                .unwrap_or_default();
+            vec![
+                Cell::new(turn.opened_label.clone()),
+                Cell::new(format!("to {}{reach}", goal_text(turn.goal))),
+                Cell::new(held_by),
+                Cell::new(turn_end_text(turn)),
+            ]
+        })
+        .collect();
+    for line in out.render_table(&rows) {
+        out.table_line("  ", &line)?;
+    }
+    Ok(())
+}
+
+/// How a turn ended and when, as `taken back by Ben, 14:02`; `open` while it is.
+fn turn_end_text(turn: &ItemTurnDto) -> String {
+    let word = match turn.end {
+        None => return "open".to_owned(),
+        Some(TurnEndDto::TakenBack) => "taken back",
+        Some(TurnEndDto::Reached) => "reached",
+        Some(TurnEndDto::HandedBack) => "handed back",
+        Some(TurnEndDto::Unknown) => "ended",
+    };
+    let by = turn
+        .ended_by
+        .as_ref()
+        .map(|user| format!(" by {}", user.display_name))
+        .unwrap_or_default();
+    let when = turn
+        .ended_label
+        .as_ref()
+        .map(|label| format!(", {label}"))
+        .unwrap_or_default();
+    format!("{word}{by}{when}")
+}
+
+/// Whose agent has the item and where it stands, as `Ada's, queued since 14:02, no run`; none when no agent has
+/// it. An unknown holder reads `an agent`, and an unknown person `its person`. An item with no turn of its own that
+/// the note it was split from holds reads `Held with its note by Ada's agent, since 14:02`.
+fn agent_text(item: &ItemDto) -> Option<String> {
+    let holder = item.holder.as_ref().map(|holder| holder.display_name.as_str());
+    let whose = holder.map_or_else(|| "an agent".to_owned(), |name| format!("{name}'s"));
+    let turn = item.turn.as_ref();
+    let state = match item.agent_state {
+        AgentStateDto::None => {
+            return item.held_with_note.as_ref().map(|held| {
+                format!(
+                    "Held with its note by {}'s agent, since {}",
+                    held.holder.display_name, held.opened_label
+                )
+            });
+        }
+        AgentStateDto::Running => ", in a run".to_owned(),
+        AgentStateDto::Queued => {
+            // Queued since the send only while no run has had it; after a run it may have been back in the queue
+            // for less.
+            match turn.filter(|turn| turn.runs == 0) {
+                Some(turn) => format!(", queued since {}, no run", turn.opened_label),
+                None => ", queued".to_owned(),
+            }
+        }
+        AgentStateDto::Blocked => ", waits until it's unblocked".to_owned(),
+        AgentStateDto::Waits => format!(", waits for {}", holder.unwrap_or("its person")),
+        AgentStateDto::Watching => match turn.and_then(|turn| turn.watch.as_ref()) {
+            Some(watch) => format!(", watching pull request #{}", watch.number),
+            None => ", watching a pull request".to_owned(),
+        },
+        AgentStateDto::Stuck => ", stuck".to_owned(),
+        AgentStateDto::Unknown => String::new(),
+    };
+    Some(format!("{whose}{state}"))
 }
 
 /// The item's runs, newest first, when it has any: a heading with their count and cost, and a line for each with when
 /// it started, how long the tool ran, from stage to goal, how it ended and what it cost, then the result or failure
-/// and the links under it.
+/// and the links under it, and under those its review, when it has one, with its links.
 fn render_runs(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
     // `null` (a list row) reads as no runs; `item show` reads a single item, which always has the array.
     let runs = item.runs.as_deref().unwrap_or_default();
@@ -167,8 +268,31 @@ fn render_runs(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
         for link in &run.links {
             out.line(&format!("    {link}"))?;
         }
+        if let Some(review) = &run.review {
+            out.line(&format!("    {}", review_text(review)))?;
+            for link in &review.links {
+                out.line(&format!("      {link}"))?;
+            }
+        }
     }
     Ok(())
+}
+
+/// A run's review as one line: `review`, then its model, why it failed or that it is still running, and its cost, as far
+/// as they are known.
+fn review_text(review: &RunReviewDto) -> String {
+    let mut parts = vec!["review".to_owned()];
+    parts.extend(review.model.clone());
+    if let Some(failure) = &review.failure {
+        parts.push(format!(
+            "failed: {}",
+            failure.split_whitespace().collect::<Vec<_>>().join(" ")
+        ));
+    } else if review.ended_at.is_none() {
+        parts.push("running".to_owned());
+    }
+    parts.extend(review.cost_usd.map(|cost| format!("${cost:.2}")));
+    parts.join("  ")
 }
 
 /// How long the run's tool ran, from the tool's own start and exit when both were recorded, else from the run's own.
@@ -209,9 +333,23 @@ fn made_step_text(step: &MadeStepDto) -> String {
     )
 }
 
+/// The item's documents, when it has any: a heading and a row for each, as `doc list` prints them.
+fn render_documents(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
+    let documents = item.documents.as_deref().unwrap_or_default();
+    if documents.is_empty() {
+        return Ok(());
+    }
+    out.line("")?;
+    out.line_toned("Documents", Tone::Strong)?;
+    for line in out.render_table(&document_rows(&item.key, documents, marks)) {
+        out.table_line("  ", &line)?;
+    }
+    Ok(())
+}
+
 /// The item's comments, when it has any: a heading and then the thread as `comment list` prints it.
-fn render_comments(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
-    let lines = comment_lines(item);
+fn render_comments(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
+    let lines = comment_lines(item, marks);
     if lines.is_empty() {
         return Ok(());
     }
@@ -225,7 +363,7 @@ fn render_comments(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 
 /// The task's steps, when it has any: a heading with the progress, and a line for each step in order, with its
 /// context under it. Dropped steps say so; they are not in the progress.
-fn render_steps(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+fn render_steps(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     // `null` (a list row) reads as no steps; `item show` reads a single item, which always has the array.
     let steps = item.steps.as_deref().unwrap_or_default();
     if steps.is_empty() {
@@ -248,7 +386,16 @@ fn render_steps(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
             StepStateDto::Dropped => "[-]",
             StepStateDto::Unknown => "[?]",
         };
-        let line = format!("{mark} {name:<width$}  {}", step.title);
+        let line = if matches!(marks, AuthorMarks::RelativeTo(_)) {
+            // Marked by who last wrote its words: the last editor when there is one, else who added it.
+            let author = match &step.edited_by {
+                Some(editor) => publisher(Some(editor), step.edited_run_id, marks),
+                None => publisher(step.created_by.as_ref(), step.run_id, marks),
+            };
+            format!("{mark} {name:<width$}  {author}: {}", step.title)
+        } else {
+            format!("{mark} {name:<width$}  {}", step.title)
+        };
         match step.state {
             StepStateDto::Dropped => out.line_parts(&[(line.trim_end(), Tone::Plain), ("  dropped", Tone::Dim)])?,
             StepStateDto::Open | StepStateDto::Ticked | StepStateDto::Unknown => out.line(&line)?,
@@ -262,7 +409,7 @@ fn render_steps(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 
 /// The item's questions and requests, when it has any, in number order: a line with the question's name, kind, state
 /// and step, then its text, details, choices and reply, aligned under the name.
-fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
+fn render_questions(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io::Result<()> {
     // `null` (a list row) reads as no questions; `item show` reads a single item, which always has the array.
     let questions = item.questions.as_deref().unwrap_or_default();
     if questions.is_empty() {
@@ -285,7 +432,7 @@ fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
             head.push_str(" · changed since your last run");
         }
         out.line(&format!("  {name:<width$}  {head}"))?;
-        for line in question_lines(question) {
+        for line in question_lines(&item.key, question, marks) {
             out.line(&format!("{indent}{line}"))?;
         }
     }
@@ -293,14 +440,20 @@ fn render_questions(item: &ItemDto, out: &mut Output) -> std::io::Result<()> {
 }
 
 /// What goes under a question's head line, each line relative to the column the text starts at.
-fn question_lines(question: &QuestionDto) -> Vec<String> {
+fn question_lines(key: &str, question: &QuestionDto, marks: AuthorMarks) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(review) = &question.review {
+    // A document review's link and piece are its document's page and name, which its document line says.
+    if let Some(review) = question
+        .review
+        .as_ref()
+        .filter(|_| question.kind != QuestionKindDto::DocumentReview)
+    {
         lines.push(review.link.clone());
         if review.piece != review.link {
             lines.push(format!("Piece: {}", review.piece.replace('\t', "    ")));
         }
     }
+    lines.extend(document_line(key, question));
     lines.push(question.text.replace('\t', "    "));
     for line in question.details.iter().flat_map(|details| details.lines()) {
         lines.push(format!("  {}", line.replace('\t', "    ")));
@@ -308,7 +461,10 @@ fn question_lines(question: &QuestionDto) -> Vec<String> {
     // A request, a review and a done proposal always have the two choices of their kind, which the reader knows.
     let fixed = matches!(
         question.kind,
-        QuestionKindDto::Request | QuestionKindDto::Review | QuestionKindDto::DoneProposal
+        QuestionKindDto::Request
+            | QuestionKindDto::Review
+            | QuestionKindDto::DocumentReview
+            | QuestionKindDto::DoneProposal
     );
     if !fixed && !question.choices.is_empty() {
         let how = if question.many { "pick any" } else { "pick one" };
@@ -322,6 +478,9 @@ fn question_lines(question: &QuestionDto) -> Vec<String> {
             .map(String::as_str)
             .collect();
         let mut arrow = String::from("→");
+        if let Some(mark) = author_mark(reply.replied_by.as_ref(), None, marks) {
+            arrow.push_str(&format!(" ({mark})"));
+        }
         if !picked.is_empty() {
             arrow.push_str(&format!(" {}", picked.join(", ")));
         }
@@ -343,6 +502,16 @@ fn question_lines(question: &QuestionDto) -> Vec<String> {
     lines
 }
 
+/// The document a question points at, as `document k3x9a.d1`; a document review adds the version and the round.
+pub(crate) fn document_line(key: &str, question: &QuestionDto) -> Option<String> {
+    let document = question.document.as_ref()?;
+    let mut line = format!("document {key}.d{}", document.number);
+    if let (Some(version), Some(review)) = (document.version, &question.review) {
+        line.push_str(&format!(" · v{version}, round {}", review.round));
+    }
+    Some(line)
+}
+
 /// The kind as the head line reads it; a review also says its round.
 pub(crate) fn question_kind_text(question: &QuestionDto) -> String {
     match (question.kind, &question.review) {
@@ -350,6 +519,7 @@ pub(crate) fn question_kind_text(question: &QuestionDto) -> String {
         (QuestionKindDto::Request, _) => "Request".to_owned(),
         (QuestionKindDto::Review, Some(review)) => format!("Review, round {}", review.round),
         (QuestionKindDto::Review, None) => "Review".to_owned(),
+        (QuestionKindDto::DocumentReview, _) => "Document review".to_owned(),
         (QuestionKindDto::DoneProposal, _) => "Done proposal".to_owned(),
         (QuestionKindDto::Unknown, _) => "Other".to_owned(),
     }
@@ -360,8 +530,12 @@ pub(crate) fn question_kind_text(question: &QuestionDto) -> String {
 fn question_state_text(question: &QuestionDto) -> &'static str {
     let agreed = question.reply.as_ref().map(|reply| reply.picked.first() == Some(&0));
     match (question.state, question.kind, agreed) {
-        (QuestionStateDto::Answered, QuestionKindDto::Review, Some(true)) => "approved",
-        (QuestionStateDto::Answered, QuestionKindDto::Review, Some(false)) => "changes asked",
+        (QuestionStateDto::Answered, QuestionKindDto::Review | QuestionKindDto::DocumentReview, Some(true)) => {
+            "approved"
+        }
+        (QuestionStateDto::Answered, QuestionKindDto::Review | QuestionKindDto::DocumentReview, Some(false)) => {
+            "changes asked"
+        }
         (QuestionStateDto::Answered, QuestionKindDto::DoneProposal, Some(true)) => "agreed",
         (QuestionStateDto::Answered, QuestionKindDto::DoneProposal, Some(false)) => "not yet",
         (QuestionStateDto::Open, ..) => "open",
@@ -380,10 +554,10 @@ fn fields(item: &ItemDto, now: jiff::Timestamp) -> Vec<Vec<Cell>> {
     if let Some(due) = item.due.as_ref().filter(|_| super::add::is_to_come(item, now)) {
         rows.push(vec![Cell::new("Joins list"), Cell::new(due.date.clone())]);
     }
-    rows.push(vec![
-        Cell::new("State"),
-        Cell::new(format!("{}{}", item.state.label(), with_agent_text(item))),
-    ]);
+    rows.push(vec![Cell::new("State"), Cell::new(item.state.label())]);
+    if let Some(text) = agent_text(item) {
+        rows.push(vec![Cell::new("Agent"), Cell::new(text)]);
+    }
     rows.push(vec![Cell::new("Need"), Cell::new(item.need.label())]);
     if let Some(effort) = item.effort {
         rows.push(vec![Cell::new("Effort"), Cell::new(effort.label())]);
@@ -458,6 +632,9 @@ fn fields(item: &ItemDto, now: jiff::Timestamp) -> Vec<Vec<Cell>> {
             Cell::new(with_author(label, item.closed_by.as_ref())),
         ]);
     }
+    if let Some(changed_at) = item.changed_at {
+        rows.push(vec![Cell::new("Changed at"), Cell::new(changed_at.to_string())]);
+    }
     rows
 }
 
@@ -482,6 +659,15 @@ fn from_text(item: &ItemDto) -> Option<String> {
         }
         (None, true) => Some("From: an agent run".to_owned()),
         (None, false) => None,
+    }
+}
+
+/// ` Waits until it's unblocked.` for an item with an agent that can't start while it is blocked.
+pub(super) fn held_text(item: &ItemDto) -> &'static str {
+    if item.agent_state == AgentStateDto::Blocked {
+        " Waits until it's unblocked."
+    } else {
+        ""
     }
 }
 
@@ -566,4 +752,97 @@ fn render_history(log: &AuditLogDto, out: &mut Output) -> std::io::Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::super::common::tests::held_item;
+    use super::*;
+
+    #[gtest]
+    fn the_agent_row_says_the_item_is_held_with_its_note() -> googletest::Result<()> {
+        verify_that!(
+            agent_text(&held_item("none", None, Some("Ada"))?),
+            some(eq("Held with its note by Ada's agent, since 14:02"))
+        )?;
+        verify_that!(
+            agent_text(&held_item("running", Some("Ben"), None)?),
+            some(eq("Ben's, in a run"))
+        )?;
+        verify_that!(agent_text(&held_item("none", None, None)?), none())
+    }
+
+    fn answered(replied_by: Uuid) -> googletest::Result<QuestionDto> {
+        Ok(serde_json::from_value(json!({
+            "number": 1, "kind": "question", "text": "Which one?", "details": null, "choices": ["A", "B"],
+            "many": false, "step": null, "review": null, "document": null, "state": "answered",
+            "asked_by": null, "asked_at": 0, "asked_label": "today",
+            "reply": {
+                "picked": [0], "comment": "ok", "replied_by": { "id": replied_by, "display_name": "Ada" },
+                "replied_at": 0, "replied_label": "today",
+            },
+            "version": 1, "allowed_actions": [],
+        }))?)
+    }
+
+    #[gtest]
+    fn a_reply_is_marked_by_account_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
+        let holder = Uuid::from_u128(1);
+        let question = answered(Uuid::from_u128(2))?;
+        let by_holder = answered(holder)?;
+        let marks = AuthorMarks::RelativeTo(Some(holder));
+
+        let lines = |question, marks| question_lines("k3x9a", question, marks);
+
+        verify_that!(lines(&question, marks).last(), some(eq("→ (a teammate) A \"ok\"")))?;
+        verify_that!(lines(&by_holder, marks).last(), some(eq("→ (the person) A \"ok\"")))?;
+        verify_that!(lines(&question, AuthorMarks::Off).last(), some(eq("→ A \"ok\"")))
+    }
+
+    fn with_steps() -> googletest::Result<ItemDto> {
+        let holder = Uuid::from_u128(1);
+        let step = |number: u32, title: &str, created_by: Option<Uuid>, run_id: Option<Uuid>| {
+            json!({
+                "id": Uuid::from_u128(u128::from(number) + 100), "number": number, "title": title, "context": null,
+                "state": "open", "version": 1, "origin": null, "allowed_actions": [], "run_id": run_id,
+                "created_by": created_by.map(|id| json!({ "id": id, "display_name": "Ada" })),
+            })
+        };
+        let item = json!({
+            "id": Uuid::from_u128(50), "key": "k3x9a", "heap_id": Uuid::from_u128(51), "title": "Rotate the certs",
+            "description": null, "kind": "task", "stage": "as_written", "stage_choices": [], "state": "open",
+            "blocked_by": null, "need": "expected", "effort": null, "impact": null, "due": null, "tags": [],
+            "parameters": [], "created_at": 0, "created_label": "today", "created_by": null, "closed_at": null,
+            "closed_label": null, "closed_by": null, "closed_group": null, "step_progress": null, "version": 1,
+            "allowed_actions": [], "arrives_at": null,
+            "steps": [
+                step(1, "Inventory", None, None),
+                step(2, "Run in staging", Some(holder), Some(Uuid::from_u128(9))),
+            ],
+        });
+        Ok(serde_json::from_value(item)?)
+    }
+
+    #[gtest]
+    fn a_step_is_marked_by_account_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
+        let item = with_steps()?;
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        let marked = item_text(&item, now, AuthorMarks::RelativeTo(Some(Uuid::from_u128(1))));
+        let plain = item_text(&item, now, AuthorMarks::Off);
+
+        verify_that!(
+            marked,
+            contains_substring("[ ] k3x9a.1  (a teammate) Someone: Inventory")
+        )?;
+        verify_that!(
+            marked,
+            contains_substring("[ ] k3x9a.2  (the person's agent) Ada's agent: Run in staging")
+        )?;
+        verify_that!(plain, contains_substring("[ ] k3x9a.1  Inventory"))?;
+        verify_that!(plain, contains_substring("[ ] k3x9a.2  Run in staging"))
+    }
 }

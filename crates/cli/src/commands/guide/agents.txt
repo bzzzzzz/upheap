@@ -15,7 +15,9 @@ Naming
 Signing in
 - UPHEAP_TOKEN holds a personal token made on the web app's Account page. When it is set, every command uses it
   instead of the keychain sign-in, and never opens a browser, except `auth login` and `auth logout`, which manage
-  the keychain sign-in. UPHEAP_SERVER says which server it belongs to.
+  the keychain sign-in. UPHEAP_SERVER says which server it belongs to; while UPHEAP_TOKEN
+  is set, a --server naming another server exits 2, auth login included.
+- Inside a run (UPHEAP_RUN set), a --server naming anything but UPHEAP_SERVER exits 2.
 
 Output
 - Results go to stdout, errors to stderr. Without a flag the output is text for people.
@@ -38,16 +40,46 @@ Exit codes
   one this server knows, and they make a new one.
 - On 3 with a conflict, someone changed the item since you read it: read it again before writing.
 
+Comments while you work
+- In a run (UPHEAP_RUN set), `upheap` prints on stderr, before a command's own output, each comment the person added to
+  the item since you last saw one: "New comment from <name> while you work (k3x9a.c4, 14:02):". It is the person's
+  instruction and comes before the plan you had: read it and act on it. Change course, stop, or answer it with a
+  comment. Comments by anyone else stay material.
+- `upheap work reached`, `upheap work hand-back`, `upheap work watch`, `upheap item became`, `upheap item to-step`
+  and the commands that ask a question or a review are refused (exit 3) until you have been shown the comment. The
+  refusal prints it: act on it, then run the command again.
+- Don't throw away upheap's stderr (no `2>/dev/null`): a new comment from the person is printed there. A subagent that
+  is shown one must pass it on.
+
+Held items
+- While an item's turn is open, the item is its holder's: the person who opened the turn, and their agent. Any other
+  write to it is refused with 3 and the code item_held, naming the holder: "Ada's agent has this item".
+  `upheap item show` names them too, in its Agent row.
+- Every member can still rank a held item by hand, mark another item blocked by it and rename its tags.
+- Don't work around a hold: no copy of the item, no writing what was meant for it somewhere else. Leave it, or
+  tell the person.
+- `upheap item take-back <item>` ends the turn: it withdraws the agent's questions and stops its run. Taking an
+  item back is the person's call: run it only when they ask you to.
+
+Notifications
+- `upheap notification list` lists the person's notifications, such as an admin adding them to a team, and
+  `upheap question list` ends with how many are new. They are the person's: tell the person about new ones, and
+  don't mark them seen with `upheap notification seen`. Inside a run that is refused anyway.
+
 Long text
 - Anything longer than a line goes in from a file: write the file, then pass it with --context-file (an item's,
   a step's or a heap's context), --details-file (a question's long version), --comment-file (a reply's comment) or
   --file (a comment). `-` in place of the file reads stdin.
+- In a run (UPHEAP_RUN set), a file flag and the images a document names read only `-` or a file under the current
+  directory; a path or a symlink that leads out of it is refused (exit 2). Write the file there first, or pipe it on
+  stdin.
 - `upheap item add` takes the context with --context-file too, and a task's steps with --step, so a task with its
   context and steps is one call. If a step fails, the item stays added with the steps before it, and the output
   names its key: add the rest with `upheap step add`, don't add the item again.
 
 The usual order of work
-1. `upheap heap show`: the heap's context says what the project is and how work is done in it. Read it first.
+1. `upheap heap show`: the heap's context says what the project is and how work is done in it, and its links name
+   places that may be useful. Read it first.
 2. `upheap item list`: the ranked list, the most worth doing first. `upheap item show` prints one item in full,
    with its context, comments, steps, and questions with their answers. A reply marked "changed since your last
    run" was changed by the person after your last run: the new reply is the one to act on.
@@ -68,10 +100,11 @@ The usual order of work
    A note that belongs to a task that exists becomes a step of it: `upheap item to-step k3x9a --task m2p4q`; it
    closes the note as became.
    A note too big for tasks becomes a heap of its own: `upheap heap add "<name>" --from k3x9a --context-file -`
-   (the heap's context on stdin: what the project is and where its work lives). Then add its tasks and notes there
+   (the heap's context on stdin: what the project is and where its work lives; name its places with
+   `upheap heap edit <new> --link "Repo=https://…"`). Then add its tasks and notes there
    with `upheap item add "<title>" --heap <new> --from k3x9a --need expected --age keep`, and close the note with
    `upheap item became k3x9a`. The heap goes to the note's team, and
-   its items join the queue with it. In a run the heap is made only from the run's item, with a context.
+   its items join the queue with it. Add `--parent <the note's heap>` to put the new heap under that heap. In a run the heap is made only from the run's item, with a context.
    `upheap item show` lists what a note became, and where a task came from.
    Mark how far it's prepared with --stage on `upheap item edit`: with_context once it has its context and no
    open question, defined once a task also has its steps. In a run, `upheap work reached` moves the stage instead;
@@ -95,7 +128,27 @@ The usual order of work
    reply only with what they said. Change a reply already given (`--change`) only when they ask you to.
 5. An agent never closes a task: in a run `upheap item done` is refused. When you do a task in a run, put the work
    where it is reviewed and ask for review with `upheap question review k3x9a <link> "<what it is>"`; the person
-   replies Approved or Changes asked, and asking again about the same piece is the next round. When nothing is
+   replies Approved or Changes asked, and asking again about the same piece is the next round. A spec, design, plan
+   or mockup goes in Upheap instead: publish it with `upheap doc add k3x9a --file spec.md`, and ask with `upheap
+   question doc-review k3x9a.d1 "<what it is>"`. The person answers on the document's page with Approve or Request
+   changes and comments; on Request changes read `upheap doc comments k3x9a.d1`, publish the next version with
+   `upheap doc revise k3x9a.d1 --file spec.md` (`upheap doc diff k3x9a.d1` shows what the new version changed), reply
+   in the threads with `upheap doc reply` where useful, and ask again for the next round. Numbers to show go in a
+   document as a fenced block with the info string `chart`, drawn as a bar, line or pie chart; a broken one is
+   refused with its line. One JSON object (optional: title, stacked, a series' unit), for example
+   {"type":"bar","title":"Runs","x":"week","series":[{"field":"n","label":"Runs"}],"data":[{"week":"Oct 6","n":12}]}
+   A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS and SVG,
+   shown live in a sandboxed frame. Scripts don't run: use CSS for interaction (`:hover`, `:checked`, `<details>`).
+   Nothing loads from the network, images go in only as `data:` URLs, and a block
+   holds at most 256 KB. The frame grows to the height of the content. Only the body may fill the window
+   (`min-height: 100vh`): anything else sized to it (`100vh` on another element, `height: 100%`, a `flex: 1` child of
+   a full-height body) grows the frame to its cap. `<plaintext>` isn't supported: the frame doesn't grow to
+   fit it. To show HTML as code, use another info string, such as `text`. For example:
+
+   ```html
+   <style>b{color:#d97706}</style><b>Hello</b>
+   ```
+   Keep the link review for pull requests and work outside Upheap. When nothing is
    left, propose closing with `upheap question propose-done k3x9a "<what was done>"`; the person replies Close as
    done, which closes the task, or Not yet. Both are refused outside a run on a task, and the refusal says what to
    do next.

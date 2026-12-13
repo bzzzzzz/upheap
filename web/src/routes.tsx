@@ -12,17 +12,18 @@ import {
   redirect,
   useLocation,
   useParams,
+  useSearch,
   useRouter,
 } from "@tanstack/react-router";
 
-import { isNotFound, isUnauthenticated } from "./api/client";
+import { isAccountNeeded, isNotFound, isUnauthenticated } from "./api/client";
 import type { OAuthAuthorizationRequest } from "./api/schema";
 import { useAuthorizationCheck, useSignOut } from "./api/queries/auth";
 import { useHeap } from "./api/queries/heaps";
 import { meQuery } from "./api/queries/me";
 import { BASE } from "./basePath";
 import { leaveAfterSignOut, takeKeptPage } from "./signOutRedirect";
-import { parseAcrossSearch, parseListSearch } from "./components/listView";
+import { parseAcrossSearch, parseListSearch, type ListSearch } from "./components/listView";
 import { HeapNotFound, NotFound } from "./components/NotFound";
 import { RequestId } from "./components/RequestId";
 import { AllItemsPage } from "./pages/AllItemsPage";
@@ -34,6 +35,9 @@ import { AuthorizePage } from "./pages/AuthorizePage";
 import { AuthPage } from "./pages/AuthPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { AllClosedPage, ClosedPage } from "./pages/ClosedPage";
+import { DocumentPage } from "./pages/DocumentPage";
+import { HtmlBlockPage } from "./pages/HtmlBlockPage";
+import { htmlBlockAddress } from "./components/HtmlFrame";
 import { DataPage, type DataSearch } from "./pages/DataPage";
 import { HeapPage } from "./pages/HeapPage";
 import { HeapContextSettings, HeapGeneralSettings, HeapSettingsLayout } from "./pages/HeapSettingsPage";
@@ -82,6 +86,11 @@ export function pageHref(href: string): string {
 /** Whether `pathname` is sign-in's, by the router's matching, so `/LOGIN` counts too. */
 export function isSignInPath(router: ReturnType<typeof useRouter>, pathname: string): boolean {
   return router.matchRoutes(pathname, {}).some((match) => match.routeId === loginRoute.id);
+}
+
+/** Whether `pathname` is the username step's, by the router's matching. */
+export function isProviderStepPath(router: ReturnType<typeof useRouter>, pathname: string): boolean {
+  return router.matchRoutes(pathname, {}).some((match) => match.routeId === providerStepRoute.id);
 }
 
 /**
@@ -205,15 +214,23 @@ const loginRoute = createRoute({
 });
 
 /**
- * The username step of a first sign-in through the provider, outside the app's shell like sign-in. It has no guard:
- * the browser holds no session yet, and the page makes no request that a `401` could answer.
+ * The username step of a first sign-in through the provider, or behind a sign-on proxy of a first visit, outside the
+ * app's shell like sign-in. It has no guard: the browser holds no session yet, and the page makes no request that a
+ * `401` could answer. Behind the proxy the response names no page, so the `redirect` search says where the person
+ * was going.
  */
 const providerStepRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login/provider",
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+    ...(typeof search.redirect === "string" && { redirect: search.redirect }),
+  }),
   component: function ProviderStepRoute() {
     const router = useRouter();
-    return <ProviderStepPage onSignedIn={(redirect) => goAfterSignIn(router, toAppPage(router, redirect))} />;
+    const { redirect } = providerStepRoute.useSearch();
+    return (
+      <ProviderStepPage redirect={redirect} onSignedIn={(page) => goAfterSignIn(router, toAppPage(router, page))} />
+    );
   },
 });
 
@@ -277,6 +294,9 @@ const authorizeRoute = createRoute({
       await context.queryClient.ensureQueryData(meQuery);
     } catch (error) {
       if (isUnauthenticated(error)) throw redirect({ to: "/login", search: signInSearch(pageHref(location.href)) });
+      if (isAccountNeeded(error)) {
+        throw redirect({ to: "/login/provider", search: signInSearch(pageHref(location.href)) });
+      }
       throw error;
     }
   },
@@ -305,21 +325,61 @@ const authorizeRoute = createRoute({
   },
 });
 
+/** Sends someone who isn't signed in to sign-in, and back to `location` after. */
+async function requireSignIn({
+  context,
+  location,
+}: {
+  context: { queryClient: QueryClient };
+  location: { href: string };
+}): Promise<void> {
+  try {
+    await context.queryClient.ensureQueryData(meQuery);
+  } catch (error) {
+    if (isUnauthenticated(error)) {
+      // `href` is the router's, without the base path, as `redirect` wants it.
+      throw redirect({ to: "/login", search: signInSearch(location.href) });
+    }
+    if (isAccountNeeded(error)) {
+      throw redirect({ to: "/login/provider", search: signInSearch(location.href) });
+    }
+    throw error;
+  }
+}
+
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: async ({ context, location }) => {
-    try {
-      await context.queryClient.ensureQueryData(meQuery);
-    } catch (error) {
-      if (isUnauthenticated(error)) {
-        // `href` is the router's, without the base path, as `redirect` wants it.
-        throw redirect({ to: "/login", search: signInSearch(location.href) });
-      }
-      throw error;
-    }
-  },
+  beforeLoad: requireSignIn,
   component: AppLayout,
+});
+
+/**
+ * An HTML block of a version of a document, alone and full width, in a page of its own (ux.md, Documents). Outside the
+ * app's shell, with a bar of its own above the frame, so the frame takes the window's full width. The block is always
+ * in a frame: its own address is served to frames only, and the frame can't navigate this tab.
+ */
+const htmlBlockRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teams/$team/heaps/$heap/items/$item/$document/versions/$version/blocks/$key",
+  beforeLoad: requireSignIn,
+  component: function HtmlBlockRoute() {
+    const { team, heap, item, document, version, key } = htmlBlockRoute.useParams();
+    const number = documentNumber(document);
+    const versionNumber = /^[1-9]\d*$/.test(version) ? Number(version) : undefined;
+    if (number === undefined || versionNumber === undefined) {
+      return <NotFound heading="Page not found" line="There's nothing at this address." />;
+    }
+    return (
+      <HtmlBlockPage
+        heap={{ team, heap }}
+        item={item}
+        number={number}
+        version={versionNumber}
+        address={htmlBlockAddress({ team, heap }, item, number, versionNumber, key)}
+      />
+    );
+  },
 });
 
 const indexRoute = createRoute({
@@ -362,6 +422,8 @@ const heapRoute = createRoute({
     const { team, heap } = heapRoute.useParams();
     // The item route is a child, so the list stays mounted, and keeps its place, while an item opens over it.
     const { item } = useParams({ strict: false });
+    // The heap under this one that the open item is in, set by the item route.
+    const { in: itemHeap } = useSearch({ strict: false });
     const view = heapRoute.useSearch();
     const navigate = heapRoute.useNavigate();
     // A new key per heap resets the session-stable ranking time. View changes replace the history entry, so Back
@@ -371,11 +433,14 @@ const heapRoute = createRoute({
         key={`${team}/${heap}`}
         heap={{ team, heap }}
         itemKey={item}
+        itemHeap={itemHeap}
         view={view}
         // Select mode stays, so changing the view doesn't leave it; the rest of the history state goes, as before.
         onViewChange={(next) =>
           void navigate({
-            search: parseListSearch(next),
+            // The open item stays: `in` is not a view setting, but without it the item would be another one.
+            // (The route's own search type doesn't list the item route's `in`.)
+            search: { ...parseListSearch(next), in: itemHeap } as ListSearch,
             replace: true,
             state: (prev) => (prev.selecting ? { selecting: true } : {}),
           })
@@ -390,8 +455,56 @@ const itemRoute = createRoute({
   getParentRoute: () => heapRoute,
   path: "items/$item",
   // `full=1` shows the item full screen (ux.md, The item); any other value means nothing.
-  validateSearch: (search: Record<string, unknown>): { full?: 1 } =>
-    search.full === 1 || search.full === "1" ? { full: 1 } : {},
+  // `in` is the slug of the heap under this one that the item is in, when the list shows its items too (ux.md, The list).
+  validateSearch: (search: Record<string, unknown>): { full?: 1; in?: string } => ({
+    ...(search.full === 1 || search.full === "1" ? { full: 1 as const } : {}),
+    ...(typeof search.in === "string" && search.in !== "" ? { in: search.in } : {}),
+  }),
+});
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/** `d3` as a document's number, 3; anything else isn't a document. */
+function documentNumber(segment: string): number | undefined {
+  const match = /^d([1-9]\d*)$/.exec(segment);
+  return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * A document of an item, by its number as `d1`, on a page of its own (ux.md, Documents). `v` is the version to read, a
+ * positive integer; without it, the latest. `from`, also a positive integer, turns on the Show changes view: the
+ * version compared with version `from`.
+ */
+const documentRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/teams/$team/heaps/$heap/items/$item/$document",
+  validateSearch: (search: Record<string, unknown>): { v?: number; from?: number } => ({
+    ...(isPositiveInteger(search.v) ? { v: search.v } : {}),
+    ...(isPositiveInteger(search.from) ? { from: search.from } : {}),
+  }),
+  component: function DocumentRoute() {
+    const { team, heap, item, document } = documentRoute.useParams();
+    const { v, from } = documentRoute.useSearch();
+    const navigate = documentRoute.useNavigate();
+    const number = documentNumber(document);
+    if (number === undefined) {
+      return <NotFound heading="Page not found" line="There's nothing at this address." />;
+    }
+    // Each pick is a step of the history, so Back returns to the version or view before.
+    return (
+      <DocumentPage
+        key={`${team}/${heap}/${item}/${number}`}
+        heap={{ team, heap }}
+        item={item}
+        number={number}
+        version={v}
+        from={from}
+        onSearch={(next) => void navigate({ search: next })}
+      />
+    );
+  },
 });
 
 const closedRoute = createRoute({
@@ -510,9 +623,14 @@ const teamsRoute = createRoute({
 const teamRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams/$team",
+  // `leave=1` opens the Leave team confirm, which a notification links to (ux.md, Notifications); any other value means nothing.
+  validateSearch: (search: Record<string, unknown>): { leave?: 1 } => ({
+    ...(search.leave === 1 || search.leave === "1" ? { leave: 1 as const } : {}),
+  }),
   component: function TeamRoute() {
     const { team } = teamRoute.useParams();
-    return <TeamPage key={team} team={team} />;
+    const { leave } = teamRoute.useSearch();
+    return <TeamPage key={team} team={team} leaveOpen={leave === 1} />;
   },
 });
 
@@ -566,6 +684,20 @@ const shortItemRoute = createRoute({
   path: "/h/$team/$heap/$item",
   beforeLoad: ({ params }) => {
     throw redirect({ to: "/teams/$team/heaps/$heap/items/$item", params, replace: true });
+  },
+});
+
+const shortDocumentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/h/$team/$heap/$item/$document",
+  validateSearch: documentRoute.options.validateSearch,
+  beforeLoad: ({ params, search }) => {
+    throw redirect({
+      to: "/teams/$team/heaps/$heap/items/$item/$document",
+      params,
+      search,
+      replace: true,
+    });
   },
 });
 
@@ -662,9 +794,12 @@ const routeTree = rootRoute.addChildren([
   shortTeamRoute,
   shortHeapRoute,
   shortItemRoute,
+  shortDocumentRoute,
+  htmlBlockRoute,
   appRoute.addChildren([
     indexRoute,
     heapRoute.addChildren([itemRoute]),
+    documentRoute,
     closedRoute,
     heapSettingsRoute.addChildren([
       heapGeneralSettingsRoute,

@@ -11,11 +11,13 @@ use domain::question::{
     AGREE_PICK, NewQuestion, Question, QuestionError, QuestionKind, QuestionNumber, ReplyError,
     check_questions_editable, check_task_ask, next_round, number_question,
 };
+use domain::run::RunLink;
 use domain::text::Context;
+use domain::validation::Field;
 use domain::{ItemId, QuestionId, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
 use crate::audit::{describe_new_question, describe_reply, describe_reply_change};
 use crate::items::{ItemChildren, ItemView, TurnOnClose, build_item_view, in_run};
 use crate::{Principal, ServiceError, Services};
@@ -30,8 +32,23 @@ impl Services {
     /// A review or a done proposal is asked only in a run whose turn goes to done, on a task: otherwise
     /// [`QuestionError::NotOnTask`] or [`QuestionError::NeedsDoTurn`]. A review also fails with
     /// [`QuestionError::ReviewOpen`], and a done proposal with [`QuestionError::NotReadyToClose`] listing what is left.
-    /// A review's round is one more than the answered reviews of its piece.
+    /// A review's round is one more than the answered reviews of its piece. A document review is a review of the
+    /// document's latest version, its piece the document's name and its link the document's page. A `document` the
+    /// item doesn't have is [`ServiceError::NotFound`].
     pub async fn ask_question(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        fields: NewQuestion,
+    ) -> Result<ItemView, ServiceError> {
+        let asked = self.ask_question_in_txn(principal, item_id, fields).await;
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, asked).await,
+            None => asked,
+        }
+    }
+
+    async fn ask_question_in_txn(
         &self,
         principal: Principal,
         item_id: ItemId,
@@ -45,6 +62,10 @@ impl Services {
             .await
             .map_err(|error| in_run(principal, error))?;
         let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        if let Some(scope) = &run {
+            self.ensure_comments_shown(&txn, &scope.run).await?;
+        }
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
@@ -62,6 +83,49 @@ impl Services {
                 .await?
                 .map(|turn| turn.goal),
             None => None,
+        };
+        // A document review asks about the document's latest version and takes the document's name as its piece,
+        // which the rounds and the close check count by.
+        let (fields, version) = match fields.document {
+            Some(number) => {
+                let document = store::documents::list_documents_locking(&txn, item.id)
+                    .await?
+                    .into_iter()
+                    .find(|document| document.number == number)
+                    .ok_or(ServiceError::NotFound)?;
+                if fields.kind == QuestionKind::DocumentReview {
+                    let latest = store::documents::list_version_numbers_locking(&txn, document.id)
+                        .await?
+                        .into_iter()
+                        .max()
+                        .ok_or_else(|| {
+                            StoreError::corrupt("documents", &document.id.to_string(), "the document has no version")
+                        })?;
+                    let team = store::teams::find_team(&txn, access.heap.team_id)
+                        .await?
+                        .ok_or_else(|| {
+                            StoreError::corrupt("heaps", &access.heap.id.to_string(), "the heap's team is missing")
+                        })?;
+                    // The document's page, as the CLI's short link to it.
+                    let link = RunLink::parse_as(
+                        &format!(
+                            "{}/h/{}/{}/{}/d{number}",
+                            self.settings.base_url.trim_end_matches('/'),
+                            team.slug,
+                            access.heap.slug,
+                            item.key
+                        ),
+                        Field::Link,
+                    )?;
+                    (
+                        fields.of_document(&format!("{}.d{number}", item.key), link),
+                        Some(latest),
+                    )
+                } else {
+                    (fields, None)
+                }
+            }
+            None => (fields, None),
         };
         check_task_ask(&item, goal, &steps, &questions, &fields)?;
         let number = number_question(&item, &questions, &step_numbers, &fields)?;
@@ -82,6 +146,10 @@ impl Services {
         .asked_in(principal.run);
         let question = match round {
             Some(round) => question.in_round(round),
+            None => question,
+        };
+        let question = match version {
+            Some(version) => question.on_version(version),
             None => question,
         };
         store::questions::insert_question(&txn, &question).await?;
@@ -134,6 +202,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let access = authorize_heap_write(&txn, principal, found.heap_id, Permission::EditItems).await?;
+        ensure_not_held(&txn, principal, &found).await?;
         // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
         // the first read above, not what committed while this waited for the lock.
         let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;

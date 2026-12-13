@@ -5,7 +5,7 @@ use api_types::heaps::HeapDto;
 use api_types::items::{AgeDto, CreateItemDto, ItemPatchDto, OriginInputDto, RankedListDto, RankedQuery};
 use api_types::steps::{AddStepDto, NewStepDto};
 use api_types::tags::TagListDto;
-use api_types::turns::{ReachDto, SendToAgentDto};
+use api_types::turns::{NotSentDto, ReachDto, SendToAgentDto};
 use clap::Args;
 use domain::item::Title;
 use domain::step::MAX_STEPS;
@@ -15,8 +15,9 @@ use super::common::{
     ParameterSetting, add_missing_tags, check_tag_names, dedupe, describe_due_flag, parameter_values,
     parse_parameter_setting, resolve_due, tags_not_added_note,
 };
-use super::show::turn_text;
+use super::show::{held_text, turn_text};
 use crate::client::ApiClient;
+use crate::client::Credential;
 use crate::client::NO_QUERY;
 use crate::commands::heap_api::{
     HeapApi, named_heap, read_context, read_description, read_text_flag, resolve_heap_handle,
@@ -28,16 +29,16 @@ use crate::{App, CliError};
 
 #[derive(Args, Debug)]
 pub struct AddArgs {
-    /// What needs doing
+    /// What needs doing, 1 to 300 characters
     #[arg(value_name = "TITLE")]
     pub title: String,
     /// How much it's needed: idea, nice_to_have, expected, critical. nice_to_have when left out
     #[arg(long, value_name = "NEED", value_parser = parse_api_value::<NeedDto>)]
     pub need: Option<NeedDto>,
-    /// More about it. `-` reads all of stdin. For longer text, use --context-file
+    /// More about it, up to 20,000 characters. `-` reads all of stdin. For longer text, use --context-file
     #[arg(long, value_name = "TEXT")]
     pub description: Option<String>,
-    /// The item's context, read from this file, or from stdin for `-`
+    /// The item's context, read from this file, or from stdin for `-`. Up to 20,000 characters
     #[arg(long, value_name = "FILE", conflicts_with = "description")]
     pub context_file: Option<String>,
     /// How much work: s, m, l, xl
@@ -135,6 +136,8 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
                 Some(raw) => Some(read_text_flag(raw, "--line", app).await?),
                 None => None,
             },
+            accept_heap: false,
+            changed_at: None,
         }),
         false => None,
     };
@@ -233,7 +236,10 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             })
             .collect(),
     };
-    let mut added = api.post::<ItemDto>(&["items"], &body).await?;
+    let mut added = api
+        .post::<ItemDto>(&["items"], &body)
+        .await
+        .map_err(|err| api.not_agents(err, format!("upheap work accept {heap}")))?;
     if needs_task_patch(args.task, &added.value) {
         // A server from before `kind` on create ignored it and added a note.
         let patch = ItemPatchDto {
@@ -301,13 +307,18 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
                 .and_then(|list| find_landing(&list.value, added.value.id));
             let mut line = added_line(&added.value, steps, landing.as_ref());
             if let Some(turn) = &added.value.turn {
-                line = format!("{line} {}", turn_text(turn));
+                line = format!("{line} {}{}", turn_text(turn), held_text(&added.value));
             }
             out.line(&line)?;
             if let Err(err) = landed {
                 out.note(&format!("warning: couldn't read where it landed: {err}"))?;
             }
         }
+    }
+    if added.value.not_sent == Some(NotSentDto::HeapNotAgents) && out.mode() != Mode::Json {
+        out.note(&format!(
+            "warning: not sent to an agent: your agent doesn't take work from {heap}"
+        ))?;
     }
     Ok(())
 }
@@ -319,7 +330,7 @@ pub(in crate::commands) async fn item_id_of(
     typed: &str,
     heap: &HeapHandle,
     client: &ApiClient,
-    token: &str,
+    token: &Credential,
 ) -> Result<Uuid, CliError> {
     let (key, at) = match name {
         ItemName::Key(key) => (key, heap.clone()),

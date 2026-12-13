@@ -10,6 +10,7 @@ pub struct Model {
     pub subject: String,
     pub user_id: String,
     pub created_at: i64,
+    pub synced_issued_at: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

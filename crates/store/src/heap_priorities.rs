@@ -10,33 +10,35 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 use crate::StoreError;
-use crate::codes::{RowReader, id_to_db};
+use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
 use crate::entities::heap_priorities::{self, Column};
 
 const TABLE: &str = "heap_priorities";
 
-/// The priorities `user_id` has set for any of `heap_ids`. Heaps with no row are absent: callers use
-/// [`HeapPriority::DEFAULT`] for them.
+/// The priorities `user_id` has set for any of `heap_ids`, in one query per [`IN_LIST_CHUNK`] heaps. Heaps with no row
+/// are absent: callers use [`HeapPriority::DEFAULT`] for them.
 pub async fn list_heap_priorities(
     db: &impl ConnectionTrait,
     user_id: UserId,
     heap_ids: &[HeapId],
 ) -> Result<HashMap<HeapId, HeapPriority>, StoreError> {
-    heap_priorities::Entity::find()
-        .filter(Column::UserId.eq(id_to_db(user_id.as_uuid())))
-        .filter(Column::HeapId.is_in(heap_ids.iter().map(|id| id_to_db(id.as_uuid()))))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|row| {
+    let mut found = HashMap::new();
+    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
+        let rows = heap_priorities::Entity::find()
+            .filter(Column::UserId.eq(id_to_db(user_id.as_uuid())))
+            .filter(Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .all(db)
+            .await?;
+        for row in rows {
             let read = RowReader {
                 table: TABLE,
                 id: &row.heap_id,
             };
             let priority = HeapPriority::parse(i64::from(row.priority)).map_err(|e| read.corrupt(e.to_string()))?;
-            Ok((HeapId::from_uuid(read.uuid(&row.heap_id)?), priority))
-        })
-        .collect()
+            found.insert(HeapId::from_uuid(read.uuid(&row.heap_id)?), priority);
+        }
+    }
+    Ok(found)
 }
 
 /// Gives `to` every priority set for `from`, one row per person, written at `now`. People with no row for `from`

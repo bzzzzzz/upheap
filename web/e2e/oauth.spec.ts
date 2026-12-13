@@ -3,8 +3,9 @@
 // opened.
 import { createHash, randomBytes } from "node:crypto";
 
-import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { expect, type APIRequestContext, type Page, type Request } from "@playwright/test";
 
+import { test } from "./csp";
 import { PASSWORD as password, registerThroughApi } from "./fixtures";
 
 const REDIRECT_URI = "http://127.0.0.1:53682/callback";
@@ -210,8 +211,9 @@ test("Account lists where the CLI is signed in and signs one out after a confirm
   await expect(card.getByRole("status")).toHaveText("Signed out ada-laptop.");
   await expect(card.getByRole("heading", { name: "Command line" })).toBeFocused();
   await expect(card.getByRole("list")).toHaveCount(0);
+  // The server address is where the API is, the origin root, never under the app's base path.
   await expect(card).toContainText(
-    "The CLI isn't signed in anywhere. To use it, install upheap and run upheap auth login --server http",
+    `The CLI isn't signed in anywhere. To use it, install upheap and run upheap auth login --server ${new URL(page.url()).origin}.`,
   );
 
   // The server ended it: the refresh token is refused.
@@ -274,7 +276,9 @@ test("Account makes a personal token, shows its secret once, and revokes it afte
   await expect(panel.getByRole("button", { name: "Copy" })).toBeFocused();
   const secret = await panel.getByLabel("Token").inputValue();
   expect(secret).toMatch(/^uph_/);
-  await expect(panel).toContainText("UPHEAP_TOKEN=<token> upheap item list");
+  await expect(panel.getByText("UPHEAP_SERVER=")).toHaveText(
+    `UPHEAP_SERVER=${new URL(page.url()).origin} UPHEAP_TOKEN=<token> upheap item list`,
+  );
   await expect(panel).not.toContainText(secret);
   await panel.getByRole("button", { name: "Done" }).click();
   await expect(panel).toHaveCount(0);

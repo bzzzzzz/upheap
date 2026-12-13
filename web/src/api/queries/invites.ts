@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { api, ApiProblem, unwrap } from "../client";
 import type { InviteRegistration } from "../schema";
 import { registeredFrom } from "./auth";
-import { apiKey, inviteLinksKey, invalidateMe, removeUserQueries } from "./keys";
+import { apiKey, inviteLinksKey, invalidateMe, removeUserQueries, teamBlocksKey } from "./keys";
 
 /** The team's invite links, every one made and past, newest first. Admins only: `enabled` is whether the caller is. */
 export function useInviteLinks(team: string, enabled: boolean) {
@@ -29,14 +29,11 @@ export function useInvitation(token: string) {
 }
 
 /**
- * Whether a failed join or registration is the invitation having changed: the link ended or was revoked, the viewer
- * was removed, or the session ended. The page then becomes the state that says so, instead of showing the error.
+ * Whether a failed join or registration is the invitation having changed: the link ended or was revoked, or the
+ * session ended. The page then becomes the state that says so, instead of showing the error.
  */
 export function isInvitationChange(error: Error): boolean {
-  return (
-    error instanceof ApiProblem &&
-    (error.status === 401 || error.code === "removed_from_team" || error.code.startsWith("invite_link_"))
-  );
+  return error instanceof ApiProblem && (error.status === 401 || error.code.startsWith("invite_link_"));
 }
 
 /** Reads the invitation again after a write that found it changed (`isInvitationChange`). */
@@ -54,8 +51,9 @@ export function useJoinByInvite(token: string) {
       const result = await api.POST("/api/v1/invites/{token}/join", { params: { path: { token } } });
       return { team: unwrap(result), created: result.response.status === 201 };
     },
-    // The new team shows in the shell. Awaited, so the landing finds it there.
-    onSuccess: () => invalidateMe(queryClient),
+    // The new team shows in the shell. Awaited, so the landing finds it there. Joining lifts a block on the team.
+    onSuccess: () =>
+      Promise.all([invalidateMe(queryClient), queryClient.invalidateQueries({ queryKey: teamBlocksKey })]),
     onError: (error) => refreshInvitationAfter(queryClient, token, error),
   });
 }

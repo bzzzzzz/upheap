@@ -244,6 +244,7 @@ impl Services {
             entity_id: *view.id.as_uuid(),
             diff,
             run_id: None,
+            source: principal.source,
             created_at: now,
         }
     }

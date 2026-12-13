@@ -17,6 +17,7 @@ use domain::parameter::{ParameterError, Weight};
 use domain::{HeapId, ItemId, ParameterId, TagId, Timestamp, ValidationError, Version};
 use service::ServiceError;
 use service::items::{ClosedCursor, ParameterWeightDraft, WeightsDraft, parse_preview_limit};
+use service::moves::MoveOutcome;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -43,7 +44,10 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 
 /// The heap's non-closed items, ranked, with the reasons for each position. Ranking runs over every non-closed
 /// item except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items
-/// keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date.
+/// keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date. With
+/// `children=direct` the list also holds the items of the heap's active direct child heaps, merged by your heap
+/// priorities, and `child_heaps` names those heaps. At most 200 heaps are ranked, this one and the 199 children
+/// with your highest heap priority; `heaps_left_out` says how many children were left out.
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items", tag = "items", security(("session" = [])),
     params(HeapParams, RankedQuery, TimeZoneHeader),
     responses((status = 200, body = RankedListDto), (status = 400, description = "`invalid_query`", body = Problem), (status = 404, body = Problem), (status = 422, description = "`tag_not_in_heap` (`field` `tag`), `option_not_in_heap` (`param`), `parameter_not_in_heap` or `sort_parameter_mismatch` (`sort_parameter`)", body = Problem)))]
@@ -84,9 +88,11 @@ async fn list_ranked(
             .into_iter()
             .map(|view| to_item_dto(view, as_of, &tz))
             .collect(),
+        child_heaps: list.child_heaps.iter().map(HeapSummaryDto::from).collect(),
         hidden_count: list.hidden_count,
         unfiltered_count: list.unfiltered_count,
         in_progress_count: list.in_progress_count,
+        heaps_left_out: list.heaps_left_out,
     }))
 }
 
@@ -183,9 +189,9 @@ async fn list_closed(
     responses(
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
-        (status = 403, description = "From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`", body = Problem),
+        (status = 403, description = "From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`; from inside a review (`Upheap-Review`): the same codes for what a run is refused too, and `review_need_above_run_item` for a need above the run's item's (`highest` names it)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again)", body = Problem),
+        (status = 409, description = "`heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (a `kind` the server doesn't know), `reminder_needs_date` (`due`, for a reminder without a date), `tag_not_in_heap`, `parameter_not_in_heap` or `option_not_in_parameter`, `invalid_fields` (`origin`, on a reminder), `origin_not_in_heap`, or `blocker_not_in_heap` and `blocker_closed` (`blocked_by`), or `field_not_allowed` (`goal`, a goal in `send` the new item can't be sent to)", body = Problem),
     ))]
 async fn create_item(
@@ -240,7 +246,7 @@ async fn get_item(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_forbidden` (a field or state a run may not set), `run_wrong_item` (another item than the run's, named in `item_key`) or `run_done_needs_review`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "Invalid fields, `value_unknown` (a `kind` or `stage` the server doesn't know), `tag_not_in_heap`, `parameter_not_in_heap`, `option_not_in_parameter`, `reminder_needs_date` (`due` cleared on a reminder), `item_not_blocked`, `blocker_not_in_heap`, `blocker_closed` or `blocking_cycle`", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
     ))]
@@ -265,7 +271,7 @@ async fn update_item(
     responses(
         (status = 200, body = ItemDto),
         (status = 404, body = Problem),
-        (status = 409, description = "`reopen_window_expired` or `version_conflict`", body = Problem),
+        (status = 409, description = "`reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
     ))]
 async fn reopen_item(
     State(state): State<AppState>,
@@ -299,7 +305,7 @@ async fn reopen_item(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_forbidden`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team)", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 400, description = "A body that isn't a `heap_id`", body = Problem),
         (status = 422, description = "`heap_not_in_team`: the heap doesn't exist or isn't in a team you're in", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
@@ -314,7 +320,8 @@ async fn move_item(
     let view = state
         .services
         .move_item(path.principal, path.item_id, HeapId::from_uuid(body.heap_id), expected)
-        .await?;
+        .await?
+        .into_view();
     Ok(Json(to_item_dto(view, state.services.now(), &tz)))
 }
 
@@ -332,7 +339,7 @@ async fn move_item(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_forbidden`", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come) or `heap_archived`", body = Problem),
+        (status = 409, description = "`version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come), `placement_out_of_range` (the item can't be placed further that way until the placements around it are reset) or `heap_archived`", body = Problem),
         (status = 400, description = "A body that isn't an `anchor` and a `side`", body = Problem),
         (status = 422, description = "`anchor_not_ranked`: the anchor is missing, the item itself, in another heap, closed or a reminder to come", body = Problem),
         (status = 428, description = "`version_required`", body = Problem),
@@ -392,9 +399,10 @@ async fn reset_placement(
 /// the order given, in its own transaction. One that can't move doesn't stop the others and doesn't undo them. Each item
 /// carries its own `version`, so there is no `If-Match`. `{team}` is the target heap's team, and the items may come
 /// from any heap the single move would take them from. The response lists the items that moved, as the single move
-/// answers, and the ones that didn't with the problem the single move would have answered with for each, both in the
-/// order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
-/// see, or the whole request is refused with `heap_not_in_team`.
+/// answers; the ones that were in the target heap already, as they are; and the ones that didn't move, with the
+/// problem the single move would have answered with for each; all in the order of the request. An empty list moves
+/// nothing and succeeds. The target must be a heap of `{team}` the caller can see, or the whole request is refused
+/// with `heap_not_in_team`.
 #[utoipa::path(post, path = "/teams/{team}/items/move", tag = "items", security(("session" = [])),
     params(TeamParams, TimeZoneHeader), request_body = ItemsMoveDto,
     responses(
@@ -420,6 +428,7 @@ async fn move_items(
         return Err(not_in_team().into());
     }
     let mut moved = Vec::new();
+    let mut unchanged = Vec::new();
     let mut not_moved = Vec::new();
     for item in body.items {
         let result = state
@@ -432,14 +441,19 @@ async fn move_items(
             )
             .await;
         match result {
-            Ok(view) => moved.push(to_item_dto(view, state.services.now(), &tz)),
+            Ok(MoveOutcome::Moved(view)) => moved.push(to_item_dto(view, state.services.now(), &tz)),
+            Ok(MoveOutcome::AlreadyThere(view)) => unchanged.push(to_item_dto(view, state.services.now(), &tz)),
             Err(err) => not_moved.push(ItemNotMovedDto {
                 id: item.id,
                 problem: problem_of(&ApiError::from(err)).1,
             }),
         }
     }
-    Ok(Json(ItemsMovedDto { moved, not_moved }))
+    Ok(Json(ItemsMovedDto {
+        moved,
+        unchanged,
+        not_moved,
+    }))
 }
 
 /// Closes a note as became, because items were made from it (`POST …/items` with an `origin`). Declarative: it says
@@ -455,7 +469,7 @@ async fn move_items(
         (status = 200, body = ItemDto),
         (status = 403, description = "From inside a run: `run_wrong_item` (another item than the run's, named in `item_key`)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "From inside a run: `not_reached`, naming the first open question or made task that isn't ready", body = Problem),
     ))]
 async fn became_item(
@@ -481,7 +495,7 @@ async fn became_item(
         (status = 200, description = "The note, closed as became, with `became_steps` naming the step", body = ItemDto),
         (status = 403, description = "From inside a run: `run_wrong_item` (another item than the run's, named in `item_key`)", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`", body = Problem),
+        (status = 409, description = "`became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "`step_task_not_in_heap` (`task_id` is no item of the note's heap), or from inside a run `not_reached`, naming the open question", body = Problem),
     ))]
 async fn note_to_step(

@@ -2,16 +2,19 @@
 // page): the golden path of a person who creates an account through an invite link on a server with mail set up, asks
 // for the link again, and confirms their address.
 import { test as closed } from "./closedServer";
+import { watchCsp } from "./csp";
 import { expect, expectFitsWidth, HEAP_URL, PASSWORD, uniqueUser } from "./fixtures";
 
 const CSRF = { "x-csrf-protection": "1" };
 
 closed(
   "someone who creates an account through an invite link confirms their address with the mailed link",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { baseURL, admin, mailedLink } = closedServer;
     const anaContext = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(anaContext, cspViolations);
     const newcomerContext = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(newcomerContext, cspViolations);
     try {
       // Ana makes a team and a link to it.
       const signedIn = await anaContext.request.post("/api/v1/auth/login", {
@@ -72,10 +75,12 @@ closed(
 
 closed(
   "someone who mistyped their address at sign-up changes it on the card and confirms with the link mailed there",
-  async ({ browser, closedServer }, testInfo) => {
+  async ({ browser, closedServer, cspViolations }, testInfo) => {
     const { baseURL, admin, mailedLink } = closedServer;
     const anaContext = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(anaContext, cspViolations);
     const newcomerContext = await browser.newContext({ ...testInfo.project.use, baseURL });
+    watchCsp(newcomerContext, cspViolations);
     try {
       const signedIn = await anaContext.request.post("/api/v1/auth/login", {
         headers: CSRF,

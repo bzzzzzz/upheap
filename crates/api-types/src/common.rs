@@ -20,8 +20,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::comments::CommentDto;
+use crate::documents::DocumentDto;
 use crate::tags::TagColorDto;
-use crate::turns::{AgentStateDto, GoalDto, TurnDto};
+use crate::turns::{AgentStateDto, GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use crate::work::ItemRunDto;
 
 /// Effort or impact.
@@ -75,7 +76,7 @@ impl SizeDto {
 /// - `nice_to_have`: wanted, but nobody is waiting for it.
 /// - `expected`: someone is counting on it; skipping it lets them down.
 /// - `critical`: it has to happen; skipping it does real damage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = Need)]
 pub enum NeedDto {
@@ -451,13 +452,39 @@ pub struct StepDto {
     #[serde(default)]
     #[schema(required = true)]
     pub origin: Option<ItemOriginDto>,
+    /// Who wrote it: who added it, or the note's author for a step made from a note. `null` when unknown, as for a
+    /// step added before steps recorded it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub created_by: Option<UserRefDto>,
+    /// The run an agent wrote it in, as `created_by` says (for a step made from a note, the run that added the note,
+    /// maybe on another item); `null` for a step a person wrote, or an unknown one.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub run_id: Option<Uuid>,
+    /// Who last changed its title or context. `null` when nobody has since it was added (or since steps recorded
+    /// it), or when unknown.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub edited_by: Option<UserRefDto>,
+    /// The run an agent last changed its title or context in; `null` when a person did, or nobody has.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub edited_run_id: Option<Uuid>,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<StepActionDto>,
 }
 
 impl StepDto {
-    /// `step` with the `actions` the caller may take on it, and the note it was made from when the caller may see it.
-    pub fn new(step: &Step, actions: &[StepAction], origin: Option<ItemOriginDto>) -> Self {
+    /// `step` with the `actions` the caller may take on it, the note it was made from when the caller may see it, and
+    /// the users who wrote it and last changed its words, when known.
+    pub fn new(
+        step: &Step,
+        actions: &[StepAction],
+        origin: Option<ItemOriginDto>,
+        created_by: Option<UserRefDto>,
+        edited_by: Option<UserRefDto>,
+    ) -> Self {
         Self {
             id: *step.id.as_uuid(),
             number: step.number.get(),
@@ -466,6 +493,10 @@ impl StepDto {
             state: step.state.into(),
             version: step.version.get(),
             origin,
+            created_by,
+            run_id: step.run_id.map(|run| *run.as_uuid()),
+            edited_by,
+            edited_run_id: step.edited_run_id.map(|run| *run.as_uuid()),
             allowed_actions: actions.iter().copied().map(Into::into).collect(),
         }
     }
@@ -484,6 +515,9 @@ pub enum QuestionKindDto {
     /// A link to work for the person to look at, replied to with `Approved` or `Changes asked`. Asked only by an agent
     /// doing a task.
     Review,
+    /// One version of one of the item's documents, replied to with `Approve` or `Request changes`, on the document's
+    /// page. Asked only by an agent doing a task.
+    DocumentReview,
     /// The agent says nothing is left, replied to with `Close as done` or `Not yet`. Asked only by an agent doing a
     /// task. Agreeing closes the task.
     DoneProposal,
@@ -499,6 +533,7 @@ impl From<QuestionKind> for QuestionKindDto {
             QuestionKind::Question => Self::Question,
             QuestionKind::Request => Self::Request,
             QuestionKind::Review => Self::Review,
+            QuestionKind::DocumentReview => Self::DocumentReview,
             QuestionKind::DoneProposal => Self::DoneProposal,
         }
     }
@@ -513,6 +548,7 @@ impl TryFrom<QuestionKindDto> for QuestionKind {
             QuestionKindDto::Question => Ok(Self::Question),
             QuestionKindDto::Request => Ok(Self::Request),
             QuestionKindDto::Review => Ok(Self::Review),
+            QuestionKindDto::DocumentReview => Ok(Self::DocumentReview),
             QuestionKindDto::DoneProposal => Ok(Self::DoneProposal),
             QuestionKindDto::Unknown => Err(ValidationError::ValueUnknown { field: Field::Kind }),
         }
@@ -591,6 +627,16 @@ pub struct ReviewDto {
     pub round: u32,
 }
 
+/// The document a question points at.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = QuestionDocument)]
+pub struct QuestionDocumentDto {
+    /// The document's number on the item, as in `k3x9a.d1`.
+    pub number: u32,
+    /// The version a `document_review` asks about, fixed when it was asked; `null` for any other kind.
+    pub version: Option<u32>,
+}
+
 /// One question, request, review or done proposal on an item.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Question)]
@@ -604,18 +650,27 @@ pub struct QuestionDto {
     /// The long version, Markdown; `null` when there is none.
     pub details: Option<String>,
     /// The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and
-    /// `Can't be done`, a review `Approved` and `Changes asked`, a done proposal `Close as done` and `Not yet`.
+    /// `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,
+    /// a done proposal `Close as done` and `Not yet`.
     pub choices: Vec<String>,
     /// Whether any number of choices may be picked, not just one.
     pub many: bool,
     /// The number of the item's step this is about, which may have been dropped since.
     pub step: Option<u32>,
-    /// What a `review` asks about; `null` for every other kind.
+    /// What a `review` or a `document_review` asks about, whose `piece` is then the document's name as `k3x9a.d1`;
+    /// `null` for every other kind.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
     // says required.
     #[serde(default)]
     #[schema(required = true)]
     pub review: Option<ReviewDto>,
+    /// The document of the item this points at; `null` when it points at none. A `document_review` always has one,
+    /// with the version asked about.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub document: Option<QuestionDocumentDto>,
     pub state: QuestionStateDto,
     /// Who asked. `null` when it can't be traced.
     pub asked_by: Option<UserRefDto>,
@@ -883,6 +938,8 @@ pub struct ItemDto {
     pub key: String,
     pub heap_id: Uuid,
     pub title: String,
+    /// `null` when unset, and in the ranked list, the closed list and every other list: only one item carries its
+    /// description.
     pub description: Option<String>,
     pub kind: KindDto,
     /// How far the item has been prepared. `null` when the item is closed.
@@ -973,19 +1030,27 @@ pub struct ItemDto {
     /// The item's comments in number order, oldest first. `null` in the ranked list and the closed list: read the
     /// item for its comments.
     pub comments: Option<Vec<CommentDto>>,
+    /// The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
+    /// closed list: read the item for its documents.
+    pub documents: Option<Vec<DocumentDto>>,
     /// The item's runs, newest first by when they started; `[]` when it has none. `null` in the ranked list and the
     /// closed list: read the item for its runs.
     #[serde(default)]
     #[schema(required = true)]
     pub runs: Option<Vec<ItemRunDto>>,
-    /// What the runs cost in US dollars: the sum of those that reported a cost. `null` in the ranked list and the
-    /// closed list, and when no run has a cost.
+    /// What the runs and their reviews cost in US dollars: the sum of those that reported a cost. `null` in the
+    /// ranked list and the closed list, and when no run or review has a cost.
     #[serde(default)]
     #[schema(required = true)]
     pub runs_cost_usd: Option<f64>,
-    /// Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker:
-    /// it waits for the caller, and `GET /me/waiting` lists it. On every response, lists included; always `false` on a closed item
-    /// and in an archived heap.
+    /// The item's turns, newest first by when they opened, open and ended, each with who held it and who ended it; `[]`
+    /// when it has none. `null` in the ranked list and the closed list: read the item for its turns.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub turns: Option<Vec<ItemTurnDto>>,
+    /// Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
+    /// and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+    /// it. On every response, lists included; always `false` on a closed item and in an archived heap.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
     // says required.
     #[serde(default)]
@@ -1019,6 +1084,12 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub agent_state: AgentStateDto,
+    /// The user who holds the item's open turn, the person whose agent has it: the same person as `turn.opened_by`,
+    /// given beside `agent_state` so clients needn't read the turn. `null` when there is no open turn
+    /// (`agent_state` `none`) or the holder can't be traced. On every response, lists included.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub holder: Option<UserRefDto>,
     /// The item this one was made from: the note it was split from, or the item of the run that added it. `null` when
     /// it has no origin, when the
     /// caller can't view the origin's heap, and in the ranked list and the closed list, which don't look it up.
@@ -1029,10 +1100,38 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub added_in_run: bool,
+    /// The note this item was split from holds it for the caller: its open turn is someone else's and the item has
+    /// none of its own, so only that person may change it, and taking it back is done on the note (`origin`). `null`
+    /// otherwise, and for the holder. `allowed_actions` already say what the caller may do.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub held_with_note: Option<HeldWithNoteDto>,
+    /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_sent: Option<NotSentDto>,
+    /// The time of the newest entry of the item's history, its steps, comments, questions and documents included.
+    /// UTC milliseconds. Send it back as `changed_at` when sending the item to an agent or asking for
+    /// changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
+    /// on an item with no history.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub changed_at: Option<i64>,
     /// Send back in `If-Match` when editing.
     pub version: u32,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<ItemActionDto>,
+}
+
+/// The open turn of the note an item was split from, which holds the item for the caller.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = HeldWithNote)]
+pub struct HeldWithNoteDto {
+    /// The person whose agent has the note.
+    pub holder: UserRefDto,
+    /// How long ago the turn opened, as `turn.opened_label` says it.
+    pub opened_label: String,
 }
 
 /// Which way a placed item sits against where its fields would put it.

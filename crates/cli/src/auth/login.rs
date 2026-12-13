@@ -14,6 +14,8 @@ pub enum LoginError {
     Random(#[source] getrandom::Error),
     #[error("you cancelled the sign-in in the browser")]
     Cancelled,
+    #[error("the sign-in code expired before you signed in; run upheap auth login --device again")]
+    DeviceCodeExpired,
     #[error("the server refused the sign-in: {error}")]
     Refused { error: String },
     #[error("the browser came back without a code; try again")]

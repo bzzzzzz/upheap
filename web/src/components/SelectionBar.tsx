@@ -14,7 +14,7 @@ import {
 import { useRef, useState } from "react";
 
 import { ApiProblem, type HeapRef } from "../api/client";
-import type { Item } from "../api/schema";
+import type { HeapSummary, Item } from "../api/schema";
 import { useMe } from "../api/queries/me";
 import { useMoveItems } from "../api/queries/moves";
 import { plural, RefusedPanel, useBulkActions, type BulkAction, type Refused } from "./bulkActions";
@@ -34,12 +34,15 @@ import { useToast } from "./UndoToast";
  */
 export function SelectionBars({
   heapRef,
+  childHeaps,
   items,
   selected,
   onSelect,
   onDone,
 }: {
   heapRef: HeapRef;
+  /** The heaps under this one whose items the list holds, by ID: their rows are acted on in their own heap. */
+  childHeaps: ReadonlyMap<string, HeapSummary>;
   items: Item[];
   selected: ReadonlySet<string>;
   onSelect: (ids: Set<string>) => void;
@@ -47,7 +50,11 @@ export function SelectionBars({
 }) {
   const { data: me } = useMe();
   const team = me?.teams.find((t) => t.slug === heapRef.team);
-  const move = useMoveItems(heapRef);
+  const move = useMoveItems(heapRef.team);
+  const heapOf = (item: Item): HeapRef => {
+    const child = childHeaps.get(item.heap_id);
+    return child ? { team: heapRef.team, heap: child.slug } : heapRef;
+  };
   const navigate = useNavigate();
   const toast = useToast();
   const moveRef = useRef<HTMLButtonElement>(null);
@@ -59,8 +66,9 @@ export function SelectionBars({
   const selectAll = () => onSelect(new Set(items.map((item) => item.id)));
   const toggleAll = () => (all ? onSelect(new Set()) : selectAll());
   const chosen = items.filter((item) => selected.has(item.id));
+  const staysIn = (heapId: string) => chosen.filter((item) => item.heap_id === heapId).length;
 
-  const bulk = useBulkActions({ heapRef, chosen, onSelect, onDone });
+  const bulk = useBulkActions({ heapOf, chosen, onSelect, onDone });
   const busy = bulk.running !== null;
   const open = () => {
     move.reset();
@@ -71,10 +79,12 @@ export function SelectionBars({
     setRefused(null);
   };
   const moveTo = async (to: HeapRef & { id: string }, name: string) => {
+    // Items already in `to` aren't sent: there is nothing to move.
+    const sent = chosen.filter((item) => item.heap_id !== to.id);
     try {
-      const answer = await move.mutateAsync({ items: chosen, to });
+      const answer = await move.mutateAsync({ items: sent, to, heapOf });
       if (answer.not_moved.length === 0) {
-        const rekeyed = answer.moved.filter((moved) => chosen.find((item) => item.id === moved.id)?.key !== moved.key);
+        const rekeyed = answer.moved.filter((moved) => sent.find((item) => item.id === moved.id)?.key !== moved.key);
         const keys =
           rekeyed.length === 0 ? "" : ` ${rekeyed.length} got ${rekeyed.length === 1 ? "a new key" : "new keys"}.`;
         toast({
@@ -90,8 +100,8 @@ export function SelectionBars({
         setRefused({
           headline:
             answer.moved.length === 0
-              ? `None of the ${plural(chosen.length)} moved.`
-              : `Moved ${answer.moved.length} of ${plural(chosen.length)} to ${name}.`,
+              ? `None of the ${plural(sent.length)} moved.`
+              : `Moved ${answer.moved.length} of ${plural(sent.length)} to ${name}.`,
           heading: "Not moved:",
           entries: answer.not_moved.map(({ id, problem }) => ({
             id,
@@ -228,6 +238,7 @@ export function SelectionBars({
               pending={move.isPending}
               error={move.error}
               count={count}
+              staysIn={staysIn}
               onMove={(to, name) => void moveTo(to, name)}
               onReset={move.reset}
             />

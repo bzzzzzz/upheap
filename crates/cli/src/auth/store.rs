@@ -49,6 +49,46 @@ impl StoredTokens {
 
 const ACCESS_MARGIN_SECONDS: i64 = 60;
 
+/// A sign-in to a server behind a sign-on proxy: the identity provider's tokens, which every request sends in the
+/// headers the proxy expects.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderTokens {
+    pub id_token: String,
+    pub access_token: String,
+    pub refresh_token: String,
+    /// When the ID token stops being good, in seconds since the Unix epoch, by this machine's clock: the earlier of
+    /// its own `exp` and the lifetime the provider said.
+    pub expires_at: i64,
+}
+
+/// Says when the tokens expire, never what any of them is.
+impl std::fmt::Debug for ProviderTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderTokens")
+            .field("id_token", &"<redacted>")
+            .field("access_token", &"<redacted>")
+            .field("refresh_token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+impl ProviderTokens {
+    /// Whether the tokens are good for a command started at `now`: they have at least a minute left.
+    pub fn is_fresh(&self, now: i64) -> bool {
+        self.expires_at > now.saturating_add(ACCESS_MARGIN_SECONDS)
+    }
+}
+
+/// What a keychain entry holds: a sign-in to Upheap itself, or to the identity provider in front of it. The two
+/// shapes tell apart by the `provider` key, so an entry written before the second one existed still reads.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SignIn {
+    Provider { provider: ProviderTokens },
+    Upheap(StoredTokens),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum TokenStoreError {
     /// There's no keychain to use, or it refused access. The CLI never falls back to a plain file.
@@ -58,12 +98,12 @@ pub enum TokenStoreError {
     Corrupt { server: String },
 }
 
-/// Keeps one [`StoredTokens`] per server, keyed by the server's URL.
+/// Keeps one [`SignIn`] per server, keyed by the server's URL.
 pub trait TokenStore: Send + Sync {
     /// The sign-in to `server`, or `None` when there's none.
-    fn load(&self, server: &str) -> Result<Option<StoredTokens>, TokenStoreError>;
+    fn load(&self, server: &str) -> Result<Option<SignIn>, TokenStoreError>;
     /// Replaces the sign-in to `server`.
-    fn save(&self, server: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError>;
+    fn save(&self, server: &str, sign_in: &SignIn) -> Result<(), TokenStoreError>;
     /// Forgets the sign-in to `server`. Forgetting one there isn't succeeds.
     fn delete(&self, server: &str) -> Result<(), TokenStoreError>;
 }
@@ -124,7 +164,7 @@ impl KeychainStore {
 }
 
 impl TokenStore for KeychainStore {
-    fn load(&self, server: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+    fn load(&self, server: &str) -> Result<Option<SignIn>, TokenStoreError> {
         let Some(text) = Self::read(server)? else {
             return Ok(None);
         };
@@ -133,9 +173,9 @@ impl TokenStore for KeychainStore {
         })
     }
 
-    fn save(&self, server: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError> {
-        // Three strings and a number always serialize.
-        let text = serde_json::to_string(tokens).map_err(|err| unavailable(Box::new(err)))?;
+    fn save(&self, server: &str, sign_in: &SignIn) -> Result<(), TokenStoreError> {
+        // Strings and a number always serialize.
+        let text = serde_json::to_string(sign_in).map_err(|err| unavailable(Box::new(err)))?;
         Self::write(server, &text)
     }
 
@@ -146,7 +186,7 @@ impl TokenStore for KeychainStore {
 
 /// The sign-in a keychain entry holds: JSON, or JSON in hexadecimal, which is how macOS's `security` prints an
 /// entry that has anything but printable ASCII in it.
-fn parse_entry(text: &str) -> Option<StoredTokens> {
+fn parse_entry(text: &str) -> Option<SignIn> {
     serde_json::from_str(text).ok().or_else(|| {
         let bytes = unhex(text)?;
         serde_json::from_slice(&bytes).ok()
@@ -171,23 +211,23 @@ fn unavailable(err: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Toke
 /// Tokens in memory, for tests and for programs that embed the CLI and keep the sign-in themselves.
 #[derive(Default)]
 pub struct MemoryTokenStore {
-    tokens: Mutex<HashMap<String, StoredTokens>>,
+    tokens: Mutex<HashMap<String, SignIn>>,
 }
 
 impl MemoryTokenStore {
-    fn tokens(&self) -> std::sync::MutexGuard<'_, HashMap<String, StoredTokens>> {
+    fn tokens(&self) -> std::sync::MutexGuard<'_, HashMap<String, SignIn>> {
         // A poisoned lock only means another thread panicked holding it; the map is still whole.
         self.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
 impl TokenStore for MemoryTokenStore {
-    fn load(&self, server: &str) -> Result<Option<StoredTokens>, TokenStoreError> {
+    fn load(&self, server: &str) -> Result<Option<SignIn>, TokenStoreError> {
         Ok(self.tokens().get(server).cloned())
     }
 
-    fn save(&self, server: &str, tokens: &StoredTokens) -> Result<(), TokenStoreError> {
-        self.tokens().insert(server.to_owned(), tokens.clone());
+    fn save(&self, server: &str, sign_in: &SignIn) -> Result<(), TokenStoreError> {
+        self.tokens().insert(server.to_owned(), sign_in.clone());
         Ok(())
     }
 
@@ -213,7 +253,14 @@ mod tests {
         let (plain, from_hex) = (parse_entry(json), parse_entry(&hex));
 
         // Assert
-        expect_that!(plain.as_ref().map(|tokens| tokens.access_expires_at), some(eq(42)));
+        expect_that!(
+            plain,
+            some(eq(&SignIn::Upheap(StoredTokens {
+                refresh_token: "r".to_owned(),
+                access_token: "a".to_owned(),
+                access_expires_at: 42,
+            })))
+        );
         expect_that!(from_hex, eq(&plain));
         expect_that!(parse_entry("not a sign-in"), none());
         expect_that!(parse_entry("7b7d"), none());
@@ -226,6 +273,63 @@ mod tests {
         expect_that!(unhex("7b2"), none());
         expect_that!(unhex("zz"), none());
         expect_that!(unhex("\u{e9}"), none());
+    }
+
+    #[gtest]
+    fn a_provider_entry_is_read_as_one_and_an_old_entry_still_as_upheap() {
+        // Arrange
+        let provider = r#"{"provider":{"id_token":"i","access_token":"a","refresh_token":"r","expires_at":7}}"#;
+        let upheap = r#"{"refresh_token":"r","access_token":"a","access_expires_at":42}"#;
+
+        // Act
+        let (provider, upheap) = (parse_entry(provider), parse_entry(upheap));
+
+        // Assert
+        expect_that!(
+            provider,
+            some(eq(&SignIn::Provider {
+                provider: ProviderTokens {
+                    id_token: "i".to_owned(),
+                    access_token: "a".to_owned(),
+                    refresh_token: "r".to_owned(),
+                    expires_at: 7,
+                }
+            }))
+        );
+        expect_that!(upheap, some(matches_pattern!(SignIn::Upheap(_))));
+    }
+
+    #[gtest]
+    fn a_provider_entry_survives_a_save_and_a_load() -> googletest::Result<()> {
+        let sign_in = SignIn::Provider {
+            provider: ProviderTokens {
+                id_token: "i".to_owned(),
+                access_token: "a".to_owned(),
+                refresh_token: "r".to_owned(),
+                expires_at: 7,
+            },
+        };
+
+        let text = serde_json::to_string(&sign_in)?;
+
+        verify_that!(parse_entry(&text), some(eq(&sign_in)))
+    }
+
+    #[gtest]
+    fn provider_debug_never_shows_a_token() {
+        let tokens = ProviderTokens {
+            id_token: "the-id".to_owned(),
+            access_token: "the-access".to_owned(),
+            refresh_token: "the-refresh".to_owned(),
+            expires_at: 42,
+        };
+
+        let shown = format!("{tokens:?}");
+
+        expect_that!(shown, not(contains_substring("the-id")));
+        expect_that!(shown, not(contains_substring("the-access")));
+        expect_that!(shown, not(contains_substring("the-refresh")));
+        expect_that!(shown, contains_substring("expires_at: 42"));
     }
 
     #[gtest]

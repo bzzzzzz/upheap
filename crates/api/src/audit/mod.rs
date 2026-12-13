@@ -60,6 +60,7 @@ pub(crate) fn to_audit_entry_dto(view: AuditEntryView) -> AuditEntryDto {
         changes: view.changes.into_iter().map(to_audit_change_dto).collect(),
         diff: view.diff,
         run: view.run.map(to_audit_run_dto),
+        source: view.source.map(Into::into),
     }
 }
 

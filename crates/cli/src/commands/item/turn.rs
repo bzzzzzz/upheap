@@ -7,7 +7,7 @@ use api_types::turns::{ReachDto, SendToAgentDto};
 use clap::Args;
 
 use super::common::locate_item;
-use super::show::turn_text;
+use super::show::{held_text, turn_text};
 use super::state::StateArgs;
 use crate::commands::heap_api::{HeapApi, read_text_flag};
 use crate::commands::{HeapArgs, SharedArgs};
@@ -26,6 +26,12 @@ pub struct SendArgs {
     /// Something to tell the agent, or - to read it from stdin. At most 2,000 characters
     #[arg(long, value_name = "TEXT")]
     pub line: Option<String>,
+    /// Add the item's heap to your default heaps if no agent of yours takes work from it
+    #[arg(long)]
+    pub accept_heap: bool,
+    /// The item's Changed at, as `item show` prints it: the send is refused if someone else changed the item since
+    #[arg(long, value_name = "MILLIS")]
+    pub changed_at: Option<i64>,
     #[command(flatten)]
     pub heap: HeapArgs,
     #[command(flatten)]
@@ -48,6 +54,8 @@ pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(),
         },
         goal: None,
         line,
+        accept_heap: args.accept_heap,
+        changed_at: args.changed_at,
     };
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
@@ -64,7 +72,7 @@ pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(),
         Mode::Human => {
             let mut line = format!("Sent {}: {}.", sent.value.key, sent.value.title);
             if let Some(turn) = &sent.value.turn {
-                line = format!("{line} {}", turn_text(turn));
+                line = format!("{line} {}{}", turn_text(turn), held_text(&sent.value));
             }
             out.line(&line)?;
         }

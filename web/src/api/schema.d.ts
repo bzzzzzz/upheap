@@ -41,9 +41,9 @@ export interface paths {
         put?: never;
         /**
          * Signs in with an email address or a username, and a password.
-         * @description Each account gets a few attempts per time window, counted together whether it's named by email address or by
-         *     username, and so does each address or username without an account. Past that, attempts fail with `429` until
-         *     the window ends, and a successful sign-in starts the count over.
+         * @description Each email address and each username gets a few attempts per time window, counted apart and whether an account
+         *     has it or not. Past that, attempts fail with `429` until the window ends, and a successful sign-in starts the
+         *     count over.
          *
          *     On a server with mail set up, the right password for an account that hasn't confirmed its address doesn't sign in:
          *     a new confirmation link is mailed, cancelling the earlier one, and the answer is `403`. The attempt isn't cleared,
@@ -73,6 +73,9 @@ export interface paths {
          *     When the server is set to sign people out at their OpenID Connect provider too, the session came from the
          *     provider and the provider supports it, the answer is `200` with the URL to send the browser to. The session is
          *     ended either way, and a provider that can't be reached gives `204`.
+         *
+         *     Behind a sign-on proxy there is no session to end: with a logout URL set, the answer is `200` with that URL, and
+         *     without one `204`.
          */
         post: operations["sign_out"];
         delete?: never;
@@ -88,7 +91,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The provider people may sign in through on this server. */
+        /** The provider people may sign in through on this server, or the sign-on proxy that signs them in. */
         get: operations["provider"];
         put?: never;
         post?: never;
@@ -110,7 +113,8 @@ export interface paths {
          * @description Always answers `303`. A known person is signed in and sent to the page the sign-in started from, or `/`. A new
          *     one is sent to `/login/provider` to pick a username. A refusal is sent to `/login?sign_in_error=<code>`, with
          *     `redirect` when the sign-in started from a page, and `login` for `email_taken`. The codes are `email_taken`,
-         *     `email_unverified`, `provider_refused`, `sign_in_expired`, `provider_unreachable` and `account_deactivated`.
+         *     `email_unverified`, `provider_refused`, `sign_in_expired`, `provider_unreachable`, `account_deactivated` and
+         *     `account_turned_off`.
          */
         get: operations["callback"];
         put?: never;
@@ -128,7 +132,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who the provider vouched for, for the username step. */
+        /** Who the provider vouched for, for the username step. Behind a sign-on proxy, who its ID token names. */
         get: operations["pending"];
         put?: never;
         post?: never;
@@ -151,6 +155,9 @@ export interface paths {
          * Finishes a first sign-in through the provider: makes the user with the username they picked, with a personal
          *     team and heap, and signs in. Works while registration is closed.
          * @description Fails like registering when the username is invalid or taken, and leaves the sign-in to try again.
+         *
+         *     Behind a sign-on proxy, makes the user of the person the proxy's ID token names, sets no cookie and has no
+         *     `redirect`: the next request is signed in by the header.
          */
         post: operations["register"];
         delete?: never;
@@ -168,7 +175,7 @@ export interface paths {
         };
         /**
          * Starts a sign-in: sends the browser to the provider.
-         * @description A link to follow, not a request to make. Sets the `upheap_oidc` cookie that the callback and the username step
+         * @description A link to follow, not a request to make. Sets the sign-in cookie that the callback and the username step
          *     read. When the provider can't be reached, the browser is sent to the sign-in page with `sign_in_error` set to
          *     `provider_unreachable`.
          */
@@ -192,7 +199,9 @@ export interface paths {
         put?: never;
         /**
          * Creates an account with a personal team and heap, and signs in. On a server with mail set up it doesn't sign in:
-         *     the account can't sign in until it opens the confirmation link mailed to its address.
+         *     the account can't sign in until it opens the confirmation link mailed to its address. With mail set up, an
+         *     address another account has answers the same as a free one (`202`), nothing is made, and the owner is mailed a
+         *     notice; without mail it is refused with `409 email_taken`.
          */
         post: operations["register"];
         delete?: never;
@@ -250,11 +259,12 @@ export interface paths {
         put?: never;
         /**
          * Changes the account's email address to the one the link was mailed to, and mails a notice to the old address. The
-         *     link works once, for a day. Anyone holding the token may; no sign-in is needed, a session cookie or bearer token is
-         *     ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner that
-         *     opens the link changes nothing.
-         * @description The account's sessions and tokens are left alone. Its working password reset link is cancelled, since one mailed
-         *     to the old address must not keep working. Not rate limited, as a token can't be guessed.
+         *     link works once, for a day. A newer ask cancels it, and so do a password change or reset and an operator or the
+         *     provider turning the account off. Anyone holding the token may; no sign-in is needed, a session cookie or bearer
+         *     token is ignored, and it doesn't sign anyone in. There is no read of a link: applying is a `POST`, so a mail scanner
+         *     that opens the link changes nothing.
+         * @description The account's sessions and tokens are left alone. Its working password reset and confirmation links are cancelled,
+         *     since one mailed to the old address must not keep working. Not rate limited, as a token can't be guessed.
          */
         post: operations["apply_email_change"];
         delete?: never;
@@ -273,10 +283,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The
-         *     link works once, for a day, and a newer one for the account cancels it. Anyone holding the token may; a session
-         *     cookie or bearer token is ignored, and the answer's cookie replaces any session cookie the browser had. There is
-         *     no read of a link: confirming is a `POST`, so a mail scanner that opens the link confirms nothing.
+         * Confirms the account's email address with the link mailed to it, and signs this browser in as the account. The link
+         *     works once, for a day. A newer one for the account cancels it, and so do a password change or reset, a change of
+         *     address, the operator confirming the address, and an operator or the provider turning the account off. Anyone
+         *     holding the token may; a session cookie or bearer token is ignored, and the answer's cookie replaces any session
+         *     cookie the browser had. There is no read of a link: confirming is a `POST`, so a mail scanner that opens the link
+         *     confirms nothing.
          * @description Works whether the server has mail set up or not. Not rate limited, as a token can't be guessed.
          */
         post: operations["confirm_email"];
@@ -319,9 +331,8 @@ export interface paths {
         /**
          * Joins the link's team as a member. Takes the session cookie only, never a bearer token: joining is the person's
          *     decision in their browser, not something a client holding a token can do for itself. The link must be working at
-         *     this moment, and must not have been made before the caller was removed from the team. Answers `200` with the team
-         *     unchanged when the caller is already in it, as member or admin, whatever the link's state. The link keeps
-         *     working for others.
+         *     this moment. Answers `200` with the team unchanged when the caller is already in it, as member or admin, whatever
+         *     the link's state. The link keeps working for others.
          */
         post: operations["join_by_invite"];
         delete?: never;
@@ -346,9 +357,28 @@ export interface paths {
          *     `invite_link_ended` or `invite_link_revoked` when the link isn't working at this moment, even if the username is
          *     also taken. Sets the session cookie, replacing any the caller had. The link keeps working for others.
          * @description On a server with mail set up nobody is signed in: the account is made and joined, a confirmation link is mailed
-         *     to its address, and the answer is `202` with no cookie.
+         *     to its address, and the answer is `202` with no cookie. An address that already has an account gets the same
+         *     `202`: nothing is made, nobody joins, and its owner is mailed a notice, so the link can't be used to test
+         *     addresses.
          */
         post: operations["register_by_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jira": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Jira site the server is set up with and how its account was last checked. */
+        get: operations["get_jira"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -373,6 +403,71 @@ export interface paths {
         patch: operations["update_me"];
         trace?: never;
     };
+    "/api/v1/me/agent-heaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The heaps your agent takes work from: those in your set that are of teams you are a member of now, archived ones
+         *     included, ordered by team slug then heap slug. Read-only.
+         */
+        get: operations["get_agent_heaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your agents, ordered by name then ID, each with its own heaps: each is made by the first claim, or the first write
+         *     of an own heap, that names it. Agents you removed are not listed. Read-only.
+         */
+        get: operations["get_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Removes your agent of this name (percent-encoded in the path): all its own heaps are taken out and it is no longer
+         *     listed. Its runs keep their record. A claim or a write of an own heap that names it again brings it back with no
+         *     own heaps. `404` for a name that is none of your agents, or one already removed.
+         * @description Without `take_back`, an agent whose heaps hold your items that the rest of your agents' heaps (the default set and
+         *     the other agents' own heaps) don't reach is not removed: the answer has `changed: false` and lists what would be
+         *     taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back` the agent is
+         *     removed and the `taken_back` turns are taken back, as when taking a heap out of its own heaps. `heaps` is empty.
+         */
+        delete: operations["remove_agent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/audit": {
         parameters: {
             query?: never;
@@ -386,30 +481,6 @@ export interface paths {
          *     admins of its team too. With `team`, only that team's heaps. Read-only, for any member.
          */
         get: operations["get_audit"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * What agents finished that waits for the signed-in user to decide: items an agent brought to a stable state (a
-         *     note with context, a defined task) that are still at it, not started and not closed, and notes that became other
-         *     items and have not been sent on, in the active heaps of their teams, one row each, most important first. Rows are
-         *     ordered by the item's ranking score in its own heap times your priority for that heap, highest first, then by heap
-         *     name and the item's position; a note that became other items takes the best score of what was made from it that is
-         *     ranked, or 0. At most 500 rows come back; `count` is the true total. Read-only, for any member.
-         */
-        get: operations["get_decisions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -469,6 +540,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/item-opening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets how the signed-in user opens items from a list on a tablet or a wide screen. No `If-Match`: the request says
+         *     what the setting should end up as, so repeating it is safe. Setting the way the user already has succeeds.
+         */
+        put: operations["set_item_opening"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/items": {
         parameters: {
             query?: never;
@@ -485,7 +576,8 @@ export interface paths {
          *     team's heaps, and a team you aren't in is `not_found`. `tag` and `param` filter by that team's tags and its team
          *     parameters' options, and are refused without `team` (`invalid_query`); a heap that doesn't use a team parameter
          *     named has no rows. At most 500 rows come back,
-         *     pinned first; `count` is the true total. Read-only, for any member.
+         *     pinned first; `count` is the true total. At most 200 heaps are ranked, those with your highest heap priority;
+         *     `heaps_left_out` says how many more had items, and `count` leaves them out. Read-only, for any member.
          */
         get: operations["get_items"];
         put?: never;
@@ -510,6 +602,60 @@ export interface paths {
         get: operations["get_closed_items"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's notifications: how many are unacknowledged, and the latest 50. */
+        get: operations["list_notifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledges all the caller's notifications and returns the list, as `GET /me/notifications` does. */
+        post: operations["acknowledge_all_notifications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/{notification}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledges one of the caller's notifications and returns the list, as `GET /me/notifications` does. One already
+         *     acknowledged stays as it is.
+         */
+        post: operations["acknowledge_notification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -598,9 +744,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The history of agent runs that ended as reached, newest first, in the active heaps of the signed-in user's teams:
-         *     the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it is `null` when no more
-         *     runs are in the last 30 days. Read-only, for any member.
+         * The history of agent runs that ended as reached on turns you opened, newest first, in the active heaps of the
+         *     signed-in user's teams: the last 30 days only, 50 to a page. Pass `next_cursor` as `cursor` for the next page; it
+         *     is `null` when no more runs are in the last 30 days. Read-only, for any member.
          */
         get: operations["get_results"];
         put?: never;
@@ -674,6 +820,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/team-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The teams the caller blocked from adding them, newest first. */
+        get: operations["list_team_blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/team-blocks/{team}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Lifts the caller's block on a team, so it can add them again. Succeeds when there was no block. */
+        delete: operations["lift_team_block"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/waiting": {
         parameters: {
             query?: never;
@@ -688,8 +868,10 @@ export interface paths {
          *     ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
          *     then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
          *     number.
-         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. At
-         *     most 500 rows come back; `count` is the true total. Read-only, for any member.
+         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
+         *     item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
+         *     is the true total. At most 200 heaps are ranked, those with your highest heap priority; `heaps_left_out` says how
+         *     many more had something waiting. Read-only, for any member.
          */
         get: operations["get_waiting"];
         put?: never;
@@ -799,11 +981,52 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Turns a local account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
+         * Turns an account off: it can't sign in, and every sign-in it has ends (web sessions, sign-ins of clients and
          *     personal tokens). Its items, teams and memberships stay. An account that is off already answers with
          *     `ended_sign_ins` 0 and records nothing. For operators only.
          */
         post: operations["deactivate_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/accounts/{user_id}/end-sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends every sign-in of any account, local or provider: web sessions, sign-ins of clients and personal tokens. The
+         *     account stays on and the person can sign in again. Records an entry even when none was open. For operators only.
+         */
+        post: operations["end_account_sign_ins"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/accounts/{user_id}/free-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Takes the address off a local account whose address isn't confirmed, so its owner can sign in with it at the
+         *     provider. The address becomes a placeholder, the account's mailed links are cancelled, and the account keeps its
+         *     data and stays unconfirmed. For operators only.
+         */
+        post: operations["free_address"];
         delete?: never;
         options?: never;
         head?: never;
@@ -840,8 +1063,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Turns a local account back on. The sign-ins that ended stay ended. An account that isn't off answers `204` and
-         *     records nothing. For operators only.
+         * Turns an account back on, a provider account too. The sign-ins that ended stay ended. An account that isn't off
+         *     answers `204` and records nothing. For operators only.
          */
         post: operations["reactivate_account"];
         delete?: never;
@@ -878,8 +1101,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How many live sign-ins and personal tokens turning the account off would end, to say so before asking. For
-         *     operators only.
+         * How many live sign-ins and personal tokens turning the account off or ending its sign-ins would end, to say so
+         *     before asking. For operators only.
          */
         get: operations["count_sign_ins"];
         put?: never;
@@ -1037,7 +1260,9 @@ export interface paths {
         /**
          * Adds a heap to the team. Admins only. With `origin_id` the heap is made from that open note of the team, which stays
          *     open until `became`; a heap made from a note is in the queue of whoever works the note's heap. Inside a run the
-         *     heap must be made from the run's item, with a `context`, and the run goes on.
+         *     heap must be made from the run's item, with a `context`, and the run goes on; the heap joins the run person's agent
+         *     heaps. With `parent_id` the heap goes under that active heap of the team, and without it under the team's root heap;
+         *     in a run only under the heap of the note it is made from.
          */
         post: operations["create_heap"];
         delete?: never;
@@ -1060,11 +1285,46 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Renames the heap, changes its slug, writes its context or sets whether agents prepare new notes; send the heap's
-         *     `version` in `If-Match`. The name, slug and `agents_prepare` need an admin, the context any member. A body that sets a field the caller may not change is refused whole
-         *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version.
+         * Renames the heap, changes its slug, writes its context and links, sets whether agents prepare new notes or puts it under
+         *     another heap of the team; send the heap's `version` in `If-Match`. The name, slug, context, links, `agents_prepare`
+         *     and `parent_id` need an admin. A body that sets a field the caller may not change is refused whole
+         *     with 403, and saves nothing. A save that changes nothing succeeds and keeps the version. The team's root heap (no
+         *     parent) follows the team's name and slug, so a new name or slug on it is refused.
          */
         patch: operations["update_heap"];
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Adds the heap to your agents' heaps, the ones they take work from: your default set, or with `agent` the own heaps
+         *     of your agent of that name, which the call makes if it is new and brings back if it was removed. Any role that may
+         *     view the heap may do it, on an active or an archived heap; nobody else sees it. `changed` is false when the heap
+         *     was already in. Answers with the whole set written.
+         */
+        put: operations["add_agent_heap"];
+        post?: never;
+        /**
+         * Takes the heap out of your agents' heaps: your default set, or with `agent` the own heaps of your agent of that name
+         *     (`404` if you have none). `changed` is false when it wasn't in. Access as for adding it. Answers with the whole set
+         *     written.
+         * @description Without `take_back`, a heap where your agent holds items is not taken out: the answer has `changed: false` and
+         *     lists what would be taken back now (`taken_back`) and what finishes its run first (`finishing`). With `take_back`
+         *     the heap is taken out, the `taken_back` turns are taken back, and a turn in `finishing` is taken back when its
+         *     last run ends, unless the run ended the turn. The lists cover the heap and the heaps made from its items that the
+         *     rest of your agents' heaps (the default set and every agent's own heaps) don't reach, so a heap another set still
+         *     has takes nothing back.
+         */
+        delete: operations["remove_agent_heap"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/teams/{team}/heaps/{heap}/archive": {
@@ -1076,7 +1336,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. */
+        /**
+         * Archives the heap, making it read-only for everyone. Admins only. Archiving an archived heap succeeds. A heap with
+         *     active heaps under it is refused with `heap_has_descendants`, which lists them in `descendants`; repeat with
+         *     `with_descendants=true` to archive them with it, each as one that came with this heap. The team's root heap
+         *     can't be archived (`root_heap_fixed`).
+         */
         post: operations["archive_heap"];
         delete?: never;
         options?: never;
@@ -1138,7 +1403,10 @@ export interface paths {
         /**
          * The heap's non-closed items, ranked, with the reasons for each position. Ranking runs over every non-closed
          *     item except the reminders to come; the view then picks, groups and sorts what is returned, so filtered items
-         *     keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date.
+         *     keep their relative order. With `reminders=shown` the response also lists the reminders to come, by date. With
+         *     `children=direct` the list also holds the items of the heap's active direct child heaps, merged by your heap
+         *     priorities, and `child_heaps` names those heaps. At most 200 heaps are ranked, this one and the 199 children
+         *     with your highest heap priority; `heaps_left_out` says how many children were left out.
          */
         get: operations["list_ranked"];
         put?: never;
@@ -1223,6 +1491,206 @@ export interface paths {
          *     `If-Match`; the item's `version` and `updated_at` don't change.
          */
         post: operations["add_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The item's documents in number order, each with a summary of every version.
+         * @description Size assumption: an item has a few documents and a document a few dozen versions, so this returns every
+         *     document with every version summary, without paging. Revisit if an item ever carries hundreds.
+         */
+        get: operations["list_documents"];
+        put?: never;
+        /**
+         * Publishes the item's next document as its version 1, on an open or a closed item. Documents and versions are never
+         *     changed or deleted, so publishing needs no `If-Match` and the item's `version` doesn't change.
+         */
+        post: operations["publish_document"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A version of a document in full: its source and its blocks. `{document}` is the document's number. The latest
+         *     version when `version` is left out.
+         */
+        get: operations["read_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The comments of a document, every one in number order. `{document}` is the document's number.
+         * @description Size assumption: a document has at most a few hundred comments, so this returns all of them without paging.
+         *     Revisit if one ever carries thousands.
+         *
+         *     With `since_version`, only the threads with a comment created at or after the time that version was published.
+         */
+        get: operations["list_document_comments"];
+        put?: never;
+        /**
+         * Adds a comment on a document, on a block of one of its versions or on the whole document, and answers with the new
+         *     comment's `number` and every comment of the document. Comments are never changed or
+         *     deleted, and adding one needs no `If-Match`; neither the item's `version` nor the document changes.
+         */
+        post: operations["add_document_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's
+         *     `number` and every comment of the document. A reply to a reply goes in the same thread: its `reply_to` is the thread's root.
+         */
+        post: operations["add_document_reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changed between two versions of a document, block by block. `{document}` is the document's number. `to` is the
+         *     latest version when left out, and `from` the version before `to`.
+         * @description Blocks are matched by the hash of their text, the part of the key before a repeat's `-2`, `-3`. A block removed and one added in the same stretch between unchanged blocks are paired in
+         *     order as `changed`; only a changed block with text on both sides has a word diff in `words`.
+         */
+        get: operations["diff_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publishes the next version of a document. `{document}` is the document's number. */
+        post: operations["publish_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An `html` block of a version of a document, as a page: the content of its fence, then what closes a comment, a tag or
+         *     a `<textarea>` it leaves open, so the script after it isn't read as text, then a script that reports the page's
+         *     height to the window that frames it. Its own scripts don't run, and it is in a sandbox with no origin, so
+         *     nothing in it acts as the reader. `{document}` and `{version}` are numbers, `{key}` is the block's key in that
+         *     version. Only a block of kind `frame` is served: no other kind is ever sent as HTML.
+         * @description Only to a frame (`Sec-Fetch-Dest: iframe`): opened as the page of a tab, the block would be the top of it, and no
+         *     sandbox stops a page navigating its own tab, so it could send what a reader types in it to any site. In a frame,
+         *     the web app's `frame-src 'self'` stops that. Anything else gets a 404; the web app shows a block full width in a
+         *     frame of its own page.
+         */
+        get: operations["read_block"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Uploads an image to the item, for its documents to name as `image:<sha256>`. The body is the image's bytes; the
+         *     request's `Content-Type` is ignored and the type is found from the first bytes: PNG, JPEG, GIF or WebP. Uploading
+         *     the same bytes again changes nothing and answers the same.
+         */
+        post: operations["upload_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/items/{item}/images/{sha}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An image of the item: the stored bytes, served so that nothing in them can run in the page. The bytes for an
+         *     address never change, so the answer is cached for a year.
+         */
+        get: operations["read_image"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1427,7 +1895,9 @@ export interface paths {
          *     item. Any member may. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
          *     a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
          *     `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-         *     `version` doesn't change. An item with an open question may be sent: the turn opens, and the item waits as before.
+         *     `version` doesn't change. It takes a `changed_at` instead, the item's as the sender read it: the send is refused as
+         *     `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with
+         *     an open question may be sent: the turn opens, and the item waits as before.
          *     A blocked item can't be sent until it is unblocked.
          */
         post: operations["send_to_agent"];
@@ -1457,8 +1927,9 @@ export interface paths {
          *     stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
          *     stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
          *     member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-         *     only when the stage does. An item with no reached turn to redo (one with an open turn, whose latest turn was taken
-         *     back or was redone already, or a reminder) is `nothing_to_redo`.
+         *     only when the stage does. It takes a `changed_at` as the send does, and is refused as `item_changed` the same way.
+         *     An item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,
+         *     or a reminder) is `nothing_to_redo`.
          */
         post: operations["redo_turn"];
         delete?: never;
@@ -1483,6 +1954,54 @@ export interface paths {
          *     open turn, or one that isn't stuck, is `turn_not_stuck`.
          */
         post: operations["retry_turn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/jira": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Links the heap to a Jira epic, or moves its link to another epic, and answers with the heap. The epic must exist
+         *     for the server's Jira account and be an epic. From then on every item of the heap that isn't closed becomes a
+         *     child issue of the epic, with its title, context and state, on the next tick. Only the person the server's Jira
+         *     account belongs to, and only on a heap they are an admin of; everyone else gets `403`. The issues of a heap linked
+         *     before are reused, not made again. Dates written to Jira (the due date, a loose due in the description) use the
+         *     request's time zone, UTC when it has none.
+         */
+        put: operations["link_heap"];
+        post?: never;
+        /**
+         * Unlinks the heap from its Jira epic. The issues stay in Jira as they are, and linking the heap again to any epic
+         *     reuses them. Allowed to the same person as `PUT`.
+         */
+        delete: operations["unlink_heap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/jira/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pushes what changed to Jira now, instead of at the next tick: runs the Jira job, which pushes every linked heap's
+         *     items, not only this one's. Allowed to the same person as `PUT`, on a heap with a link.
+         */
+        post: operations["sync_heap"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1779,7 +2298,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes an archived heap writable again. Admins only. Unarchiving an active heap succeeds. */
+        /**
+         * Makes an archived heap writable again, with the heaps that were archived with it. Admins only. Unarchiving an
+         *     active heap succeeds. A heap whose parent is archived is refused with `unarchive_parent_first`.
+         */
         post: operations["unarchive_heap"];
         delete?: never;
         options?: never;
@@ -1933,9 +2455,10 @@ export interface paths {
          *     the order given, in its own transaction. One that can't move doesn't stop the others and doesn't undo them. Each item
          *     carries its own `version`, so there is no `If-Match`. `{team}` is the target heap's team, and the items may come
          *     from any heap the single move would take them from. The response lists the items that moved, as the single move
-         *     answers, and the ones that didn't with the problem the single move would have answered with for each, both in the
-         *     order of the request. An empty list moves nothing and succeeds. The target must be a heap of `{team}` the caller can
-         *     see, or the whole request is refused with `heap_not_in_team`.
+         *     answers; the ones that were in the target heap already, as they are; and the ones that didn't move, with the
+         *     problem the single move would have answered with for each; all in the order of the request. An empty list moves
+         *     nothing and succeeds. The target must be a heap of `{team}` the caller can see, or the whole request is refused
+         *     with `heap_not_in_team`.
          */
         post: operations["move_items"];
         delete?: never;
@@ -1953,7 +2476,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Leaves the team. The last admin can't leave until another member is an admin. */
+        /**
+         * Leaves the team. The last admin can't leave until another member is an admin. The body is optional: with
+         *     `{"block_adds": true}` the team can't add the caller again until they lift the block (`/me/team-blocks`) or join
+         *     through its invite link.
+         */
         post: operations["leave_team"];
         delete?: never;
         options?: never;
@@ -1991,7 +2518,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Takes a user out of the team. Admins only. Removing someone who isn't a member succeeds. */
+        /**
+         * Takes a user out of the team, and revokes every working invite link of the team unless you remove yourself.
+         *     Admins only. Removing someone who isn't a member succeeds.
+         */
         delete: operations["remove_member"];
         options?: never;
         head?: never;
@@ -2174,9 +2704,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The user whose username is `query`, users with a word of their display name starting with `query`, or, when `query` is the start of an email address
-         *     with at least its local part, `@` and one character of the domain, users whose email starts with it. Only for
-         *     admins of some team, to add members.
+         * The user whose username is `query`, users with a word of their display name starting with `query`, and the user
+         *     whose email is `query`, typed in full. Only for admins of some team, to add members. Users who haven't confirmed
+         *     their address aren't found.
          */
         get: operations["find_users"];
         put?: never;
@@ -2195,13 +2725,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The first item of the queue over some heaps, and how many items wait for the person. Read-only: nothing is
-         *     claimed. An item is in the queue when it is open and not blocked, in an active heap, has an open turn that isn't
-         *     stuck, has no open question, and has no live run. Items come by their score in their own heap's ranking times your
-         *     priority for that heap, times 3 when a run has already worked on this send of the item: its open turn, or an
-         *     earlier stage of the same all-the-way send or the note it was split from (started work goes on first), highest
-         *     first, then by heap name and the item's position. Any member who may edit items in every given heap may
-         *     ask.
+         * The first item of the queue over some heaps (none means your agent's heaps), and how many items wait for the person.
+         *     Read-only: nothing is claimed. The queue holds only turns you opened, in your agent's heaps. An item is in the queue
+         *     when it is open and not blocked, in an active heap, has an open turn that isn't stuck, has no open question, and has
+         *     no live run. Items come by their score in their own heap's ranking times your priority for that heap, times 3 when a
+         *     run has already worked on this send of the item: its open turn, or an earlier stage of the same all-the-way send or
+         *     the note it was split from (started work goes on first), highest first, then by heap name and the item's position.
+         *     Any member who may edit items in every given heap may ask.
          */
         get: operations["next_item"];
         put?: never;
@@ -2220,10 +2750,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The whole queue `GET /work/next` takes the first of, in the same order, with why each item stands where it does:
-         *     its position in its heap's list, your priority for that heap, whether it is started work, and whether its last run
-         *     was cut off by the usage limit. Read-only: nothing is claimed. Any member who may edit items in every given heap
-         *     may ask.
+         * The whole queue `GET /work/next` takes the first of (only turns you opened, in your agent's heaps), in the same
+         *     order, with why each item stands where it does: its position in its heap's list, your priority for that heap,
+         *     whether it is started work, and whether its last run was cut off by the usage limit. Read-only: nothing is claimed.
+         *     Any member who may edit items in every given heap may ask.
          */
         get: operations["queue_items"];
         put?: never;
@@ -2244,10 +2774,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Claims the next item of the queue over some heaps and starts a run on it, as `GET /work/next` chooses, under the
-         *     locks of every given heap. Before choosing, it writes every run on those heaps that nobody has heard from for 30
-         *     minutes as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or
-         *     `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record.
+         * Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET
+         *     /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
+         *     nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
+         *     `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
+         *     are their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or
+         *     not a run starts, and the run is recorded as the agent's.
          */
         post: operations["claim_run"];
         delete?: never;
@@ -2273,6 +2805,8 @@ export interface paths {
          *     its end, and only the cost is recorded. The cost is set once: sending it for a run that has one is `run_cost_recorded`.
          *     The tool's start and exit times are each set once too, but sending them again changes nothing and is no error.
          *     The tool and the model, each trimmed and cut to 100 characters, replace what was recorded and are never refused.
+         *     `limit_resets_at` and `limit_window` are kept only for a run this request ends as `limited`, and ignored otherwise;
+         *     the window is trimmed and cut like the tool.
          */
         post: operations["finish_run"];
         delete?: never;
@@ -2323,6 +2857,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/work/runs/{run}/new-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The comments the run's person wrote on its item since the run was last shown any, in number order, marked shown:
+         *     each is returned once. The person is whoever the run belongs to; comments an agent wrote in a run are never
+         *     returned. A run that has ended or lapsed gets none. A run starts having been shown the comments its item had at
+         *     the claim. An end write (`reached`, `hand-back`, `watch`, a question) made in the run is refused as
+         *     `unshown_comments` while a comment is unshown, and the refusal shows it.
+         */
+        post: operations["new_comments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/work/runs/{run}/reached": {
         parameters: {
             query?: never;
@@ -2342,6 +2899,51 @@ export interface paths {
          *     first condition missed; the run stays live, so the agent can fix the item and say it again.
          */
         post: operations["reached"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work/runs/{run}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts the review of a run that has ended: a short second pass that may add items linked to the run, which a run
+         *     that ended may no longer do. Allowed once per run, within an hour of its end, for any end (`reached`, `asked`,
+         *     `failed`, `limited`, `taken_back`, `handed_back`, `watching`). Items are then added with the `Upheap-Review` header
+         *     naming the run, for 30 minutes or until the review finishes: only `POST` of an item, with a context, no reminder, no
+         *     send, and a need up to the run's item's. Only the run's own user, while they may still edit items in its heap, may
+         *     start it, and not from inside a run or a review.
+         */
+        post: operations["start_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work/runs/{run}/review/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes the review of a run, and records what it cost, the model, why it failed and the links it left. Allowed after
+         *     the 30 minutes: it only records. Called by the loop without the `Upheap-Review` header, which would refuse it.
+         *     `model` and `failure` are cut as `finish` cuts them, and are never refused. Each link must be an `https` address.
+         */
+        post: operations["finish_review"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2380,9 +2982,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every open watch on an open item in the given heaps, and the heaps made from their items, as `GET /work/queue`
-         *     reads them: the turn, the item's key, title and heap, the pull request and when the watch began. What the loop
-         *     checks. Read-only. Any member who may edit items in every given heap may ask.
+         * Every open watch on a turn you opened, on an open item in the given heaps, and the heaps made from their items, as
+         *     `GET /work/queue` reads them: the turn, the item's key, title and heap, the pull request and when the watch began.
+         *     What the loop checks. Read-only. Any member who may edit items in every given heap may ask.
          */
         get: operations["list_watches"];
         put?: never;
@@ -2447,7 +3049,7 @@ export interface components {
          * @description What happened to the account.
          * @enum {string}
          */
-        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AccountEventKind: "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "heap_priority_changed" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "default_heap_changed" | "item_opening_changed";
         /** @description A page of the caller's account history, newest first. */
         AccountHistory: {
             entries: components["schemas"]["AccountEvent"][];
@@ -2459,6 +3061,14 @@ export interface components {
          * @enum {string}
          */
         AccountKind: "local" | "provider";
+        /** @description What ending an account's sign-ins did. */
+        AccountSignInsEnded: {
+            /**
+             * Format: int32
+             * @description How many sign-ins ended: web sessions, sign-ins of clients and personal tokens. 0 when none was open.
+             */
+            ended_sign_ins: number;
+        };
         /** @description A page of what happened in all the caller's heaps. */
         AcrossHeapsAudit: {
             /** @description Newest first. */
@@ -2523,6 +3133,11 @@ export interface components {
             count: number;
             /**
              * Format: int32
+             * @description How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+             */
+            heaps_left_out: number;
+            /**
+             * Format: int32
              * @description How many items the filters keep but are left out because their state is hidden, over all heaps.
              */
             hidden_count: number;
@@ -2542,6 +3157,27 @@ export interface components {
         };
         /** @description A comment to add to an item. */
         AddCommentRequest: {
+            /** @description Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept. */
+            body: string;
+        };
+        /** @description A comment to add on a document, on one of its blocks or on the whole of it. */
+        AddDocumentCommentRequest: {
+            /**
+             * @description The key of a block of that version to comment on. The whole document when left out. `unknown_block` (field
+             *     `block`) if the version has no block with that key.
+             */
+            block?: string | null;
+            /** @description Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept. */
+            body: string;
+            /**
+             * Format: int32
+             * @description The version the comment is made on, from 1. The latest when left out. `unknown_version` (field `version`) if
+             *     the document has no such version.
+             */
+            version?: number | null;
+        };
+        /** @description A reply to a comment on a document. */
+        AddDocumentReplyRequest: {
             /** @description Markdown, trimmed, 1 to 20,000 characters. Line breaks are kept. */
             body: string;
         };
@@ -2576,18 +3212,120 @@ export interface components {
          * @enum {string}
          */
         Age: "keep" | "new";
+        /** @description One of a person's agents. */
+        Agent: {
+            /**
+             * Format: int64
+             * @description When the agent was made, in UTC milliseconds.
+             */
+            created_at: number;
+            /**
+             * @description The heaps in the agent's own set, which it takes work from instead of your default set when it has any. Of
+             *     teams you are a member of now, archived ones included, ordered by team slug then heap slug.
+             */
+            heaps: components["schemas"]["AgentHeap"][];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description When a claim last named the agent, in UTC milliseconds; `null` if none has.
+             */
+            last_claim_at?: number | null;
+            /**
+             * @description How long ago a claim last named the agent, counted in calendar days in the request's timezone: "today",
+             *     "2 days ago", "3 weeks ago".
+             *     `null` if none has.
+             */
+            last_claim_label?: string | null;
+            last_limit?: null | components["schemas"]["AgentLimit"];
+            /** @description The host name the loop sends when it claims. */
+            name: string;
+        };
+        /** @description A heap the agent takes work from, with how many open turns the caller opened in it. */
+        AgentHeap: components["schemas"]["ItemHeap"] & {
+            /**
+             * Format: int32
+             * @description Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.
+             */
+            held: number;
+        };
+        /** @description What adding a heap to the agent's heaps, or taking one out, or removing an agent, did. */
+        AgentHeapChange: {
+            /** @description Whether this request changed the set: false when the heap was already in (adding) or wasn't (taking out). */
+            changed: boolean;
+            /**
+             * @description The items whose turns have a run going: they stay open until their last run ends, and are taken back then
+             *     unless the run ended the turn. Always present, and empty when adding.
+             */
+            finishing?: components["schemas"]["HeldItem"][];
+            /**
+             * @description The whole set written after the request: your default set, as `GET /me/agent-heaps` gives it, or the own heaps
+             *     of the agent the request names. Empty for a request that removes an agent, previewed or done.
+             */
+            heaps: components["schemas"]["AgentHeap"][];
+            /**
+             * @description The items whose turns are taken back by taking the heap out: the heap's and those of the heaps made from its
+             *     items that the set reached only through it. With `changed` false, what would be. Always present, and empty
+             *     when adding.
+             */
+            taken_back?: components["schemas"]["HeldItem"][];
+        };
+        /** @description The heaps a person's agent takes work from. */
+        AgentHeaps: {
+            /** @description Heaps of the teams the person is in now, archived ones included, by team slug then heap slug. */
+            heaps: components["schemas"]["AgentHeap"][];
+        };
+        /** @description A run of an agent that ended at the agent tool's usage limit. */
+        AgentLimit: {
+            /** @description How long ago the run ended, in the caller's timezone: "today", "yesterday", "4 days ago". */
+            ago_label: string;
+            /**
+             * Format: int64
+             * @description When the run ended, in UTC milliseconds.
+             */
+            at: number;
+            /** @description When the run ended, to the minute, in the caller's timezone: "yesterday at 09:12". */
+            at_label: string;
+            heap?: null | components["schemas"]["ItemHeap"];
+            /**
+             * @description Whether the agent is held by this limit now: its reset time is still ahead and the agent hasn't claimed since.
+             *     `false` when no reset time is known.
+             */
+            held: boolean;
+            item?: null | components["schemas"]["ItemRef"];
+            /**
+             * Format: int64
+             * @description When the limit resets, in UTC milliseconds; `null` if the tool didn't say, and for runs made before it was kept.
+             */
+            resets_at?: number | null;
+            /**
+             * @description When the limit resets, in the caller's timezone: "17:40" today, "Thu 09:00" this week, "12 Mar 09:00" later;
+             *     set exactly when `held` is.
+             */
+            resets_label?: string | null;
+            /** @description Which window the limit is, such as `five_hour`; `null` if the tool didn't say. */
+            window?: string | null;
+            /** @description The limit with its window, in words: "5-hour usage limit", "weekly usage limit", or just "usage limit". */
+            window_label: string;
+        };
         /**
          * @description Where an item stands with the agents, for the list's `agent` filter.
          *
          *     - `running`: with an agent, and a run is live now.
          *     - `queued`: with an agent, and no run is live.
+         *     - `blocked`: with an agent, but the item is blocked: no run starts until it's unblocked.
          *     - `waits`: an open turn that waits for the person: an open question, or a blocker that is gone.
          *     - `watching`: with an agent, whose run ended by watching a pull request; not in the queue until the watch fires.
          *     - `stuck`: an open turn whose runs keep failing.
          *     - `none`: no open turn.
          * @enum {string}
          */
-        AgentState: "running" | "queued" | "waits" | "watching" | "stuck" | "none";
+        AgentState: "running" | "queued" | "blocked" | "waits" | "watching" | "stuck" | "none";
+        /** @description A person's agents. */
+        Agents: {
+            /** @description Ordered by name, then ID. */
+            agents: components["schemas"]["Agent"][];
+        };
         ArchiveOptionRequest: {
             /**
              * Format: uuid
@@ -2616,8 +3354,9 @@ export interface components {
             options: components["schemas"]["OptionArrangement"][];
         };
         /**
-         * @description A question, request, review or done proposal to put on an item. A review and a done proposal are accepted only
-         *     from an agent doing a task (a run whose turn goes to done); a person asking by hand is `question_needs_do_turn`.
+         * @description A question, request, review, document review or done proposal to put on an item. A review, a document review and a
+         *     done proposal are accepted only from an agent doing a task (a run whose turn goes to done); a person asking by
+         *     hand is `question_needs_do_turn`.
          */
         AskQuestionRequest: {
             /**
@@ -2627,10 +3366,17 @@ export interface components {
             choices?: string[] | null;
             /** @description The long version: Markdown, at most 20,000 characters; blank means none. */
             details?: string | null;
+            /**
+             * Format: int32
+             * @description The number of one of the item's documents, as in `k3x9a.d1`. Required for a `document_review`, which is a
+             *     review of the document's latest version; refused with a `link`, `piece`, `step`, `choices` or `many`. Optional
+             *     for any other kind, which then points at the document.
+             */
+            document?: number | null;
             kind: components["schemas"]["QuestionKind"];
             /**
              * @description For a `review`, required: the address of the work to look at, an absolute `http` or `https` link of up to 2,000
-             *     characters. Not for any other kind.
+             *     characters. Not for any other kind: a `document_review`'s link is its document's page, which the server sets.
              */
             link?: string | null;
             /** @description Whether any number of choices may be picked. Only with `choices`. Defaults to `false`. */
@@ -2654,7 +3400,7 @@ export interface components {
          *     admins see everything.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_priority_changed" | "default_heap_changed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "member_added" | "member_role_changed" | "member_removed" | "member_left" | "team_add_block_lifted" | "member_joined" | "group_member_added" | "group_member_removed" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged" | "saved_view_created" | "saved_view_updated" | "saved_view_archived" | "saved_view_unarchived" | "parameter_created" | "parameter_updated" | "parameter_archived" | "parameter_merged" | "option_archived" | "invite_link_created" | "invite_link_revoked" | "password_changed" | "password_reset_link_made" | "password_reset" | "account_deactivated" | "account_reactivated" | "account_sign_ins_ended" | "email_change_asked" | "email_changed" | "email_confirmed" | "operator_granted" | "operator_removed" | "jira_linked" | "jira_unlinked";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -2713,6 +3459,7 @@ export interface components {
             /** @description What was done, to show after the actor's name: "edited item", "joined the team". */
             phrase: string;
             run: null | components["schemas"]["AuditRun"];
+            source: null | components["schemas"]["AuditSource"];
         };
         AuditLog: {
             /** @description Newest first. */
@@ -2725,6 +3472,11 @@ export interface components {
             id: string;
             item: null | components["schemas"]["ItemOrigin"];
         };
+        /**
+         * @description Where a change came from, when not from a person or an agent in the app.
+         * @enum {string}
+         */
+        AuditSource: "jira";
         /** @description An edited text as a word diff, whitespace and line breaks kept. */
         AuditTextDiff: {
             /**
@@ -2773,6 +3525,11 @@ export interface components {
              */
             password: string;
         };
+        /**
+         * @description Whether a heap's list also holds the items of the heaps directly under it, merged by your heap priorities.
+         * @enum {string}
+         */
+        ChildrenMode: "off" | "direct";
         /** @description A claim: the run started on the first item of the queue. */
         Claim: {
             run?: null | components["schemas"]["Run"];
@@ -2786,8 +3543,17 @@ export interface components {
         };
         /** @description Claims the next item of the queue over some heaps. */
         ClaimRequest: {
-            /** @description One to 20 heaps, each `team/heap` by slug. A heap named twice counts once. */
-            heaps: string[];
+            /**
+             * @description The agent's name: the host the loop runs on, trimmed, at most 64 characters, without control characters. The
+             *     claim makes the agent when it is new and records it on the run. Absent or blank means no agent: the claim takes
+             *     from your default set.
+             */
+            agent?: string | null;
+            /**
+             * @description Up to 20 heaps, each `team/heap` by slug. A heap named twice counts once. None means all your agent's heaps; a
+             *     named heap outside them gives no work.
+             */
+            heaps?: string[];
         };
         /** @description One live sign-in of a client such as the CLI: the tokens it holds can still be used. */
         ClientSignIn: {
@@ -2905,6 +3671,12 @@ export interface components {
              */
             origin_id?: string | null;
             /**
+             * Format: uuid
+             * @description An active heap of this team to put the new heap under; left out, it goes under the team's root heap. In a run
+             *     it must be the heap of the note the heap is made from.
+             */
+            parent_id?: string | null;
+            /**
              * @description Lowercase letters, digits and single dashes, starting with a letter, 2 to 39 characters. Leave it out to have
              *     one made from the name: "My Heap" gets `my-heap`, or `my-heap-2` if that is taken.
              */
@@ -3017,7 +3789,7 @@ export interface components {
             runs_without_cost: number;
             /**
              * Format: double
-             * @description What the runs that started cost, in US dollars. A run with no cost adds nothing.
+             * @description What the runs that started and their reviews cost, in US dollars. A run with no cost adds nothing.
              */
             spend_usd: number;
         };
@@ -3035,35 +3807,203 @@ export interface components {
             /** Format: int32 */
             reached: number;
         };
-        /** @description An item an agent brought to a stable state, which waits for the caller. */
-        DecisionRow: {
-            /**
-             * @description How long ago the agent's turn ended, in calendar days in the client's time zone: "today", "yesterday",
-             *     "4 days ago".
-             */
-            arrived: string;
-            /** @description What a note that became other items became, in words: "made 3 tasks". `null` on any other row. */
-            became_label?: string | null;
-            heap: components["schemas"]["ItemHeap"];
-            /** @description The item, at its stage now. For a note that became other items, the note. It has no open turn. */
-            item: components["schemas"]["WaitingItem"];
-        };
-        /**
-         * @description What waits for the caller's decision: items an agent brought to a stable state, in their active heaps, most
-         *     important first.
-         */
-        Decisions: {
+        /** @description A document of an item, named by its item's key and its number, as `k3x9a.d1`. */
+        Document: {
             /**
              * Format: int32
-             * @description How many rows wait. At most 500 are in `rows`; this is the true total.
+             * @description How many comments it has, replies included.
              */
-            count: number;
+            comments: number;
             /**
-             * @description Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap
-             *     name, then the item's position in its heap. A note that became other items takes the best score of what was
-             *     made from it that is ranked, or 0.
+             * Format: int32
+             * @description How many of them were added at or after its latest version was published.
              */
-            rows: components["schemas"]["DecisionRow"][];
+            new_comments: number;
+            /**
+             * Format: int32
+             * @description The document's number within its item, given when it was published and never changed or reused.
+             */
+            number: number;
+            /** @description Its versions, oldest first. Who made the document and when is the first version's. */
+            versions: components["schemas"]["DocumentVersionSummary"][];
+        };
+        /** @description A top-level block of a version's source. */
+        DocumentBlock: {
+            /**
+             * @description 12 hex characters of a hash of the block's text, with `-2`, `-3` for a repeat in the same version. A block
+             *     whose text didn't change has the same key in the next version.
+             */
+            key: string;
+            kind: components["schemas"]["DocumentBlockKind"];
+            /** @description The block's slice of the source. */
+            text: string;
+        };
+        /**
+         * @description What happened to a block between the two versions. A removed block and an added one in the same stretch between
+         *     unchanged blocks are paired in order as `changed`.
+         * @enum {string}
+         */
+        DocumentBlockChange: "same" | "added" | "removed" | "changed";
+        /**
+         * @description What a top-level block is.
+         * @enum {string}
+         */
+        DocumentBlockKind: "heading" | "paragraph" | "list" | "table" | "code" | "mermaid" | "chart" | "frame" | "quote" | "rule" | "html";
+        /** @description One comment on a document: a thread's root, or a reply in a root's thread. Never changed or deleted. */
+        DocumentComment: {
+            /** @description The key of the block a root is on, in that version. `null` on a root on the whole document and on every reply. */
+            block?: string | null;
+            /**
+             * @description On a root on a block: that block's text in the version the comment was made on, to quote it where the block
+             *     isn't shown. `null` otherwise.
+             */
+            block_text?: string | null;
+            /** @description Markdown, as written. */
+            body: string;
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            created_by?: null | components["schemas"]["UserRef"];
+            /**
+             * @description When it was added, ready to show in the request's timezone: the time ("14:02") for today, else the date
+             *     ("yesterday", "3 Nov").
+             */
+            created_label: string;
+            /**
+             * Format: int32
+             * @description The comment's number within its document, given when it was added and never changed or reused. It is named by
+             *     its document and this number, as `k3x9a.d1 c3`.
+             */
+            number: number;
+            /**
+             * Format: int32
+             * @description The number of the root of the thread a reply is in. `null` on a root.
+             */
+            reply_to?: number | null;
+            /**
+             * Format: uuid
+             * @description The run an agent wrote it in; `null` for a comment a person wrote themselves.
+             */
+            run_id?: string | null;
+            /**
+             * Format: int32
+             * @description The number of the version it was made on. A reply's is the document's latest when it was posted.
+             */
+            version: number;
+        };
+        /** @description What adding a comment answers. */
+        DocumentCommentAdded: {
+            /**
+             * Format: int32
+             * @description The `number` of the comment just added.
+             */
+            added: number;
+            /** @description Every comment of the document in number order, the new one included. */
+            comments: components["schemas"]["DocumentComment"][];
+        };
+        /** @description The comments of a document. */
+        DocumentCommentList: {
+            /** @description Every comment in number order. Flat: a reply has the `reply_to` of its thread's root. */
+            comments: components["schemas"]["DocumentComment"][];
+        };
+        /** @description What changed between two versions of a document, block by block. */
+        DocumentDiff: {
+            /** @description The blocks in reading order: the newer version's, with the removed ones where they were. */
+            blocks: components["schemas"]["DocumentDiffBlock"][];
+            /** @description The older version. */
+            from: components["schemas"]["DocumentVersionSummary"];
+            /** @description The newer version. */
+            to: components["schemas"]["DocumentVersionSummary"];
+        };
+        /** @description One block of a diff. */
+        DocumentDiffBlock: {
+            change: components["schemas"]["DocumentBlockChange"];
+            /** @description The block's key: the newer version's, or the older version's for a removed block. */
+            key: string;
+            kind: components["schemas"]["DocumentBlockKind"];
+            old: null | components["schemas"]["DocumentDiffSide"];
+            /** @description The block's text: the newer version's, or the older version's for a removed block. */
+            text: string;
+            words: null | components["schemas"]["AuditTextDiff"];
+        };
+        /** @description The older version's side of a changed block. */
+        DocumentDiffSide: {
+            key: string;
+            kind: components["schemas"]["DocumentBlockKind"];
+            text: string;
+        };
+        /** @description An image uploaded to an item. */
+        DocumentImage: {
+            /** @description What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters. */
+            address: string;
+            /** @description `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */
+            content_type: string;
+        };
+        /** @description The documents of an item. */
+        DocumentList: {
+            /** @description In number order, oldest first. */
+            documents: components["schemas"]["Document"][];
+        };
+        /** @description One version of a document, in full. */
+        DocumentVersion: {
+            /** @description The top-level blocks of the source, in source order. */
+            blocks: components["schemas"]["DocumentBlock"][];
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            created_by?: null | components["schemas"]["UserRef"];
+            /** @description When it was published, ready to show in the request's timezone. */
+            created_label: string;
+            /** @description The document it is a version of, with a summary of every version. */
+            document: components["schemas"]["Document"];
+            /**
+             * Format: int32
+             * @description The newest version of this document the signed-in person gave a verdict on, from the item's answered document
+             *     reviews; `null` when they gave none. The verdict panel links to the changes since it.
+             */
+            last_reviewed: number | null;
+            /**
+             * Format: int32
+             * @description The version's number within its document, from 1.
+             */
+            number: number;
+            /**
+             * Format: uuid
+             * @description The run an agent published it in; `null` for a version a person published themselves.
+             */
+            run_id?: string | null;
+            /** @description The whole Markdown, exactly as published. */
+            source: string;
+            title: string;
+        };
+        /** @description A version of a document without its source. */
+        DocumentVersionSummary: {
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            created_by?: null | components["schemas"]["UserRef"];
+            /**
+             * @description When it was published, ready to show in the request's timezone: the time ("14:02") for today, else the date
+             *     ("yesterday", "3 Nov").
+             */
+            created_label: string;
+            /**
+             * Format: int32
+             * @description The version's number within its document, from 1.
+             */
+            number: number;
+            /**
+             * Format: uuid
+             * @description The run an agent published it in; `null` for a version a person published themselves.
+             */
+            run_id?: string | null;
+            title: string;
         };
         /** @description A due time, ready to show. */
         Due: {
@@ -3123,6 +4063,17 @@ export interface components {
              *     characters. Ignored for a run that ended another way.
              */
             failure?: string | null;
+            /**
+             * Format: int64
+             * @description When the usage limit the run stopped at resets, in UTC milliseconds. Kept only for a run this request ends as
+             *     `limited`, and ignored otherwise.
+             */
+            limit_resets_at?: number | null;
+            /**
+             * @description Which window that limit is, such as `five_hour`. Trimmed and cut to 100 characters; blank is the same as left
+             *     out. Kept only for a run this request ends as `limited`, and ignored otherwise.
+             */
+            limit_window?: string | null;
             /**
              * @description Whether the run stopped because the agent tool hit the account's usage limit. A run that hasn't ended then
              *     ends as `limited`, not failed, unless it lapsed or asked. Left out, false.
@@ -3190,6 +4141,12 @@ export interface components {
             context?: string | null;
             /** Format: uuid */
             id: string;
+            jira_link: null | components["schemas"]["JiraLink"];
+            /**
+             * @description Named places useful for the heap's work, in the order saved. Empty when there are none. Set with `PATCH` and
+             *     `links`.
+             */
+            links: components["schemas"]["HeapLink"][];
             name: string;
             /**
              * Format: int32
@@ -3198,6 +4155,12 @@ export interface components {
              */
             open_count: number;
             origin: null | components["schemas"]["ItemOrigin"];
+            /**
+             * Format: uuid
+             * @description The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
+             *     Set with `PATCH` and `parent_id`.
+             */
+            parent_id: string | null;
             /**
              * Format: int32
              * @description Your priority for this heap, 1 to 10: how its items compare with your other heaps' in the lists across heaps.
@@ -3225,7 +4188,14 @@ export interface components {
          * @description An action the caller can take on a heap.
          * @enum {string}
          */
-        HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
+        HeapAction: "rename" | "archive" | "unarchive" | "edit_context" | "edit_links" | "edit_weights" | "set_agents_prepare" | "set_priority" | "view_history";
+        /** @description A named place that may be useful for the heap's work: a repository, docs, a dashboard. */
+        HeapLink: {
+            /** @description 1 to 200 characters, one line. Unique within the heap. */
+            name: string;
+            /** @description An absolute `http` or `https` address of up to 2,000 characters. */
+            url: string;
+        };
         /** @description A heap of one of the caller's teams, with how many items it has open. */
         HeapOverview: components["schemas"]["HeapSummary"] & {
             /**
@@ -3234,18 +4204,38 @@ export interface components {
              *     `unfiltered_count` with the default view.
              */
             open_count: number;
+            /**
+             * Format: uuid
+             * @description The heap of the same team this one sits under; `null` for the team's root heap, the only one with no parent.
+             */
+            parent_id: string | null;
+            /**
+             * Format: int32
+             * @description `open_count` plus that of every heap below this one at any depth, reached through heaps that aren't archived.
+             */
+            total_open_count: number;
         };
         /** @description A change to a heap. Leave a field out to keep it. */
         HeapPatchRequest: {
             /** @description Whether agents prepare new notes. Needs an admin. */
             agents_prepare?: boolean | null;
-            /**
-             * @description At most 20,000 characters, trimmed; blank or `null` clears it. Any member may change it; the name and slug
-             *     need an admin.
-             */
+            /** @description At most 20,000 characters, trimmed; blank or `null` clears it. Needs an admin. */
             context?: string | null;
+            /**
+             * @description The heap's whole new list of links, in order; `[]` clears them, and leaving it out keeps them. Needs an
+             *     admin. Each name is 1 to 200 characters on one line and unique in the list; each address is an absolute
+             *     `http` or `https` one of up to 2,000 characters.
+             */
+            links?: components["schemas"]["HeapLink"][] | null;
             /** @description 1 to 100 characters. */
             name?: string | null;
+            /**
+             * Format: uuid
+             * @description The heap of the same team to put this one under. `null` is refused (`heap_needs_parent`) unless the heap is
+             *     the team's root, which has no parent and so is unchanged. Needs an admin. The parent must be active, and not
+             *     this heap or one under it.
+             */
+            parent_id?: string | null;
             /**
              * @description Lowercase letters, digits and single dashes, starting with a letter, 2 to 39 characters. Links with the old
              *     slug stop working.
@@ -3350,6 +4340,20 @@ export interface components {
         };
         /** @enum {string} */
         HeldBackGap: "need" | "due" | "size" | "tags";
+        /** @description An item the agent holds, with where it is. */
+        HeldItem: {
+            heap_slug: string;
+            key: string;
+            team_slug: string;
+            title: string;
+        };
+        /** @description The open turn of the note an item was split from, which holds the item for the caller. */
+        HeldWithNote: {
+            /** @description The person whose agent has the note. */
+            holder: components["schemas"]["UserRef"];
+            /** @description How long ago the turn opened, as `turn.opened_label` says it. */
+            opened_label: string;
+        };
         /**
          * @description What someone holding an invite link sees of it. Nothing else of the team or the maker is given: no IDs, no
          *     members, no maker username or email.
@@ -3451,7 +4455,7 @@ export interface components {
          * @description Where a signed-in person stands in the team a link is for.
          * @enum {string}
          */
-        InviteViewerStatus: "not_member" | "member" | "removed";
+        InviteViewerStatus: "not_member" | "member";
         Item: {
             /** @description Whether an agent run added the item. Unlike `origin`, it is set for a caller who can't see the origin. */
             added_in_run: boolean;
@@ -3492,6 +4496,14 @@ export interface components {
             blocker_gone: null | components["schemas"]["BlockerGone"];
             /**
              * Format: int64
+             * @description The time of the newest entry of the item's history, its steps, comments, questions and documents included.
+             *     UTC milliseconds. Send it back as `changed_at` when sending the item to an agent or asking for
+             *     changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
+             *     on an item with no history.
+             */
+            changed_at: number | null;
+            /**
+             * Format: int64
              * @description UTC milliseconds; set exactly when the item is closed.
              */
             closed_at?: number | null;
@@ -3515,7 +4527,16 @@ export interface components {
              *     timezone.
              */
             created_label: string;
+            /**
+             * @description `null` when unset, and in the ranked list, the closed list and every other list: only one item carries its
+             *     description.
+             */
             description?: string | null;
+            /**
+             * @description The item's documents in number order, each with a summary of every version. `null` in the ranked list and the
+             *     closed list: read the item for its documents.
+             */
+            documents?: components["schemas"]["Document"][] | null;
             due?: null | components["schemas"]["Due"];
             effort?: null | components["schemas"]["Size"];
             /**
@@ -3526,6 +4547,8 @@ export interface components {
             goal_choices: components["schemas"]["Goal"][];
             /** Format: uuid */
             heap_id: string;
+            held_with_note: null | components["schemas"]["HeldWithNote"];
+            holder: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
             impact?: null | components["schemas"]["Size"];
@@ -3537,6 +4560,7 @@ export interface components {
             kind: components["schemas"]["Kind"];
             need: components["schemas"]["Need"];
             next_goal: null | components["schemas"]["Goal"];
+            not_sent?: null | components["schemas"]["NotSent"];
             origin: null | components["schemas"]["ItemOrigin"];
             /**
              * @description A value, or `null`, for every parameter of the heap in use, and the item's values of archived parameters,
@@ -3556,8 +4580,8 @@ export interface components {
             runs: components["schemas"]["ItemRun"][] | null;
             /**
              * Format: double
-             * @description What the runs cost in US dollars: the sum of those that reported a cost. `null` in the ranked list and the
-             *     closed list, and when no run has a cost.
+             * @description What the runs and their reviews cost in US dollars: the sum of those that reported a cost. `null` in the
+             *     ranked list and the closed list, and when no run or review has a cost.
              */
             runs_cost_usd: number | null;
             stage?: null | components["schemas"]["Stage"];
@@ -3578,14 +4602,19 @@ export interface components {
             title: string;
             turn: null | components["schemas"]["Turn"];
             /**
+             * @description The item's turns, newest first by when they opened, open and ended, each with who held it and who ended it; `[]`
+             *     when it has none. `null` in the ranked list and the closed list: read the item for its turns.
+             */
+            turns: components["schemas"]["ItemTurn"][] | null;
+            /**
              * Format: int32
              * @description Send back in `If-Match` when editing.
              */
             version: number;
             /**
-             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker:
-             *     it waits for the caller, and `GET /me/waiting` lists it. On every response, lists included; always `false` on a closed item
-             *     and in an archived heap.
+             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
+             *     and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+             *     it. On every response, lists included; always `false` on a closed item and in an archived heap.
              */
             waits_for_you: boolean;
             /**
@@ -3627,6 +4656,15 @@ export interface components {
             id: string;
             /** @description What the single move would have answered with for this item. */
             problem: components["schemas"]["Problem"];
+        };
+        /**
+         * @description How an item opens from a list on a tablet or a wide screen. A phone always shows it as a sheet.
+         * @enum {string}
+         */
+        ItemOpening: "pane" | "full_screen";
+        /** @description What the signed-in user sets to change how items open. */
+        ItemOpeningRequest: {
+            item_opening: components["schemas"]["ItemOpening"];
         };
         /** @description The option an item has for a parameter. */
         ItemOption: {
@@ -3752,6 +4790,7 @@ export interface components {
              *     `handed_back`.
              */
             result?: string | null;
+            review?: null | components["schemas"]["RunReview"];
             /**
              * Format: int64
              * @description UTC milliseconds: when the run was claimed.
@@ -3796,6 +4835,28 @@ export interface components {
              */
             task_id: string;
         };
+        /** @description A turn of an item, open or ended, as the item's list of turns shows it. */
+        ItemTurn: {
+            end?: null | components["schemas"]["TurnEnd"];
+            /**
+             * Format: int64
+             * @description UTC milliseconds: when the turn ended. `null` while it is open.
+             */
+            ended_at?: number | null;
+            ended_by?: null | components["schemas"]["UserRef"];
+            /** @description When the turn ended, as the time today or the date ("14:02", "3 Nov"). `null` while it is open. */
+            ended_label?: string | null;
+            goal: components["schemas"]["Goal"];
+            held_by?: null | components["schemas"]["UserRef"];
+            /**
+             * Format: int64
+             * @description UTC milliseconds: when the turn opened.
+             */
+            opened_at: number;
+            /** @description When the turn opened, as the time today or the date ("14:02", "3 Nov"). */
+            opened_label: string;
+            reach: components["schemas"]["Reach"];
+        };
         /** @description An item to move, with the version the caller last read. */
         ItemVersion: {
             /**
@@ -3826,8 +4887,77 @@ export interface components {
         ItemsMoveResponse: {
             /** @description The items that moved, in the order of the request. */
             moved: components["schemas"]["Item"][];
-            /** @description The items that didn't, in the order of the request. */
+            /** @description The items that didn't move, in the order of the request. */
             not_moved: components["schemas"]["ItemNotMoved"][];
+            /**
+             * @description The items that were in the target heap already, as they are, in the order of the request. Nothing changed for
+             *     them.
+             */
+            unchanged: components["schemas"]["Item"][];
+        };
+        /** @description The Jira site the server is set up with and how its account was last checked. */
+        Jira: {
+            check: null | components["schemas"]["JiraCheck"];
+            /** @description The site's address, such as `https://example.atlassian.net/`. */
+            site: string;
+        };
+        /** @description A Jira account. */
+        JiraAccount: {
+            account_id: string;
+            display_name: string;
+        };
+        /** @description One check of the account. */
+        JiraCheck: {
+            account: null | components["schemas"]["JiraAccount"];
+            /**
+             * Format: int64
+             * @description When it was made, in UTC milliseconds.
+             */
+            at: number;
+            /** @description What went wrong; `null` when `status` is `ok`. */
+            message: string | null;
+            status: components["schemas"]["JiraCheckStatus"];
+        };
+        /**
+         * @description How a check went.
+         * @enum {string}
+         */
+        JiraCheckStatus: "ok" | "refused" | "failed";
+        /** @description A heap's link to a Jira epic: its items are mirrored to child issues of the epic. */
+        JiraLink: {
+            /** @description The epic's key, such as `PROJ-12`. */
+            epic_key: string;
+            /**
+             * @description What the last push that touched the link got wrong, with the issue or item it was about; `null` when the
+             *     last one went well.
+             */
+            last_error: string | null;
+            /**
+             * Format: int64
+             * @description When a push last finished with an item pushed and no error, in UTC milliseconds; `null` before the first.
+             */
+            last_pass_at: number | null;
+            /** @description The epic's page on the Jira site. */
+            url: string;
+        };
+        /** @description What a sync pushed. */
+        JiraSync: {
+            /**
+             * Format: int32
+             * @description Items whose push failed; their links show why, and the next tick tries again.
+             */
+            failed: number;
+            /**
+             * Format: int32
+             * @description Items not reached in the time, or held back because the owner lost access to their heap: the next tick pushes
+             *     them.
+             */
+            left: number;
+            /**
+             * Format: int32
+             * @description Items brought up to date in Jira.
+             */
+            pushed: number;
         };
         /**
          * @description What an item is. A note or a reminder becomes a task in place; a task never goes back, and a note and a reminder
@@ -3835,6 +4965,35 @@ export interface components {
          * @enum {string}
          */
         Kind: "note" | "task" | "reminder";
+        /** @description What to do besides leaving a team. The whole body is optional. */
+        LeaveTeamRequest: {
+            /**
+             * @description Also stop the team from adding the caller again, until they lift the block (`DELETE /me/team-blocks/{team}`)
+             *     or join through the team's invite link. Defaults to `false`.
+             */
+            block_adds?: boolean;
+        };
+        /** @description Links a heap to a Jira epic, or moves its link to another epic. */
+        LinkJiraEpicRequest: {
+            /**
+             * @description The epic's key, such as `PROJ-12`; trimmed and upper-cased.
+             * @example PROJ-12
+             */
+            epic_key: string;
+            /**
+             * @description The name of the issue type new child issues get; `Task` when left out. It isn't checked here: a wrong one shows
+             *     as the first push's `last_error`.
+             */
+            issue_type?: string | null;
+            /**
+             * @description The Jira priority name to write for each need, replacing the default of that need (`idea` Lowest, `nice_to_have`
+             *     Low, `expected` Medium, `critical` Highest); the needs left out keep theirs. Not checked here: a name the
+             *     project lacks shows as Jira's refusal in `last_error`. Linking again without it goes back to the defaults.
+             */
+            priority_map?: {
+                [key: string]: string;
+            } | null;
+        };
         LinkTagsRequest: {
             /**
              * @description At most 50. Replaces the links: a heap parameter's, with tags of the same heap; a team parameter's, with tags
@@ -3855,6 +5014,7 @@ export interface components {
         ListView: {
             blocked: components["schemas"]["StateMode"];
             blocked_layout: components["schemas"]["BlockedLayout"];
+            children: components["schemas"]["ChildrenMode"];
             /** @description Keeps items with any of these efforts. Empty doesn't filter. */
             effort: components["schemas"]["Size"][];
             /** @description Keeps items with any of these impacts. Empty doesn't filter. */
@@ -3880,11 +5040,12 @@ export interface components {
         };
         /**
          * @description A list view to save. Leave a setting out for its default: in-progress items pinned, open items shown, blocked
-         *     items hidden and grouped, reminders to come hidden, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.
+         *     items hidden and grouped, reminders to come hidden, only the heap's own items, by priority, without filters. Send `sort_parameter` exactly when `sort` is `parameter`.
          */
         ListViewInput: {
             blocked?: null | components["schemas"]["StateMode"];
             blocked_layout?: null | components["schemas"]["BlockedLayout"];
+            children?: null | components["schemas"]["ChildrenMode"];
             effort?: components["schemas"]["Size"][];
             impact?: components["schemas"]["Size"][];
             in_progress?: null | components["schemas"]["StateMode"];
@@ -3945,6 +5106,11 @@ export interface components {
              *     left, so check it against `teams`. The web app opens on it.
              */
             default_heap: string | null;
+            /**
+             * @description How the user opens an item from a list on a tablet or a wide screen: beside the list, or full screen. Set with
+             *     `PUT /me/item-opening`.
+             */
+            item_opening: components["schemas"]["ItemOpening"];
             /** @description Whether the user is an operator of the server, who reads every account and turns local ones off and on. */
             operator: boolean;
             teams: components["schemas"]["TeamSummary"][];
@@ -3998,12 +5164,60 @@ export interface components {
          * @enum {string}
          */
         Need: "idea" | "nice_to_have" | "expected" | "critical";
+        /** @description The person's comments a run has not been shown yet. */
+        NewComments: {
+            /** @description The comments the item's person wrote since the run last was shown any, in number order. Each is returned once. */
+            comments: components["schemas"]["Comment"][];
+            /** @description The key of the run's item. */
+            key: string;
+        };
         /** @description A step written with a new task: as `POST …/steps` takes one, without `after`. */
         NewStepRequest: {
             /** @description Markdown, at most 20,000 characters; blank means none. */
             context?: string | null;
             /** @description 1 to 300 characters. */
             title: string;
+        };
+        /**
+         * @description Why an item added to a heap that prepares was not sent to an agent.
+         *
+         *     - `heap_not_agents`: the adder's agent doesn't take work from the heap.
+         * @enum {string}
+         */
+        NotSent: "heap_not_agents";
+        /** @description One notification. */
+        Notification: {
+            /**
+             * Format: int64
+             * @description UTC milliseconds; `null` while the caller hasn't acknowledged it.
+             */
+            acknowledged_at: number | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            /** @description When, as days ago in the client's time zone (`Time-Zone` header). */
+            created_label: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["NotificationKind"];
+            team_added: null | components["schemas"]["TeamAdded"];
+        };
+        /**
+         * @description What a notification tells. More kinds can join.
+         * @enum {string}
+         */
+        NotificationKind: "team_added";
+        /** @description The caller's notifications. */
+        Notifications: {
+            /** @description The latest 50: unacknowledged ones first, then acknowledged ones, newest first in each group. */
+            rows: components["schemas"]["Notification"][];
+            /**
+             * Format: int32
+             * @description How many of the caller's notifications are unacknowledged. At most 50 are in `rows`; this is the true count.
+             */
+            unacknowledged: number;
         };
         /** @description Where to send the browser now that the user allowed the request. */
         OAuthApproval: {
@@ -4096,6 +5310,7 @@ export interface components {
             label: string;
             /** @description Whether local accounts may sign in with a password. `false` makes the provider the only way in. */
             password_sign_in: boolean;
+            proxy?: null | components["schemas"]["ProxyMode"];
         };
         /** @description The username a person picks to finish a first sign-in through the provider. */
         OidcRegisterRequest: {
@@ -4114,10 +5329,9 @@ export interface components {
         };
         /** @description An account in the operator's list. */
         OperatorAccount: {
+            address: components["schemas"]["OperatorAddressState"];
             allowed_actions: components["schemas"]["OperatorAccountAction"][];
-            /** @description Whether the address is confirmed. */
-            confirmed: boolean;
-            /** @description Whether an operator turned a local account off, or the provider turned a provider account off. */
+            /** @description Whether an operator turned the account off, or the provider turned a provider account off over SCIM. */
             deactivated: boolean;
             display_name: string;
             email: string;
@@ -4139,11 +5353,16 @@ export interface components {
          * @description What the caller may do about an account in the list.
          * @enum {string}
          */
-        OperatorAccountAction: "make_reset_link" | "deactivate" | "reactivate" | "history";
+        OperatorAccountAction: "make_reset_link" | "free_address" | "deactivate" | "reactivate" | "end_sign_ins" | "history";
         /** @description Every account on the server, by display name ignoring case, then username. */
         OperatorAccountList: {
             accounts: components["schemas"]["OperatorAccount"][];
         };
+        /**
+         * @description Whether an account's address was checked.
+         * @enum {string}
+         */
+        OperatorAddressState: "confirmed" | "unconfirmed" | "not_verified";
         /** @description A reset link just made. This is the only time it is shown. */
         OperatorResetLink: {
             /**
@@ -4400,6 +5619,11 @@ export interface components {
         PersonalTokenExpiry: "30_days" | "90_days" | "1_year" | "never";
         /** @description The caller's live personal tokens, newest first. */
         PersonalTokenList: {
+            /**
+             * @description The expiries the caller may pick for a new token, shortest first. `never` is left out for an account that
+             *     signs in through the provider, whose tokens must expire.
+             */
+            expiries: components["schemas"]["PersonalTokenExpiry"][];
             tokens: components["schemas"]["PersonalToken"][];
         };
         /** @description A personal token just made. */
@@ -4429,9 +5653,17 @@ export interface components {
         Problem: {
             /** @description Stable machine-readable error code, for example `version_conflict`. */
             code: string;
+            /**
+             * @description The active heaps under the heap, at every depth, for `heap_has_descendants`: repeat the archive with
+             *     `with_descendants=true` to archive them with it.
+             */
+            descendants?: components["schemas"]["HeapSummary"][] | null;
             /** @description The input field the error is about, when there is one. */
             field?: string | null;
-            /** @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits. */
+            /**
+             * @description The highest need code a run may give, for `run_need_above_origin`: the need of the note it splits; or a review
+             *     may give, for `review_need_above_run_item`: the need of the run's item.
+             */
             highest?: string | null;
             /**
              * @description A value of `field` that would be accepted, when the server can make one: the handle `invalid_handle` hints
@@ -4440,7 +5672,7 @@ export interface components {
             hint?: string | null;
             /**
              * @description The key of the item the error is about, when it is one other than the item asked for: the item a run holds,
-             *     for `run_wrong_item`.
+             *     for `run_wrong_item`; the held item, for `item_held`.
              */
             item_key?: string | null;
             merge_reach?: null | components["schemas"]["MergeReach"];
@@ -4451,6 +5683,35 @@ export interface components {
             /** Format: int32 */
             status: number;
             /** @description Short human-readable summary. May change; don't match on it. */
+            title: string;
+        };
+        /** @description What the `upheap` command-line client needs to sign in at the identity provider behind a sign-on proxy. */
+        ProxyCli: {
+            /** @description The request header, in lowercase, the proxy expects the client's access token in; `null` when the client sends none. */
+            access_token_header?: string | null;
+            /** @description The client's public client ID at the provider (no secret), which is the audience of its ID token. */
+            client_id: string;
+            /** @description The request header, in lowercase, the client sends its ID token in. Header names are case-insensitive. */
+            id_token_header: string;
+            /** @description The identity provider's issuer URL, exactly as the operator configured it. */
+            issuer: string;
+            /** @description The scopes the client asks for, separated by spaces. */
+            scopes: string;
+        };
+        /** @description How the server signs people in from a sign-on proxy's header. */
+        ProxyMode: {
+            cli?: null | components["schemas"]["ProxyCli"];
+            /** @description Where Sign out sends the browser, when the operator set it. */
+            logout_url?: string | null;
+        };
+        /** @description A title and Markdown source to publish, as a document's first version or as its next one. */
+        PublishDocumentRequest: {
+            /**
+             * @description The Markdown, kept exactly as sent, line endings included. It can't be blank, and is at most 1 MB. An image is `![alt](image:<sha256>)`, an address from uploading it to the item; each version may name only so many distinct ones as the server allows. Raw HTML is
+             *     allowed and becomes a block of kind `html`, which clients render as text.
+             */
+            source: string;
+            /** @description The version's title: trimmed, 1 to 300 characters. */
             title: string;
         };
         /** @description One question, request, review or done proposal on an item. */
@@ -4472,11 +5733,13 @@ export interface components {
             changed_since_last_run: boolean;
             /**
              * @description The labels to pick from, in order; empty when the reply is free text. A request always has `Done` and
-             *     `Can't be done`, a review `Approved` and `Changes asked`, a done proposal `Close as done` and `Not yet`.
+             *     `Can't be done`, a review `Approved` and `Changes asked`, a document review `Approve` and `Request changes`,
+             *     a done proposal `Close as done` and `Not yet`.
              */
             choices: string[];
             /** @description The long version, Markdown; `null` when there is none. */
             details?: string | null;
+            document: null | components["schemas"]["QuestionDocument"];
             kind: components["schemas"]["QuestionKind"];
             /** @description Whether any number of choices may be picked, not just one. */
             many: boolean;
@@ -4513,6 +5776,19 @@ export interface components {
          * @enum {string}
          */
         QuestionAction: "reply";
+        /** @description The document a question points at. */
+        QuestionDocument: {
+            /**
+             * Format: int32
+             * @description The document's number on the item, as in `k3x9a.d1`.
+             */
+            number: number;
+            /**
+             * Format: int32
+             * @description The version a `document_review` asks about, fixed when it was asked; `null` for any other kind.
+             */
+            version?: number | null;
+        };
         /**
          * @description What is being asked.
          *
@@ -4520,7 +5796,7 @@ export interface components {
          *     - `request`: something to do, replied to with Done (pick 0) or Can't be done (pick 1).
          * @enum {string}
          */
-        QuestionKind: "question" | "request" | "review" | "done_proposal";
+        QuestionKind: "question" | "request" | "review" | "document_review" | "done_proposal";
         /** @description An edit of a question. For now the only edit is the reply. */
         QuestionPatch: {
             reply?: null | components["schemas"]["QuestionReplyRequest"];
@@ -4602,7 +5878,17 @@ export interface components {
             as_of: number;
             /** @description Shown blocked items, when they're grouped. Empty by default, because blocked items are hidden. */
             blocked: components["schemas"]["RankedItem"][];
+            /**
+             * @description The heaps directly under this one whose items the list includes, when `children` is `direct`; empty
+             *     otherwise. A row whose `item.heap_id` isn't `heap.id` is from the child with that ID.
+             */
+            child_heaps: components["schemas"]["HeapSummary"][];
             heap: components["schemas"]["HeapSummary"];
+            /**
+             * Format: int32
+             * @description How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+             */
+            heaps_left_out: number;
             /**
              * Format: int32
              * @description How many items the filters keep but are left out because their state is hidden.
@@ -4716,6 +6002,18 @@ export interface components {
         };
         /** @description Asks for changes to the work an agent brought to a stable state short of done. */
         RedoTurnRequest: {
+            /**
+             * @description Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it changes asked in
+             *     such a heap are `heap_not_agents`.
+             */
+            accept_heap?: boolean;
+            /**
+             * Format: int64
+             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
+             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
+             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
+             */
+            changed_at?: number | null;
             /** @description What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required. */
             line: string;
         };
@@ -4810,6 +6108,20 @@ export interface components {
              */
             round: number;
         };
+        /** @description Finishes the review of a run, and records what it cost and left. */
+        ReviewFinishRequest: {
+            /**
+             * Format: double
+             * @description What the review cost in US dollars: from 0 to 1,000,000.
+             */
+            cost_usd?: number | null;
+            /** @description Why the review failed: plain text, cut to 2,000 characters; blank is the same as left out. */
+            failure?: string | null;
+            /** @description Up to 3 `https` addresses the review left, each of up to 2,000 characters. */
+            links?: string[];
+            /** @description The model it used. Trimmed and cut to 100 characters; blank is the same as left out. */
+            model?: string | null;
+        };
         /**
          * @description Why a sign-in or personal token was revoked, when the server records it. More can join.
          * @enum {string}
@@ -4850,6 +6162,7 @@ export interface components {
              *     `handed_back`.
              */
             result?: string | null;
+            review?: null | components["schemas"]["RunReview"];
             /**
              * Format: int64
              * @description UTC milliseconds.
@@ -4884,6 +6197,30 @@ export interface components {
          * @enum {string}
          */
         RunReached: "with_context" | "defined" | "became";
+        /** @description A review of a run that ended. */
+        RunReview: {
+            /**
+             * Format: double
+             * @description What the review cost in US dollars; `null` when none was recorded.
+             */
+            cost_usd?: number | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds; `null` until the review finishes.
+             */
+            ended_at?: number | null;
+            /** @description Why the review failed; `null` when it didn't. */
+            failure?: string | null;
+            /** @description Up to 3 `https` addresses the review left. */
+            links: string[];
+            /** @description The model it used; `null` when none was recorded. */
+            model?: string | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds. Items may be added in the run's name for 30 minutes after this, until the review finishes.
+             */
+            started_at: number;
+        };
         SavedView: {
             allowed_actions: components["schemas"]["SavedViewAction"][];
             /**
@@ -4948,6 +6285,18 @@ export interface components {
         };
         /** @description Sends an item to an agent. */
         SendToAgentRequest: {
+            /**
+             * @description Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it a send in such a
+             *     heap is `heap_not_agents`.
+             */
+            accept_heap?: boolean;
+            /**
+             * Format: int64
+             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
+             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
+             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
+             */
+            changed_at?: number | null;
             goal?: null | components["schemas"]["Goal"];
             /**
              * @description Something to tell the agent: plain text, at most 2,000 characters, line breaks allowed; blank or `null` means
@@ -5008,6 +6357,13 @@ export interface components {
             allowed_actions: components["schemas"]["StepAction"][];
             /** @description Markdown; `null` when there is none. */
             context?: string | null;
+            created_by: null | components["schemas"]["UserRef"];
+            edited_by: null | components["schemas"]["UserRef"];
+            /**
+             * Format: uuid
+             * @description The run an agent last changed its title or context in; `null` when a person did, or nobody has.
+             */
+            edited_run_id: string | null;
             /** Format: uuid */
             id: string;
             /**
@@ -5017,6 +6373,12 @@ export interface components {
              */
             number: number;
             origin: null | components["schemas"]["ItemOrigin"];
+            /**
+             * Format: uuid
+             * @description The run an agent wrote it in, as `created_by` says (for a step made from a note, the run that added the note,
+             *     maybe on another item); `null` for a step a person wrote, or an unknown one.
+             */
+            run_id: string | null;
             state: components["schemas"]["StepState"];
             title: string;
             /**
@@ -5149,6 +6511,29 @@ export interface components {
          * @enum {string}
          */
         TeamAction: "rename" | "change_slug" | "add_member" | "manage_invite_links" | "create_heap" | "leave";
+        /** @description A team the caller blocked from adding them. */
+        TeamAddBlock: {
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            /** @description When, as a date in the client's time zone (`Time-Zone` header). */
+            created_label: string;
+            team: components["schemas"]["TeamRef"];
+        };
+        /** @description The teams the caller blocked from adding them, newest first. */
+        TeamAddBlockList: {
+            blocks: components["schemas"]["TeamAddBlock"][];
+        };
+        /** @description An admin adding the caller to a team. */
+        TeamAdded: {
+            /** @description The admin who added the caller, as they are now. */
+            actor: components["schemas"]["UserRef"];
+            membership: components["schemas"]["TeamMembership"];
+            /** @description The team as it is now. */
+            team: components["schemas"]["TeamRef"];
+        };
         /** @description What agents cost and how items and runs came and went, over the period. */
         TeamData: {
             /** @description Every day or week of the period, oldest first, zeros included. */
@@ -5157,8 +6542,14 @@ export interface components {
             totals: components["schemas"]["DataFigures"];
         };
         TeamMember: {
+            /**
+             * @description True until the member has acted in the team: made it, joined it through an invite link or their groups, or
+             *     changed something in it since they were added. Their `email` is `""` then, except in your own entry.
+             */
+            added: boolean;
             allowed_actions: components["schemas"]["MemberAction"][];
             display_name: string;
+            /** @description `""` while the member is `added`, except in your own entry. */
             email: string;
             /**
              * Format: int64
@@ -5171,6 +6562,11 @@ export interface components {
             /** @description The member's path is `/teams/{team}/members/{username}`. */
             username: string;
         };
+        /**
+         * @description Whether the caller is still in the team, and if not, how they went.
+         * @enum {string}
+         */
+        TeamMembership: "member" | "left" | "removed";
         /** @description A team's parameter, with the heaps that use it. */
         TeamParameter: {
             allowed_actions: components["schemas"]["ParameterAction"][];
@@ -5219,6 +6615,14 @@ export interface components {
              *     `personal_team` on a personal team. Links with the old slug stop working.
              */
             slug?: string | null;
+        };
+        /** @description A team by its handles. */
+        TeamRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The team's slug now. Only to name the team: a former member can't open `/teams/{slug}`. */
+            slug: string;
         };
         TeamSummary: {
             /** @description Whether the team's members come from its groups at the sign-in provider. */
@@ -5286,6 +6690,16 @@ export interface components {
             watch: null | components["schemas"]["TurnWatch"];
         };
         /**
+         * @description How a turn ended.
+         *
+         *     - `taken_back`: someone took it back, or it was taken back for them (the heap was archived or left the holder's
+         *       agent heaps, the holder lost access); `ended_by` says who.
+         *     - `reached`: the turn's goal was reached.
+         *     - `handed_back`: a run found nothing to do for the goal and gave the turn back to the person.
+         * @enum {string}
+         */
+        TurnEnd: "taken_back" | "reached" | "handed_back";
+        /**
          * @description How a turn came to be opened.
          *
          *     - `go_ahead`: a person sent the item.
@@ -5329,7 +6743,7 @@ export interface components {
         /** @description Only what an admin needs to pick the right person. */
         UserMatch: {
             display_name: string;
-            /** @description Only when the query matched the start of the email, so a lookup by name never reveals addresses. */
+            /** @description Only when the query was the whole email, so a lookup never reveals an address the caller didn't already know. */
             email?: string | null;
             /** Format: uuid */
             id: string;
@@ -5348,7 +6762,8 @@ export interface components {
         };
         /**
          * @description What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
-         *     blocked item whose blocker is gone, in their active heaps, most important first.
+         *     blocked item whose blocker is gone, in their active heaps, most important first. An item whose open turn someone
+         *     else holds waits for them, and is left out.
          */
         Waiting: {
             /**
@@ -5356,6 +6771,11 @@ export interface components {
              * @description How many rows wait: questions, stuck turns and gone blockers. At most 500 are in `rows`; this is the true total.
              */
             count: number;
+            /**
+             * Format: int32
+             * @description How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
+             */
+            heaps_left_out: number;
             /**
              * @description Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap
              *     name, then the item's position in its heap, a stuck or blocker row before the item's questions, then the
@@ -5524,8 +6944,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -5540,8 +6960,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, or with a stuck turn. An item
-             *     counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
+             *     and not held by someone else. An item counts once.
              */
             waiting_count: number;
         };
@@ -5557,6 +6977,7 @@ export type AccountEvent = components['schemas']['AccountEvent'];
 export type AccountEventKind = components['schemas']['AccountEventKind'];
 export type AccountHistory = components['schemas']['AccountHistory'];
 export type AccountKind = components['schemas']['AccountKind'];
+export type AccountSignInsEnded = components['schemas']['AccountSignInsEnded'];
 export type AcrossHeapsAudit = components['schemas']['AcrossHeapsAudit'];
 export type AcrossHeapsAuditEntry = components['schemas']['AcrossHeapsAuditEntry'];
 export type AcrossHeapsClosed = components['schemas']['AcrossHeapsClosed'];
@@ -5564,11 +6985,19 @@ export type AcrossHeapsClosedItem = components['schemas']['AcrossHeapsClosedItem
 export type AcrossHeapsItem = components['schemas']['AcrossHeapsItem'];
 export type AcrossHeapsList = components['schemas']['AcrossHeapsList'];
 export type AddCommentRequest = components['schemas']['AddCommentRequest'];
+export type AddDocumentCommentRequest = components['schemas']['AddDocumentCommentRequest'];
+export type AddDocumentReplyRequest = components['schemas']['AddDocumentReplyRequest'];
 export type AddMemberRequest = components['schemas']['AddMemberRequest'];
 export type AddOptionRequest = components['schemas']['AddOptionRequest'];
 export type AddStepRequest = components['schemas']['AddStepRequest'];
 export type Age = components['schemas']['Age'];
+export type Agent = components['schemas']['Agent'];
+export type AgentHeap = components['schemas']['AgentHeap'];
+export type AgentHeapChange = components['schemas']['AgentHeapChange'];
+export type AgentHeaps = components['schemas']['AgentHeaps'];
+export type AgentLimit = components['schemas']['AgentLimit'];
 export type AgentState = components['schemas']['AgentState'];
+export type Agents = components['schemas']['Agents'];
 export type ArchiveOptionRequest = components['schemas']['ArchiveOptionRequest'];
 export type ArchivedOption = components['schemas']['ArchivedOption'];
 export type ArrangeOptionsRequest = components['schemas']['ArrangeOptionsRequest'];
@@ -5582,6 +7011,7 @@ export type AuditEntityType = components['schemas']['AuditEntityType'];
 export type AuditEntry = components['schemas']['AuditEntry'];
 export type AuditLog = components['schemas']['AuditLog'];
 export type AuditRun = components['schemas']['AuditRun'];
+export type AuditSource = components['schemas']['AuditSource'];
 export type AuditTextDiff = components['schemas']['AuditTextDiff'];
 export type BlockedLayout = components['schemas']['BlockedLayout'];
 export type BlockerGone = components['schemas']['BlockerGone'];
@@ -5589,6 +7019,7 @@ export type BlockerGoneHow = components['schemas']['BlockerGoneHow'];
 export type ChangeConfirmationAddressRequest = components['schemas']['ChangeConfirmationAddressRequest'];
 export type ChangeHeapTagLinksRequest = components['schemas']['ChangeHeapTagLinksRequest'];
 export type ChangePasswordRequest = components['schemas']['ChangePasswordRequest'];
+export type ChildrenMode = components['schemas']['ChildrenMode'];
 export type Claim = components['schemas']['Claim'];
 export type ClaimRequest = components['schemas']['ClaimRequest'];
 export type ClientSignIn = components['schemas']['ClientSignIn'];
@@ -5611,8 +7042,20 @@ export type DataClosed = components['schemas']['DataClosed'];
 export type DataDays = components['schemas']['DataDays'];
 export type DataFigures = components['schemas']['DataFigures'];
 export type DataRuns = components['schemas']['DataRuns'];
-export type DecisionRow = components['schemas']['DecisionRow'];
-export type Decisions = components['schemas']['Decisions'];
+export type Document = components['schemas']['Document'];
+export type DocumentBlock = components['schemas']['DocumentBlock'];
+export type DocumentBlockChange = components['schemas']['DocumentBlockChange'];
+export type DocumentBlockKind = components['schemas']['DocumentBlockKind'];
+export type DocumentComment = components['schemas']['DocumentComment'];
+export type DocumentCommentAdded = components['schemas']['DocumentCommentAdded'];
+export type DocumentCommentList = components['schemas']['DocumentCommentList'];
+export type DocumentDiff = components['schemas']['DocumentDiff'];
+export type DocumentDiffBlock = components['schemas']['DocumentDiffBlock'];
+export type DocumentDiffSide = components['schemas']['DocumentDiffSide'];
+export type DocumentImage = components['schemas']['DocumentImage'];
+export type DocumentList = components['schemas']['DocumentList'];
+export type DocumentVersion = components['schemas']['DocumentVersion'];
+export type DocumentVersionSummary = components['schemas']['DocumentVersionSummary'];
 export type Due = components['schemas']['Due'];
 export type DueChoice = components['schemas']['DueChoice'];
 export type DueChoices = components['schemas']['DueChoices'];
@@ -5625,6 +7068,7 @@ export type Goal = components['schemas']['Goal'];
 export type HandBackRequest = components['schemas']['HandBackRequest'];
 export type Heap = components['schemas']['Heap'];
 export type HeapAction = components['schemas']['HeapAction'];
+export type HeapLink = components['schemas']['HeapLink'];
 export type HeapOverview = components['schemas']['HeapOverview'];
 export type HeapPatchRequest = components['schemas']['HeapPatchRequest'];
 export type HeapPriorityRequest = components['schemas']['HeapPriorityRequest'];
@@ -5634,6 +7078,8 @@ export type HeapWeightsPatchRequest = components['schemas']['HeapWeightsPatchReq
 export type HeapWeightsResult = components['schemas']['HeapWeightsResult'];
 export type HeldBack = components['schemas']['HeldBack'];
 export type HeldBackGap = components['schemas']['HeldBackGap'];
+export type HeldItem = components['schemas']['HeldItem'];
+export type HeldWithNote = components['schemas']['HeldWithNote'];
 export type Invitation = components['schemas']['Invitation'];
 export type InvitationAction = components['schemas']['InvitationAction'];
 export type InviteLink = components['schemas']['InviteLink'];
@@ -5648,6 +7094,8 @@ export type ItemAction = components['schemas']['ItemAction'];
 export type ItemHeap = components['schemas']['ItemHeap'];
 export type ItemMoveRequest = components['schemas']['ItemMoveRequest'];
 export type ItemNotMoved = components['schemas']['ItemNotMoved'];
+export type ItemOpening = components['schemas']['ItemOpening'];
+export type ItemOpeningRequest = components['schemas']['ItemOpeningRequest'];
 export type ItemOption = components['schemas']['ItemOption'];
 export type ItemOrigin = components['schemas']['ItemOrigin'];
 export type ItemParameter = components['schemas']['ItemParameter'];
@@ -5658,10 +7106,19 @@ export type ItemRun = components['schemas']['ItemRun'];
 export type ItemState = components['schemas']['ItemState'];
 export type ItemTag = components['schemas']['ItemTag'];
 export type ItemToStepRequest = components['schemas']['ItemToStepRequest'];
+export type ItemTurn = components['schemas']['ItemTurn'];
 export type ItemVersion = components['schemas']['ItemVersion'];
 export type ItemsMoveRequest = components['schemas']['ItemsMoveRequest'];
 export type ItemsMoveResponse = components['schemas']['ItemsMoveResponse'];
+export type Jira = components['schemas']['Jira'];
+export type JiraAccount = components['schemas']['JiraAccount'];
+export type JiraCheck = components['schemas']['JiraCheck'];
+export type JiraCheckStatus = components['schemas']['JiraCheckStatus'];
+export type JiraLink = components['schemas']['JiraLink'];
+export type JiraSync = components['schemas']['JiraSync'];
 export type Kind = components['schemas']['Kind'];
+export type LeaveTeamRequest = components['schemas']['LeaveTeamRequest'];
+export type LinkJiraEpicRequest = components['schemas']['LinkJiraEpicRequest'];
 export type LinkTagsRequest = components['schemas']['LinkTagsRequest'];
 export type ListSort = components['schemas']['ListSort'];
 export type ListView = components['schemas']['ListView'];
@@ -5677,7 +7134,12 @@ export type MemberPatchRequest = components['schemas']['MemberPatchRequest'];
 export type MergeReach = components['schemas']['MergeReach'];
 export type MergeReachHeap = components['schemas']['MergeReachHeap'];
 export type Need = components['schemas']['Need'];
+export type NewComments = components['schemas']['NewComments'];
 export type NewStepRequest = components['schemas']['NewStepRequest'];
+export type NotSent = components['schemas']['NotSent'];
+export type Notification = components['schemas']['Notification'];
+export type NotificationKind = components['schemas']['NotificationKind'];
+export type Notifications = components['schemas']['Notifications'];
 export type OAuthApproval = components['schemas']['OAuthApproval'];
 export type OAuthAuthorizationRequest = components['schemas']['OAuthAuthorizationRequest'];
 export type OAuthClient = components['schemas']['OAuthClient'];
@@ -5692,6 +7154,7 @@ export type OidcRegistered = components['schemas']['OidcRegistered'];
 export type OperatorAccount = components['schemas']['OperatorAccount'];
 export type OperatorAccountAction = components['schemas']['OperatorAccountAction'];
 export type OperatorAccountList = components['schemas']['OperatorAccountList'];
+export type OperatorAddressState = components['schemas']['OperatorAddressState'];
 export type OperatorResetLink = components['schemas']['OperatorResetLink'];
 export type OptionArrangement = components['schemas']['OptionArrangement'];
 export type OriginInput = components['schemas']['OriginInput'];
@@ -5720,8 +7183,12 @@ export type PersonalTokenMake = components['schemas']['PersonalTokenMake'];
 export type PlaceSide = components['schemas']['PlaceSide'];
 export type Placement = components['schemas']['Placement'];
 export type Problem = components['schemas']['Problem'];
+export type ProxyCli = components['schemas']['ProxyCli'];
+export type ProxyMode = components['schemas']['ProxyMode'];
+export type PublishDocumentRequest = components['schemas']['PublishDocumentRequest'];
 export type Question = components['schemas']['Question'];
 export type QuestionAction = components['schemas']['QuestionAction'];
+export type QuestionDocument = components['schemas']['QuestionDocument'];
 export type QuestionKind = components['schemas']['QuestionKind'];
 export type QuestionPatch = components['schemas']['QuestionPatch'];
 export type QuestionReply = components['schemas']['QuestionReply'];
@@ -5744,12 +7211,14 @@ export type RequestPasswordReset = components['schemas']['RequestPasswordReset']
 export type ResultRow = components['schemas']['ResultRow'];
 export type Results = components['schemas']['Results'];
 export type Review = components['schemas']['Review'];
+export type ReviewFinishRequest = components['schemas']['ReviewFinishRequest'];
 export type RevokeReason = components['schemas']['RevokeReason'];
 export type Role = components['schemas']['Role'];
 export type Run = components['schemas']['Run'];
 export type RunEnd = components['schemas']['RunEnd'];
 export type RunLink = components['schemas']['RunLink'];
 export type RunReached = components['schemas']['RunReached'];
+export type RunReview = components['schemas']['RunReview'];
 export type SavedView = components['schemas']['SavedView'];
 export type SavedViewAction = components['schemas']['SavedViewAction'];
 export type SavedViewList = components['schemas']['SavedViewList'];
@@ -5779,15 +7248,21 @@ export type TagListAction = components['schemas']['TagListAction'];
 export type TagPatchRequest = components['schemas']['TagPatchRequest'];
 export type Team = components['schemas']['Team'];
 export type TeamAction = components['schemas']['TeamAction'];
+export type TeamAddBlock = components['schemas']['TeamAddBlock'];
+export type TeamAddBlockList = components['schemas']['TeamAddBlockList'];
+export type TeamAdded = components['schemas']['TeamAdded'];
 export type TeamData = components['schemas']['TeamData'];
 export type TeamMember = components['schemas']['TeamMember'];
+export type TeamMembership = components['schemas']['TeamMembership'];
 export type TeamParameter = components['schemas']['TeamParameter'];
 export type TeamParameterList = components['schemas']['TeamParameterList'];
 export type TeamParameterPatchRequest = components['schemas']['TeamParameterPatchRequest'];
 export type TeamPatchRequest = components['schemas']['TeamPatchRequest'];
+export type TeamRef = components['schemas']['TeamRef'];
 export type TeamSummary = components['schemas']['TeamSummary'];
 export type TeamTagList = components['schemas']['TeamTagList'];
 export type Turn = components['schemas']['Turn'];
+export type TurnEnd = components['schemas']['TurnEnd'];
 export type TurnSource = components['schemas']['TurnSource'];
 export type TurnWatch = components['schemas']['TurnWatch'];
 export type User = components['schemas']['User'];
@@ -5952,7 +7427,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed out; the browser goes on to the provider to end its session there */
+            /** @description Signed out; the browser goes on to the provider, or behind a sign-on proxy the proxy's sign-out, to end its session there */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5979,7 +7454,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The label of the provider's sign-in button */
+            /** @description The label of the provider's sign-in button; `proxy` is set instead when the server signs people in from a sign-on proxy's header */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5988,7 +7463,7 @@ export interface operations {
                     "application/json": components["schemas"]["OidcProvider"];
                 };
             };
-            /** @description `not_found`: the server has no provider */
+            /** @description `not_found`: the server has no provider and no sign-on proxy */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6052,7 +7527,25 @@ export interface operations {
                     "application/json": components["schemas"]["OidcPending"];
                 };
             };
-            /** @description `not_found`: no provider, or no verified sign-in in this browser, or it ended */
+            /** @description Behind a sign-on proxy: `proxy_auth_missing` or `proxy_auth_invalid` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Behind a sign-on proxy: `email_unverified`, `email_taken` or `provider_refused`, so no account can be made */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no provider, or no verified sign-in in this browser, or it ended; behind a sign-on proxy, the person has an account already */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6076,13 +7569,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Registered and signed in; sets the session cookie */
+            /** @description Registered and signed in; sets the session cookie, except behind a sign-on proxy */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["OidcRegistered"];
+                };
+            };
+            /** @description Behind a sign-on proxy: `proxy_auth_missing` or `proxy_auth_invalid` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Behind a sign-on proxy: `email_unverified`, `email_taken` or `provider_refused`, so no account can be made */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: no provider, or no verified sign-in in this browser, or it ended */
@@ -6189,7 +7700,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `email_taken` (`field` `email`), or `handle_taken` (`field` `username`) */
+            /** @description `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6439,15 +7950,6 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `removed_from_team`: removed from the team after the link was made */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
             /** @description No such link */
             404: {
                 headers: {
@@ -6520,7 +8022,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`), or `handle_taken` (`field` `username`) */
+            /** @description `invite_link_ended`, `invite_link_revoked`, `team_group_managed`, `email_taken` (`field` `email`; only on a server with no mail set up), or `handle_taken` (`field` `username`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6531,6 +8033,43 @@ export interface operations {
             };
             /** @description Invalid email, name or password, or `invalid_handle` with a `hint` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_jira: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Jira"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the server has no Jira sync */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6629,6 +8168,110 @@ export interface operations {
             };
         };
     };
+    get_agent_heaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeaps"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agents"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_agent: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Take back the turns your agent holds in its heaps (see the answer's `taken_back`), and go on. Without it, an
+                 *     agent holding items is not removed. Defaults to false.
+                 */
+                take_back?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The agent's name, percent-encoded */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeapChange"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_audit: {
         parameters: {
             query?: {
@@ -6676,37 +8319,6 @@ export interface operations {
             };
             /** @description `not_found` */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    get_decisions: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
-                "Time-Zone"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Decisions"];
-                };
-            };
-            /** @description `unauthenticated` */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6821,6 +8433,45 @@ export interface operations {
             };
             /** @description `unauthenticated` */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_item_opening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemOpeningRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `value_unknown`: a way to open items this server doesn't know */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6978,6 +8629,129 @@ export interface operations {
             };
         };
     };
+    list_notifications: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notifications"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledge_all_notifications: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notifications"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledge_notification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /** @description One of the caller's notifications, by `id`. */
+                notification: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notifications"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such notification of the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     change_password: {
         parameters: {
             query?: never;
@@ -7113,7 +8887,16 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `field_empty` or `invalid_fields` (`field` `name`) */
+            /** @description `too_many_personal_tokens`: the user has 50 live tokens; revoke one first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `field_empty` or `invalid_fields` (`field` `name`), or `token_expiry_not_offered`: `never` for a provider account */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7316,6 +9099,79 @@ export interface operations {
             };
             /** @description No such sign-in, or it isn't the caller's */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_team_blocks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamAddBlockList"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lift_team_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The blocked team's `id`, from the list. An ID, not the slug: the caller is out of the team, can't look its
+                 *     slug up, and the slug can change.
+                 */
+                team: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lifted, or there was no block */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7600,7 +9456,104 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_provider_managed`: the sign-in provider owns the account's state; `own_account`: the caller's own account */
+            /** @description `account_provider_managed`: the account signs in through the provider and SCIM is set up; `own_account`: the caller's own account */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end_account_sign_ins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's `id`, from the list. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSignInsEnded"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't an operator, or there is no such account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `own_account`: the caller's own account */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    free_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's `id`, from the list. */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address is freed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't an operator, or there is no such account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `address_confirmed`: whoever confirmed it owns it; `account_provider_managed`: the sign-in provider owns the account */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7698,15 +9651,6 @@ export interface operations {
             };
             /** @description The caller isn't an operator, or there is no such account */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `account_provider_managed`: the sign-in provider owns the account's state */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7847,7 +9791,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted; if an account has the address, a link is on its way */
+            /** @description Accepted; if an account has the address and doesn't sign in through the sign-in provider, a link is on its way */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -7967,7 +9911,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reset_link_used`, `reset_link_cancelled` or `reset_link_ended` */
+            /** @description `reset_link_used`, `reset_link_cancelled` or `reset_link_ended`; `account_provider_managed`: the account signs in through the sign-in provider and can't have a password */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8259,7 +10203,7 @@ export interface operations {
                     "application/json": components["schemas"]["Heap"];
                 };
             };
-            /** @description A member, or from inside a run: `run_forbidden` (no `origin_id`), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`) */
+            /** @description A member, or from inside a run: `run_forbidden` (no `origin_id`, or a `parent_id` that is not the heap of the note), `run_add_needs_context` (no `context`) or `run_wrong_item` (`origin_id` is not the run's item, named in `item_key`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8276,7 +10220,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), or from inside a run `run_over` */
+            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, `heap_tree_too_deep`, `too_many_heaps`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8385,7 +10329,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `heap_archived` or `handle_taken` (`field` `slug`) */
+            /** @description `version_conflict`, `heap_archived`, `handle_taken` (`field` `slug`), `root_heap_fixed` (a new name or slug on the root), or for `parent_id` `parent_archived`, `parent_cycle`, `heap_needs_parent` or `heap_tree_too_deep` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8414,9 +10358,135 @@ export interface operations {
             };
         };
     };
+    add_agent_heap: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The host name of one of your agents: the heap joins that agent's own heaps. The agent is made when it is new,
+                 *     and brought back when it was removed. Without it, or blank, the heap joins your default set.
+                 */
+                agent?: string;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeapChange"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `too_many_agents`: `agent` names a new agent and you have 50 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_fields`: `agent` is not a name a claim would accept */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_agent_heap: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The host name of one of your agents: the heap is taken out of that agent's own heaps. Without it, or blank,
+                 *     out of your default set.
+                 */
+                agent?: string;
+                /**
+                 * @description Take back the turns your agent holds in the heap (see the answer's `taken_back`), and go on. Without it, a
+                 *     heap where your agent holds items is not taken out. Defaults to false.
+                 */
+                take_back?: boolean;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHeapChange"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_fields`: `agent` is not a name a claim would accept */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     archive_heap: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Archive the heaps under it with it, at every depth. Without it, a heap with active heaps under it is refused
+                 *     with `heap_has_descendants`, which lists them. Defaults to false.
+                 */
+                with_descendants?: boolean;
+            };
             header?: never;
             path: {
                 /**
@@ -8451,6 +10521,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_has_descendants`, with `descendants`, or `root_heap_fixed` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8607,6 +10686,11 @@ export interface operations {
                 blocked_layout?: components["schemas"]["BlockedLayout"];
                 /** @description Whether the response lists the heap's reminders to come in `reminders`. Defaults to `hidden`. */
                 reminders?: components["schemas"]["RemindersMode"];
+                /**
+                 * @description Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your
+                 *     heap priorities: `off` or `direct`. Defaults to `off`.
+                 */
+                children?: components["schemas"]["ChildrenMode"];
                 /** @description What each group is sorted by. Ties keep priority order. Defaults to `priority`. */
                 sort?: components["schemas"]["ListSort"];
                 /** @description The parameter to sort by, a parameter of the same heap. Send it exactly when `sort` is `parameter`. */
@@ -8732,7 +10816,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made` */
+            /** @description From inside a run: `run_add_reminder`, `run_add_needs_context`, `run_add_sent` (a `send`), `run_wrong_item` (an `origin` that is not the run's item), `run_need_above_origin` (`highest` names the origin's need) or `run_blocker_not_made`; from inside a review (`Upheap-Review`): the same codes for what a run is refused too, and `review_need_above_run_item` for a need above the run's item's (`highest` names it) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8749,7 +10833,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `steps_need_task` (`steps` on a note or reminder) or `too_many_steps` (more than 100); from inside a run `run_over`, or `version_conflict` when the run's item moved meanwhile (try again) */
+            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8920,7 +11004,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over` */
+            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9002,7 +11086,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over` */
+            /** @description `became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9079,7 +11163,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` or `too_many_comments` */
+            /** @description `heap_archived` or `too_many_comments`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9090,6 +11174,773 @@ export interface operations {
             };
             /** @description A blank or too long `body` (`field` `body`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_documents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_document: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishDocumentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived`, `too_many_documents` (the item has 50), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_document: {
+        parameters: {
+            query?: {
+                /** @description The version's number, from 1. The latest when left out. */
+                version?: number;
+            };
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description A `version` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_document_comments: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A version's number, from 1: only the threads (a root and all its replies) with a comment created at or after
+                 *     the time that version was published, whatever version the comment was made on. Every thread when left out.
+                 */
+                since_version?: number;
+            };
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCommentList"];
+                };
+            };
+            /** @description A `since_version` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or `since_version` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_document_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDocumentCommentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCommentAdded"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item or document */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `body`, a `version` the document doesn't have (`unknown_version`) or a `block` the version doesn't have (`unknown_block`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_document_reply: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+                /**
+                 * @description The comment's number within its document: a positive integer, given when the comment was added.
+                 * @example 3
+                 */
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDocumentReplyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCommentAdded"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document or comment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `body` (`field` `body`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    diff_document: {
+        parameters: {
+            query?: {
+                /** @description The older version's number, from 1. The version before `to` when left out. */
+                from?: number;
+                /** @description The newer version's number, from 1. The latest when left out. */
+                to?: number;
+            };
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentDiff"];
+                };
+            };
+            /** @description A `from` or `to` that isn't a positive integer */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item, document, or `from` or `to` version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `from` isn't older than `to`, which includes the first version without a `from` (`invalid_fields`, field `from`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_document_version: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishDocumentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such item or document */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived`, `too_many_versions` (the document has 500), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A blank or too long `title`, a `source` that is blank or over 1 MB (`field_too_long`), or one with more distinct `image:` addresses than the server takes (`too_many_images`), or with an `image:` address the item has no image for (`missing_image`, its title naming each), or with more than 2,000 blocks (`too_many_blocks`), or an `html` block over 256 KB (`html_too_large`) (`field` `source`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /**
+                 * @description The document's number within its item: a positive integer, given when the document was published.
+                 * @example 1
+                 */
+                document: string;
+                /**
+                 * @description The version's number within its document: a positive integer.
+                 * @example 1
+                 */
+                version: string;
+                /**
+                 * @description The block's key in that version, as in the version's `blocks`.
+                 * @example 3f2a9c04b1de
+                 */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The block's HTML, with `Content-Security-Policy` with `sandbox allow-scripts`, `default-src 'none'`, a `script-src` that allows only the page's own height script by its hash, inline styles, `data:` images and `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-cache` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description No such item, document or version, no block with that key in the version, a block that isn't an `html` block, or a request not made by a frame (`Sec-Fetch-Dest` other than `iframe`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    upload_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentImage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `heap_archived`, `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), `too_many_item_images` or `item_images_too_large` (the item's stored images, whether a version names them or not, are at a server limit; re-uploading an image the item has still works), or `version_conflict` (the item moved while the upload waited) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `image_too_large`: over the server's limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unsupported_image` (`field` `image`): empty, or not a PNG, JPEG, GIF or WebP image. An SVG is refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /**
+                 * @description The item's key, unique within the heap.
+                 * @example k3x9a
+                 */
+                item: string;
+                /** @description The image's SHA-256, as 64 lowercase hex characters: what follows `image:` in its address. */
+                sha: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=31536000, immutable` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/gif": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description No such item, or the item has no image with that hash */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9167,7 +12018,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team) */
+            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9264,7 +12115,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come) or `heap_archived` */
+            /** @description `version_conflict`, `item_closed`, `item_not_ranked` (a reminder to come), `placement_out_of_range` (the item can't be placed further that way until the placements around it are reset) or `heap_archived` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9425,7 +12276,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed` or `too_many_questions` */
+            /** @description `heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9510,7 +12361,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `question_answered`, `item_closed` or `heap_archived` */
+            /** @description `version_conflict`, `question_answered`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9585,7 +12436,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reopen_window_expired` or `version_conflict` */
+            /** @description `reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9653,7 +12504,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps` */
+            /** @description `heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9738,7 +12589,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed` or `heap_archived` */
+            /** @description `version_conflict`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9825,7 +12676,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over` */
+            /** @description `became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9902,7 +12753,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` (unblock the item first) or `turn_open` (an agent already has the item) */
+            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `changed_at`; the title says what, and the `hint` is the item's `changed_at` now) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10034,7 +12885,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_item_blocked` or `nothing_to_redo` */
+            /** @description `heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `changed_at`; the `hint` is the item's `changed_at` now) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10098,8 +12949,190 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` or `turn_not_stuck` */
+            /** @description `heap_archived` or `turn_not_stuck`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    link_heap: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkJiraEpicRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Heap"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such heap, or the server has no Jira sync */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_epic_not_found`, `jira_not_an_epic`, or invalid fields (`issue_type` is empty or over 255 characters) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_unavailable`: Jira can't be reached or refused the account */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unlink_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sync_heap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraSync"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no such heap, or the server has no Jira sync; `jira_not_linked`: the heap has no link */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_sync_running`: a sync is running already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `jira_unavailable`: the job failed on Jira, with its error */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11247,6 +14280,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `unarchive_parent_first` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_views: {
@@ -11838,7 +14880,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Left out, it is `{}` */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["LeaveTeamRequest"];
+            };
+        };
         responses: {
             /** @description Left the team */
             204: {
@@ -11846,6 +14893,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description `invalid_body`, such as an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             404: {
                 headers: {
@@ -11918,7 +14974,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `personal_team` or `team_group_managed` */
+            /** @description `personal_team`, `team_group_managed`, `user_unconfirmed` (`field` `user_id`): the user hasn't confirmed their address, or `user_not_addable`: the user can't be added to this team */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12738,8 +15794,8 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description A username, the start of a word of the display name, or the start of an email address up to at least `@` and one more
-                 *     character. Ignores case. At least 3 characters.
+                 * @description A username, the start of a word of the display name, or a whole email address. Ignores case. At least 3
+                 *     characters.
                  */
                 query: string;
             };
@@ -12781,10 +15837,17 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+                 * @description Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+                 *     your agent's heaps; a named heap outside them gives no work.
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
+                /**
+                 * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+                 *     has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`.
+                 *     Never makes an agent.
+                 */
+                agent?: string;
             };
             header?: never;
             path?: never;
@@ -12836,7 +15899,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12851,10 +15914,17 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+                 * @description Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+                 *     your agent's heaps; a named heap outside them gives no work.
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
+                /**
+                 * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+                 *     has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`.
+                 *     Never makes an agent.
+                 */
+                agent?: string;
             };
             header?: never;
             path?: never;
@@ -12906,7 +15976,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12975,7 +16045,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` */
+            /** @description `heap_archived`, or `too_many_agents`: `agent` names a new agent and you have 50 */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12984,7 +16054,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`) */
+            /** @description `invalid_fields` (`field` `heaps` or `agent`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13099,7 +16169,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back */
+            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13158,6 +16228,40 @@ export interface operations {
             };
         };
     };
+    new_comments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /** @description The run's ID, from the claim. */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewComments"];
+                };
+            };
+            /** @description No such run, or not the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     reached: {
         parameters: {
             query?: never;
@@ -13200,7 +16304,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back */
+            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; or `unshown_comments`: the person commented while the run worked, and the refusal's title shows it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13210,6 +16314,135 @@ export interface operations {
                 };
             };
             /** @description `not_reached`, or invalid fields: a `result` that is empty or over 2,000 characters, more than 10 `links`, a link that isn't an absolute `http` or `https` address, or a `stage` that is below the turn's goal or given for a turn to `done` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run's ID, from the claim. */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description `invalid_header` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run_forbidden`: sent with `Upheap-Run` or `Upheap-Review` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such run, or not the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run_not_ended`: the run hasn't ended; `review_too_late`: it ended more than an hour ago; `review_started`: it already has a review */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finish_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run's ID, from the claim. */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewFinishRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description `invalid_body` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run_forbidden`: sent with `Upheap-Run` or `Upheap-Review` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such run, or not the caller's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `review_over`: the run has no review, or its review is finished */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_fields` (`field` `cost_usd`): not a number from 0 to 1,000,000; (`field` `links`) more than 3, or one that isn't an `https` address */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13262,7 +16495,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; or `watch_while_asking` */
+            /** @description `run_over`: the run has ended or lapsed, or its turn was taken back; `watch_while_asking`; or `unshown_comments` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13286,10 +16519,17 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description One to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once.
+                 * @description Up to 20 heaps, each `team/heap` by slug, separated by commas. A heap named twice counts once. None means all
+                 *     your agent's heaps; a named heap outside them gives no work.
                  * @example ops/backlog,ops/infra
                  */
                 heaps?: string;
+                /**
+                 * @description The agent's name, the host the loop runs on. Its working set is where the queue comes from: its own heaps if it
+                 *     has any, else your default set. None, blank or unknown uses the default set; one a claim would refuse is `422`.
+                 *     Never makes an agent.
+                 */
+                agent?: string;
             };
             header?: never;
             path?: never;
@@ -13341,7 +16581,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_fields` (`field` `heaps`): none, more than 20, or one that isn't `team/heap` */
+            /** @description `invalid_fields`: (`field` `heaps`) more than 20, or one that isn't `team/heap`; (`field` `agent`) a name a claim would refuse */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13402,7 +16642,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived` */
+            /** @description `watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -6,9 +6,10 @@
 //! the same link at once give one revocation and one no-op. A link ending by time is not an act and has no audit
 //! entry. The token is stored readable and never goes into a diff or a log line (architecture.md, Data model).
 //!
-//! A person removed from a team can't join through a link made before the removal. The membership row is deleted on
-//! removal, so the removal is remembered by the team's `member_removed` audit entry for that person: the newest one
-//! is read when someone opens or joins through a link (architecture.md, Data model).
+//! A person removed from a team can't come back through a link made before the removal, under their own account or
+//! a new one: removing a member revokes every working link of the team, since the person may know any of them.
+//! Removal and making a link both take the team lock, so no link made before a removal outlives it, and a link can't
+//! work again once revoked.
 //!
 //! Joining, and creating an account through a link, read the link by its token before the transaction begins, only
 //! to learn which team to lock. On MySQL the first plain read of a transaction fixes its snapshot, so reading the
@@ -26,13 +27,12 @@ use domain::team::{Membership, Role, Team};
 use domain::user::User;
 use domain::{InviteLinkId, TeamId, Timestamp, UserId, Version};
 use serde_json::json;
-use store::audit::{AuditQuery, AuditScope};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use super::manage::{MemberAdded, lock_team_for};
 use super::{TeamDetail, load_team_detail};
 use crate::access::authorize_team;
-use crate::auth::{Registration, hash_registration, random_token, validate_registration};
+use crate::auth::{Registration, SessionGrant, random_token, validate_registration};
 use crate::email_confirmation::Registered;
 use crate::{Principal, ServiceError, Services};
 
@@ -48,6 +48,16 @@ pub struct InviteLinkView {
     /// How many people have joined the team through the link, ever, including those who have since left.
     pub joined_count: u32,
     pub allowed_actions: Vec<InviteLinkAction>,
+}
+
+/// What registering through an invite link did.
+#[derive(Debug)]
+pub enum InviteRegistered {
+    /// Made, joined and signed in, with the link's team as the new member sees it: the server has no mail set up.
+    SignedIn(SessionGrant, Box<TeamDetail>),
+    /// Nobody is signed in: a confirmation link went to the address, or, when the address already has an account,
+    /// a notice went to its owner. The two answer alike.
+    ConfirmationSent(User),
 }
 
 /// An invite link as someone holding it sees it: what the team and the maker are called, and where the link stands.
@@ -72,8 +82,6 @@ pub enum InviteViewer {
     NotMember,
     /// In the team, as member or admin.
     Member,
-    /// Not in the team, and removed from it after the link was made, so the link won't admit them.
-    Removed,
 }
 
 impl Services {
@@ -108,14 +116,11 @@ impl Services {
         let group_managed = self.settings.group_teams.get(team.id).is_some();
         let (viewer, allowed_actions) = match principal {
             Some(principal) => {
-                let (viewer, removed_at) = load_viewer(&self.db, &link, principal).await?;
+                let viewer = load_viewer(&self.db, &link, principal).await?;
                 let is_member = viewer == InviteViewer::Member;
-                (
-                    Some(viewer),
-                    allowed_invitation_actions(&link, Some(is_member), now, removed_at),
-                )
+                (Some(viewer), allowed_invitation_actions(&link, Some(is_member), now))
             }
-            None => (None, allowed_invitation_actions(&link, None, now, None)),
+            None => (None, allowed_invitation_actions(&link, None, now)),
         };
         Ok(InvitationView {
             state: link.state(now),
@@ -131,9 +136,10 @@ impl Services {
     /// Makes `principal` a member of the link's team. Anyone signed in may try; the link decides.
     ///
     /// Someone already in the team, member or admin, is left as they are and gets [`MemberAdded::AlreadyMember`],
-    /// whatever the link's state. Otherwise the link must be working at this moment, and must not predate the
-    /// person's last removal from the team. Fails with [`ServiceError::NotFound`] for an unknown token, and with
-    /// [`ServiceError::InviteLink`] when the link ended, was revoked, or predates a removal.
+    /// whatever the link's state. Otherwise the link must be working at this moment. A person removed from the team
+    /// is kept out because the removal revoked every working link of the team. Fails with
+    /// [`ServiceError::NotFound`] for an unknown token, and with [`ServiceError::InviteLink`] when the link ended or
+    /// was revoked.
     pub async fn join_team_by_invite(
         &self,
         principal: Principal,
@@ -148,16 +154,32 @@ impl Services {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (team, members, link) = lock_link_team(&txn, team_id, link_id).await?;
         if members.iter().any(|m| m.user_id == principal.user_id) {
-            let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
+            let detail = load_team_detail(
+                &txn,
+                &self.settings.group_teams,
+                self.jira_site(),
+                principal,
+                team,
+                self.now(),
+            )
+            .await?;
             return Ok((detail, MemberAdded::AlreadyMember));
         }
         self.ensure_not_group_managed(team_id)?;
 
         let now = self.now();
-        let removed_at = last_removed_at(&txn, team_id, principal.user_id).await?;
-        link.check_join(now, removed_at)?;
+        link.check_join(now)?;
         self.admit_through_link(&txn, principal, &link, now).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
+        store::team_add_blocks::delete_block(&txn, team_id, principal.user_id).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%team_id, invite_link_id = %link.id, user_id = %principal.user_id, "joined through invite link");
@@ -172,13 +194,16 @@ impl Services {
     /// Checks come in this order: the token, the input (as [`Services::register`] does), the link at this moment,
     /// then whether the email and username are free. So a link that ended while the form was open says so, even if
     /// the username was also taken. Fails with [`ServiceError::NotFound`] for an unknown token, and with
-    /// [`ServiceError::InviteLink`] when the link ended or was revoked. Returns the link's team as the new member
-    /// sees it.
+    /// [`ServiceError::InviteLink`] when the link ended or was revoked.
+    ///
+    /// With mail set up, a taken address answers as a free one does, makes nothing, joins nobody and mails the owner
+    /// a notice, as [`Services::register`] does and under the same count, so a widely shared link can't be used to
+    /// test addresses. With no mail set up it fails with [`ServiceError::EmailTaken`].
     pub async fn register_through_invite(
         &self,
         token: &InviteToken,
         registration: Registration<'_>,
-    ) -> Result<(Registered, TeamDetail), ServiceError> {
+    ) -> Result<InviteRegistered, ServiceError> {
         self.ensure_password_sign_in()?;
         // Only to learn which team to lock: see the module doc.
         let found = store::invite_links::find_invite_link_by_token(&self.db, token)
@@ -188,22 +213,42 @@ impl Services {
         let valid = validate_registration(registration)?;
         // Only saves a hash for a link that has already stopped working. The check under the lock below is the one
         // that counts: the link may end or be revoked while the password is hashed.
-        found.check_join(self.now(), None)?;
-        let account = hash_registration(valid).await?;
+        found.check_join(self.now())?;
+        let account = self.hash_registration(valid).await?;
 
         let now = self.now();
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let (team, _, link) = lock_link_team(&txn, team_id, link_id).await?;
         self.ensure_not_group_managed(team_id)?;
-        // A new user has never been removed from any team. Before the user is made, so that an ended link wins over
-        // a taken username.
-        link.check_join(now, None)?;
+        // Before the user is made, so that an ended link wins over a taken username.
+        link.check_join(now)?;
+        if let Some(mail) = &self.mail
+            && let Some(owner) = store::users::find_user_by_email(&txn, &account.email).await?
+        {
+            // Makes nothing and joins nobody: the transaction ends unused.
+            drop(txn);
+            let owner = self.answer_taken_address(mail, owner, &account.username).await?;
+            return Ok(InviteRegistered::ConfirmationSent(owner));
+        }
         let (user, _, _) = self.insert_account(&txn, account, now).await?;
         let user_id = user.id;
         let access = self.open_new_account(&txn, user, now).await?;
-        let principal = Principal { user_id, run: None };
+        let principal = Principal {
+            user_id,
+            run: None,
+            review: None,
+            source: None,
+        };
         self.admit_through_link(&txn, principal, &link, now).await?;
-        let detail = load_team_detail(&txn, &self.settings.group_teams, principal, team, self.now()).await?;
+        let detail = load_team_detail(
+            &txn,
+            &self.settings.group_teams,
+            self.jira_site(),
+            principal,
+            team,
+            self.now(),
+        )
+        .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
@@ -212,7 +257,10 @@ impl Services {
             invite_link_id = %link.id,
             "user registered through invite link"
         );
-        Ok((self.registered(access), detail))
+        Ok(match self.registered(access) {
+            Registered::SignedIn(grant) => InviteRegistered::SignedIn(grant, Box::new(detail)),
+            Registered::ConfirmationSent(user) => InviteRegistered::ConfirmationSent(user),
+        })
     }
 
     /// Makes a link that works for a week. Admins only. Fails with [`domain::team::TeamError::PersonalTeam`] on a
@@ -285,35 +333,12 @@ impl Services {
         if !link.is_working(now) {
             return load_one(&txn, link, now).await;
         }
-        if !store::invite_links::revoke_invite_link(&txn, &link, now, principal.user_id).await? {
+        let Some(revoked) = self.revoke_working_link(&txn, principal, link, now).await? else {
             // The link changed after it was read, which the team lock rules out; report it as it is now.
             let current = store::invite_links::find_invite_link(&txn, team_id, link_id)
                 .await?
                 .ok_or(ServiceError::NotFound)?;
             return load_one(&txn, current, now).await;
-        }
-        let entry = self.team_audit_entry(
-            principal,
-            team_id,
-            AuditAction::InviteLinkRevoked,
-            EntityType::InviteLink,
-            *link.id.as_uuid(),
-            json!({
-                AuditField::State.code(): {
-                    "before": InviteLinkState::Working.code(),
-                    "after": InviteLinkState::Revoked.code(),
-                },
-            }),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        let revoked = InviteLink {
-            revocation: Some(Revocation {
-                at: now,
-                by: principal.user_id,
-            }),
-            version: link.version.next(),
-            ..link
         };
         let view = load_one(&txn, revoked, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
@@ -344,6 +369,63 @@ async fn lock_link_team(
 }
 
 impl Services {
+    /// Revokes every link of the team that works at `now`, each with its own audit entry, when an admin removes a
+    /// member: whoever is removed may know any of them, and revoking them is what keeps the person out, under their
+    /// own account or a new one. The caller has locked the team. Returns how many it revoked.
+    pub(super) async fn revoke_working_links(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        team_id: TeamId,
+        now: Timestamp,
+    ) -> Result<usize, ServiceError> {
+        let links = store::invite_links::list_invite_links(txn, team_id).await?;
+        let mut revoked = 0;
+        for link in links.into_iter().filter(|link| link.is_working(now)) {
+            if self.revoke_working_link(txn, principal, link, now).await?.is_some() {
+                revoked += 1;
+            }
+        }
+        Ok(revoked)
+    }
+
+    /// Revokes `link`, which works at `now`, and records it. Returns the link as revoked, or `None` when it changed
+    /// since it was read, which the team lock the caller holds rules out.
+    async fn revoke_working_link(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        link: InviteLink,
+        now: Timestamp,
+    ) -> Result<Option<InviteLink>, ServiceError> {
+        if !store::invite_links::revoke_invite_link(txn, &link, now, principal.user_id).await? {
+            return Ok(None);
+        }
+        let entry = self.team_audit_entry(
+            principal,
+            link.team_id,
+            AuditAction::InviteLinkRevoked,
+            EntityType::InviteLink,
+            *link.id.as_uuid(),
+            json!({
+                AuditField::State.code(): {
+                    "before": InviteLinkState::Working.code(),
+                    "after": InviteLinkState::Revoked.code(),
+                },
+            }),
+            now,
+        );
+        store::audit::insert_audit_entry(txn, &entry).await?;
+        Ok(Some(InviteLink {
+            revocation: Some(Revocation {
+                at: now,
+                by: principal.user_id,
+            }),
+            version: link.version.next(),
+            ..link
+        }))
+    }
+
     /// Makes `principal` a member of the link's team and records that they joined through it. The caller has
     /// locked the team and checked that the link admits them.
     async fn admit_through_link(
@@ -428,48 +510,20 @@ fn find_user(users: &HashMap<UserId, User>, id: UserId) -> Result<User, ServiceE
         .ok_or_else(|| missing("invite_links", id.to_string(), "link names a user that does not exist"))
 }
 
-/// Where `principal` stands in the link's team, for the page that opens the link, and their last removal from the
-/// team (`None` for a member, who has no use for it).
+/// Where `principal` stands in the link's team, for the page that opens the link.
 async fn load_viewer(
     db: &impl ConnectionTrait,
     link: &InviteLink,
     principal: Principal,
-) -> Result<(InviteViewer, Option<Timestamp>), ServiceError> {
-    if store::teams::find_membership(db, link.team_id, principal.user_id)
+) -> Result<InviteViewer, ServiceError> {
+    let is_member = store::teams::find_membership(db, link.team_id, principal.user_id)
         .await?
-        .is_some()
-    {
-        return Ok((InviteViewer::Member, None));
-    }
-    let removed_at = last_removed_at(db, link.team_id, principal.user_id).await?;
-    let viewer = if link.admits_after_removal(removed_at) {
-        InviteViewer::NotMember
+        .is_some();
+    Ok(if is_member {
+        InviteViewer::Member
     } else {
-        InviteViewer::Removed
-    };
-    Ok((viewer, removed_at))
-}
-
-/// When `user_id` was last removed from the team by an admin, or `None` if never. Leaving by choice is a different
-/// action (`member_left`) and doesn't count. The newest entry is first, and membership entries have no heap, so the
-/// team scope includes them.
-async fn last_removed_at(
-    db: &impl ConnectionTrait,
-    team_id: TeamId,
-    user_id: UserId,
-) -> Result<Option<Timestamp>, ServiceError> {
-    let newest = store::audit::list_audit_entries(
-        db,
-        AuditQuery {
-            scope: AuditScope::Team(team_id),
-            entity_id: Some(*user_id.as_uuid()),
-            actions: &[AuditAction::MemberRemoved],
-            after: None,
-            limit: 1,
-        },
-    )
-    .await?;
-    Ok(newest.first().map(|entry| entry.created_at))
+        InviteViewer::NotMember
+    })
 }
 
 fn missing(table: &'static str, id: String, problem: &str) -> ServiceError {

@@ -14,6 +14,7 @@ coded_enum! {
         MemberRoleChanged = "member_role_changed",
         MemberRemoved = "member_removed",
         MemberLeft = "member_left",
+        TeamAddBlockLifted = "team_add_block_lifted",
         MemberJoined = "member_joined",
         GroupMemberAdded = "group_member_added",
         GroupMemberRemoved = "group_member_removed",
@@ -22,8 +23,13 @@ coded_enum! {
         HeapContextUpdated = "heap_context_updated",
         HeapArchived = "heap_archived",
         HeapUnarchived = "heap_unarchived",
+        HeapParentChanged = "heap_parent_changed",
         HeapPriorityChanged = "heap_priority_changed",
         DefaultHeapChanged = "default_heap_changed",
+        ItemOpeningChanged = "item_opening_changed",
+        AgentHeapAdded = "agent_heap_added",
+        AgentHeapRemoved = "agent_heap_removed",
+        AgentRemoved = "agent_removed",
         ItemCreated = "item_created",
         ItemUpdated = "item_updated",
         ItemMoved = "item_moved",
@@ -35,6 +41,8 @@ coded_enum! {
         ReplyChanged = "reply_changed",
         QuestionWithdrawn = "question_withdrawn",
         CommentAdded = "comment_added",
+        DocumentPublished = "document_published",
+        DocumentCommentAdded = "document_comment_added",
         TurnOpened = "turn_opened",
         TurnTakenBack = "turn_taken_back",
         TurnReached = "turn_reached",
@@ -61,11 +69,23 @@ coded_enum! {
         PasswordReset = "password_reset",
         AccountDeactivated = "account_deactivated",
         AccountReactivated = "account_reactivated",
+        AccountSignInsEnded = "account_sign_ins_ended",
         EmailChangeAsked = "email_change_asked",
         EmailChanged = "email_changed",
         EmailConfirmed = "email_confirmed",
         OperatorGranted = "operator_granted",
         OperatorRemoved = "operator_removed",
+        JiraLinked = "jira_linked",
+        JiraUnlinked = "jira_unlinked",
+    }
+}
+
+coded_enum! {
+    /// Where a change came from, when it wasn't made by a person or an agent in the app.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum AuditSource {
+        /// Brought back by the Jira sync.
+        Jira = "jira",
     }
 }
 
@@ -105,6 +125,8 @@ coded_enum! {
         QuestionStep = "question_step",
         Comment = "comment",
         CommentText = "comment_text",
+        Document = "document",
+        DocumentVersion = "document_version",
         Reply = "reply",
         ReplyComment = "reply_comment",
         Reach = "reach",
@@ -129,6 +151,8 @@ coded_enum! {
         Description = "description",
         Color = "color",
         Context = "context",
+        /// A heap's links, as `"<name> <<url>>"` strings.
+        Links = "links",
         State = "state",
         BlockedBy = "blocked_by",
         Origin = "origin",
@@ -140,6 +164,8 @@ coded_enum! {
         Tags = "tags",
         Parameters = "parameters",
         Role = "role",
+        /// On a member who left: whether they also blocked the team from adding them again.
+        BlockAdds = "block_adds",
         Weight = "weight",
         NeedWeight = "need_weight",
         AgeWeight = "age_weight",
@@ -170,5 +196,15 @@ coded_enum! {
         Url = "url",
         /// Whether a heap uses a team parameter.
         Used = "used",
+        /// The heap a heap sits under, as `{"id", "name"}`.
+        Parent = "parent",
+        /// On a heap archived or unarchived with another: the heap it came with, as `{"id", "name"}`.
+        ArchivedWith = "archived_with",
+        /// On an agent's own-heap entries and its removal: the agent's name. Context for the phrase, never a change.
+        Agent = "agent",
+        /// How a person opens items from a list: `pane` or `full_screen`.
+        ItemOpening = "item_opening",
+        /// The key of the Jira epic a heap is linked to.
+        JiraEpic = "jira_epic",
     }
 }

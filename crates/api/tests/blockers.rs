@@ -162,6 +162,44 @@ async fn a_block_that_would_close_a_cycle_is_refused() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_long_chain_of_blockers_is_checked_correctly() -> Result<()> {
+    // Arrange: each item waits for the one before it, 1,100 links long.
+    let app = TestApp::start_with_max_open_items(2_000).await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    let first = titled(&app, &session, &heap, "Item 0").await?;
+    let mut last = first.clone();
+    for n in 1..=1_100 {
+        let next = titled(&app, &session, &heap, &format!("Item {n}")).await?;
+        block(&app, &session, &next, &last).await?;
+        last = next;
+    }
+    let extra = titled(&app, &session, &heap, "Extra").await?;
+
+    // Act
+    let appended = patch(
+        &app,
+        &session,
+        &extra,
+        json!({ "state": "blocked", "blocked_by_item_id": id(&last)? }),
+    )
+    .await?;
+    let closing = patch(
+        &app,
+        &session,
+        &first,
+        json!({ "state": "blocked", "blocked_by_item_id": id(&extra)? }),
+    )
+    .await?;
+
+    // Assert
+    expect_that!(appended.status, eq(StatusCode::OK));
+    expect_that!(closing.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(closing.body["code"], eq(&json!("blocking_cycle")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_blocker_must_be_an_open_item_of_the_same_heap() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;

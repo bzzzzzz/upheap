@@ -1,6 +1,7 @@
 // The Password card on Account (ux.md, Password): changing the password, which ends the user's other sign-ins.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test, watchCsp } from "./csp";
 import { goTo, HEAP_URL, PASSWORD, registerThroughApi } from "./fixtures";
 
 const NEW_PASSWORD = "another long password";
@@ -66,9 +67,14 @@ test("a user changes their password and signs in with the new one", async ({ pag
   await expect(page).toHaveURL(HEAP_URL);
 });
 
-test("changing the password signs the same user out of their other browser", async ({ page, browser }, testInfo) => {
+test("changing the password signs the same user out of their other browser", async ({
+  page,
+  browser,
+  cspViolations,
+}, testInfo) => {
   const { email } = await startSignedIn(page);
   const other = await browser.newContext(testInfo.project.use);
+  watchCsp(other, cspViolations);
   try {
     const signedIn = await other.request.post("/api/v1/auth/login", {
       headers: { "x-csrf-protection": "1" },

@@ -1,7 +1,8 @@
-//! Migration runs on Postgres, which runs them in one transaction holding a lock (`store::run_migrations`): servers
-//! starting together, as Cloud Run instances do, apply each migration once, and a run that fails changes nothing.
+//! Migration runs on the servers that may run several instances (`store::run_migrations`). On Postgres and MySQL
+//! a run holds a lock, so servers starting together apply each migration once; on Postgres a run is also one
+//! transaction, so a run that fails changes nothing.
 //!
-//! MySQL and SQLite do neither, so the tests run only with `TEST_DATABASE_URL` pointing at a Postgres server and
+//! SQLite does neither, so the tests run only with `TEST_DATABASE_URL` pointing at a Postgres or MySQL server and
 //! pass trivially elsewhere.
 
 use anyhow::Result;
@@ -13,11 +14,11 @@ use store::{ConnectionTrait, DbBackend, Statement};
 async fn concurrent_runs_apply_each_migration_once() -> Result<()> {
     // Arrange
     let db = store::testing::database_before_migration(0).await?;
-    if db.get_database_backend() != DbBackend::Postgres {
+    if db.get_database_backend() == DbBackend::Sqlite {
         return Ok(());
     }
 
-    // Act
+    // Act: each run holds its own connection from the pool, as a server's run does from its own pool.
     let runs: Vec<_> = (0..4)
         .map(|_| {
             let db = db.clone();
@@ -42,7 +43,7 @@ async fn concurrent_runs_apply_each_migration_once() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn a_failed_run_leaves_the_database_as_it_was() -> Result<()> {
+async fn a_failed_run_on_postgres_leaves_the_database_as_it_was() -> Result<()> {
     // Arrange: after the first migration, add the column the third one adds, so the third fails after the second
     // has run.
     let db = store::testing::database_before_migration(1).await?;

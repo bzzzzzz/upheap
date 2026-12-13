@@ -16,6 +16,7 @@ web app, on SQLite, MySQL or Postgres.
   `service` or `store` outside its tests.
 - `crates/mail`: sending plain-text mail (SMTP, or files and the log for development). No IO beyond that; depends on
   nothing in the workspace.
+- `crates/jira`: a small Jira Cloud REST client. Depends on nothing in the workspace.
 - `crates/server`: the `upheap-server` binary (config, startup, `openapi` subcommand).
 - `web/`: React + TanStack Query client, with types generated from `openapi.json`.
 
@@ -74,10 +75,16 @@ Upheap with `/upheap:add`, which picks the heap it fits, when this workspace can
 installed and signed in. Leave no pointer to it in the file (rule 5). When it can't, name the follow-up in your reply
 and in the pull request's description, so the owner can add it.
 
+In a session with a person in it, don't add a task or a note to Upheap until they confirm it: list what you would
+add, one line each, and add what they say yes to. A session nobody is talking to adds without asking.
+
 ## Interface changes
 
-Before building a significant change to the web app's design, on wide screens or on a phone, make a mockup in
-Claude Docs and wait for the owner to approve it. Significant means a new kind of page, new data on a layout used
+Before building a significant change to the web app's design, on wide screens or on a phone, make a mockup and
+wait for the owner to approve it. The mockup is an Upheap document on the item the change belongs to, each screen
+in a fenced block with the info string `html` (`upheap doc add`), and the owner approves it in that document's
+review (`upheap question doc-review`). This holds for a session with a person in it and for an agent run alike;
+mockups don't go in Claude Docs or a canvas. Significant means a new kind of page, new data on a layout used
 many times a session (the list row, the item, Waiting for me), or a change to how a core workflow goes on screen.
 Small fixes, copy and changes that follow an approved design or an existing pattern don't need one. Once the
 mockup is approved, the design doc or ux.md records what was agreed, and the mockup isn't linked from the repository.

@@ -6,6 +6,7 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse};
+use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -76,7 +77,7 @@ fn member<'a>(team: &'a Value, user: &str) -> &'a Value {
 
 #[gtest]
 #[tokio::test]
-async fn a_new_team_has_its_creator_as_admin_and_no_heaps() -> Result<()> {
+async fn a_new_team_has_its_creator_as_admin_and_a_root_heap() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, _) = app.register_as("ada@example.test", "Ada").await?;
@@ -88,7 +89,22 @@ async fn a_new_team_has_its_creator_as_admin_and_no_heaps() -> Result<()> {
     // Assert
     expect_that!(team["name"], eq(&json!("Platform")));
     expect_that!(team["role"], eq(&json!("admin")));
-    expect_that!(team["heaps"], eq(&json!([])));
+    // The team's root heap: named and slugged after it, with no parent, and not renamed or archived on its own.
+    expect_that!(team["heaps"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(team["heaps"][0]["name"], eq(&json!("Platform")));
+    expect_that!(team["heaps"][0]["slug"], eq(&json!("platform")));
+    expect_that!(team["heaps"][0]["parent_id"], eq(&Value::Null));
+    expect_that!(
+        team["heaps"][0]["allowed_actions"],
+        eq(&json!([
+            "edit_links",
+            "edit_context",
+            "edit_weights",
+            "set_agents_prepare",
+            "set_priority",
+            "view_history"
+        ]))
+    );
     expect_that!(team["members"][0]["display_name"], eq(&json!("Ada")));
     expect_that!(team["members"][0]["allowed_actions"], eq(&json!([])));
     expect_that!(
@@ -149,6 +165,108 @@ async fn an_added_member_sees_the_team_and_its_heaps() -> Result<()> {
         app.audit_entries(&grace_id).await?.last(),
         some(eq(&("member_added".to_owned(), json!({ "role": "member" }))))
     );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_added_member_shows_their_email_only_once_they_act_in_the_team() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let ada_id = user_id(&app, &ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    let found = app
+        .send(Method::GET, "/api/v1/users?query=Gra", Some(&ada), None)
+        .await?;
+    let found_id = found.body["users"][0]["id"].as_str().context("Grace was not found")?;
+    app.clock.advance(Duration::from_minutes(1));
+
+    // Act
+    let added = add_member(&app, &ada, &team, found_id).await?;
+    let as_ada = get_team(&app, &ada, &team).await?;
+    let as_grace = get_team(&app, &grace, &team).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    app.new_item(&grace, &heap, json!({ "title": "Check the logs" }))
+        .await?;
+    let after_acting = get_team(&app, &ada, &team).await?;
+
+    // Assert
+    expect_that!(found_id, eq(&grace_id));
+    for team in [&added.body, &as_ada.body] {
+        expect_that!(member(team, &grace_id)["email"], eq(&json!("")));
+        expect_that!(member(team, &grace_id)["added"], eq(&json!(true)));
+        expect_that!(member(team, &ada_id)["email"], eq(&json!("ada@example.test")));
+        expect_that!(member(team, &ada_id)["added"], eq(&json!(false)));
+    }
+    expect_that!(
+        member(&as_grace.body, &grace_id)["email"],
+        eq(&json!("grace@example.test"))
+    );
+    expect_that!(member(&as_grace.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(
+        member(&after_acting.body, &grace_id)["email"],
+        eq(&json!("grace@example.test"))
+    );
+    expect_that!(member(&after_acting.body, &grace_id)["added"], eq(&json!(false)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_added_member_who_changes_their_display_name_stays_added() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, _) = app.shared_heap(&ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    add_member(&app, &ada, &team, &grace_id).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let me = app.send(Method::GET, "/api/v1/me", Some(&grace), None).await?;
+    let version = me.body["user"]["version"].clone();
+
+    // Act
+    let renamed = app
+        .patch(&grace, "/api/v1/me", &version, json!({ "display_name": "Countess" }))
+        .await?;
+    let as_ada = get_team(&app, &ada, &team).await?;
+
+    // Assert
+    expect_that!(renamed.status, eq(StatusCode::OK), "{}", renamed.body);
+    expect_that!(member(&as_ada.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(member(&as_ada.body, &grace_id)["email"], eq(&json!("")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_member_removed_and_added_again_is_added_until_they_act_again() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
+    let (grace, _) = app.register_as("grace@example.test", "Grace").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    let grace_id = user_id(&app, &grace).await?;
+    add_member(&app, &ada, &team, &grace_id).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    app.new_item(&grace, &heap, json!({ "title": "Check the logs" }))
+        .await?;
+    let acted = get_team(&app, &ada, &team).await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let path = app.member_url(&team, &grace_id).await?;
+    app.send(Method::DELETE, &path, Some(&ada), None).await?;
+    app.clock.advance(Duration::from_minutes(1));
+
+    // Act
+    let added_again = add_member(&app, &ada, &team, &grace_id).await?;
+
+    // Assert
+    expect_that!(member(&acted.body, &grace_id)["added"], eq(&json!(false)));
+    expect_that!(member(&added_again.body, &grace_id)["added"], eq(&json!(true)));
+    expect_that!(member(&added_again.body, &grace_id)["email"], eq(&json!("")));
     Ok(())
 }
 
@@ -267,6 +385,39 @@ async fn a_removed_member_loses_access_to_the_heaps() -> Result<()> {
     Ok(())
 }
 
+/// The permission is checked before the username, so a member who may not manage the team can't tell which
+/// usernames exist.
+#[gtest]
+#[tokio::test]
+async fn a_plain_member_gets_the_same_answer_for_a_real_and_an_unknown_username() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register("ada@example.test").await?;
+    let (grace, _) = app.register("grace@example.test").await?;
+    app.register("alan@example.test").await?;
+    let (team, _) = app.shared_heap(&ada).await?;
+    add_member(&app, &ada, &team, &user_id(&app, &grace).await?).await?;
+    let members = format!("{}/members", app.team_url(&team).await?);
+    let call = |method: Method, username: &str| {
+        let path = format!("{members}/{username}");
+        let body = (method == Method::PATCH).then(|| json!({ "role": "admin" }));
+        let (app, grace) = (&app, grace.clone());
+        async move { app.send(method, &path, Some(&grace), body).await }
+    };
+
+    // Act
+    let patch_real = call(Method::PATCH, "alan").await?;
+    let patch_unknown = call(Method::PATCH, "nobody").await?;
+    let delete_real = call(Method::DELETE, "alan").await?;
+    let delete_unknown = call(Method::DELETE, "nobody").await?;
+
+    // Assert
+    for response in [&patch_real, &patch_unknown, &delete_real, &delete_unknown] {
+        expect_that!(response.status, eq(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_member_can_leave() -> Result<()> {
@@ -315,6 +466,72 @@ async fn setting_the_same_role_changes_nothing() -> Result<()> {
     // Assert
     expect_that!(same.status, eq(StatusCode::OK));
     expect_that!(app.audit_entries(&grace_id).await?.len(), eq(before));
+    Ok(())
+}
+
+/// The team's heaps, as `GET` on the team lists them.
+async fn heaps_of(app: &TestApp, session: &str, team: &str) -> Result<Vec<Value>> {
+    let team = get_team(app, session, team).await?;
+    Ok(team.body["heaps"].as_array().context("no heaps")?.clone())
+}
+
+#[gtest]
+#[tokio::test]
+async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register("ada@example.test").await?;
+    let team = create_team(&app, &ada, "Platform").await?;
+    let id = team["id"].as_str().context("no id")?.to_owned();
+    let path = app.team_url(&id).await?;
+    let root = heaps_of(&app, &ada, &id).await?[0]["id"]
+        .as_str()
+        .context("no root")?
+        .to_owned();
+    let child = app
+        .send(
+            Method::POST,
+            &format!("{path}/heaps"),
+            Some(&ada),
+            Some(json!({ "name": "Infra" })),
+        )
+        .await?;
+    anyhow::ensure!(child.status == StatusCode::CREATED, "child: {}", child.body);
+
+    // Act
+    let renamed = app
+        .patch(&ada, &path, &team["version"], json!({ "name": "Ops" }))
+        .await?;
+    let reslugged = app
+        .patch(&ada, &path, &renamed.body["version"], json!({ "slug": "infra" }))
+        .await?;
+    let heaps = heaps_of(&app, &ada, &id).await?;
+    let entries = app.audit_entries(&root).await?;
+
+    // Assert
+    expect_that!(renamed.status, eq(StatusCode::OK));
+    expect_that!(reslugged.status, eq(StatusCode::OK));
+    let root_now = heaps.iter().find(|heap| heap["id"] == json!(root)).context("root")?;
+    expect_that!(root_now["name"], eq(&json!("Ops")));
+    // Another heap of the team has `infra`.
+    expect_that!(root_now["slug"], eq(&json!("infra-2")));
+    expect_that!(
+        entries,
+        elements_are![
+            eq(&(
+                "heap_created".to_owned(),
+                json!({ "slug": "platform", "name": "Platform" })
+            )),
+            eq(&(
+                "heap_updated".to_owned(),
+                json!({ "name": { "before": "Platform", "after": "Ops" } })
+            )),
+            eq(&(
+                "heap_updated".to_owned(),
+                json!({ "slug": { "before": "platform", "after": "infra-2" } })
+            )),
+        ]
+    );
     Ok(())
 }
 
@@ -376,7 +593,7 @@ fn found(response: &TestResponse) -> Vec<(String, Value)> {
 
 #[gtest]
 #[tokio::test]
-async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()> {
+async fn admins_find_users_by_the_start_of_a_name_or_a_username_but_without_mail_not_by_email() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada Lovelace").await?;
@@ -395,7 +612,9 @@ async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()>
     // Act
     let by_last_name = find("HOPPER").await?;
     let inside_a_word = find("opper").await?;
-    let by_email = find("grace@navy").await?;
+    let by_email = find("Grace@Navy.test").await?;
+    let by_username = find("grace").await?;
+    let start_of_an_email = find("grace@n").await?;
     let email_without_local_part = find("%40navy").await?;
     let email_text_without_at = find("example.test").await?;
     let percent = find("100%25").await?;
@@ -407,10 +626,9 @@ async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()>
     let grace = || ("Grace Hopper".to_owned(), json!(null));
     expect_that!(found(&by_last_name), elements_are![eq(&grace())]);
     expect_that!(found(&inside_a_word), is_empty());
-    expect_that!(
-        found(&by_email),
-        elements_are![eq(&("Grace Hopper".to_owned(), json!("grace@navy.test")))]
-    );
+    expect_that!(found(&by_email), is_empty());
+    expect_that!(found(&by_username), elements_are![eq(&grace())]);
+    expect_that!(found(&start_of_an_email), is_empty());
     expect_that!(found(&email_without_local_part), is_empty());
     expect_that!(found(&email_text_without_at), is_empty());
     expect_that!(
@@ -425,6 +643,87 @@ async fn admins_find_users_by_the_start_of_a_name_or_of_an_email() -> Result<()>
     expect_that!(short.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(short.body["code"], eq(&json!("field_too_short")));
     expect_that!(short.body["field"], eq(&json!("query")));
+    Ok(())
+}
+
+/// An admin on a server with mail, and an account of `grace@navy.test` that hasn't confirmed its address.
+async fn admin_and_unconfirmed_account(dir: &std::path::Path) -> Result<(TestApp, String, String)> {
+    let plain = TestApp::start().await?;
+    let (ada, _) = plain.register_as("ada@example.test", "Ada Lovelace").await?;
+    plain.shared_heap(&ada).await?;
+    let app = plain.with_mail(dir)?;
+    let registered = app
+        .send(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({
+                "email": "grace@navy.test",
+                "username": "grace",
+                "display_name": "Grace Hopper",
+                "password": "a long test password",
+            })),
+        )
+        .await?;
+    anyhow::ensure!(
+        registered.status == StatusCode::ACCEPTED,
+        "register failed: {}",
+        registered.body
+    );
+    Ok((app, ada, "grace".to_owned()))
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_account_with_an_unconfirmed_address_is_not_found_until_it_confirms() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, ada, grace) = admin_and_unconfirmed_account(dir.path()).await?;
+    let find = |query: &str| {
+        let path = format!("/api/v1/users?query={query}");
+        let session = ada.clone();
+        let app = &app;
+        async move { app.send(Method::GET, &path, Some(&session), None).await }
+    };
+
+    // Act
+    let by_email = find("grace@navy.test").await?;
+    let by_name = find("hopper").await?;
+    let by_username = find(&grace).await?;
+    app.services.confirm_email_by_operator(&grace).await?;
+    let confirmed_by_email = find("grace@navy.test").await?;
+    let confirmed_by_name = find("hopper").await?;
+    let confirmed_by_username = find(&grace).await?;
+
+    // Assert
+    expect_that!(found(&by_email), is_empty());
+    expect_that!(found(&by_name), is_empty());
+    expect_that!(found(&by_username), is_empty());
+    expect_that!(found(&confirmed_by_email), len(eq(1)));
+    expect_that!(found(&confirmed_by_name), len(eq(1)));
+    expect_that!(found(&confirmed_by_username), len(eq(1)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn adding_an_account_with_an_unconfirmed_address_is_refused() -> Result<()> {
+    // Arrange
+    let dir = tempfile::tempdir()?;
+    let (app, ada, grace) = admin_and_unconfirmed_account(dir.path()).await?;
+    let grace_id = app.services.find_account_by_login(&grace).await?.id.to_string();
+    let team = create_team(&app, &ada, "Platform").await?;
+    let team = team["id"].as_str().context("no id")?;
+
+    // Act
+    let added = add_member(&app, &ada, team, &grace_id).await?;
+    let after = get_team(&app, &ada, team).await?;
+
+    // Assert
+    expect_that!(added.status, eq(StatusCode::CONFLICT), "{}", added.body);
+    expect_that!(added.body["code"], eq(&json!("user_unconfirmed")));
+    expect_that!(added.body["field"], eq(&json!("user_id")));
+    expect_that!(after.body["members"].as_array().map(Vec::len), some(eq(1)));
     Ok(())
 }
 
@@ -688,7 +987,8 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
     expect_that!(renamed.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(role.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(after.body["name"], eq(&json!("Platform")));
-    expect_that!(after.body["heaps"].as_array().map(Vec::len), some(eq(0)));
+    // Only the team's root heap: the refused heap request made none.
+    expect_that!(after.body["heaps"].as_array().map(Vec::len), some(eq(1)));
     expect_that!(member(&after.body, &grace_id)["role"], eq(&json!("member")));
     // Her personal team and Platform: the refused request made no team.
     expect_that!(me.body["teams"].as_array().map(Vec::len), some(eq(2)));

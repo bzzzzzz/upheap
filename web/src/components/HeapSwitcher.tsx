@@ -20,6 +20,7 @@ import { useCreateHeap } from "../api/queries/heaps";
 import { useTeam } from "../api/queries/teams";
 import { acrossTeam, useAcrossHeaps } from "./acrossHeaps";
 import { readFoldedTeams, readRecentHeaps, writeFoldedTeams } from "./heapSwitcherStorage";
+import { treeOrder } from "./heapTree";
 import { Kbd } from "./Kbd";
 import { PHONE, TOUCH, useMedia } from "./media";
 import { NewHeapLink } from "./NewHeapLink";
@@ -210,12 +211,13 @@ function SwitcherBody({
     const label = teamName(team, me);
     // Under the team's line, which is two cells wide, every row spans both.
     const indent = `${canFold ? indentClass : ""} ${several ? "col-span-2" : ""}`;
-    const heapItem = (heap: Entry["heap"]) => (
+    const heapItem = (heap: Entry["heap"], depth = 0) => (
       <HeapItem
         key={heap.id}
         id={`heap:${heap.id}`}
         entry={{ team, heap }}
         current={heap.id === current?.heap.id}
+        depth={depth}
         extraClass={indent}
         onOpen={close}
       />
@@ -263,8 +265,8 @@ function SwitcherBody({
             </span>
           </MenuItem>
         )}
-        {!isFolded && unarchived.map(heapItem)}
-        {!isFolded && showArchived && archived.map(heapItem)}
+        {!isFolded && treeOrder(unarchived).map(({ heap, depth }) => heapItem(heap, depth))}
+        {!isFolded && showArchived && archived.map((heap) => heapItem(heap))}
         {!isFolded && archived.length > 0 && (
           <MenuItem
             id={`archived:${team.id}`}
@@ -509,6 +511,7 @@ function HeapItem({
   query,
   recent = false,
   enterHint = false,
+  depth = 0,
   extraClass = "",
   onOpen,
 }: {
@@ -521,10 +524,14 @@ function HeapItem({
   recent?: boolean;
   /** Shows ↵ on the row while the keyboard is on it. */
   enterHint?: boolean;
+  /** How many heaps it sits under in the team's tree: each level indents it one step, with a guide line. */
+  depth?: number;
   extraClass?: string;
   onOpen: () => void;
 }) {
   const { heap } = entry;
+  // Search lists heaps flat, so a heap under another says which.
+  const parent = query === undefined ? undefined : entry.team.heaps.find((h) => h.id === heap.parent_id);
   const count = !heap.archived && !recent;
   return (
     <MenuItem
@@ -537,9 +544,17 @@ function HeapItem({
       {({ isFocused }) => (
         <>
           {recent && <Clock aria-hidden="true" className="size-3.5 shrink-0 text-muted max-sm:hidden" />}
+          {depth > 0 && (
+            <span aria-hidden="true" className="-mr-1.5 flex shrink-0 self-stretch">
+              {Array.from({ length: depth }, (_, level) => (
+                <span key={level} className="w-4 border-l border-line" />
+              ))}
+            </span>
+          )}
           <span className="min-w-0 flex-1 truncate">
             <CurrentCheck current={current} />
             {query === undefined ? heap.name : <Highlighted text={heap.name} query={query} />}
+            {parent && <span className="font-normal text-muted"> · in {parent.name}</span>}
             {heap.archived &&
               (query === undefined ? (
                 <span className="font-normal text-muted"> (archived)</span>

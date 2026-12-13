@@ -5,6 +5,7 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{TestApp, TestResponse};
+use domain::Duration;
 use domain::team::Role;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -13,6 +14,8 @@ use serde_json::{Value, json};
 async fn note() -> Result<(TestApp, String, String, String)> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    // A send is refused in a heap outside the agent's heaps, and a heap prepares only for an adder who has it there.
+    app.accept_heap(&session, &heap).await?;
     let key = add(&app, &session, &heap, "Rotate the certs").await?;
     Ok((app, session, heap, key))
 }
@@ -360,9 +363,11 @@ async fn an_admin_sets_that_agents_prepare_and_a_member_may_not() -> Result<()> 
     let (admin, _) = app.register("admin@example.test").await?;
     let (member, _) = app.register("member@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
+    app.accept_heap(&admin, &heap).await?;
     let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
     let member_id = me.body["user"]["id"].as_str().context("no user id")?.to_owned();
     app.add_member(&team, &member_id, Role::Member).await?;
+    app.accept_heap(&member, &heap).await?;
     let before = add(&app, &admin, &heap, "Before").await?;
 
     // Act
@@ -433,6 +438,7 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
     // Arrange
     let app = TestApp::start().await?;
     let (admin, heap) = app.register("admin@example.test").await?;
+    app.accept_heap(&admin, &heap).await?;
     set_prepare(&app, &admin, &heap, true).await?;
 
     // Act
@@ -473,6 +479,7 @@ async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<(
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -504,6 +511,7 @@ async fn a_note_added_with_a_send_to_defined_goes_to_defined() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -526,6 +534,7 @@ async fn a_note_added_with_a_send_all_the_way_opens_at_defined_and_goes_on_to_do
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -549,6 +558,7 @@ async fn a_send_at_add_replaces_the_prepare_turn_and_no_send_keeps_it() -> Resul
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     set_prepare(&app, &session, &heap, true).await?;
 
     // Act
@@ -649,8 +659,11 @@ async fn setting_agents_prepare_is_audited_with_before_and_after() -> Result<()>
 #[gtest]
 #[tokio::test]
 async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
-    // Arrange
-    let (app, session, heap, first) = note().await?;
+    // Arrange: in a heap under the root, which can't be archived.
+    let (app, session, root, _) = note().await?;
+    let heap = app.child_heap(&session, &root, "Work").await?;
+    app.accept_heap(&session, &heap).await?;
+    let first = add(&app, &session, &heap, "Rotate the certs").await?;
     let second = add(&app, &session, &heap, "Second").await?;
     let third = add(&app, &session, &heap, "Third").await?;
     send(&app, &session, &heap, &first, json!({ "reach": "one" })).await?;
@@ -841,27 +854,52 @@ async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result
 
 #[gtest]
 #[tokio::test]
-async fn a_blocked_item_is_refused_a_send_until_it_is_unblocked() -> Result<()> {
+async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
     let blocked = patch_item(&app, &session, &heap, &key, json!({ "state": "blocked" })).await?;
 
     // Act
-    let refused = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
     let read = get(&app, &session, &heap, &key).await?;
     let audit = audit_actions(&app, &read).await?;
     patch_item(&app, &session, &heap, &key, json!({ "state": "open" })).await?;
     let unblocked = get(&app, &session, &heap, &key).await?;
-    let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Assert
-    expect_that!(actions(&blocked.body), not(contains(eq(&"send_to_agent"))));
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("turn_item_blocked")));
-    expect_that!(read["turn"], eq(&Value::Null));
-    expect_that!(audit, not(contains(eq("turn_opened"))));
-    expect_that!(actions(&unblocked), contains(eq(&"send_to_agent")));
+    expect_that!(actions(&blocked.body), contains(eq(&"send_to_agent")));
     expect_that!(sent.status, eq(StatusCode::CREATED));
+    expect_that!(sent.body["agent_state"], eq(&json!("blocked")));
+    expect_that!(sent.body["with_agent"], eq(&json!(true)));
+    expect_that!(audit, contains(eq("turn_opened")));
+    expect_that!(unblocked["agent_state"], eq(&json!("queued")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_added_blocked_and_sent_waits_until_it_is_unblocked() -> Result<()> {
+    // Arrange
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
+    let blocker = app.new_item(&session, &heap, json!({ "title": "Pick a host" })).await?;
+
+    // Act
+    let created = app
+        .new_item(
+            &session,
+            &heap,
+            json!({
+                "title": "Ship the feed",
+                "blocked_by": blocker["id"],
+                "send": { "reach": "one" },
+            }),
+        )
+        .await?;
+
+    // Assert
+    expect_that!(created["agent_state"], eq(&json!("blocked")));
     Ok(())
 }
 
@@ -1057,6 +1095,7 @@ async fn a_task_added_with_a_send_and_steps_has_the_steps_before_the_turn() -> R
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
 
     // Act
     let created = app
@@ -1094,6 +1133,7 @@ async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_th
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    app.accept_heap(&session, &heap).await?;
     let on = set_prepare(&app, &session, &heap, true).await?;
     anyhow::ensure!(on.status == StatusCode::OK, "prepare failed: {}", on.body);
 
@@ -1118,5 +1158,92 @@ async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_th
             "turn_opened".to_owned()
         ])
     );
+    Ok(())
+}
+
+/// Two members of one team, `ada` and `bo`, sharing a heap with a note. Returns the app, both sessions, the heap and
+/// the note's key.
+async fn two_members() -> Result<(TestApp, String, String, String, String)> {
+    let app = TestApp::start().await?;
+    let (ada, _) = app.register_as("ada@example.test", "Ada Lee").await?;
+    let (bo, _) = app.register_as("bo@example.test", "Bo Kim").await?;
+    let (team, heap) = app.shared_heap(&ada).await?;
+    app.accept_heap(&ada, &heap).await?;
+    let me = app.send(Method::GET, "/api/v1/me", Some(&bo), None).await?;
+    let bo_id = me.body["user"]["id"].as_str().context("no user id")?.to_owned();
+    app.add_member(&team, &bo_id, Role::Member).await?;
+    let key = add(&app, &ada, &heap, "Fix the login").await?;
+    app.clock.advance(Duration::from_minutes(1));
+    Ok((app, ada, bo, heap, key))
+}
+
+async fn comment_on(app: &TestApp, session: &str, heap: &str, key: &str, body: &str) -> Result<()> {
+    let added = app
+        .send(
+            Method::POST,
+            &format!("{}/comments", item_path(app, heap, key).await?),
+            Some(session),
+            Some(json!({ "body": body })),
+        )
+        .await?;
+    anyhow::ensure!(added.status == StatusCode::CREATED, "comment failed: {}", added.body);
+    app.clock.advance(Duration::from_minutes(1));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_send_is_refused_when_someone_else_changed_the_item_since_it_was_read() -> Result<()> {
+    // Arrange
+    let (app, ada, bo, heap, key) = two_members().await?;
+    let read = get(&app, &ada, &heap, &key).await?;
+    let old = read["changed_at"].clone();
+    comment_on(&app, &bo, &heap, &key, "Check the cookie too.").await?;
+    comment_on(&app, &bo, &heap, &key, "And the redirect.").await?;
+    let now = get(&app, &ada, &heap, &key).await?["changed_at"].clone();
+
+    // Act
+    let refused = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": old })).await?;
+    let again = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": now })).await?;
+
+    // Assert
+    expect_that!(old.is_i64(), eq(true));
+    expect_that!(refused.status, eq(StatusCode::CONFLICT));
+    expect_that!(refused.body["code"], eq(&json!("item_changed")));
+    expect_that!(
+        refused.body["title"],
+        eq(&json!(
+            "Bo Kim commented on \"Fix the login\" since you read it, and 1 more change"
+        ))
+    );
+    expect_that!(refused.body["field"], eq(&json!("changed_at")));
+    expect_that!(
+        refused.body["hint"],
+        eq(&json!(now.as_i64().context("changed_at")?.to_string()))
+    );
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_senders_own_changes_and_a_send_without_changed_at_do_not_refuse() -> Result<()> {
+    // Arrange
+    let (app, ada, bo, heap, key) = two_members().await?;
+    let other = add(&app, &ada, &heap, "Another").await?;
+    app.clock.advance(Duration::from_minutes(1));
+    let old = get(&app, &ada, &heap, &key).await?["changed_at"].clone();
+    comment_on(&app, &ada, &heap, &key, "Mine.").await?;
+    let old_other = get(&app, &ada, &heap, &other).await?["changed_at"].clone();
+    comment_on(&app, &bo, &heap, &other, "Theirs.").await?;
+
+    // Act
+    let own = send(&app, &ada, &heap, &key, json!({ "reach": "one", "changed_at": old })).await?;
+    let without = send(&app, &ada, &heap, &other, json!({ "reach": "one" })).await?;
+
+    // Assert
+    expect_that!(old_other.is_i64(), eq(true));
+    expect_that!(own.status, eq(StatusCode::CREATED));
+    expect_that!(without.status, eq(StatusCode::CREATED));
     Ok(())
 }

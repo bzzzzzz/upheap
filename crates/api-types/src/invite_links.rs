@@ -117,7 +117,7 @@ pub struct InvitationDto {
 #[serde(rename_all = "snake_case")]
 #[schema(as = InvitationAction)]
 pub enum InvitationActionDto {
-    /// Offered to a signed-in person outside the team while the link works and doesn't predate their removal.
+    /// Offered to a signed-in person outside the team while the link works.
     Join,
     /// Offered to someone signed out while the link works; sign in instead to join with an existing account.
     CreateAccount,
@@ -150,8 +150,6 @@ pub enum InviteViewerStatusDto {
     NotMember,
     /// In the team, as a member or an admin, whatever the link's state.
     Member,
-    /// Not in the team, and removed from it after the link was made, so the link won't admit them.
-    Removed,
 }
 
 /// What creating an account through an invite link answers: the new account, and the link's team as the new member

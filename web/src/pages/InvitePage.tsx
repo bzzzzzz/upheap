@@ -122,10 +122,6 @@ function Opened({
           </p>
           <p className="text-sm text-ink-soft">Ask the team for a new one.</p>
         </Notice>
-      ) : viewer?.status === "removed" ? (
-        <Notice moveFocus={moveFocus} heading={`You were removed from ${team}.`}>
-          <p className="text-sm text-ink-soft">This link can't add you back. Ask one of the team's admins.</p>
-        </Notice>
       ) : viewer && actions.includes("join") ? (
         <Confirm invitation={invitation} token={token} land={land} moveFocus={moveFocus} />
       ) : (
@@ -198,27 +194,29 @@ function Confirm({
         <Saving pending={join.isPending || join.isSuccess} />
         {`Join ${team}`}
       </button>
-      <p className="text-center text-sm text-ink-soft">
-        Not you?{" "}
-        <button
-          type="button"
-          disabled={signOut.isPending}
-          aria-busy={signOut.isPending || undefined}
-          // Signing out drops the whole cache under this page's live queries, so the page is loaded afresh, as the
-          // consent page does (`AuthorizeRoute`).
-          onClick={() =>
-            signOut.mutate(undefined, {
-              // Through the provider, if there is one, which sends the person back to sign-in, and from there to this page.
-              onSuccess: (signedOut) =>
-                leaveAfterSignOut(signedOut, `/invite/${token}`, () => window.location.replace(window.location.href)),
-            })
-          }
-          className="inline-flex items-center gap-2 font-semibold text-accent-ink underline disabled:not-aria-busy:opacity-40 pointer-coarse:min-h-11"
-        >
-          <Saving pending={signOut.isPending} />
-          Sign out
-        </button>
-      </p>
+      {me?.allowed_actions.includes("sign_out") && (
+        <p className="text-center text-sm text-ink-soft">
+          Not you?{" "}
+          <button
+            type="button"
+            disabled={signOut.isPending}
+            aria-busy={signOut.isPending || undefined}
+            // Signing out drops the whole cache under this page's live queries, so the page is loaded afresh, as the
+            // consent page does (`AuthorizeRoute`).
+            onClick={() =>
+              signOut.mutate(undefined, {
+                // Through the provider, if there is one, which sends the person back to sign-in, and from there to this page.
+                onSuccess: (signedOut) =>
+                  leaveAfterSignOut(signedOut, `/invite/${token}`, () => window.location.replace(window.location.href)),
+              })
+            }
+            className="inline-flex items-center gap-2 font-semibold text-accent-ink underline disabled:not-aria-busy:opacity-40 pointer-coarse:min-h-11"
+          >
+            <Saving pending={signOut.isPending} />
+            Sign out
+          </button>
+        </p>
+      )}
     </div>
   );
 }

@@ -6,7 +6,7 @@ use api_types::common::StateDto;
 use api_types::work::WorkQueueDto;
 use clap::Args;
 
-use super::{HeapsArgs, journey, missing_agents, resolve_heaps, waiting_text};
+use super::{HeapsArgs, agent_name, journey, missing_agents, resolve_heaps, waiting_text};
 use crate::commands::SharedArgs;
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
@@ -27,7 +27,8 @@ pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), Cli
     let client = app.client(app.server(&args.shared)?)?;
     let token = app.access_token(&client).await?;
     let heaps = resolve_heaps(&args.heaps, app, &client, &token).await?;
-    let query = [("heaps", heaps.join(","))];
+    let mut query = vec![("heaps", heaps.join(","))];
+    query.extend(agent_name(app).map(|name| ("agent", name)));
     let queue = client
         .get::<WorkQueueDto>(&["work", "queue"], &query, &token)
         .await

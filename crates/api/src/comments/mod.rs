@@ -28,7 +28,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         (status = 201, body = ItemDto),
         (status = 400, description = "`invalid_body`, such as an unknown field", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`heap_archived` or `too_many_comments`", body = Problem),
+        (status = 409, description = "`heap_archived` or `too_many_comments`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
         (status = 422, description = "A blank or too long `body` (`field` `body`)", body = Problem),
     ))]
 async fn add_comment(
