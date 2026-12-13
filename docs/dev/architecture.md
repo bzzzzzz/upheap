@@ -859,9 +859,12 @@ planned, so the rules below keep either side from silently overwriting the other
 
 1. **The outbox.** The audit insert in `crates/store` upserts the item's row in `jira_outbox` when the entry is about an
    item whose heap is linked, in the transaction of the change, so a change is never lost and a rolled-back one is
-   never sent. A new use case can't forget it, because every change is audited. The push reads rows oldest first and
-   deletes one only if its `changed_at` is unchanged, so a change made meanwhile stays for the next tick. The job's lease
-   is the only lock.
+   never sent. A new use case can't forget it, because every change is audited. A tag's name is also its items' label,
+   but a rename's entry is about the tag, so the rename marks the items that carry it, in its transaction. A move
+   from a linked heap into one that isn't linked has its entry in the unlinked heap, so the move marks the item itself,
+   with the heap it left, for the issue's last comment; any later mark clears that, so a move back says nothing. The
+   push reads rows oldest first and deletes one only if its `changed_at` is unchanged, so a change made meanwhile stays
+   for the next tick. The job's lease is the only lock.
 2. **The push writes only what differs** from what it just read from the issue, so an unchanged item makes no write.
    The description is the exception, compared by the hash of the Markdown last written (`jira_issue_links`).
 3. **What comes back is deliberate and small:** new comments, and edits to a description. Comments are copied once,

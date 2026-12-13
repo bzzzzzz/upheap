@@ -82,6 +82,8 @@ pub struct FakeIssue {
     pub fails_writes: bool,
     /// How many writes it answered `400`, `403` or `500`.
     pub refused: u32,
+    /// How long reading its comments takes, in milliseconds.
+    pub comments_delay_ms: u64,
 }
 
 impl FakeIssue {
@@ -170,6 +172,7 @@ impl Issues {
             forbids_writes: false,
             fails_writes: false,
             refused: 0,
+            comments_delay_ms: 0,
         };
         self.by_id.insert(id, issue.clone());
         issue
@@ -506,6 +509,10 @@ async fn list_comments(State(shared): Fake, Path(id): Path<String>) -> Response 
     if let Some(refused) = issue_calls_refused(&shared) {
         return refused;
     }
+    let delay = shared.issues().find(&id).map_or(0, |issue| issue.comments_delay_ms);
+    if delay > 0 {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
     let issues = shared.issues();
     let Some(issue) = issues.find(&id) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -743,6 +750,16 @@ impl FakeJira {
             .find(key)
             .with_context(|| format!("the fake has no issue {key}"))?;
         issues.push_comment(key, author, body);
+        Ok(())
+    }
+
+    /// Takes `delay` to read the comments of the issue with `key` from now on.
+    pub fn comments_after(&self, key: &str, delay: Duration) -> Result<()> {
+        let mut issues = self.shared.issues();
+        issues
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .comments_delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
         Ok(())
     }
 

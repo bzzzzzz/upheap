@@ -187,6 +187,14 @@ impl Services {
         };
         let entry = self.item_audit_entry(&target, principal, AuditAction::ItemMoved, &saved, diff, now);
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        // The entry above is in the target heap, which isn't linked, so it marks nothing: the push is told here, after
+        // the entries because marking for an entry clears this mark, to say the item left.
+        if store::jira_links::find_issue_link(&txn, item_id).await?.is_some()
+            && store::jira_links::find_heap_link(&txn, from_heap).await?.is_some()
+            && store::jira_links::find_heap_link(&txn, to_heap).await?.is_none()
+        {
+            store::jira_outbox::mark_moved_out(&txn, item_id, from_heap, now).await?;
+        }
         let children = ItemChildren::read_locking(&txn, saved.id).await?;
         let view = build_item_view(&txn, &target, &target_access.membership, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;

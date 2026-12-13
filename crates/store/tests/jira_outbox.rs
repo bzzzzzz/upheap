@@ -9,11 +9,12 @@ use domain::audit::{AuditAction, EntityType};
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Item, Kind, Need, NewItem, Title};
+use domain::tag::{NewTag, Tag, TagColor, TagName, TagOwner};
 use domain::team::Team;
 use domain::text::Name;
 use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
+use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, UserId, Version};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use store::audit::{NewAuditEntry, insert_audit_entries, insert_audit_entry};
@@ -229,6 +230,45 @@ async fn marking_again_resets_the_attempts() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_normal_mark_clears_the_heap_the_item_moved_out_of() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let item = insert_item(&world, &world.linked, "a1a1a").await?;
+    store::jira_outbox::mark_moved_out(&world.db, item.id, world.linked.id, at(10)?).await?;
+    let moved_out = |world: &World| {
+        let db = world.db.clone();
+        async move { store::jira_outbox::list_pending(&db, 5, 50, &[]).await }
+    };
+    expect_that!(
+        moved_out(&world)
+            .await?
+            .iter()
+            .map(|row| row.moved_out_of)
+            .collect::<Vec<_>>(),
+        elements_are![eq(&Some(world.linked.id))]
+    );
+
+    // Act
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *item.id.as_uuid()), 40)?,
+    )
+    .await?;
+
+    // Assert
+    expect_that!(
+        moved_out(&world)
+            .await?
+            .iter()
+            .map(|row| row.moved_out_of)
+            .collect::<Vec<_>>(),
+        elements_are![eq(&None)]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_unlinked_heap_marks_nothing_and_linking_again_revives_the_row() -> Result<()> {
     // Arrange
     let world = world().await?;
@@ -349,5 +389,56 @@ async fn a_row_that_changed_since_it_was_read_is_not_deleted() -> Result<()> {
 
     // Assert
     expect_that!(pending(&world).await?, is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_tags_items_in_linked_heaps_are_marked_and_no_others() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let tag = Tag::new(
+        TagId::from_uuid(Uuid::now_v7()),
+        TagOwner::Team(world.team),
+        NewTag {
+            name: TagName::parse("ops")?,
+            description: None,
+            color: None,
+        },
+        TagColor::Blue,
+        at(0)?,
+    );
+    store::tags::insert_tag(&world.db, &tag).await?;
+    let tagged = |item: Item| Item {
+        tags: BTreeSet::from([tag.id]),
+        ..item
+    };
+    let carried = tagged(insert_item(&world, &world.linked, "a1a1a").await?);
+    store::items::update_item(&world.db, &carried, Version::INITIAL, at(1)?).await?;
+    insert_item(&world, &world.linked, "b2b2b").await?;
+    let elsewhere = tagged(insert_item(&world, &world.unlinked, "c3c3c").await?);
+    store::items::update_item(&world.db, &elsewhere, Version::INITIAL, at(1)?).await?;
+    let removed = tagged(insert_item(&world, &world.linked, "d4d4d").await?);
+    let removed = store::items::update_item(&world.db, &removed, Version::INITIAL, at(1)?)
+        .await?
+        .context("tagged")?;
+    let version = removed.version;
+    store::items::update_item(
+        &world.db,
+        &Item {
+            tags: BTreeSet::new(),
+            ..removed
+        },
+        version,
+        at(2)?,
+    )
+    .await?
+    .context("untagged")?;
+
+    // Act
+    store::jira_outbox::mark_tag_items(&world.db, tag.id, at(10)?).await?;
+
+    // Assert
+    expect_that!(pending(&world).await?, eq(&vec![(carried.id, 10, 0)]));
     Ok(())
 }

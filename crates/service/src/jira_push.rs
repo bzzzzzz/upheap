@@ -71,6 +71,8 @@ const MAX_SUMMARY_CHARS: usize = 255;
 const SKIPPABLE_FIELDS: [&str; 3] = ["priority", "duedate", "labels"];
 /// The heading of the section the sync generates at the end of a description.
 const SECTION_HEADING: &str = "Synced from Upheap";
+/// The last comment on the issue of an item that moved out of a linked heap into one that isn't.
+const MOVED_OUT: &str = "Moved out of the synced heap in Upheap";
 
 /// What one pass did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -377,6 +379,9 @@ impl Pass<'_> {
             .ok_or_else(|| StoreError::corrupt("jira_outbox", &row.item_id.to_string(), "the row has no item"))?;
         let Some(link) = self.link_of(item.heap_id).await? else {
             // The heap was unlinked, or the item moved to one that isn't.
+            if let Some(from) = row.moved_out_of {
+                return self.comment_moved_out(&item, from, row).await;
+            }
             store::jira_outbox::delete_if_unchanged(&self.services.db, item.id, row.changed_at).await?;
             return Ok(Flow::Continue);
         };
@@ -417,14 +422,22 @@ impl Pass<'_> {
                 self.summary.left += 1;
                 Ok(Flow::Continue)
             }
-            Err(ItemError::OutOfTime | ItemError::Cancelled) => Ok(Flow::Stop),
-            Err(ItemError::Store(error)) => Err(error.into()),
-            Err(error) => {
+            Err(error) => self.fail_row(&item, &link, error).await,
+        }
+    }
+
+    /// What follows from `error`, an item's failed push to the issue of `link`: it is stored, and it ends the pass
+    /// when it is the account's or Jira's.
+    async fn fail_row(&mut self, item: &Item, link: &HeapLink, error: ItemError) -> Result<Flow, PushError> {
+        match error {
+            ItemError::OutOfTime | ItemError::Cancelled => Ok(Flow::Stop),
+            ItemError::Store(error) => Err(error.into()),
+            error => {
                 let stops = matches!(&error, ItemError::Jira { error, .. } if stops_the_pass(error));
                 // A `5xx` to a write counts, or a row whose write always fails would head every pass for ever.
                 let counts =
                     !stops || matches!(&error, ItemError::Jira { error, write: true } if error.is_server_error());
-                self.record_failure(&item, &link, &error, counts).await?;
+                self.record_failure(item, link, &error, counts).await?;
                 match error {
                     ItemError::Jira { error, .. } if stops => Err(PushError::Jira(error)),
                     _ => {
@@ -434,6 +447,27 @@ impl Pass<'_> {
                 }
             }
         }
+    }
+
+    /// Adds the last comment to the issue of `item`, which moved out of the linked heap `from` into one that isn't
+    /// linked, and drops the row. With the old heap unlinked since, or no issue, there is nothing to say.
+    async fn comment_moved_out(&mut self, item: &Item, from: HeapId, row: &OutboxRow) -> Result<Flow, PushError> {
+        let issue = store::jira_links::find_issue_link(&self.services.db, item.id).await?;
+        let from_link = self.link_of(from).await?.map(|met| met.link.clone());
+        if let (Some(issue), Some(link)) = (issue, from_link) {
+            let client = &self.settings.client;
+            let sent = async {
+                self.in_time()?;
+                self.write(client.add_comment(&issue.issue_id, jira::markdown_to_adf(MOVED_OUT)))
+                    .await
+            }
+            .await;
+            if let Err(error) = sent {
+                return self.fail_row(item, &link, error).await;
+            }
+        }
+        store::jira_outbox::delete_if_unchanged(&self.services.db, item.id, row.changed_at).await?;
+        Ok(Flow::Continue)
     }
 
     fn met(&mut self, heap_id: HeapId, change: impl FnOnce(&mut PassLink)) {
@@ -457,7 +491,7 @@ impl Pass<'_> {
             store::jira_outbox::record_attempt(db, item.id).await?;
         }
         store::jira_links::record_link_error(db, link.heap_id, &message).await?;
-        self.met(item.heap_id, |met| met.errored = true);
+        self.met(link.heap_id, |met| met.errored = true);
         Ok(())
     }
 
