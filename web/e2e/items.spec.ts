@@ -1079,20 +1079,22 @@ test("selected items are closed as won't do at once, after asking", async ({ pag
   await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
 });
 
-test("selected items are started and paused at once, and stay selected", async ({ page }) => {
+test("selected items are started and paused at once, and select mode ends", async ({ page }) => {
   await addHeaps(page, ["Garden"]);
   for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
 
   await bulkButton(page, "Start").click();
   await expect(toastWith(page, "Started 2 items.")).toBeVisible();
-  await expect(bulkButton(page, "Pause")).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "2 selected" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Leave select mode" })).toHaveCount(0);
 
+  await selectItems(page, ["Water the plants", "Pull the weeds"]);
+  await expect(bulkButton(page, "Pause")).toBeVisible();
   await bulkButton(page, "Pause").click();
   await expect(toastWith(page, "Paused 2 items.")).toBeVisible();
-  await expect(bulkButton(page, "Start")).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "2 selected" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Leave select mode" })).toHaveCount(0);
 });
 
 test("a blocked item starts with the others, without a question", async ({ page, heapPath }) => {
@@ -1141,7 +1143,7 @@ test("an item the server refuses is listed and stays selected", async ({ page, h
   await expect(page.getByRole("checkbox", { name: /^Pull the weeds/ })).toBeChecked();
 });
 
-test("selected items are sent to an agent at once", async ({ page }) => {
+test("selected items are sent to an agent at once, and select mode ends", async ({ page }) => {
   await addHeaps(page, ["Garden"]);
   for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
@@ -1153,7 +1155,10 @@ test("selected items are sent to an agent at once", async ({ page }) => {
   await form.getByRole("button", { name: "Send", exact: true }).click();
   await expect(toastWith(page, "Sent 2 items to an agent.")).toBeVisible();
   await expect(form).toHaveCount(0);
-  await expect(page.getByRole("status").filter({ hasText: "2 selected" })).toBeVisible();
+  // On a phone too: the bars of select mode are gone and the list is back.
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Leave select mode" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Water the plants/ })).toBeVisible();
 });
 
 test("closing the selection's send form keeps its line and choice, and Cancel and Send drop them", async ({ page }) => {
@@ -1196,6 +1201,7 @@ test("closing the selection's send form keeps its line and choice, and Cancel an
   await form.getByRole("button", { name: "Send", exact: true }).click();
   await expect(toastWith(page, "Sent 2 items to an agent.")).toBeVisible();
   await expect(form).toHaveCount(0);
+  await selectItems(page, ["Water the plants", "Pull the weeds"]);
   await openForm();
   await expectEmpty();
 });
@@ -1220,7 +1226,7 @@ test("Start on a selection where an agent has an item asks first, and confirming
   await expect(question).toContainText("An agent has 1 of them. This takes them back.");
   await question.getByRole("button", { name: "Start 2", exact: true }).click();
   await expect(toastWith(page, "Started 2 items.")).toBeVisible();
-  await expect(bulkButton(page, "Pause")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
 });
 
 test("selecting from an open item leaves on the list, not on the item, after a move", async ({ page }) => {

@@ -129,8 +129,8 @@ function SendToAgentForm({
 
 /**
  * Done, Won't do, Start / Pause and Send to an agent… on the selection (ux.md, The list §19). Each goes item by item
- * through the single-item endpoint of the item's own heap, `heapOf(item)`; an item the server refuses is listed with its
- * reason and stays selected. `chosen` are the selected rows in the list's order. `begin` starts an action from the
+ * through the single-item endpoint of the item's own heap, `heapOf(item)`. When every item changed, `onDone` ends select
+ * mode; an item the server refuses is listed with its reason and stays selected. `chosen` are the selected rows in the list's order. `begin` starts an action from the
  * button that was pressed, which gets the focus back when a question or the send form is cancelled; `overlays` holds
  * the questions, the send form and the panel of refused items, and is rendered once. Closing the send form keeps its
  * how-far choice and line for the next open (ux.md, Rules §1); Cancel and a finished Send clear them.
@@ -196,7 +196,7 @@ export function useBulkActions({
     if (refused.length === 0) {
       toast({ message: REPORT[action](plural(items.length)) });
       setSending(false);
-      if (action === "done" || action === "wont_do") onDone();
+      onDone();
       return;
     }
     const changed = items.length - refused.length;

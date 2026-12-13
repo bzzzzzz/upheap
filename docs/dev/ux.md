@@ -497,8 +497,8 @@ lists across heaps don't have it. The pinned groups follow it.
 19. **Selecting and acting on several items** works on a heap's own list only: not on All items, not on Closed, and the
     reminders to come aren't selectable. **Select** shows when the heap isn't archived and its team has another heap
     that isn't. On a tablet or wide screen it is in the toolbar; on a phone it is in the top bar, with no item open.
-    Select mode is a history entry, so Back leaves it, as do closing it, Escape, and Done, Won't do or a move that
-    took every item; changing a filter or the sort doesn't. Entering it closes an open item for good, so leaving
+    Select mode is a history entry, so Back leaves it, as do closing it, Escape, and any bulk action that changed
+    every selected item; changing a filter or the sort doesn't. Entering it closes an open item for good, so leaving
     lands on the list, and starts with nothing selected.
     In select mode a row's first slot holds a checkbox, Done and the robot are hidden, swipes are off, and the row is
     a checkbox: a click, a tap or Space toggles it, Shift-click selects a range, and the keys can extend the
@@ -523,11 +523,12 @@ lists across heaps don't have it. The pinned groups follow it.
     Send to an agent… opens a popover under the button (a sheet on a phone) with how far (one step or all the way),
     an optional line for the agent, Send and Cancel. Send is off while it runs. Closing the popover or the sheet keeps
     the choice and the line for the next open; Cancel and Send drop them, as does leaving select mode.
-    When every item changed, a toast says so; after Done and Won't do select mode ends and the rows are gone, and
-    after the others the selection stays. There is no Undo. When some were refused (changed by someone else
-    meanwhile, closed, or not allowed), a panel under the button, in the send form's place for Send, says how many of
-    how many changed, then a line for each refused one with its title and the reason; closing it keeps select mode
-    with only the refused rows selected. A failed request, on the network or not, counts as that item's refusal.
+    When every item changed, a toast says so and select mode ends, on every layout: after Done and Won't do the rows
+    are gone, and after Start, Pause and Send they stay in the list, no longer selected, with the send form closed.
+    The action is done, so the list comes back rather than leaving the phone's bars over it. There is no Undo. When
+    some were refused (changed by someone else meanwhile, closed, or not allowed), a panel under the button, in the
+    send form's place for Send, says how many of how many changed, then a line for each refused one with its title
+    and the reason; closing it keeps select mode with only the refused rows selected. A failed request, on the network or not, counts as that item's refusal.
     Move to… opens the item's Move picker (The item §6) for the selection, with its own team's heaps only. A heap that
     holds every selected item is the one marked and disabled; any other can be picked, and the selected items already
     in it stay where they are, so a merged list's child rows can move up into this heap. Picking a heap asks first,
