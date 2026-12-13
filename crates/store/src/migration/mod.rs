@@ -89,6 +89,7 @@ mod m20270123_000083_jira_links;
 mod m20270124_000084_jira_fields;
 mod m20270125_000085_jira_comments;
 mod m20270126_000086_jira_description_hashes;
+mod m20270127_000087_jira_poll_tried_at;
 
 pub struct Migrator;
 
@@ -182,6 +183,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270124_000084_jira_fields::Migration),
             Box::new(m20270125_000085_jira_comments::Migration),
             Box::new(m20270126_000086_jira_description_hashes::Migration),
+            Box::new(m20270127_000087_jira_poll_tried_at::Migration),
         ]
     }
 }

@@ -39,6 +39,8 @@ pub struct HeapLink {
     /// How far the polls of the epic got: Jira changes before it, less the polls' overlap, are read. `None` before
     /// the first poll.
     pub polled_at: Option<Timestamp>,
+    /// When a poll that did something last started on the link, whatever came of it; `None` before the first.
+    pub poll_tried_at: Option<Timestamp>,
     /// When the link was made.
     pub created_at: Timestamp,
 }
@@ -80,6 +82,7 @@ fn to_link(row: jira_heap_links::Model) -> Result<HeapLink, StoreError> {
         linked_by: UserId::from_uuid(read.uuid(&row.linked_by)?),
         last_pass_at: read.optional_timestamp(row.last_pass_at)?,
         polled_at: read.optional_timestamp(row.polled_at)?,
+        poll_tried_at: read.optional_timestamp(row.poll_tried_at)?,
         created_at: read.timestamp(row.created_at)?,
         epic_key: row.epic_key,
         epic_id: row.epic_id,
@@ -160,6 +163,7 @@ pub async fn upsert_heap_link(
         last_error: Set(None),
         unlinked_at: Set(None),
         polled_at: Set(None),
+        poll_tried_at: Set(None),
         created_at: Set(now.as_millis()),
         updated_at: Set(now.as_millis()),
     };
@@ -230,6 +234,20 @@ pub async fn record_link_pass(db: &impl ConnectionTrait, heap_id: HeapId, now: T
 pub async fn record_link_poll(db: &impl ConnectionTrait, heap_id: HeapId, at: Timestamp) -> Result<(), StoreError> {
     jira_heap_links::Entity::update_many()
         .col_expr(jira_heap_links::Column::PolledAt, at.as_millis().into())
+        .filter(jira_heap_links::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Records that a poll of the link of `heap_id` that did something started at `now`.
+pub async fn record_link_poll_tried(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    jira_heap_links::Entity::update_many()
+        .col_expr(jira_heap_links::Column::PollTriedAt, now.as_millis().into())
         .filter(jira_heap_links::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .exec(db)
         .await?;
