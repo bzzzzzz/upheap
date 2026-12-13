@@ -1,5 +1,6 @@
 //! The items whose Jira issues are to be brought up to date: one row per item, made or touched when the item
-//! changes in a linked heap.
+//! changes in a linked heap, or moves out of one into a heap that isn't linked (which the row says, for the last
+//! comment on its issue).
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +28,8 @@ pub struct OutboxRow {
     pub changed_at: Timestamp,
     /// How many pushes of it failed since it last changed.
     pub attempts: u32,
+    /// The linked heap the item moved out of since its last push, whose issue gets the last comment.
+    pub moved_out_of: Option<HeapId>,
 }
 
 /// Marks every item that `entries` are about and that is in a linked heap: each gets a row with `changed_at` the
@@ -65,6 +68,7 @@ pub(crate) async fn mark_for_entries(db: &impl ConnectionTrait, entries: &[NewAu
             item_id: Set(id_to_db(&item)),
             changed_at: Set(at.as_millis()),
             attempts: Set(0),
+            moved_out_of: Set(None),
         })
         .collect();
     upsert_rows(db, rows).await
@@ -78,6 +82,7 @@ pub async fn mark_items(db: &impl ConnectionTrait, item_ids: &[ItemId], at: Time
             item_id: Set(id_to_db(item.as_uuid())),
             changed_at: Set(at.as_millis()),
             attempts: Set(0),
+            moved_out_of: Set(None),
         })
         .collect();
     upsert_rows(db, rows).await
@@ -134,11 +139,32 @@ pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timest
     mark_items(db, &item_ids, at).await
 }
 
+/// Marks `item_id` as changed at `at`, with no failed attempts, and as having moved out of the linked heap
+/// `from_heap`. Any other mark of the item clears it.
+pub async fn mark_moved_out(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    from_heap: HeapId,
+    at: Timestamp,
+) -> Result<(), StoreError> {
+    let row = jira_outbox::ActiveModel {
+        item_id: Set(id_to_db(item_id.as_uuid())),
+        changed_at: Set(at.as_millis()),
+        attempts: Set(0),
+        moved_out_of: Set(Some(id_to_db(from_heap.as_uuid()))),
+    };
+    upsert_rows(db, vec![row]).await
+}
+
 async fn upsert_rows(db: &impl ConnectionTrait, rows: Vec<jira_outbox::ActiveModel>) -> Result<(), StoreError> {
-    // Well under the bind-parameter limits of SQLite and MySQL at 3 columns a row.
+    // Well under the bind-parameter limits of SQLite and MySQL at 4 columns a row.
     const CHUNK: usize = 500;
     let on_conflict = OnConflict::column(jira_outbox::Column::ItemId)
-        .update_columns([jira_outbox::Column::ChangedAt, jira_outbox::Column::Attempts])
+        .update_columns([
+            jira_outbox::Column::ChangedAt,
+            jira_outbox::Column::Attempts,
+            jira_outbox::Column::MovedOutOf,
+        ])
         .to_owned();
     for chunk in rows.chunks(CHUNK) {
         jira_outbox::Entity::insert_many(chunk.iter().cloned())
@@ -216,6 +242,11 @@ pub async fn list_pending(
                 item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
                 changed_at: read.timestamp(row.changed_at)?,
                 attempts: u32::try_from(row.attempts).map_err(|_| read.corrupt("negative attempts".to_owned()))?,
+                moved_out_of: row
+                    .moved_out_of
+                    .as_deref()
+                    .map(|id| read.uuid(id).map(HeapId::from_uuid))
+                    .transpose()?,
             })
         })
         .collect()

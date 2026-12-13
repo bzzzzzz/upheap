@@ -1747,6 +1747,200 @@ async fn a_jira_comment_on_an_issue_whose_item_moved_to_another_heap_is_skipped(
     Ok(())
 }
 
+/// Moves the item `key`, now in the heap `from`, to the heap `to`.
+async fn move_to(w: &World, key: &str, from: &str, to: &str) -> Result<()> {
+    let from_url = w.app.heap_url(from).await?;
+    let path = format!("{from_url}/items/{key}");
+    let item = w.app.send(Method::GET, &path, Some(&w.session), None).await?;
+    let moved = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{path}/move"),
+            Some(&w.session),
+            Some(json!({ "heap_id": to })),
+            &[common::CSRF, ("if-match", &item.body["version"].to_string())],
+        )
+        .await?;
+    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    Ok(())
+}
+
+const MOVED_OUT: &str = "Moved out of the synced heap in Upheap";
+
+#[gtest]
+#[tokio::test]
+async fn an_item_moved_to_an_unlinked_heap_gets_one_last_comment_and_stops_syncing() -> Result<()> {
+    // Arrange: a synced item, and two heaps of the team that aren't linked.
+    let w = world().await?;
+    let key = w.add_item("Leaving", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Leaving")?.key;
+    let unlinked = w.app.child_heap(&w.session, &w.heap_id, "Unlinked").await?;
+    let third = w.app.child_heap(&w.session, &w.heap_id, "Third").await?;
+
+    // Act
+    move_to(&w, &key, &w.heap_id, &unlinked).await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(jira_comments(&w, &issue_key)?, elements_are![eq(MOVED_OUT)]);
+    expect_that!(w.jira.issue(&issue_key)?.edits.len(), eq(0));
+
+    // Act: it is edited and moved again, in heaps that aren't linked.
+    let writes = w.jira.writes();
+    let url = w.app.heap_url(&unlinked).await?;
+    let path = format!("{url}/items/{key}");
+    let item = w.app.send(Method::GET, &path, Some(&w.session), None).await?;
+    let edited = w
+        .app
+        .patch(&w.session, &path, &item.body["version"], json!({ "title": "Gone" }))
+        .await?;
+    anyhow::ensure!(edited.status == StatusCode::OK, "edit failed: {}", edited.body);
+    move_to(&w, &key, &unlinked, &third).await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(jira_comments(&w, &issue_key)?, elements_are![eq(MOVED_OUT)]);
+    expect_that!(w.jira.writes(), eq(writes));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_moved_to_a_heap_linked_to_another_epic_moves_under_that_epic_without_a_comment() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.add_item("Reparented", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue = issue_of(&w, "Reparented")?;
+    let second_epic = w.jira.add_epic("The second epic");
+    let second = w.app.child_heap(&w.session, &w.heap_id, "Second").await?;
+    let linked = w
+        .app
+        .send(
+            Method::PUT,
+            &format!("{}/jira", w.app.heap_url(&second).await?),
+            Some(&w.session),
+            Some(json!({ "epic_key": second_epic })),
+        )
+        .await?;
+    anyhow::ensure!(linked.status == StatusCode::OK, "link failed: {}", linked.body);
+
+    // Act
+    move_to(&w, &key, &w.heap_id, &second).await?;
+    w.tick().await?;
+
+    // Assert
+    let after = w.jira.issue(&issue.key)?;
+    expect_that!(after.comments, is_empty());
+    expect_that!(after.parent, some(eq(&w.jira.id_of(&second_epic)?)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn editing_an_item_of_an_unlinked_heap_adds_no_comment() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.add_item("Left behind", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Left behind")?.key;
+    w.unlink().await?;
+
+    // Act
+    w.edit_item(&key, json!({ "title": "Edited after unlinking" })).await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(jira_comments(&w, &issue_key)?, is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_moved_back_into_the_linked_heap_syncs_the_same_issue_and_comments_again_on_the_next_move_out()
+-> Result<()> {
+    // Arrange: an item that left, and its comment.
+    let w = world().await?;
+    let key = w.add_item("Back and forth", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Back and forth")?.key;
+    let unlinked = w.app.child_heap(&w.session, &w.heap_id, "Unlinked").await?;
+    move_to(&w, &key, &w.heap_id, &unlinked).await?;
+    w.tick().await?;
+    expect_that!(jira_comments(&w, &issue_key)?.len(), eq(1));
+
+    // Act: back in, edited.
+    move_to(&w, &key, &unlinked, &w.heap_id).await?;
+    w.edit_item(&key, json!({ "title": "Back again" })).await?;
+    w.tick().await?;
+
+    // Assert
+    let issue = w.jira.issue(&issue_key)?;
+    expect_that!(issue.summary, eq("Back again"));
+    expect_that!(w.jira.issue_count(), eq(1));
+    expect_that!(jira_comments(&w, &issue_key)?.len(), eq(1));
+
+    // Act: out again.
+    move_to(&w, &key, &w.heap_id, &unlinked).await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(
+        jira_comments(&w, &issue_key)?,
+        elements_are![eq(MOVED_OUT), eq(MOVED_OUT)]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_moved_out_and_back_before_a_tick_gets_no_comment() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.add_item("Round trip", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Round trip")?.key;
+    let unlinked = w.app.child_heap(&w.session, &w.heap_id, "Unlinked").await?;
+
+    // Act
+    move_to(&w, &key, &w.heap_id, &unlinked).await?;
+    move_to(&w, &key, &unlinked, &w.heap_id).await?;
+    w.tick().await?;
+
+    // Assert
+    expect_that!(jira_comments(&w, &issue_key)?, is_empty());
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_failed_last_comment_is_recorded_on_the_old_heaps_link() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.add_item("Deleted", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Deleted")?.key;
+    let unlinked = w.app.child_heap(&w.session, &w.heap_id, "Unlinked").await?;
+    move_to(&w, &key, &w.heap_id, &unlinked).await?;
+    w.jira.delete_issue(&issue_key)?;
+
+    // Act
+    w.tick().await?;
+
+    // Assert
+    let error = w.heap().await?["jira_link"]["last_error"].clone();
+    expect_that!(error.as_str(), some(contains_substring(issue_key.as_str())));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_jira_comment_on_a_full_item_is_skipped_and_noted_on_the_link() -> Result<()> {
