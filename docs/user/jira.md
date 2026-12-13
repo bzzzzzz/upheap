@@ -67,7 +67,8 @@ the next tick. An item that is closed and has no issue yet isn't made in Jira, w
 is never deleted, and an issue you or a colleague add under the epic is left alone.
 
 Labels are set to match the item's tags exactly: a label a colleague adds in Jira is removed the next time the item
-is pushed. A project whose screen lacks the priority, due date or labels field, or has no priority of that name, still
+is pushed. Renaming a tag, the heap's or the team's, relabels the issues of every item that carries it on the next
+push. A project whose screen lacks the priority, due date or labels field, or has no priority of that name, still
 gets the item with its other fields; the link's last error says which field Jira wouldn't take and why, as
 `<issue>: Jira won't take priority: <Jira's message>`, and the next push of the item tries again.
 
