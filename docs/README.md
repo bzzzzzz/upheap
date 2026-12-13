@@ -23,7 +23,7 @@ Upheap. Everything beside it is permanent.
 
 | Design | What it is |
 | --- | --- |
-| [notifications.md](dev/work/notifications.md) | Mail about a reminder on its date and about what starts waiting for the person, where they asked for it, sent by a job of the tick |
+| [notifications.md](dev/work/notifications.md) | Notifying a person, by mail and under the bell, about a reminder on its date and about what starts waiting for them, where they asked for it, sent by a job of the tick |
 
 The web app's mockups live outside the repository, as Upheap documents on the items they belong to, and are approved
 there. Once one is approved, ux.md or the design doc records what was agreed.

@@ -1,8 +1,9 @@
 # Notifications: design
 
 How Upheap reaches a person who isn't looking at it: a notification about a reminder on its date, and about what
-starts waiting for them on an item they marked. Mail is the first channel. The design is agreed. The promises it
-makes to a user are in [product.md](../product.md), under Notifications.
+starts waiting for them on an item they marked. It goes by mail, and to the list under the bell in the app; on a
+server without mail, under the bell only. The design is agreed. The promises it makes to a user are in
+[product.md](../product.md), under Notifications.
 
 ## Constraints
 
@@ -18,7 +19,8 @@ makes to a user are in [product.md](../product.md), under Notifications.
 6. Nothing stores a person's timezone ([decisions.md](../decisions.md) §2).
 7. There are no assignees: what waits in a team's heap waits for every member who can see it.
 8. The app already has a list called Notifications, under the bell ([ux.md](../ux.md#notifications)). Its one kind
-   is an admin adding the person to a team. It is fetched while the app is open and never sent.
+   is an admin adding the person to a team. It is fetched while the app is open and never pushed, so it reaches
+   only someone who has the app open.
 
 ## 1. Value
 
@@ -48,7 +50,7 @@ notifies when something starts waiting for the person, and a notification says w
 rest:
 
 1. What merely changed is never notified: an edit, a comment, a move in the ranking, an agent's progress.
-2. On a server with no channel set up nothing is sent, and nothing offers to.
+2. Every notification shows under the bell. On a server without mail that is all it does, and the switch says so.
 3. The person asks to be notified, not to be mailed. Which channels carry it is the server's, so one added later
    needs nothing asked again.
 
@@ -75,8 +77,8 @@ Not core: a page listing every item a person asked about, and turning one off wi
   team's heap each member has their own.
 - **Notification:** one thing to tell one person about one item, with its reason: its date came, a question or
   request was put on it, its agent's turn is stuck, or its blocker is gone. Pending, then sent or dropped.
-- **Channel:** a way a notification reaches the person. Mail is the only one. A notification goes out on every
-  channel the server has.
+- **Channel:** a way a notification reaches the person. There are two: the list under the bell, which every server
+  has, and mail, on a server with mail set up. A notification goes out on every channel the server has.
 - **Tick:** one run of the server's timed work (constraint 5). Sending pending notifications is a new job of it,
   beside the Jira sync.
 
@@ -93,22 +95,27 @@ Not core: a page listing every item a person asked about, and turning one off wi
    review request and a proposal to close, a stuck turn, a gone blocker), a notification is pending for every
    person who can see the item and has Notify me on it, except the person who caused it.
 5. **One per reason.** A question notifies once. Nothing repeats or nags.
-6. **Sent by the tick, together.** The next tick sends every pending notification whose time has come. All of one
-   person's go in one mail.
+6. **Sent by the tick, together.** The next tick sends every pending notification whose time has come: each one
+   becomes a row under the bell, and all of one person's go in one mail.
 7. **Dropped when moot.** A pending notification is dropped when its reason is gone before it is sent: the
    question was answered, the item closed, Notify me turned off, or the person can no longer see the item.
-8. **Failure.** A send that fails stays pending and is tried again by later ticks, for a day. Then it is dropped
-   and logged. The item waits in Upheap either way.
+8. **Failure.** A mail that fails stays pending and is tried again by later ticks, for a day. Then it is dropped
+   and logged. Its row under the bell is there from the first tick either way, and the item waits in Upheap.
 9. **Late.** A tick that comes late, after the server was down or asleep, sends what is still pending. A date's
    notification names the date.
 10. **Once.** Two ticks at the same moment, on one instance or two, send each notification once.
 11. **Two sources, one tick.** As built: a self-run server sets the tick's interval and runs it on its own timer; a
     server that sleeps between requests has a scheduler call the endpoint. Notifications ask a tick of a minute or
     so; without any tick nothing is sent, and the operator's pages say so.
-12. **No channel, no notifications.** On a server without mail Notify me can't be set, and nothing is recorded as
-    pending.
+12. **Without mail, the bell only.** On a server without mail Notify me can be set all the same, and its
+    notifications show under the bell only. Mail set up later carries the ones pending from then on; nothing already
+    under the bell is mailed.
 13. **The mail** is plain text: for each notification its reason, the item's title, its heap, a question's short
     text, and the link. It ends by saying why the person got it and where to turn it off.
+14. **Under the bell** a notification is a row like the team one: its reason, the item's title, its heap, when, a
+    link to the item, and Seen. It is acknowledged as the other rows are, and seeing it in the mail doesn't mark it
+    seen. A row whose reason is gone since (the question answered, the item closed) stays, and says so after the
+    time, as a team row does when the person left.
 
 ### Open for now
 
@@ -126,26 +133,30 @@ Not core: a page listing every item a person asked about, and turning one off wi
    before the tick. One mail, two questions (rules 6, 7).
 3. A team's heap, an item with Notify me on for A and B. B puts a request on it. A is notified, B isn't. A
    replies: nothing to B, since a reply is a change (rule 4, commitment 1).
-4. Mail is down for two hours on a reminder's morning: sent when it is back. Down for two days: dropped and logged,
-   and the reminder is in the list as it would have been (rule 8).
+4. Mail is down for two hours on a reminder's morning: the row is under the bell at once, and the mail is sent when
+   mail is back. Down for two days: the mail is dropped and logged; the row and the reminder are in the app as they
+   would have been (rule 8).
 5. A reminder with Notify me on, moved from the 5th to the 10th on the 4th: one mail, on the 10th. It is resolved
    on the 9th: none (rules 3, 7).
 6. A reminder added at noon for today, Notify me ticked: nothing sent, and it is in the list now (rule 3).
 7. An agent asks a question on a task nobody marked: nothing is sent, and it shows in Waiting for me (rule 4).
+8. A server without mail, a reminder with Notify me on for 3 March: on its morning a row shows under the bell,
+   and nothing is mailed (rule 12).
 
 ### Choices
 
-- **Mail first, behind a channel.** A browser notification needs the browser makers' push services and a service
-  worker; mail is already there, needs nothing outside the server, and reaches a phone. The switch says Notify me
-  so another channel can join without a second switch.
+- **Mail, and the bell.** A browser notification needs the browser makers' push services and a service worker;
+  mail is already there, needs nothing outside the server, and reaches a phone. The switch says Notify me so
+  another channel can join without a second switch.
 - **Every notification goes through the tick,** also the ones known at once. Sending inside the request would be
   faster by a minute, and would give two ways to send, no retry, no gathering into one mail, and a request that
   waits on SMTP.
 - **A job of the existing tick,** not a timer of its own: decision 62 already gives one place for timed work, on a
   self-run server and on one that sleeps.
-- **Mail, not the bell.** The bell's list is fetched only while the app is open, so it reaches nobody who isn't
-  looking, which is the whole point here. Whether a notification should also show under the bell is left out
-  for now.
+- **Under the bell too.** The bell reaches only someone who has the app open, so it doesn't interrupt; mail does
+  that. But the bell makes Notifications one list in the app, not two things that share a name, keeps a record of
+  what was sent, and lets Notify me work on a server without mail, where it shows the reminder on its morning
+  among what waits.
 - **A wish of the person's, not the Critical need.** The need says skipping the item does damage, and ranks it
   for everyone. Whether to interrupt is each person's call.
 - **The item only.** A switch on a heap, or a choice of kinds of event, would catch what an agent asks on an item
@@ -162,12 +173,13 @@ No choice here is costly enough to reverse to need an entry in decisions.md.
 | --- | --- | --- | --- |
 | Add dialog: Notify me, for a reminder | adding a reminder | Weekly | Core: the reminder is where it is asked for |
 | Item: Notify me | asking later, stopping | Sometimes | Core: the only way to stop, and to mark a task |
-| The mail | getting it | Daily at most | Core |
+| The mail | getting it | Daily at most | Core, on a server with mail |
+| A row under the bell | getting it in the app, seeing what was sent | Daily at most | Core: the only channel without mail |
 | CLI: the same switch | adding from a terminal or a script | Weekly | Enabler: reminders are often added there |
 | Operator: the tick's interval, or a scheduler calling its endpoint | setup | Once | Core: without a tick nothing is sent |
 | A page of everything I asked to be notified about | recovery | Sometimes | Nice to have: left out |
 
-On a server without mail the switch doesn't show, as the Email card doesn't.
+The switch shows on every server. Without mail, its line says the notification shows in the app only.
 
 ```
 ADD DIALOG · Reminder                     weekly · core
@@ -179,15 +191,17 @@ ADD DIALOG · Reminder                     weekly · core
 │ need, effort, impact, tags …         │
 │                       [Cancel] [Add] │
 └──────────────────────────────────────┘
-States: hidden without mail. A date of today or earlier: the box is off, with a line saying it's in the list now.
+States: a date of today or earlier: the box is off, with a line saying it's in the list now. Without mail, a line
+under the box says "in the app, under the bell".
 ```
 
 ```
 ITEM · fields                             sometimes · core
 │ Date: 3 March                        │
 │ Notify me: [off | on]                │  a line under it says when: "on the day" for a reminder to
-│ Tags …                               │  come, "when something waits for you" otherwise
-States: hidden without mail, on a closed item, and for someone who can't see the heap's items.
+│ Tags …                               │  come, "when something waits for you" otherwise; and,
+                                          without mail, "in the app, under the bell"
+States: hidden on a closed item, and for someone who can't see the heap's items.
 ```
 
 ```
@@ -205,13 +219,23 @@ Turn it off on the item.
 ```
 
 ```
+UNDER THE BELL · a row                    core
+● Reminder for 3 March: Renew the certificate
+  Home · 9:00 · [Open] [Seen]
+● Question: Which region should the bucket be in?
+  Move the backups · Ops · 02:14 · [Open] [Seen]
+States: unseen (amber dot) and seen (greyed, no buttons), as the team rows. Reason gone: "· Answered" or
+"· Closed" after the time.
+```
+
+```
 CLI
 upheap item add "Renew the certificate" --reminder 2027-03-03 --notify
 upheap item edit <item> --notify | --no-notify
 ```
 
 The item is a layout used many times a session, so its switch gets an approved mockup, an Upheap document on the
-item that builds it, before it is built.
+item that builds it, before it is built. The same mockup shows the new row under the bell.
 
 ## 6. Stages
 
@@ -219,11 +243,12 @@ item that builds it, before it is built.
 (constraint 5), with its lease (rule 10).
 
 1. **Notify me on an item, and the date's notification.** The wish, the pending notification, the mail, the
-   `notifications` tick job, in the API, and the operator's pages: `mail.md`, which today says the server never
-   mails about items, and how often the tick must run. Done when a reminder with Notify me on is mailed on its
-   morning, and scenarios 1, 4, 5 and 6 pass as tests. Covers rules 1 to 3, 5 to 9 and 11 to 13.
-2. **The web app:** the Add dialog's box and the item's switch, after the mockup. Done when the golden path works
-   in a browser.
+   bell's new kind of row, the `notifications` tick job, in the API, and the operator's pages: `mail.md`, which
+   today says the server never mails about items, and how often the tick must run. Done when a reminder with
+   Notify me on is mailed and listed under the bell on its morning, and scenarios 1, 4, 5, 6 and 8 pass as tests.
+   Covers rules 1 to 3, 5 to 9 and 11 to 14.
+2. **The web app:** the Add dialog's box, the item's switch and the bell's new row, after the mockup. Done when the
+   golden path works in a browser, with mail and without.
 3. **The CLI:** the item's two flags, and the user's pages. Done when the golden path works from a terminal.
 
 **Stage 2:** notifications for what starts waiting on a marked item (rule 4, scenarios 2, 3 and 7).
@@ -238,4 +263,3 @@ Not part of this design.
 - An hour of the person's choosing, and quiet hours.
 - A page on Account listing every item with Notify me on.
 - A default that ticks Notify me on every new reminder.
-- Showing these notifications under the bell as well as by mail.

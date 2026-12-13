@@ -222,8 +222,8 @@ What it is not:
 3. An item the person asked about notifies them when something starts waiting for them on it: a question, a
    request, a stuck agent or a gone blocker. What merely changed never notifies.
 4. A notification says what waits and links to it. Acting on it happens in Upheap.
-5. Notifications go by mail, so a server without mail sends none. The list under the bell in the app (Teams §6)
-   is separate: it shows only in the app and is never sent.
+5. Notifications show in the app under the bell (Teams §6), and go by mail too where the server has mail. On a
+   server without mail they show under the bell only.
 
 ## Working with agents
 
