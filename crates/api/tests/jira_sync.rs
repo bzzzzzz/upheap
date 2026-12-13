@@ -1562,6 +1562,73 @@ async fn a_held_comment_does_not_stop_the_poll_time_moving_past_the_issues_befor
 
 #[gtest]
 #[tokio::test]
+async fn a_link_held_on_a_waiting_comment_does_not_starve_another_link() -> Result<()> {
+    // Arrange: the first heap's link waits on Ada's held item, and reading the comments of its two other issues takes
+    // longer than the poll's 14 s; a second heap, linked later to another epic, has a new Jira comment.
+    let w = world().await?;
+    let (_ada, held_key) = item_held_for_ada(&w, "Held").await?;
+    w.add_item("First slow", None).await?;
+    w.add_item("Second slow", None).await?;
+    w.link().await?;
+    w.app.clock.advance(domain::Duration::from_minutes(1));
+    let (_, second_heap) = w.app.shared_heap(&w.session).await?;
+    let second_url = w.app.heap_url(&second_heap).await?;
+    let free = w
+        .app
+        .new_item(&w.session, &second_heap, json!({ "title": "Free" }))
+        .await?;
+    let free_key = free["key"].as_str().context("no key")?.to_owned();
+    let second_epic = w.jira.add_epic("The second epic");
+    let linked = w
+        .app
+        .send(
+            Method::PUT,
+            &format!("{second_url}/jira"),
+            Some(&w.session),
+            Some(json!({ "epic_key": second_epic })),
+        )
+        .await?;
+    anyhow::ensure!(linked.status == StatusCode::OK, "link failed: {}", linked.body);
+    w.tick().await?;
+    let started = w.app.clock.now();
+    let held_issue = issue_of(&w, "Held")?.key;
+    let slow_issues = [issue_of(&w, "First slow")?.key, issue_of(&w, "Second slow")?.key];
+    let free_issue = w
+        .jira
+        .children_of(&second_epic)?
+        .first()
+        .context("no issue for the second heap")?
+        .key
+        .clone();
+    w.jira.add_comment_by(&held_issue, "Colleague Jay", "Waits")?;
+    w.jira.set_updated(&held_issue, &jira_time(later(started, 1)))?;
+    for (n, issue) in (2..).zip(&slow_issues) {
+        w.jira.set_updated(issue, &jira_time(later(started, n)))?;
+        // Under the client's 10 s timeout, and the two together past the budget.
+        w.jira.comments_after(issue, Duration::from_millis(7_500))?;
+    }
+    w.jira.add_comment_by(&free_issue, "Colleague Jay", "Hello")?;
+    w.app.clock.advance(domain::Duration::from_minutes(5));
+
+    // Act: the first tick spends its budget on the first link; the second starts with the link not tried since.
+    let free_path = format!("{second_url}/items/{free_key}");
+    w.tick().await?;
+    let after_first = w.app.send(Method::GET, &free_path, Some(&w.session), None).await?;
+    w.tick().await?;
+    let after_second = w.app.send(Method::GET, &free_path, Some(&w.session), None).await?;
+
+    // Assert
+    expect_that!(after_first.body["comments"].as_array().map(Vec::len), some(eq(0)));
+    expect_that!(after_second.body["comments"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(
+        w.item(&held_key).await?["comments"].as_array().map(Vec::len),
+        some(eq(0))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_jira_comment_on_an_issue_whose_item_moved_to_another_heap_is_skipped() -> Result<()> {
     // Arrange: a synced item, then moved to another heap.
     let w = world().await?;

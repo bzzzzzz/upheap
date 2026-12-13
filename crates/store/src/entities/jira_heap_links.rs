@@ -17,6 +17,7 @@ pub struct Model {
     pub time_zone: Option<String>,
     pub unlinked_at: Option<i64>,
     pub polled_at: Option<i64>,
+    pub poll_tried_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
