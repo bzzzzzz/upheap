@@ -39,7 +39,7 @@ pub struct HeapLink {
     /// How far the polls of the epic got: Jira changes before it, less the polls' overlap, are read. `None` before
     /// the first poll.
     pub polled_at: Option<Timestamp>,
-    /// When a poll last started on the link, whatever came of it; `None` before the first.
+    /// When a poll that did something last started on the link, whatever came of it; `None` before the first.
     pub poll_tried_at: Option<Timestamp>,
     /// When the link was made.
     pub created_at: Timestamp,
@@ -240,7 +240,7 @@ pub async fn record_link_poll(db: &impl ConnectionTrait, heap_id: HeapId, at: Ti
     Ok(())
 }
 
-/// Records that a poll of the link of `heap_id` started at `now`.
+/// Records that a poll of the link of `heap_id` that did something started at `now`.
 pub async fn record_link_poll_tried(
     db: &impl ConnectionTrait,
     heap_id: HeapId,

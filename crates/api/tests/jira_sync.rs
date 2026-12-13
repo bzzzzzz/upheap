@@ -1610,7 +1610,8 @@ async fn a_link_held_on_a_waiting_comment_does_not_starve_another_link() -> Resu
     w.jira.add_comment_by(&free_issue, "Colleague Jay", "Hello")?;
     w.app.clock.advance(domain::Duration::from_minutes(5));
 
-    // Act: the first tick spends its budget on the first link; the second starts with the link not tried since.
+    // Act: the first tick spends its budget on the first link (the setup tick tried both at the same time, and the
+    // tie goes to the older heap); the second starts with the link not tried since.
     let free_path = format!("{second_url}/items/{free_key}");
     w.tick().await?;
     let after_first = w.app.send(Method::GET, &free_path, Some(&w.session), None).await?;

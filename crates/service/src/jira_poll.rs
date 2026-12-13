@@ -14,8 +14,8 @@
 //! only to the update time of the last issue handled with none before it waiting (the search is oldest update first),
 //! or stays when there is none. So a long backlog is worked off over several ticks, and the next window starts where
 //! this one got to. Links are visited never tried first, then the longest since a poll last started on them, whatever
-//! came of it: a poll that runs out of time doesn't starve the same links every tick, and neither does a link whose
-//! poll time can't move while a comment waits.
+//! came of it (unless time ran out before it read any comments): a poll that runs out of time doesn't starve the same
+//! links every tick, and neither does a link whose poll time can't move while a comment waits.
 //!
 //! A refusal of the account, a rate limit, a network failure or a `5xx` ends the poll and is stored as the link's
 //! last error. Any other `4xx` on a link's search is stored as its last error and the poll goes on to the next link;
@@ -108,29 +108,35 @@ impl Pass<'_> {
     async fn poll_link(&self, link: &HeapLink, summary: &mut PollSummary) -> Result<(), ItemError> {
         let db = &self.services.db;
         let client = &self.settings.client;
-        // A link reached with no time left isn't tried, so it keeps its place for the next tick.
-        self.in_time()?;
         let search_started = self.services.now();
-        store::jira_links::record_link_poll_tried(db, link.heap_id, search_started).await?;
         let minutes = window_minutes(link.polled_at, link.created_at, search_started);
         let jql = format!(
             "parent = {} AND updated >= \"-{minutes}m\" ORDER BY updated ASC",
             link.epic_id
         );
-        let mut found: Vec<jira::FoundIssue> = Vec::new();
-        let mut token: Option<String> = None;
-        loop {
-            self.in_time()?;
-            let page = self.read(client.search_issues(&jql, token.as_deref())).await?;
-            found.extend(page.issues);
-            token = page.next_page_token;
-            if token.is_none() {
-                break;
-            }
-        }
-
+        let issues_read_before = summary.issues_read;
         let mut progress = Progress::default();
-        let result = self.read_issues(link, found, summary, &mut progress).await;
+        let result: Result<(), ItemError> = async {
+            let mut found: Vec<jira::FoundIssue> = Vec::new();
+            let mut token: Option<String> = None;
+            loop {
+                self.in_time()?;
+                let page = self.read(client.search_issues(&jql, token.as_deref())).await?;
+                found.extend(page.issues);
+                token = page.next_page_token;
+                if token.is_none() {
+                    break;
+                }
+            }
+            self.read_issues(link, found, summary, &mut progress).await
+        }
+        .await;
+        // The link goes to the back of the next tick's order once its poll did something. One cut off by the time
+        // before it read any comments keeps its place, or a link visited late in every tick would never get the time.
+        let cut_off = matches!(result, Err(ItemError::OutOfTime | ItemError::Cancelled));
+        if !cut_off || summary.issues_read > issues_read_before {
+            store::jira_links::record_link_poll_tried(db, link.heap_id, search_started).await?;
+        }
         // The poll time moves as far as the issues handled in order reach, also when it stopped early, so the next
         // tick doesn't read them again and a held comment doesn't keep the window growing past what came before it.
         let to = if result.is_ok() && !progress.waiting {
