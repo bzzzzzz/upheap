@@ -117,6 +117,12 @@ Anything else edited in Jira doesn't come back, and is overwritten only for what
 the title differs, the description when the context or anything in the section changed, the priority, due date and
 labels when they differ, and the status when its category differs from the item's state.
 
+### Moving an item
+
+Moving an item to a heap that isn't linked adds one last comment to its issue, "Moved out of the synced heap in
+Upheap", and the issue stops syncing. Moving it to another linked heap moves the issue under that heap's epic. Moving
+it back into a linked heap syncs the same issue again.
+
 ## Push now, and stop
 
 ```

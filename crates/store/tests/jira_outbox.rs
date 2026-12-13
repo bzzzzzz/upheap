@@ -230,6 +230,45 @@ async fn marking_again_resets_the_attempts() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn a_normal_mark_clears_the_heap_the_item_moved_out_of() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let item = insert_item(&world, &world.linked, "a1a1a").await?;
+    store::jira_outbox::mark_moved_out(&world.db, item.id, world.linked.id, at(10)?).await?;
+    let moved_out = |world: &World| {
+        let db = world.db.clone();
+        async move { store::jira_outbox::list_pending(&db, 5, 50, &[]).await }
+    };
+    expect_that!(
+        moved_out(&world)
+            .await?
+            .iter()
+            .map(|row| row.moved_out_of)
+            .collect::<Vec<_>>(),
+        elements_are![eq(&Some(world.linked.id))]
+    );
+
+    // Act
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *item.id.as_uuid()), 40)?,
+    )
+    .await?;
+
+    // Assert
+    expect_that!(
+        moved_out(&world)
+            .await?
+            .iter()
+            .map(|row| row.moved_out_of)
+            .collect::<Vec<_>>(),
+        elements_are![eq(&None)]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn an_unlinked_heap_marks_nothing_and_linking_again_revives_the_row() -> Result<()> {
     // Arrange
     let world = world().await?;
