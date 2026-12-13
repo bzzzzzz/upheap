@@ -14,8 +14,9 @@
 //! only to the update time of the last issue handled with none before it waiting (the search is oldest update first),
 //! or stays when there is none. So a long backlog is worked off over several ticks, and the next window starts where
 //! this one got to. Links are visited never tried first, then the longest since a poll last started on them, whatever
-//! came of it (unless time ran out before it read any comments): a poll that runs out of time doesn't starve the same
-//! links every tick, and neither does a link whose poll time can't move while a comment waits.
+//! came of it (unless time ran out before it read any comments and it wasn't the tick's first link): a poll that runs
+//! out of time doesn't starve the same links every tick, and neither does a link whose poll time can't move while a
+//! comment waits.
 //!
 //! A refusal of the account, a rate limit, a network failure or a `5xx` ends the poll and is stored as the link's
 //! last error. Any other `4xx` on a link's search is stored as its last error and the poll goes on to the next link;
@@ -64,6 +65,8 @@ impl Services {
                 link.poll_tried_at.unwrap_or(link.created_at),
             )
         });
+        // Whether no link was polled yet this tick.
+        let mut first = true;
         for link in links {
             if !pass.owner_has_access(&link).await? {
                 // The push says so on the link.
@@ -77,7 +80,9 @@ impl Services {
             {
                 continue;
             }
-            match pass.poll_link(&link, &mut summary).await {
+            let polled = pass.poll_link(&link, first, &mut summary).await;
+            first = false;
+            match polled {
                 Ok(()) => {}
                 Err(ItemError::OutOfTime | ItemError::Cancelled) => break,
                 Err(ItemError::Store(error)) => return Err(error.into()),
@@ -105,7 +110,8 @@ impl Services {
 
 impl Pass<'_> {
     /// Reads the new comments of the link's heap, and moves the link's poll time as far as the issues it handled reach.
-    async fn poll_link(&self, link: &HeapLink, summary: &mut PollSummary) -> Result<(), ItemError> {
+    /// `first` says it is the first link polled this tick.
+    async fn poll_link(&self, link: &HeapLink, first: bool, summary: &mut PollSummary) -> Result<(), ItemError> {
         let db = &self.services.db;
         let client = &self.settings.client;
         let search_started = self.services.now();
@@ -132,9 +138,10 @@ impl Pass<'_> {
         }
         .await;
         // The link goes to the back of the next tick's order once its poll did something. One cut off by the time
-        // before it read any comments keeps its place, or a link visited late in every tick would never get the time.
+        // before it read any comments keeps its place, or a link visited late in every tick would never get the time;
+        // unless it came first and so had all the time there was, or a link too big for one tick would stay first.
         let cut_off = matches!(result, Err(ItemError::OutOfTime | ItemError::Cancelled));
-        if !cut_off || summary.issues_read > issues_read_before {
+        if first || !cut_off || summary.issues_read > issues_read_before {
             store::jira_links::record_link_poll_tried(db, link.heap_id, search_started).await?;
         }
         // The poll time moves as far as the issues handled in order reach, also when it stopped early, so the next
