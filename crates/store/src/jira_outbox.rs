@@ -4,18 +4,18 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::EntityType;
-use domain::{HeapId, ItemId, Timestamp};
+use domain::{HeapId, ItemId, TagId, Timestamp};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, JoinType, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
 use crate::StoreError;
 use crate::audit::NewAuditEntry;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
-use crate::entities::{items, jira_heap_links, jira_outbox};
+use crate::entities::{item_tags, items, jira_heap_links, jira_outbox};
 
 const TABLE: &str = "jira_outbox";
 
@@ -81,6 +81,57 @@ pub async fn mark_items(db: &impl ConnectionTrait, item_ids: &[ItemId], at: Time
         })
         .collect();
     upsert_rows(db, rows).await
+}
+
+/// Marks every item that carries `tag_id` (an active link, whatever the item's state) and is in a linked heap, as
+/// changed at `at`, with no failed attempts.
+///
+/// A tag's name is a label on the issues of its items, but a rename writes an entry about the tag, not about them, so
+/// [`mark_for_entries`] doesn't see it: the rename calls this in its transaction instead.
+pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timestamp) -> Result<(), StoreError> {
+    let rows: Vec<(String, String)> = item_tags::Entity::find()
+        .select_only()
+        .column(item_tags::Column::ItemId)
+        .column(items::Column::HeapId)
+        .join(
+            JoinType::InnerJoin,
+            item_tags::Entity::belongs_to(items::Entity)
+                .from(item_tags::Column::ItemId)
+                .to(items::Column::Id)
+                .into(),
+        )
+        .filter(item_tags::Column::TagId.eq(id_to_db(tag_id.as_uuid())))
+        .filter(item_tags::Column::RemovedAt.is_null())
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut carried: Vec<(HeapId, ItemId)> = Vec::with_capacity(rows.len());
+    for (item, heap) in rows {
+        let read = RowReader {
+            table: "item_tags",
+            id: &item,
+        };
+        carried.push((
+            HeapId::from_uuid(read.uuid(&heap)?),
+            ItemId::from_uuid(read.uuid(&item)?),
+        ));
+    }
+    if carried.is_empty() {
+        return Ok(());
+    }
+    let heap_ids: Vec<HeapId> = carried
+        .iter()
+        .map(|(heap, _)| *heap)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let linked = linked_heaps(db, &heap_ids).await?;
+    let item_ids: Vec<ItemId> = carried
+        .into_iter()
+        .filter(|(heap, _)| linked.contains(heap))
+        .map(|(_, item)| item)
+        .collect();
+    mark_items(db, &item_ids, at).await
 }
 
 async fn upsert_rows(db: &impl ConnectionTrait, rows: Vec<jira_outbox::ActiveModel>) -> Result<(), StoreError> {

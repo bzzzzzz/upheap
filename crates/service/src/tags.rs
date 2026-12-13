@@ -194,6 +194,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        mark_renamed_for_jira(&txn, &current, &saved, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(%heap_id, tag_id = %saved.id, user_id = %principal.user_id, version = saved.version.get(), "tag updated");
@@ -342,6 +343,8 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        // The items the merge rewrites are marked by their own entries.
+        mark_renamed_for_jira(&txn, &current, &saved, now).await?;
         let merged = reach.entries.len();
         self.merge_heap_tags(&txn, principal, team_id, &saved, reach.entries, &heaps, now)
             .await?;
@@ -528,6 +531,21 @@ impl Services {
             created_at: now,
         }
     }
+}
+
+/// Marks the items that carry the tag for the Jira push when the write renamed it, so their issues' labels follow the
+/// new name; a description or colour change shows on no issue. The caller holds the lock of every heap the tag is in,
+/// so an item tagged at the same time either is read here or is marked by its own entry.
+async fn mark_renamed_for_jira(
+    txn: &impl ConnectionTrait,
+    before: &Tag,
+    after: &Tag,
+    now: Timestamp,
+) -> Result<(), ServiceError> {
+    if before.name != after.name {
+        store::jira_outbox::mark_tag_items(txn, after.id, now).await?;
+    }
+    Ok(())
 }
 
 /// A row the merge holds the lock for changed under it, which the locks rule out.

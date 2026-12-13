@@ -1253,6 +1253,88 @@ async fn clearing_the_deadline_clears_the_due_date_and_removing_a_tag_removes_th
     Ok(())
 }
 
+/// Sends `body` as a `PATCH` to the tag at `path` (as the API returned it), and answers the tag as saved.
+async fn edit_tag(w: &World, path: &str, tag: &Value, body: Value) -> Result<Value> {
+    let saved = w.app.patch(&w.session, path, &tag["version"], body).await?;
+    anyhow::ensure!(saved.status == StatusCode::OK, "tag edit failed: {}", saved.body);
+    Ok(saved.body)
+}
+
+#[gtest]
+#[tokio::test]
+async fn renaming_a_heap_tag_relabels_its_items_issues_on_the_next_tick_and_a_colour_change_marks_nothing() -> Result<()>
+{
+    let w = world().await?;
+    full_item(&w).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Full")?.key;
+    let tags = w
+        .app
+        .send(Method::GET, &format!("{}/tags", w.heap_url), Some(&w.session), None)
+        .await?;
+    let ops = tags.body["tags"]
+        .as_array()
+        .context("no tags")?
+        .iter()
+        .find(|tag| tag["name"] == "ops")
+        .context("no ops tag")?
+        .clone();
+    let path = format!("{}/tags/{}", w.heap_url, ops["id"].as_str().context("tag has no id")?);
+
+    let renamed = edit_tag(&w, &path, &ops, json!({ "name": "platform team" })).await?;
+    w.tick().await?;
+
+    expect_that!(
+        w.jira.issue(&issue_key)?.labels,
+        unordered_elements_are![eq("platform-team"), eq("needs-review")]
+    );
+
+    edit_tag(
+        &w,
+        &path,
+        &renamed,
+        json!({ "color": "rose", "description": "Runs it" }),
+    )
+    .await?;
+    // The push writes only what differs, so only its counts show whether the item was marked.
+    let synced = w.sync().await?;
+
+    expect_that!(synced.body, eq(&json!({ "pushed": 0, "failed": 0, "left": 0 })));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn renaming_a_team_tag_relabels_its_items_issues_on_the_next_tick() -> Result<()> {
+    let w = world().await?;
+    let team_url = w.app.team_url(&w.team_id).await?;
+    let made = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{team_url}/tags"),
+            Some(&w.session),
+            Some(json!({ "name": "ops" })),
+        )
+        .await?;
+    anyhow::ensure!(made.status == StatusCode::CREATED, "team tag failed: {}", made.body);
+    let tag = made.body;
+    let key = w.add_item("Tagged", None).await?;
+    w.edit_item(&key, json!({ "tag_ids": [tag["id"]] })).await?;
+    w.link().await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Tagged")?.key;
+    expect_that!(w.jira.issue(&issue_key)?.labels, elements_are![eq("ops")]);
+
+    let path = format!("{team_url}/tags/{}", tag["id"].as_str().context("tag has no id")?);
+    edit_tag(&w, &path, &tag, json!({ "name": "Platform" })).await?;
+    w.tick().await?;
+
+    expect_that!(w.jira.issue(&issue_key)?.labels, elements_are![eq("Platform")]);
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_label_added_in_jira_is_removed_on_the_items_next_push() -> Result<()> {
