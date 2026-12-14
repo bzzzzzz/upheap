@@ -25,7 +25,8 @@ The server checks that the epic exists and is an epic, then makes an issue for e
 minute or two. New issues are `Task`s unless you give `--issue-type`. A heap links to one epic. Linking it again
 replaces the link; the issues already made are kept and reused, never made twice. Linking again also gives every item
 that stopped after five failed attempts a fresh start. This is also how to refresh the issues made before a version
-that mirrored more fields: linking the heap again pushes every item that isn't closed.
+that mirrored more fields: linking the heap again pushes every item that isn't closed. A closed item's issue is
+left as it is.
 
 Dates written to Jira (the due date, and the date of a loose due time in the description) use the time zone of the
 computer that linked the heap, and each link again stores the time zone of the computer that does it.
@@ -62,7 +63,8 @@ changes. It lists, when the item has them:
 
 Under the list is a link that opens the item in Upheap. It names the team and the heap by their slugs, so changing
 either slug pushes every issue of the heap again, closed items' too, to bring its link up to date. A heap with many
-issues takes several ticks, and other changes wait their turn behind them.
+issues takes several ticks, and other changes wait their turn behind them. This holds while the heap is linked: a slug
+changed while it is unlinked reaches only the issues of items that aren't closed, when you link it again.
 
 The status is chosen by its category, so it works with any workflow. An item added or changed later reaches Jira on
 the next tick. An item that is closed and has no issue yet isn't made in Jira, whenever it was closed. A Jira issue
@@ -136,7 +138,9 @@ upheap jira unlink <heap>
 how many items it pushed, how many failed and how many are left for the next tick. It is useful after a first link.
 It says the job is busy if a tick is already running it.
 
-`unlink` stops the mirror. The issues stay in Jira as they are. Linking the heap to the same epic again picks them up.
+`unlink` stops the mirror. The issues stay in Jira as they are. Linking the heap again, to the same epic or another,
+picks them up: the issues of items that aren't closed are pushed again, and move under the epic it is linked to. The
+issues of closed items keep the link and the epic they had before the unlink.
 
 ## When something is wrong
 
