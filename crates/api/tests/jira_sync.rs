@@ -1606,7 +1606,7 @@ fn jira_time(at: domain::Timestamp) -> String {
 
 #[gtest]
 #[tokio::test]
-async fn a_held_comment_does_not_stop_the_poll_time_moving_past_the_issues_before_it() -> Result<()> {
+async fn a_held_comment_does_not_stop_the_poll_time() -> Result<()> {
     // Arrange: the owner's item and Ada's held one, both with new Jira comments; the held item's issue was
     // updated last.
     let w = world().await?;
@@ -1628,8 +1628,8 @@ async fn a_held_comment_does_not_stop_the_poll_time_moving_past_the_issues_befor
     w.app.clock.advance(domain::Duration::from_minutes(20));
     w.tick().await?;
 
-    // Assert: the first comment came, the second waits, and the window reaches back from the first issue's update
-    // (28 minutes before the tick, plus the overlap), not from the poll before.
+    // Assert: the first comment came and the second waits. Both issues were read in one search, so the poll time
+    // moved to its start and the window reaches back only the 20 minutes since, plus the overlap.
     expect_that!(
         w.item(&own_key).await?["comments"].as_array().map(Vec::len),
         some(eq(1))
@@ -1638,7 +1638,74 @@ async fn a_held_comment_does_not_stop_the_poll_time_moving_past_the_issues_befor
         w.item(&held_key).await?["comments"].as_array().map(Vec::len),
         some(eq(0))
     );
-    expect_that!(window_of(&w)?, eq("-33m"));
+    expect_that!(window_of(&w)?, eq("-25m"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn issues_updated_after_a_held_one_arrive_across_ticks_while_the_hold_lasts() -> Result<()> {
+    // Arrange: Ada's held item and three of the owner's, whose issues were updated after it, one after the other.
+    // Reading the comments of the two slow ones takes longer than a poll's budget, so the last one is cut off.
+    let w = world().await?;
+    let (ada, held_key) = item_held_for_ada(&w, "Held").await?;
+    w.add_item("First slow", None).await?;
+    w.add_item("Second slow", None).await?;
+    let last_key = w.add_item("Last", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    w.jira.honour_windows(w.app.clock.clone());
+    let t = w.app.clock.now();
+    let held_issue = issue_of(&w, "Held")?.key;
+    let slow_issues = [issue_of(&w, "First slow")?.key, issue_of(&w, "Second slow")?.key];
+    let last_issue = issue_of(&w, "Last")?.key;
+    w.jira.add_comment_by(&held_issue, "Colleague Jay", "Waits")?;
+    w.jira.set_updated(&held_issue, &jira_time(later(t, 1)))?;
+    for (minutes, issue) in [10, 20].into_iter().zip(&slow_issues) {
+        w.jira.add_comment_by(issue, "Colleague Jay", "Late")?;
+        w.jira.set_updated(issue, &jira_time(later(t, minutes)))?;
+        // Under the client's 10 s timeout, and the two together past the 14 s budget for starting a call; the second
+        // still ends before the 18 s cut-off of a call already running, with about 3 s to spare for the tick's work.
+        w.jira.comments_after(issue, Duration::from_millis(7_500))?;
+    }
+    w.jira.add_comment_by(&last_issue, "Colleague Jay", "Late")?;
+    w.jira.set_updated(&last_issue, &jira_time(later(t, 30)))?;
+    w.app.clock.advance(domain::Duration::from_minutes(40));
+
+    // Act: the first tick reads the held issue and both slow ones, and runs out of time before the last; the second
+    // starts its search from the second slow issue, not from the held one.
+    w.tick().await?;
+    w.app.clock.advance(domain::Duration::from_minutes(1));
+    w.tick().await?;
+
+    // Assert
+    expect_that!(
+        w.item(&last_key).await?["comments"].as_array().map(Vec::len),
+        some(eq(1))
+    );
+    expect_that!(
+        w.item(&held_key).await?["comments"].as_array().map(Vec::len),
+        some(eq(0))
+    );
+
+    // Act: Ada's turn is taken back.
+    let taken = w
+        .app
+        .send(
+            Method::DELETE,
+            &format!("{}/items/{held_key}/turn", w.heap_url),
+            Some(&ada),
+            None,
+        )
+        .await?;
+    anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+    w.tick().await?;
+
+    // Assert
+    expect_that!(
+        w.item(&held_key).await?["comments"].as_array().map(Vec::len),
+        some(eq(1))
+    );
     Ok(())
 }
 

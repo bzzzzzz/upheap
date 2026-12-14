@@ -11,6 +11,7 @@ pub struct Model {
     pub description_hash: Option<String>,
     pub jira_text_hash: Option<String>,
     pub context_hash: Option<String>,
+    pub comments_wait: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }

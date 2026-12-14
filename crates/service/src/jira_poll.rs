@@ -9,14 +9,16 @@
 //! given as a relative date (`-<N>m`), because an absolute date in a query is read in the Jira account's time zone,
 //! which the server doesn't know, and it overlaps the last poll by five minutes.
 //!
-//! The link's poll time moves to the start of this poll when every issue found was handled. When the poll stops
-//! early (out of time, a Jira error) or a comment has to wait (its item is held by another person's agent), it moves
-//! only to the update time of the last issue handled with none before it waiting (the search is oldest update first),
-//! or stays when there is none. So a long backlog is worked off over several ticks, and the next window starts where
-//! this one got to. Links are visited never tried first, then the longest since a poll last started on them, whatever
-//! came of it (unless time ran out before it read any comments and it wasn't the tick's first link): a poll that runs
-//! out of time doesn't starve the same links every tick, and neither does a link whose poll time can't move while a
-//! comment waits.
+//! An issue whose comment has to wait (its item is held by another person's agent, or a copy failed) is flagged on its
+//! issue link. Each poll of a link starts by reading the comments of the flagged issues whose items are in the link's
+//! heap, and clears the flag once their comments are copied. So the link's poll time doesn't wait for them: it moves
+//! to the start of this poll when the search and every issue it found were read, and when the poll stops early (out of
+//! time, a Jira error) to the latest update time of the issues it got through, waiting ones included, or stays when
+//! there is none (the search is oldest update first). Issues updated after a waiting one are worked off over several
+//! ticks while the hold lasts, and the next window starts where this one got to. Many waiting issues can use a poll's
+//! whole time; the search then waits for a later tick. Links are visited never tried first, then the longest since a
+//! poll last started on them, whatever came of it (unless time ran out before it read any comments and it wasn't the
+//! tick's first link): a poll that runs out of time doesn't starve the same links every tick.
 //!
 //! A refusal of the account, a rate limit, a network failure or a `5xx` ends the poll and is stored as the link's
 //! last error. Any other `4xx` on a link's search is stored as its last error and the poll goes on to the next link;
@@ -25,8 +27,8 @@
 
 use std::time::Instant;
 
-use domain::Timestamp;
-use store::jira_links::HeapLink;
+use domain::{ItemId, Timestamp};
+use store::jira_links::{HeapLink, IssueLink};
 
 use crate::Services;
 use crate::auth::sha256_hex;
@@ -121,8 +123,10 @@ impl Pass<'_> {
             link.epic_id
         );
         let issues_read_before = summary.issues_read;
-        let mut progress = Progress::default();
+        // The latest update time of the issues the search got through.
+        let mut upto: Option<Timestamp> = None;
         let result: Result<(), ItemError> = async {
+            self.retry_waiting_issues(link, summary).await?;
             let mut found: Vec<jira::FoundIssue> = Vec::new();
             let mut token: Option<String> = None;
             loop {
@@ -134,7 +138,7 @@ impl Pass<'_> {
                     break;
                 }
             }
-            self.read_issues(link, found, summary, &mut progress).await
+            self.read_issues(link, found, summary, &mut upto).await
         }
         .await;
         // The link goes to the back of the next tick's order once its poll did something. One cut off by the time
@@ -144,13 +148,14 @@ impl Pass<'_> {
         if first || !cut_off || summary.issues_read > issues_read_before {
             store::jira_links::record_link_poll_tried(db, link.heap_id, search_started).await?;
         }
-        // The poll time moves as far as the issues handled in order reach, also when it stopped early, so the next
-        // tick doesn't read them again and a held comment doesn't keep the window growing past what came before it.
-        let to = if result.is_ok() && !progress.waiting {
+        // The poll time moves as far as the issues the search got through reach, also when it stopped early, so the
+        // next tick doesn't read them again. An issue whose comments wait is flagged and retried first by the next
+        // polls, so it doesn't hold the time back.
+        let to = if result.is_ok() {
             Some(search_started)
         } else {
             // Jira's own time: the overlap covers a small difference between its clock and the server's.
-            progress.upto.map(|upto| upto.min(search_started))
+            upto.map(|upto| upto.min(search_started))
         };
         if let Some(to) = to
             && link.polled_at.is_none_or(|polled_at| to > polled_at)
@@ -160,120 +165,123 @@ impl Pass<'_> {
         result
     }
 
-    /// Reads the comments of the issues found, oldest update first, copying what is new, and tells `progress` how far
-    /// it got.
+    /// Reads the comments of the issues flagged as waiting whose items are in the link's heap, copying what is new,
+    /// and clears the flag of each whose comments all copied.
+    async fn retry_waiting_issues(&self, link: &HeapLink, summary: &mut PollSummary) -> Result<(), ItemError> {
+        let db = &self.services.db;
+        for (item_id, issue_link) in store::jira_links::list_waiting_issue_links(db, link.heap_id).await? {
+            let outcome = self.read_issue(link, item_id, &issue_link, summary).await?;
+            store::jira_links::set_comments_wait(db, item_id, outcome == IssueOutcome::Waiting).await?;
+        }
+        Ok(())
+    }
+
+    /// Reads the comments of the issues found, oldest update first, copying what is new, flags the issues whose
+    /// comments wait, and moves `upto` to the latest update time of the issues it got through.
     async fn read_issues(
         &self,
         link: &HeapLink,
         found: Vec<jira::FoundIssue>,
         summary: &mut PollSummary,
-        progress: &mut Progress,
+        upto: &mut Option<Timestamp>,
     ) -> Result<(), ItemError> {
         let db = &self.services.db;
-        let client = &self.settings.client;
         for issue in found {
             let updated = issue.updated().and_then(parse_updated);
-            let Some((item_id, issue_link)) = store::jira_links::find_issue_link_by_issue_id(db, &issue.id).await?
-            else {
-                progress.handled(updated);
-                continue;
-            };
-            let in_heap = store::items::find_item(db, item_id)
-                .await?
-                .is_some_and(|item| item.heap_id == link.heap_id);
-            if !in_heap {
-                progress.handled(updated);
-                continue;
-            }
-            // A description edited in Jira: the push applies the rule, which needs the item in the outbox.
-            if issue_link
-                .jira_text_hash
-                .as_deref()
-                .is_some_and(|recorded| recorded != sha256_hex(&jira_text(issue.description())))
+            if let Some((item_id, issue_link)) = store::jira_links::find_issue_link_by_issue_id(db, &issue.id).await?
+                && store::items::find_item(db, item_id)
+                    .await?
+                    .is_some_and(|item| item.heap_id == link.heap_id)
             {
-                store::jira_outbox::mark_items(db, &[item_id], self.services.now()).await?;
-            }
-            self.in_time()?;
-            let comments = match self.read(client.list_comments(&issue.id)).await {
-                Ok(comments) => comments,
-                // A refusal of this issue's comments, or an answer that can't be read, would come back every tick:
-                // noted, and the issue counted as handled so the issues after it are read.
-                Err(ItemError::Jira { error, .. }) if !stops_the_pass(&error) => {
-                    let message = format!("{}: can't read its Jira comments: {}", issue_link.issue_key, error);
-                    store::jira_links::record_link_error(db, link.heap_id, &message).await?;
-                    progress.handled(updated);
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            summary.issues_read += 1;
-            let ids: Vec<String> = comments.iter().map(|comment| comment.id.clone()).collect();
-            let linked = store::jira_comments::list_linked_jira_comments(db, &ids).await?;
-            let mut waiting = false;
-            for comment in comments.iter().filter(|comment| !linked.contains(&comment.id)) {
-                let skipped = match self
-                    .services
-                    .copy_jira_comment(link.linked_by, item_id, &issue_link.issue_key, comment)
-                    .await
+                // A description edited in Jira: the push applies the rule, which needs the item in the outbox.
+                if issue_link
+                    .jira_text_hash
+                    .as_deref()
+                    .is_some_and(|recorded| recorded != sha256_hex(&jira_text(issue.description())))
                 {
-                    Ok(CopyOutcome::Copied) => {
-                        summary.comments_copied += 1;
-                        None
-                    }
-                    Ok(CopyOutcome::Held) => {
-                        waiting = true;
-                        None
-                    }
-                    Ok(CopyOutcome::Full) => {
-                        Some("the item has the most comments it can take; a Jira comment wasn't copied".to_owned())
-                    }
-                    Ok(CopyOutcome::Rejected(why)) => Some(format!("can't copy a Jira comment: {why}")),
-                    Err(crate::ServiceError::Store(error)) => return Err(error.into()),
-                    Err(error) => {
-                        waiting = true;
-                        Some(format!("can't copy a Jira comment: {error}"))
-                    }
-                };
-                // A comment that can never be copied is noted and counted as handled, so it doesn't stall the poll.
-                if let Some(note) = skipped {
-                    let message = format!("{}: {note}", issue_link.issue_key);
-                    store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+                    store::jira_outbox::mark_items(db, &[item_id], self.services.now()).await?;
                 }
+                let outcome = self.read_issue(link, item_id, &issue_link, summary).await?;
+                store::jira_links::set_comments_wait(db, item_id, outcome == IssueOutcome::Waiting).await?;
             }
-            if waiting {
-                progress.wait();
-            } else {
-                progress.handled(updated);
-            }
+            *upto = (*upto).max(updated);
         }
         Ok(())
     }
+
+    /// Reads the comments of the issue of `item_id` and copies those not copied yet. It is `Waiting` when a comment
+    /// can't be copied yet (the item is held, or the copy failed), and `Handled` otherwise, also when Jira refuses
+    /// the comments, which would come back every tick.
+    async fn read_issue(
+        &self,
+        link: &HeapLink,
+        item_id: ItemId,
+        issue_link: &IssueLink,
+        summary: &mut PollSummary,
+    ) -> Result<IssueOutcome, ItemError> {
+        let db = &self.services.db;
+        self.in_time()?;
+        let comments = match self
+            .read(self.settings.client.list_comments(&issue_link.issue_id))
+            .await
+        {
+            Ok(comments) => comments,
+            Err(ItemError::Jira { error, .. }) if !stops_the_pass(&error) => {
+                let message = format!("{}: can't read its Jira comments: {}", issue_link.issue_key, error);
+                store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+                return Ok(IssueOutcome::Handled);
+            }
+            Err(error) => return Err(error),
+        };
+        summary.issues_read += 1;
+        let ids: Vec<String> = comments.iter().map(|comment| comment.id.clone()).collect();
+        let linked = store::jira_comments::list_linked_jira_comments(db, &ids).await?;
+        let mut waiting = false;
+        for comment in comments.iter().filter(|comment| !linked.contains(&comment.id)) {
+            let skipped = match self
+                .services
+                .copy_jira_comment(link.linked_by, item_id, &issue_link.issue_key, comment)
+                .await
+            {
+                Ok(CopyOutcome::Copied) => {
+                    summary.comments_copied += 1;
+                    None
+                }
+                Ok(CopyOutcome::Held) => {
+                    waiting = true;
+                    None
+                }
+                Ok(CopyOutcome::Full) => {
+                    Some("the item has the most comments it can take; a Jira comment wasn't copied".to_owned())
+                }
+                Ok(CopyOutcome::Rejected(why)) => Some(format!("can't copy a Jira comment: {why}")),
+                Err(crate::ServiceError::Store(error)) => return Err(error.into()),
+                Err(error) => {
+                    waiting = true;
+                    Some(format!("can't copy a Jira comment: {error}"))
+                }
+            };
+            // A comment that can never be copied is noted and counted as handled, so it doesn't stall the poll.
+            if let Some(note) = skipped {
+                let message = format!("{}: {note}", issue_link.issue_key);
+                store::jira_links::record_link_error(db, link.heap_id, &message).await?;
+            }
+        }
+        Ok(if waiting {
+            IssueOutcome::Waiting
+        } else {
+            IssueOutcome::Handled
+        })
+    }
 }
 
-/// How far a poll of one link got through the issues, which come oldest update first.
-#[derive(Default)]
-struct Progress {
-    /// The update time of the last issue handled with no issue before it waiting.
-    upto: Option<Timestamp>,
-    /// Whether an issue waits (a held item, a comment that failed) or has no known update time: the poll time can't
-    /// move past it.
-    waiting: bool,
-}
-
-impl Progress {
-    fn handled(&mut self, updated: Option<Timestamp>) {
-        if self.waiting {
-            return;
-        }
-        match updated {
-            Some(updated) => self.upto = Some(self.upto.map_or(updated, |upto| upto.max(updated))),
-            None => self.waiting = true,
-        }
-    }
-
-    fn wait(&mut self) {
-        self.waiting = true;
-    }
+/// What reading one issue's comments came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IssueOutcome {
+    /// Nothing is left to copy, or Jira won't give the comments.
+    Handled,
+    /// A comment is still to copy: its item is held, or a copy failed.
+    Waiting,
 }
 
 /// Jira's `updated` (`2026-12-11T10:00:00.000+0000`) as a time.
@@ -323,26 +331,6 @@ mod tests {
             parse_updated("2026-12-11T10:00:00.000+0000")
         );
         assert_eq!(parse_updated("yesterday"), None);
-    }
-
-    #[test]
-    fn progress_stops_at_the_first_issue_that_waits() {
-        let mut progress = Progress::default();
-        progress.handled(Some(at(10)));
-        progress.handled(Some(at(20)));
-        progress.wait();
-        progress.handled(Some(at(30)));
-        assert_eq!(progress.upto, Some(at(20)));
-        assert!(progress.waiting);
-    }
-
-    #[test]
-    fn progress_stops_at_an_issue_without_an_update_time() {
-        let mut progress = Progress::default();
-        progress.handled(Some(at(10)));
-        progress.handled(None);
-        progress.handled(Some(at(30)));
-        assert_eq!(progress.upto, Some(at(10)));
     }
 
     #[test]
