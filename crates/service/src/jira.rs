@@ -338,7 +338,7 @@ impl Services {
             .into_iter()
             .map(|item| item.id)
             .collect();
-        store::jira_outbox::mark_items(&txn, &items, now).await?;
+        store::jira_outbox::mark_items(&txn, &items, now, store::jira_outbox::Mark::Bulk).await?;
         let view = load_heap_view(
             &txn,
             self.jira_site(),

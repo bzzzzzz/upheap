@@ -45,7 +45,7 @@ use jiff::tz::TimeZone;
 use store::StoreError;
 use store::jira_comments::CommentDirection;
 use store::jira_links::{DescriptionHashes, HeapLink, IssueLink};
-use store::jira_outbox::OutboxRow;
+use store::jira_outbox::{Mark, OutboxRow};
 
 use crate::auth::sha256_hex;
 use crate::comments::CopyOutcome;
@@ -262,9 +262,6 @@ struct PassLink {
     link: HeapLink,
     /// Whether the owner still has access to the heap.
     usable: bool,
-    /// The address every item of the heap is under in the web app, such as `https://upheap.example/h/team/heap`;
-    /// empty when the link isn't usable.
-    item_base: String,
     pushed: u32,
     /// Rows deleted: pushed, or nothing to push.
     handled: u32,
@@ -293,8 +290,8 @@ pub(crate) struct Pass<'a> {
 }
 
 impl Services {
-    /// Pushes up to 50 items of the outbox to Jira, the oldest change first, until 8 s after `started`, the start of
-    /// the job. Does nothing when Jira isn't set up.
+    /// Pushes up to 50 items of the outbox to Jira, ordinary changes first, then the oldest change first, until 8 s
+    /// after `started`, the start of the job. Does nothing when Jira isn't set up.
     ///
     /// A refusal about one item is stored on its link (`last_error`) and counted on its row, and the pass goes on. A
     /// refusal of the account, a rate limit, a network failure or a `5xx` stops it, since the rest would meet the same
@@ -389,7 +386,8 @@ impl Pass<'_> {
             self.summary.left += 1;
             return Ok(Flow::Continue);
         }
-        let (link, item_base) = (link.link.clone(), link.item_base.clone());
+        let link = link.link.clone();
+        let item_base = self.item_base(item.heap_id).await?;
         match self.push_item(&item, &link, &item_base, row).await {
             Ok(Handled::Pushed { skipped, note }) => {
                 self.summary.pushed += 1;
@@ -417,8 +415,9 @@ impl Pass<'_> {
                 Ok(Flow::Continue)
             }
             Ok(Handled::Waiting) => {
-                // Behind the other rows, or a long hold would head every pass and could fill its batch.
-                store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now()).await?;
+                // Behind the other rows, or a long hold would head every pass and could fill its batch. The row
+                // exists, and a bulk mark keeps its flag, so it goes behind the other rows of its kind.
+                store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now(), Mark::Bulk).await?;
                 self.summary.left += 1;
                 Ok(Flow::Continue)
             }
@@ -523,10 +522,7 @@ impl Pass<'_> {
     async fn meet(&mut self, link: HeapLink) -> Result<(), StoreError> {
         let heap_id = link.heap_id;
         let usable = self.owner_has_access(&link).await?;
-        let mut item_base = String::new();
-        if usable {
-            item_base = self.item_base(heap_id).await?;
-        } else {
+        if !usable {
             store::jira_links::record_link_error(&self.services.db, heap_id, "the owner lost access to the heap")
                 .await?;
         }
@@ -535,7 +531,6 @@ impl Pass<'_> {
             Some(PassLink {
                 link,
                 usable,
-                item_base,
                 pushed: 0,
                 handled: 0,
                 errored: !usable,
@@ -546,7 +541,9 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// The address the heap's items are under in the web app, built like the short link the CLI gives to a document.
+    /// The address the heap's items are under in the web app, such as `https://upheap.example/h/team/heap`, built
+    /// like the short link the CLI gives to a document. Read when a row is pushed, so a slug change committed during
+    /// the pass is seen.
     async fn item_base(&self, heap_id: HeapId) -> Result<String, StoreError> {
         let db = &self.services.db;
         let heap = store::heaps::find_heap(db, heap_id)

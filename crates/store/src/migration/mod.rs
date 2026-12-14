@@ -92,6 +92,7 @@ mod m20270126_000086_jira_description_hashes;
 mod m20270127_000087_jira_poll_tried_at;
 mod m20270128_000088_jira_outbox_moved_out;
 mod m20270129_000089_jira_comments_wait;
+mod m20270130_000090_jira_outbox_bulk;
 
 pub struct Migrator;
 
@@ -188,6 +189,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270127_000087_jira_poll_tried_at::Migration),
             Box::new(m20270128_000088_jira_outbox_moved_out::Migration),
             Box::new(m20270129_000089_jira_comments_wait::Migration),
+            Box::new(m20270130_000090_jira_outbox_bulk::Migration),
         ]
     }
 }

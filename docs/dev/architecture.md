@@ -865,8 +865,10 @@ planned, so the rules below keep either side from silently overwriting the other
    item with an issue, closed ones too, and every open one, in the linked heaps it reaches. A move
    from a linked heap into one that isn't linked has its entry in the unlinked heap, so the move marks the item itself,
    with the heap it left, for the issue's last comment; any later mark clears that, so a move back says nothing. The
-   push reads rows oldest first and deletes one only if its `changed_at` is unchanged, so a change made meanwhile stays
-   for the next tick. The job's lease is the only lock.
+   marks that can reach a whole heap or team (a slug change, a tag rename, a link) write their rows as bulk, which the
+   push reads after the others, so they never hold up an item's own change; an item's own change makes its row
+   ordinary again. The push reads rows oldest first within each kind, and deletes one only if its `changed_at` is
+   unchanged, so a change made meanwhile stays for the next tick. The job's lease is the only lock.
 2. **The push writes only what differs** from what it just read from the issue, so an unchanged item makes no write.
    The description is the exception, compared by the hash of the Markdown last written (`jira_issue_links`).
 3. **What comes back is deliberate and small:** new comments, and edits to a description. Comments are copied once,

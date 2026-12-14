@@ -9,6 +9,7 @@ pub struct Model {
     pub changed_at: i64,
     pub attempts: i32,
     pub moved_out_of: Option<String>,
+    pub bulk: bool,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

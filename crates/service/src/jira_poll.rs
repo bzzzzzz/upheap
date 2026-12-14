@@ -199,7 +199,13 @@ impl Pass<'_> {
                     .as_deref()
                     .is_some_and(|recorded| recorded != sha256_hex(&jira_text(issue.description())))
                 {
-                    store::jira_outbox::mark_items(db, &[item_id], self.services.now()).await?;
+                    store::jira_outbox::mark_items(
+                        db,
+                        &[item_id],
+                        self.services.now(),
+                        store::jira_outbox::Mark::Ordinary,
+                    )
+                    .await?;
                 }
                 let outcome = self.read_issue(link, item_id, &issue_link, summary).await?;
                 store::jira_links::set_comments_wait(db, item_id, outcome == IssueOutcome::Waiting).await?;
