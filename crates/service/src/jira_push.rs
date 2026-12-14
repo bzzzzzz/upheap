@@ -1001,7 +1001,7 @@ impl Pass<'_> {
             } else {
                 name.to_owned()
             };
-            let markdown = format!("**From Upheap, {from}**\n\n{}", comment.body.as_str());
+            let markdown = comment_markdown(&from, comment.body.as_str());
             self.in_time()?;
             let created = self
                 .write(
@@ -1174,6 +1174,12 @@ fn markdown(item: &Item, steps: &[domain::step::Step], tz: &TimeZone, url: &str)
     markdown
 }
 
+/// A comment as it goes to Jira: a bold line naming its author, then its text. The text stays Markdown; the author's
+/// name comes from another user, so it shows as written (`plain`).
+fn comment_markdown(from: &str, body: &str) -> String {
+    format!("**From Upheap, {}**\n\n{body}", plain(from))
+}
+
 /// `text` as Markdown that reads as exactly that text in Jira. CommonMark reads a backslash before any ASCII
 /// punctuation character as that character, so every one is escaped, and each line break becomes a space, so no line
 /// starts a block of its own (Markdown shows a single break as a space anyway).
@@ -1321,5 +1327,27 @@ mod tests {
                 plain("\u{2610} line one - line two"),
             ]
         );
+    }
+
+    #[test]
+    fn the_comment_author_shows_as_written() {
+        for name in ["Ann **x", "[Bob](https://evil)'s agent", "_Cid_ `d` <e>"] {
+            let adf = jira::markdown_to_adf(&comment_markdown(name, "the *body* stays"));
+
+            // The header's text, all of it bold and nothing else.
+            let header = adf["content"][0]["content"].as_array().cloned().unwrap_or_default();
+            let text: String = header
+                .iter()
+                .map(|node| node["text"].as_str().unwrap_or_default())
+                .collect();
+            assert_eq!(text, format!("From Upheap, {name}"));
+            for node in &header {
+                assert_eq!(node["marks"], serde_json::json!([{"type": "strong"}]), "{node}");
+            }
+            assert_eq!(
+                adf["content"][1]["content"][1]["marks"],
+                serde_json::json!([{"type": "em"}])
+            );
+        }
     }
 }
