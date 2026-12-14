@@ -2,10 +2,10 @@
 //! `GET /rest/api/3/myself` with the status and delay the test sets, and the issue calls the server makes: get,
 //! create, edit, the transitions to To Do, In Progress and Done (whose screen has a resolution field), the comments of an
 //! issue (one page, listed and added), and a search that finds the child issues of an epic (with their descriptions)
-//! and ignores the rest of its query (a test can ask it to keep to the `updated` window). An edit of the description answers with the issue when asked for it
-//! (`returnIssue`). A test can edit a description as a colleague, and make the fake normalize the ADF it stores. A test can
-//! make every issue call answer one status, take its time over creating, refuse one issue's writes with `400`
-//! or `403`, or fail them with `500` for a while.
+//! and ignores the rest of its query (a test can ask it to keep to the `updated` window). An edit of the description
+//! answers with the issue when asked for it (`returnIssue`). A test can edit a description as a colleague, and make
+//! the fake normalize the ADF it stores. A test can make every issue call answer one status, take its time over
+//! creating, refuse one issue's writes with `400` or `403`, or fail them with `500` for a while.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
