@@ -1135,13 +1135,13 @@ fn markdown(item: &Item, steps: &[domain::step::Step], tz: &TimeZone, url: &str)
         reason: Some(reason), ..
     } = &item.state
     {
-        lines.push(format!("- Blocked: {}", reason.as_str()));
+        lines.push(format!("- Blocked: {}", plain(reason.as_str())));
     }
     if !steps.is_empty() {
         lines.push("- Steps:".to_owned());
         // In their order: `store::steps::list_steps` reads them by position.
         for step in steps {
-            let title = step.title.as_str();
+            let title = plain(step.title.as_str());
             lines.push(match step.state {
                 StepState::Ticked => format!("  - \u{2611} {title}"),
                 StepState::Open => format!("  - \u{2610} {title}"),
@@ -1160,6 +1160,25 @@ fn markdown(item: &Item, steps: &[domain::step::Step], tz: &TimeZone, url: &str)
         markdown.push_str("\n\n");
     }
     markdown.push_str(&format!("[Open in Upheap]({url})"));
+    markdown
+}
+
+/// `text` as Markdown that reads as exactly that text in Jira. CommonMark reads a backslash before any ASCII
+/// punctuation character as that character, so every one is escaped, and each line break becomes a space, so no line
+/// starts a block of its own (Markdown shows a single break as a space anyway).
+fn plain(text: &str) -> String {
+    let mut markdown = String::with_capacity(text.len() * 2);
+    for c in text.chars() {
+        match c {
+            '\r' | '\n' if markdown.ends_with([' ', '\t']) => {}
+            '\r' | '\n' => markdown.push(' '),
+            c if c.is_ascii_punctuation() => {
+                markdown.push('\\');
+                markdown.push(c);
+            }
+            c => markdown.push(c),
+        }
+    }
     markdown
 }
 
@@ -1194,6 +1213,102 @@ mod tests {
         assert_eq!(
             cut_section("A\n\n---\n\n## Synced from Upheap too"),
             "A\n\n---\n\n## Synced from Upheap too"
+        );
+    }
+
+    #[test]
+    fn step_titles_and_the_blocked_reason_show_as_written() {
+        let title = |raw: &str| domain::item::Title::parse(raw).expect("valid");
+        let mut item = Item::new(
+            domain::ItemId::from_uuid(uuid::Uuid::nil()),
+            HeapId::from_uuid(uuid::Uuid::nil()),
+            domain::handle::ItemKey::parse("k3x9a").expect("valid"),
+            domain::item::NewItem {
+                kind: domain::item::Kind::Task,
+                title: title("Item"),
+                description: None,
+                need: Need::Expected,
+                effort: None,
+                impact: None,
+                due: None,
+                arrives_at: None,
+                tags: BTreeSet::new(),
+                parameters: std::collections::BTreeMap::new(),
+                origin: None,
+                blocked_by: None,
+            },
+            domain::UserId::from_uuid(uuid::Uuid::nil()),
+            domain::Timestamp::EPOCH,
+        );
+        item.state = ItemState::Blocked {
+            by: None,
+            reason: Some(domain::item::BlockReason::parse("*legal* signs [it](https://x)\n---").expect("valid")),
+        };
+        let titles = [
+            ("*draft*", StepState::Ticked),
+            ("[x](y)", StepState::Open),
+            ("~~a~~", StepState::Dropped),
+            ("# h", StepState::Open),
+            ("1. x", StepState::Open),
+            ("<b>b</b> &amp; `c` \\ _d_ !", StepState::Open),
+            ("line one\n- line two", StepState::Open),
+        ];
+        let steps: Vec<_> = titles
+            .iter()
+            .zip(1..)
+            .map(|((raw, state), n)| domain::step::Step {
+                id: domain::StepId::from_uuid(uuid::Uuid::from_u128(n.into())),
+                item_id: item.id,
+                number: domain::step::StepNumber::new(n).expect("positive"),
+                position: n,
+                title: title(raw),
+                context: None,
+                state: *state,
+                origin_id: None,
+                created_by: None,
+                run_id: None,
+                edited_by: None,
+                edited_run_id: None,
+                created_at: domain::Timestamp::EPOCH,
+                version: domain::Version::INITIAL,
+            })
+            .collect();
+
+        let adf = jira::markdown_to_adf(&markdown(&item, &steps, &TimeZone::UTC, "https://x/i/k3x9a"));
+
+        // Each list item's text, with the marks on it.
+        fn list_items(node: &serde_json::Value, found: &mut Vec<(String, BTreeSet<String>)>) {
+            if node["type"] == "listItem" {
+                let mut text = String::new();
+                let mut marks = BTreeSet::new();
+                for inline in node["content"][0]["content"].as_array().into_iter().flatten() {
+                    text.push_str(inline["text"].as_str().unwrap_or_default());
+                    for mark in inline["marks"].as_array().into_iter().flatten() {
+                        marks.insert(mark["type"].as_str().unwrap_or_default().to_owned());
+                    }
+                }
+                found.push((text, marks));
+            }
+            for child in node["content"].as_array().into_iter().flatten() {
+                list_items(child, found);
+            }
+        }
+        let mut found = Vec::new();
+        list_items(&adf, &mut found);
+        let plain = |text: &str| (text.to_owned(), BTreeSet::new());
+        assert_eq!(
+            found,
+            [
+                plain("Blocked: *legal* signs [it](https://x) ---"),
+                plain("Steps:"),
+                plain("\u{2611} *draft*"),
+                plain("\u{2610} [x](y)"),
+                ("~~a~~".to_owned(), BTreeSet::from(["strike".to_owned()])),
+                plain("\u{2610} # h"),
+                plain("\u{2610} 1. x"),
+                plain("\u{2610} <b>b</b> &amp; `c` \\ _d_ !"),
+                plain("\u{2610} line one - line two"),
+            ]
         );
     }
 }
