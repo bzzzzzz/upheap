@@ -2,7 +2,7 @@
 //! `GET /rest/api/3/myself` with the status and delay the test sets, and the issue calls the server makes: get,
 //! create, edit, the transitions to To Do, In Progress and Done (whose screen has a resolution field), the comments of an
 //! issue (one page, listed and added), and a search that finds the child issues of an epic (with their descriptions)
-//! and ignores the rest of its query. An edit of the description answers with the issue when asked for it
+//! and ignores the rest of its query (a test can ask it to keep to the `updated` window). An edit of the description answers with the issue when asked for it
 //! (`returnIssue`). A test can edit a description as a colleague, and make the fake normalize the ADF it stores. A test can
 //! make every issue call answer one status, take its time over creating, refuse one issue's writes with `400`
 //! or `403`, or fail them with `500` for a while.
@@ -21,6 +21,7 @@ use axum::routing::{get, post};
 use domain::user::Email;
 use serde_json::{Value, json};
 use service::jira::JiraSettings;
+use service::{Clock, ManualClock};
 use tokio::net::TcpListener;
 
 pub const ACCOUNT_ID: &str = "557058:abc";
@@ -114,6 +115,8 @@ struct Shared {
     issues: Mutex<Issues>,
     /// The JQL of each search, oldest first.
     searches: Mutex<Vec<String>>,
+    /// The clock a search measures its `updated` window from; `None` ignores the window.
+    window_clock: Mutex<Option<Arc<ManualClock>>>,
 }
 
 #[derive(Default)]
@@ -537,9 +540,28 @@ async fn add_comment(State(shared): Fake, Path(id): Path<String>, axum::Json(bod
     (StatusCode::CREATED, axum::Json(json!({ "id": created }))).into_response()
 }
 
+/// When the `updated >= "-<N>m"` window of `jql` starts, in milliseconds, if the test asked for windows to be honoured
+/// and the query has one.
+fn window_start(shared: &Shared, jql: &str) -> Option<i64> {
+    let clock = shared
+        .window_clock
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    let minutes: i64 = jql.split_once("updated >= \"-")?.1.split_once("m\"")?.0.parse().ok()?;
+    Some(clock.now().as_millis() - minutes * 60_000)
+}
+
+/// An issue's `updated` in milliseconds, if it reads as Jira writes it.
+fn updated_millis(updated: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_str(updated, "%Y-%m-%dT%H:%M:%S%.f%z")
+        .ok()
+        .map(|time| time.timestamp_millis())
+}
+
 /// Finds the child issues of the epic named by `parent = <id>` in the query, the oldest update first, whatever else
-/// the query says (the `updated` window is ignored, so a test shows what the poll's dedup does). Answers each issue's
-/// `updated`.
+/// the query says. The `updated >= "-<N>m"` window is ignored (so a test shows what the poll's dedup does), unless the
+/// test asked for it with [`FakeJira::honour_windows`]. Answers each issue's `updated`.
 async fn search_issues(State(shared): Fake, axum::Json(body): axum::Json<Value>) -> Response {
     if let Some(refused) = issue_calls_refused(&shared) {
         return refused;
@@ -554,11 +576,13 @@ async fn search_issues(State(shared): Fake, axum::Json(body): axum::Json<Value>)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(jql.to_owned());
+    let since = window_start(&shared, jql);
     let issues = shared.issues();
     let mut children: Vec<&FakeIssue> = issues
         .by_id
         .values()
         .filter(|issue| issue.parent.as_deref() == Some(parent))
+        .filter(|issue| since.is_none_or(|since| updated_millis(&issue.updated).is_none_or(|at| at >= since)))
         .collect();
     children.sort_by(|a, b| a.updated.cmp(&b.updated));
     let found: Vec<Value> = children
@@ -771,6 +795,12 @@ impl FakeJira {
             .with_context(|| format!("the fake has no issue {key}"))?
             .comments_delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
         Ok(())
+    }
+
+    /// Makes a search keep only the issues updated within its `updated >= "-<N>m"` window, counted back from `clock`'s
+    /// time, from now on. Off until called, so a test not about the window sees every issue.
+    pub fn honour_windows(&self, clock: Arc<ManualClock>) {
+        *self.shared.window_clock.lock().unwrap_or_else(PoisonError::into_inner) = Some(clock);
     }
 
     /// The JQL of the last search, if there was one.

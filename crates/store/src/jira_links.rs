@@ -9,11 +9,13 @@ use domain::item::Need;
 use domain::{HeapId, ItemId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+};
 
 use crate::StoreError;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
-use crate::entities::{jira_heap_links, jira_issue_links};
+use crate::entities::{items, jira_heap_links, jira_issue_links};
 
 const HEAP_LINKS: &str = "jira_heap_links";
 
@@ -284,6 +286,22 @@ pub async fn find_issue_link(db: &impl ConnectionTrait, item_id: ItemId) -> Resu
         }))
 }
 
+fn to_item_issue_link(row: jira_issue_links::Model) -> Result<(ItemId, IssueLink), StoreError> {
+    let read = RowReader {
+        table: "jira_issue_links",
+        id: &row.item_id,
+    };
+    let item_id = ItemId::from_uuid(read.uuid(&row.item_id)?);
+    let link = IssueLink {
+        issue_id: row.issue_id,
+        issue_key: row.issue_key,
+        description_hash: row.description_hash,
+        jira_text_hash: row.jira_text_hash,
+        context_hash: row.context_hash,
+    };
+    Ok((item_id, link))
+}
+
 /// The item whose issue has ID `issue_id`, and its issue link, if the sync made one.
 pub async fn find_issue_link_by_issue_id(
     db: &impl ConnectionTrait,
@@ -293,21 +311,7 @@ pub async fn find_issue_link_by_issue_id(
         .filter(jira_issue_links::Column::IssueId.eq(issue_id))
         .one(db)
         .await?
-        .map(|row| {
-            let read = RowReader {
-                table: "jira_issue_links",
-                id: &row.item_id,
-            };
-            let item_id = ItemId::from_uuid(read.uuid(&row.item_id)?);
-            let link = IssueLink {
-                issue_id: row.issue_id,
-                issue_key: row.issue_key,
-                description_hash: row.description_hash,
-                jira_text_hash: row.jira_text_hash,
-                context_hash: row.context_hash,
-            };
-            Ok((item_id, link))
-        })
+        .map(to_item_issue_link)
         .transpose()
 }
 
@@ -325,6 +329,7 @@ pub async fn insert_issue_link(
         description_hash: Set(link.description_hash.clone()),
         jira_text_hash: Set(link.jira_text_hash.clone()),
         context_hash: Set(link.context_hash.clone()),
+        comments_wait: Set(false),
         created_at: Set(now.as_millis()),
         updated_at: Set(now.as_millis()),
     })
@@ -409,4 +414,36 @@ pub async fn set_jira_edit_seen(
         .exec(db)
         .await?;
     Ok(())
+}
+
+/// Records whether the Jira comments of the issue of `item_id` wait to be copied: its item is held, or a copy failed.
+pub async fn set_comments_wait(db: &impl ConnectionTrait, item_id: ItemId, wait: bool) -> Result<(), StoreError> {
+    jira_issue_links::Entity::update_many()
+        .col_expr(jira_issue_links::Column::CommentsWait, wait.into())
+        .filter(jira_issue_links::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// The issue links whose comments wait, of the items that are in `heap_id` now, in item order. Few issues wait at
+/// once: a held item's comments, or a copy that failed.
+pub async fn list_waiting_issue_links(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+) -> Result<Vec<(ItemId, IssueLink)>, StoreError> {
+    let in_heap = items::Entity::find()
+        .select_only()
+        .column(items::Column::Id)
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .into_query();
+    jira_issue_links::Entity::find()
+        .filter(jira_issue_links::Column::CommentsWait.eq(true))
+        .filter(jira_issue_links::Column::ItemId.in_subquery(in_heap))
+        .order_by_asc(jira_issue_links::Column::ItemId)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(to_item_issue_link)
+        .collect()
 }
