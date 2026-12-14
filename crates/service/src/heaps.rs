@@ -455,6 +455,10 @@ impl Services {
             let entry = self.heap_audit_entry(principal, &saved, action, diff, now);
             store::audit::insert_audit_entry(&txn, &entry).await?;
         }
+        // The issues of its items link to them by the heap's slug.
+        if saved.slug != current.slug {
+            store::jira_outbox::mark_heap_items(&txn, &[heap_id], now).await?;
+        }
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         let jira_link = load_heap_jira_link(&txn, self.jira_site(), heap_id).await?;
         txn.commit().await.map_err(StoreError::from)?;

@@ -274,6 +274,10 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
+        // The issues of the items in its linked heaps link to them by the team's slug.
+        if saved.slug != current.slug {
+            store::jira_outbox::mark_team_items(&txn, team_id, now).await?;
+        }
         let detail = load_team_detail(
             &txn,
             &self.settings.group_teams,

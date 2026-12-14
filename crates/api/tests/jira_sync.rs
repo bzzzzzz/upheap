@@ -1335,6 +1335,72 @@ async fn renaming_a_team_tag_relabels_its_items_issues_on_the_next_tick() -> Res
     Ok(())
 }
 
+/// Sends `body` as a `PATCH` to the resource at `path`, at its current version, and answers it as saved.
+async fn patch_current(w: &World, path: &str, body: Value) -> Result<Value> {
+    let current = w.app.send(Method::GET, path, Some(&w.session), None).await?;
+    let saved = w.app.patch(&w.session, path, &current.body["version"], body).await?;
+    anyhow::ensure!(saved.status == StatusCode::OK, "edit failed: {}", saved.body);
+    Ok(saved.body)
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_heap_slug_change_brings_its_issues_links_up_to_date_on_the_next_tick_and_a_name_change_writes_nothing()
+-> Result<()> {
+    let w = world().await?;
+    let open = w.add_item("Open", None).await?;
+    let closed = w.add_item("Closed", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    w.edit_item(&closed, json!({ "state": "wont_do" })).await?;
+    w.tick().await?;
+    let team = w
+        .app
+        .send(Method::GET, &w.app.team_url(&w.team_id).await?, Some(&w.session), None)
+        .await?;
+    let team_slug = team.body["slug"].as_str().context("team has no slug")?.to_owned();
+
+    patch_current(&w, &w.heap_url, json!({ "slug": "renamed" })).await?;
+    w.tick().await?;
+
+    for (title, key) in [("Open", &open), ("Closed", &closed)] {
+        let description = issue_of(&w, title)?.description.context("no description")?.to_string();
+        expect_that!(
+            description,
+            contains_substring(format!("/h/{team_slug}/renamed/{key}\""))
+        );
+    }
+
+    let writes = w.jira.writes();
+    patch_current(
+        &w,
+        &w.app.heap_url(&w.heap_id).await?,
+        json!({ "name": "Another name" }),
+    )
+    .await?;
+    w.tick().await?;
+
+    expect_that!(w.jira.writes(), eq(writes));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_team_slug_change_brings_its_linked_heaps_issues_links_up_to_date_on_the_next_tick() -> Result<()> {
+    let w = world().await?;
+    let key = w.add_item("Open", None).await?;
+    w.link().await?;
+    w.tick().await?;
+    let heap_slug = w.heap().await?["slug"].as_str().context("heap has no slug")?.to_owned();
+
+    patch_current(&w, &w.app.team_url(&w.team_id).await?, json!({ "slug": "crew" })).await?;
+    w.tick().await?;
+
+    let description = issue_of(&w, "Open")?.description.context("no description")?.to_string();
+    expect_that!(description, contains_substring(format!("/h/crew/{heap_slug}/{key}\"")));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_label_added_in_jira_is_removed_on_the_items_next_push() -> Result<()> {
