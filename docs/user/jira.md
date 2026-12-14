@@ -63,8 +63,9 @@ changes. It lists, when the item has them:
 
 Under the list is a link that opens the item in Upheap. It names the team and the heap by their slugs, so changing
 either slug pushes every issue of the heap again, closed items' too, to bring its link up to date. A heap with many
-issues takes several ticks, and other changes wait their turn behind them. This holds while the heap is linked: a slug
-changed while it is unlinked reaches only the issues of items that aren't closed, when you link it again.
+issues takes several ticks; changes to items made meanwhile don't wait behind them. Closed items' issues are pushed
+while the heap is linked: a slug changed while it is unlinked reaches only the issues of items that aren't closed,
+when you link it again.
 
 The status is chosen by its category, so it works with any workflow. An item added or changed later reaches Jira on
 the next tick. An item that is closed and has no issue yet isn't made in Jira, whenever it was closed. A Jira issue

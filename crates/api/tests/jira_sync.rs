@@ -1386,6 +1386,55 @@ async fn a_heap_slug_change_brings_its_issues_links_up_to_date_on_the_next_tick_
 
 #[gtest]
 #[tokio::test]
+async fn a_slug_changes_backlog_bigger_than_one_pass_does_not_hold_up_an_ordinary_edit() -> Result<()> {
+    let w = world().await?;
+    // One more than a pass takes, so the backlog needs two passes.
+    let mut keys = Vec::new();
+    for number in 0..51 {
+        keys.push(w.add_item(&format!("Item {number}"), None).await?);
+    }
+    w.link().await?;
+    for _ in 0..2 {
+        w.tick().await?;
+    }
+    expect_that!(w.children()?.len(), eq(51));
+    let with_new_link = |w: &World| -> Result<usize> {
+        Ok(w.children()?
+            .into_iter()
+            .filter(|issue| {
+                issue
+                    .description
+                    .as_ref()
+                    .is_some_and(|d| d.to_string().contains("/renamed/"))
+            })
+            .count())
+    };
+
+    patch_current(&w, &w.heap_url, json!({ "slug": "renamed" })).await?;
+    let path = format!("{}/items/{}", w.app.heap_url(&w.heap_id).await?, keys[50]);
+    let item = w.app.send(Method::GET, &path, Some(&w.session), None).await?;
+    let saved = w
+        .app
+        .patch(&w.session, &path, &item.body["version"], json!({ "title": "Edited" }))
+        .await?;
+    expect_that!(saved.status, eq(StatusCode::OK));
+    w.tick().await?;
+
+    let edited = issue_of(&w, "Edited")?;
+    expect_that!(
+        edited.description.context("no description")?.to_string(),
+        contains_substring("/renamed/")
+    );
+    expect_that!(with_new_link(&w)?, lt(51));
+
+    w.tick().await?;
+
+    expect_that!(with_new_link(&w)?, eq(51));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_team_slug_change_brings_its_linked_heaps_issues_links_up_to_date_on_the_next_tick() -> Result<()> {
     let w = world().await?;
     let key = w.add_item("Open", None).await?;

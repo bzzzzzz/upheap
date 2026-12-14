@@ -33,6 +33,14 @@ pub struct OutboxRow {
     pub moved_out_of: Option<HeapId>,
 }
 
+/// How a mark queues its rows. Ordinary rows are pushed first; a bulk mark leaves an existing row's flag as it was, so
+/// a pending ordinary change isn't sent to the back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Ordinary,
+    Bulk,
+}
+
 /// Marks every item that `entries` are about and that is in a linked heap: each gets a row with `changed_at` the
 /// entry's time and no failed attempts.
 ///
@@ -70,13 +78,19 @@ pub(crate) async fn mark_for_entries(db: &impl ConnectionTrait, entries: &[NewAu
             changed_at: Set(at.as_millis()),
             attempts: Set(0),
             moved_out_of: Set(None),
+            bulk: Set(false),
         })
         .collect();
-    upsert_rows(db, rows).await
+    upsert_rows(db, rows, Mark::Ordinary).await
 }
 
 /// Marks `item_ids` as changed at `at`, with no failed attempts.
-pub async fn mark_items(db: &impl ConnectionTrait, item_ids: &[ItemId], at: Timestamp) -> Result<(), StoreError> {
+pub async fn mark_items(
+    db: &impl ConnectionTrait,
+    item_ids: &[ItemId],
+    at: Timestamp,
+    mark: Mark,
+) -> Result<(), StoreError> {
     let rows = item_ids
         .iter()
         .map(|item| jira_outbox::ActiveModel {
@@ -84,9 +98,10 @@ pub async fn mark_items(db: &impl ConnectionTrait, item_ids: &[ItemId], at: Time
             changed_at: Set(at.as_millis()),
             attempts: Set(0),
             moved_out_of: Set(None),
+            bulk: Set(mark == Mark::Bulk),
         })
         .collect();
-    upsert_rows(db, rows).await
+    upsert_rows(db, rows, mark).await
 }
 
 /// Marks every item that carries `tag_id` (an active link, whatever the item's state) and is in a linked heap, as
@@ -137,7 +152,7 @@ pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timest
         .filter(|(heap, _)| linked.contains(heap))
         .map(|(_, item)| item)
         .collect();
-    mark_items(db, &item_ids, at).await
+    mark_items(db, &item_ids, at, Mark::Bulk).await
 }
 
 /// Marks the items of those of `heap_ids` that are linked, as changed at `at`, with no failed attempts: every item
@@ -223,7 +238,7 @@ async fn mark_issue_or_open_items(
             item_ids.push(ItemId::from_uuid(read.uuid(&id)?));
         }
     }
-    mark_items(db, &item_ids, at).await
+    mark_items(db, &item_ids, at, Mark::Bulk).await
 }
 
 /// Marks `item_id` as changed at `at`, with no failed attempts, and as having moved out of the linked heap
@@ -239,20 +254,27 @@ pub async fn mark_moved_out(
         changed_at: Set(at.as_millis()),
         attempts: Set(0),
         moved_out_of: Set(Some(id_to_db(from_heap.as_uuid()))),
+        bulk: Set(false),
     };
-    upsert_rows(db, vec![row]).await
+    upsert_rows(db, vec![row], Mark::Ordinary).await
 }
 
-async fn upsert_rows(db: &impl ConnectionTrait, rows: Vec<jira_outbox::ActiveModel>) -> Result<(), StoreError> {
-    // Well under the bind-parameter limits of SQLite and MySQL at 4 columns a row.
+async fn upsert_rows(
+    db: &impl ConnectionTrait,
+    rows: Vec<jira_outbox::ActiveModel>,
+    mark: Mark,
+) -> Result<(), StoreError> {
+    // Well under the bind-parameter limits of SQLite and MySQL at 5 columns a row.
     const CHUNK: usize = 500;
-    let on_conflict = OnConflict::column(jira_outbox::Column::ItemId)
-        .update_columns([
-            jira_outbox::Column::ChangedAt,
-            jira_outbox::Column::Attempts,
-            jira_outbox::Column::MovedOutOf,
-        ])
-        .to_owned();
+    let mut on_conflict = OnConflict::column(jira_outbox::Column::ItemId);
+    on_conflict.update_columns([
+        jira_outbox::Column::ChangedAt,
+        jira_outbox::Column::Attempts,
+        jira_outbox::Column::MovedOutOf,
+    ]);
+    if mark == Mark::Ordinary {
+        on_conflict.update_column(jira_outbox::Column::Bulk);
+    }
     for chunk in rows.chunks(CHUNK) {
         jira_outbox::Entity::insert_many(chunk.iter().cloned())
             .on_conflict(on_conflict.clone())
@@ -300,9 +322,10 @@ fn in_heaps(heaps: &[HeapId]) -> sea_orm::sea_query::SelectStatement {
         .to_owned()
 }
 
-/// Up to `limit` rows with fewer than `max_attempts` failed attempts, the oldest change first, leaving out the rows
-/// of items in `held_heaps` so that a heap whose rows can't be pushed doesn't take the place of the others'. The list
-/// of held heaps is as long as the links are many, which is few (one owner), so it goes in one `IN` list.
+/// Up to `limit` rows with fewer than `max_attempts` failed attempts, ordinary rows before bulk ones (see [`Mark`]),
+/// each the oldest change first, leaving out the rows of items in `held_heaps` so that a heap whose rows can't be
+/// pushed doesn't take the place of the others'. The list of held heaps is as long as the links are many, which is few
+/// (one owner), so it goes in one `IN` list.
 pub async fn list_pending(
     db: &impl ConnectionTrait,
     max_attempts: u32,
@@ -314,6 +337,7 @@ pub async fn list_pending(
         query = query.filter(jira_outbox::Column::ItemId.not_in_subquery(in_heaps(held_heaps)));
     }
     let rows = query
+        .order_by_asc(jira_outbox::Column::Bulk)
         .order_by_asc(jira_outbox::Column::ChangedAt)
         .order_by_asc(jira_outbox::Column::ItemId)
         .limit(limit)

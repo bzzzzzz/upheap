@@ -19,6 +19,7 @@ use googletest::prelude::*;
 use store::DatabaseConnection;
 use store::audit::{NewAuditEntry, insert_audit_entries, insert_audit_entry};
 use store::jira_links::{IssueLink, NewHeapLink};
+use store::jira_outbox::Mark;
 use uuid::Uuid;
 
 struct World {
@@ -534,5 +535,78 @@ async fn a_teams_linked_heaps_items_with_issues_and_open_ones_are_marked_and_no_
 
     // Assert
     expect_that!(pending(&world).await?, eq(&marked_at_10(&marked)));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn ordinary_rows_are_listed_before_bulk_rows_even_older_ones() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let a = insert_item(&world, &world.linked, "a1a1a").await?;
+    let b = insert_item(&world, &world.linked, "b2b2b").await?;
+    let c = insert_item(&world, &world.linked, "c3c3c").await?;
+    store::jira_outbox::mark_heap_items(&world.db, &[world.linked.id], at(1)?).await?;
+    store::jira_outbox::mark_items(&world.db, &[c.id], at(2)?, Mark::Ordinary).await?;
+
+    // Act
+    let all = pending(&world).await?;
+    let first = store::jira_outbox::list_pending(&world.db, 5, 1, &[]).await?;
+
+    // Assert
+    let bulk_first = if a.id.as_uuid() < b.id.as_uuid() {
+        [a.id, b.id]
+    } else {
+        [b.id, a.id]
+    };
+    expect_that!(
+        all.iter().map(|row| row.0).collect::<Vec<_>>(),
+        eq(&vec![c.id, bulk_first[0], bulk_first[1]])
+    );
+    expect_that!(first.iter().map(|row| row.item_id).collect::<Vec<_>>(), eq(&vec![c.id]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_ordinary_mark_on_a_pending_bulk_row_makes_it_ordinary() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let a = insert_item(&world, &world.linked, "a1a1a").await?;
+    let b = insert_item(&world, &world.linked, "b2b2b").await?;
+    store::jira_outbox::mark_items(&world.db, &[a.id, b.id], at(1)?, Mark::Bulk).await?;
+
+    // Act
+    insert_audit_entry(
+        &world.db,
+        &entry(&world, &world.linked, (EntityType::Item, *b.id.as_uuid()), 2)?,
+    )
+    .await?;
+
+    // Assert
+    expect_that!(
+        pending(&world).await?,
+        elements_are![eq(&(b.id, 2, 0)), eq(&(a.id, 1, 0))]
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_bulk_mark_on_a_pending_ordinary_row_keeps_it_ordinary() -> Result<()> {
+    // Arrange: `b` is made first, so its id is lower and it would come first if both rows were bulk.
+    let world = world().await?;
+    let b = insert_item(&world, &world.linked, "b2b2b").await?;
+    let a = insert_item(&world, &world.linked, "a1a1a").await?;
+    store::jira_outbox::mark_items(&world.db, &[a.id], at(1)?, Mark::Ordinary).await?;
+
+    // Act
+    store::jira_outbox::mark_items(&world.db, &[a.id, b.id], at(2)?, Mark::Bulk).await?;
+
+    // Assert
+    expect_that!(
+        pending(&world).await?,
+        elements_are![eq(&(a.id, 2, 0)), eq(&(b.id, 2, 0))]
+    );
     Ok(())
 }

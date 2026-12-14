@@ -45,7 +45,7 @@ use jiff::tz::TimeZone;
 use store::StoreError;
 use store::jira_comments::CommentDirection;
 use store::jira_links::{DescriptionHashes, HeapLink, IssueLink};
-use store::jira_outbox::OutboxRow;
+use store::jira_outbox::{Mark, OutboxRow};
 
 use crate::auth::sha256_hex;
 use crate::comments::CopyOutcome;
@@ -149,7 +149,7 @@ enum Handled {
     Dropped,
     /// The row stays, and no attempt is counted: the item waits for a later pass (a Jira edit of its description
     /// is held back by an agent's turn, or was just applied to the context and the next pass writes the result). The
-    /// row is dated now, so it goes behind the others.
+    /// row is dated now, so it goes behind the others of its kind (ordinary or bulk).
     Waiting,
 }
 
@@ -294,8 +294,8 @@ pub(crate) struct Pass<'a> {
 }
 
 impl Services {
-    /// Pushes up to 50 items of the outbox to Jira, the oldest change first, until 8 s after `started`, the start of
-    /// the job. Does nothing when Jira isn't set up.
+    /// Pushes up to 50 items of the outbox to Jira, ordinary changes first, then the oldest change first, until 8 s
+    /// after `started`, the start of the job. Does nothing when Jira isn't set up.
     ///
     /// A refusal about one item is stored on its link (`last_error`) and counted on its row, and the pass goes on. A
     /// refusal of the account, a rate limit, a network failure or a `5xx` stops it, since the rest would meet the same
@@ -419,8 +419,10 @@ impl Pass<'_> {
                 Ok(Flow::Continue)
             }
             Ok(Handled::Waiting) => {
-                // Behind the other rows, or a long hold would head every pass and could fill its batch.
-                store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now()).await?;
+                // Behind the other rows of its kind, or a long hold would head every pass and could fill its batch.
+                // The row exists, and a bulk mark keeps its flag. A held ordinary row still goes ahead of the bulk
+                // rows: holds are few (one an agent's turn), and moving it to the bulk rows would delay its own change.
+                store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now(), Mark::Bulk).await?;
                 self.summary.left += 1;
                 Ok(Flow::Continue)
             }
