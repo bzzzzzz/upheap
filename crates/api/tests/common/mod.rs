@@ -457,6 +457,16 @@ impl TestApp {
         Ok(row.try_get("", "agent_id")?)
     }
 
+    /// The Jira outbox rows a push would read, in the order it reads them: each item's ID, when it was marked (UTC
+    /// milliseconds) and its failed attempts.
+    pub async fn jira_outbox(&self) -> Result<Vec<(String, i64, u32)>> {
+        let rows = store::jira_outbox::list_pending(&self.db, u32::MAX, 1_000, &[]).await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.item_id.to_string(), row.changed_at.as_millis(), row.attempts))
+            .collect())
+    }
+
     /// The database's backend, for a test that only means something on MySQL or Postgres.
     pub fn backend(&self) -> store::DbBackend {
         self.db.get_database_backend()

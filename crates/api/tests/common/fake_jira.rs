@@ -4,8 +4,8 @@
 //! issue (one page, listed and added), and a search that finds the child issues of an epic (with their descriptions)
 //! and ignores the rest of its query. An edit of the description answers with the issue when asked for it
 //! (`returnIssue`). A test can edit a description as a colleague, and make the fake normalize the ADF it stores. A test can
-//! make every issue call answer one status, take its time over creating, or refuse one issue's writes with `400`
-//! or `403`.
+//! make every issue call answer one status, take its time over creating, refuse one issue's writes with `400`
+//! or `403`, or fail them with `500` for a while.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -728,6 +728,16 @@ impl FakeJira {
             .find_mut(key)
             .with_context(|| format!("the fake has no issue {key}"))?
             .fails_writes = true;
+        Ok(())
+    }
+
+    /// Lets the writes to the issue with `key` through again after [`Self::fail_writes_to`].
+    pub fn stop_failing_writes_to(&self, key: &str) -> Result<()> {
+        self.shared
+            .issues()
+            .find_mut(key)
+            .with_context(|| format!("the fake has no issue {key}"))?
+            .fails_writes = false;
         Ok(())
     }
 
