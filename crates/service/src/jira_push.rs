@@ -262,6 +262,10 @@ struct PassLink {
     link: HeapLink,
     /// Whether the owner still has access to the heap.
     usable: bool,
+    /// The address every item of the heap is under in the web app, such as `https://upheap.example/h/team/heap`.
+    /// Read when the pass first pushes one of the heap's rows, after it listed them, so a row a committed slug change
+    /// marked is never pushed with the slugs from before that change.
+    item_base: Option<String>,
     pushed: u32,
     /// Rows deleted: pushed, or nothing to push.
     handled: u32,
@@ -387,7 +391,7 @@ impl Pass<'_> {
             return Ok(Flow::Continue);
         }
         let link = link.link.clone();
-        let item_base = self.item_base(item.heap_id).await?;
+        let item_base = self.item_base_of(item.heap_id).await?;
         match self.push_item(&item, &link, &item_base, row).await {
             Ok(Handled::Pushed { skipped, note }) => {
                 self.summary.pushed += 1;
@@ -532,6 +536,7 @@ impl Pass<'_> {
             Some(PassLink {
                 link,
                 usable,
+                item_base: None,
                 pushed: 0,
                 handled: 0,
                 errored: !usable,
@@ -542,9 +547,19 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// The address the heap's items are under in the web app, such as `https://upheap.example/h/team/heap`, built
-    /// like the short link the CLI gives to a document. Read when a row is pushed, so a slug change committed during
-    /// the pass is seen.
+    /// The address the items of `heap_id`, a heap met in this pass, are under in the web app, read the first time
+    /// the pass asks.
+    async fn item_base_of(&mut self, heap_id: HeapId) -> Result<String, StoreError> {
+        let read = self.links.get(&heap_id).and_then(|met| met.as_ref()?.item_base.clone());
+        if let Some(base) = read {
+            return Ok(base);
+        }
+        let base = self.item_base(heap_id).await?;
+        self.met(heap_id, |met| met.item_base = Some(base.clone()));
+        Ok(base)
+    }
+
+    /// The address the heap's items are under in the web app, built like the short link the CLI gives to a document.
     async fn item_base(&self, heap_id: HeapId) -> Result<String, StoreError> {
         let db = &self.services.db;
         let heap = store::heaps::find_heap(db, heap_id)
