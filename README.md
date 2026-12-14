@@ -99,7 +99,8 @@ binaries in parallel. `cargo test` runs the same tests.
 The full `cargo test --workspace` builds about 170 test binaries and takes well over 10 minutes on a laptop. While
 working, run the tests of what you changed, such as `cargo test -p api --test jira_sync` or
 `cargo test -p service --lib`. Run the full suite once at the end, in the background with its output in a file, then
-look for `^test result` and `FAILED`. Don't start a second cargo command in the same checkout while it runs: they
+look for `^test result` and `FAILED`. A tool that stops background commands after a time limit needs one of 30
+minutes or more for it. Don't start a second cargo command in the same checkout while it runs: they
 share the build lock and the CPU.
 
 End-to-end tests of the golden paths, in Chromium. Playwright builds the web app and starts the server on port 8139
