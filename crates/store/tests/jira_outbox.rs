@@ -18,7 +18,7 @@ use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, UserId, Version};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use store::audit::{NewAuditEntry, insert_audit_entries, insert_audit_entry};
-use store::jira_links::NewHeapLink;
+use store::jira_links::{IssueLink, NewHeapLink};
 use uuid::Uuid;
 
 struct World {
@@ -443,19 +443,52 @@ async fn a_tags_items_in_linked_heaps_are_marked_and_no_others() -> Result<()> {
     Ok(())
 }
 
+async fn insert_issue(world: &World, item: &Item, key: &str) -> Result<()> {
+    let link = IssueLink {
+        issue_id: key.to_owned(),
+        issue_key: key.to_owned(),
+        description_hash: None,
+        jira_text_hash: None,
+        context_hash: None,
+    };
+    store::jira_links::insert_issue_link(&world.db, item.id, &link, at(0)?).await?;
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
-async fn a_linked_heaps_items_are_marked_and_an_unlinked_heaps_are_not() -> Result<()> {
+async fn a_linked_heaps_items_with_issues_are_marked_and_no_others() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let one = insert_item(&world, &world.linked, "a1a1a").await?;
-    let two = insert_item(&world, &world.linked, "b2b2b").await?;
-    insert_item(&world, &world.unlinked, "c3c3c").await?;
+    let with_issue = insert_item(&world, &world.linked, "a1a1a").await?;
+    insert_issue(&world, &with_issue, "PROJ-2").await?;
+    insert_item(&world, &world.linked, "b2b2b").await?;
+    let elsewhere = insert_item(&world, &world.unlinked, "c3c3c").await?;
+    insert_issue(&world, &elsewhere, "PROJ-3").await?;
 
     // Act
     store::jira_outbox::mark_heap_items(&world.db, &[world.linked.id, world.unlinked.id], at(10)?).await?;
 
     // Assert
-    expect_that!(pending(&world).await?, eq(&vec![(one.id, 10, 0), (two.id, 10, 0)]));
+    expect_that!(pending(&world).await?, eq(&vec![(with_issue.id, 10, 0)]));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_teams_linked_heaps_items_with_issues_are_marked_and_no_others() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let with_issue = insert_item(&world, &world.linked, "a1a1a").await?;
+    insert_issue(&world, &with_issue, "PROJ-2").await?;
+    insert_item(&world, &world.linked, "b2b2b").await?;
+    let elsewhere = insert_item(&world, &world.unlinked, "c3c3c").await?;
+    insert_issue(&world, &elsewhere, "PROJ-3").await?;
+
+    // Act
+    store::jira_outbox::mark_team_items(&world.db, world.team, at(10)?).await?;
+
+    // Assert
+    expect_that!(pending(&world).await?, eq(&vec![(with_issue.id, 10, 0)]));
     Ok(())
 }

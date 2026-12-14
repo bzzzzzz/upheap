@@ -276,12 +276,7 @@ impl Services {
         store::audit::insert_audit_entry(&txn, &entry).await?;
         // The issues of the items in its linked heaps link to them by the team's slug.
         if saved.slug != current.slug {
-            let heaps: Vec<HeapId> = store::heaps::list_heaps_for_teams(&txn, &[team_id])
-                .await?
-                .into_iter()
-                .map(|heap| heap.id)
-                .collect();
-            store::jira_outbox::mark_heap_items(&txn, &heaps, now).await?;
+            store::jira_outbox::mark_team_items(&txn, team_id, now).await?;
         }
         let detail = load_team_detail(
             &txn,

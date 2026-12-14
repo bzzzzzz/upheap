@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::EntityType;
-use domain::{HeapId, ItemId, TagId, Timestamp};
+use domain::{HeapId, ItemId, TagId, TeamId, Timestamp};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, JoinType, PaginatorTrait, QueryFilter,
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::StoreError;
 use crate::audit::NewAuditEntry;
 use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
-use crate::entities::{item_tags, items, jira_heap_links, jira_outbox};
+use crate::entities::{heaps, item_tags, items, jira_heap_links, jira_issue_links, jira_outbox};
 
 const TABLE: &str = "jira_outbox";
 
@@ -139,21 +139,67 @@ pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timest
     mark_items(db, &item_ids, at).await
 }
 
-/// Marks every item, whatever its state, in those of `heap_ids` that are linked, as changed at `at`, with no failed
-/// attempts.
+/// Marks every item of those of `heap_ids` that are linked and that has an issue, whatever its state, as changed at
+/// `at`, with no failed attempts.
 ///
 /// Each issue's description links to its item by the team's and the heap's slugs, but a slug change writes an entry
-/// about the heap or the team, not about the items, so [`mark_for_entries`] doesn't see it: the change calls this in
-/// its transaction instead. Closed items are marked too, since their issues carry the link as well; one that has no
-/// issue is dropped by the push without a call to Jira. The item IDs are read into memory, which assumes the linked
-/// heaps of one team hold thousands of items, not millions.
+/// about the heap or the team, not about the items, so [`mark_for_entries`] doesn't see it: the heap's slug change
+/// calls this in its transaction instead, holding the heap's lock. An item with no issue yet is left alone: its issue
+/// is made with the slugs of the push that makes it.
 pub async fn mark_heap_items(db: &impl ConnectionTrait, heap_ids: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
     let linked = linked_heaps(db, heap_ids).await?;
+    mark_issue_items(db, &linked, at).await
+}
+
+/// Marks every item that has an issue in the team's linked heaps, as [`mark_heap_items`] does for a heap: the team's
+/// slug change calls this in its transaction.
+///
+/// A plain read of the links, where [`linked_heaps`] locks them: the rename holds the team's row, which a link or an
+/// unlink needs for its audit entry after it wrote its link row, so a locking read here could deadlock with it. The
+/// plain read is current enough, since the snapshot is taken after the team's row was locked, and a link or unlink
+/// that changes whether a heap is linked writes an audit entry, so it committed before or waits until after.
+pub async fn mark_team_items(db: &impl ConnectionTrait, team_id: TeamId, at: Timestamp) -> Result<(), StoreError> {
+    let found: Vec<String> = jira_heap_links::Entity::find()
+        .select_only()
+        .column(jira_heap_links::Column::HeapId)
+        .join(
+            JoinType::InnerJoin,
+            jira_heap_links::Entity::belongs_to(heaps::Entity)
+                .from(jira_heap_links::Column::HeapId)
+                .to(heaps::Column::Id)
+                .into(),
+        )
+        .filter(heaps::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+        .filter(jira_heap_links::Column::UnlinkedAt.is_null())
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut linked = Vec::with_capacity(found.len());
+    for id in found {
+        let read = RowReader {
+            table: "jira_heap_links",
+            id: &id,
+        };
+        linked.push(HeapId::from_uuid(read.uuid(&id)?));
+    }
+    mark_issue_items(db, &linked, at).await
+}
+
+/// Marks the items of `heaps` that have an issue. The IDs are read into memory, which assumes a team's linked heaps
+/// hold thousands of items with issues, not millions.
+async fn mark_issue_items(db: &impl ConnectionTrait, heaps: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
     let mut item_ids = Vec::new();
-    for chunk in linked.chunks(IN_LIST_CHUNK) {
+    for chunk in heaps.chunks(IN_LIST_CHUNK) {
         let found: Vec<String> = items::Entity::find()
             .select_only()
             .column(items::Column::Id)
+            .join(
+                JoinType::InnerJoin,
+                items::Entity::belongs_to(jira_issue_links::Entity)
+                    .from(items::Column::Id)
+                    .to(jira_issue_links::Column::ItemId)
+                    .into(),
+            )
             .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
             .into_tuple()
             .all(db)
