@@ -594,10 +594,10 @@ async fn an_ordinary_mark_on_a_pending_bulk_row_makes_it_ordinary() -> Result<()
 #[gtest]
 #[tokio::test]
 async fn a_bulk_mark_on_a_pending_ordinary_row_keeps_it_ordinary() -> Result<()> {
-    // Arrange
+    // Arrange: `b` is made first, so its id is lower and it would come first if both rows were bulk.
     let world = world().await?;
-    let a = insert_item(&world, &world.linked, "a1a1a").await?;
     let b = insert_item(&world, &world.linked, "b2b2b").await?;
+    let a = insert_item(&world, &world.linked, "a1a1a").await?;
     store::jira_outbox::mark_items(&world.db, &[a.id], at(1)?, Mark::Ordinary).await?;
 
     // Act

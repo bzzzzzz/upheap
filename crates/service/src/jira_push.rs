@@ -149,7 +149,7 @@ enum Handled {
     Dropped,
     /// The row stays, and no attempt is counted: the item waits for a later pass (a Jira edit of its description
     /// is held back by an agent's turn, or was just applied to the context and the next pass writes the result). The
-    /// row is dated now, so it goes behind the others.
+    /// row is dated now, so it goes behind the others of its kind (ordinary or bulk).
     Waiting,
 }
 
@@ -415,8 +415,9 @@ impl Pass<'_> {
                 Ok(Flow::Continue)
             }
             Ok(Handled::Waiting) => {
-                // Behind the other rows, or a long hold would head every pass and could fill its batch. The row
-                // exists, and a bulk mark keeps its flag, so it goes behind the other rows of its kind.
+                // Behind the other rows of its kind, or a long hold would head every pass and could fill its batch.
+                // The row exists, and a bulk mark keeps its flag. A held ordinary row still goes ahead of the bulk
+                // rows: holds are few (one an agent's turn), and moving it to the bulk rows would delay its own change.
                 store::jira_outbox::mark_items(&self.services.db, &[item.id], self.services.now(), Mark::Bulk).await?;
                 self.summary.left += 1;
                 Ok(Flow::Continue)
