@@ -150,11 +150,11 @@ pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timest
 /// the row and send the new link. A closed item with no issue is never made in Jira, so it is left alone.
 pub async fn mark_heap_items(db: &impl ConnectionTrait, heap_ids: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
     let linked = linked_heaps(db, heap_ids).await?;
-    mark_issue_items(db, &linked, at).await
+    mark_issue_or_open_items(db, &linked, at).await
 }
 
-/// Marks every item that has an issue in the team's linked heaps, as [`mark_heap_items`] does for a heap: the team's
-/// slug change calls this in its transaction.
+/// Marks every item that has an issue, and every open one, in the team's linked heaps, as [`mark_heap_items`] does
+/// for a heap: the team's slug change calls this in its transaction.
 ///
 /// A plain read of the links, where [`linked_heaps`] locks them: the rename holds the team's row, which a link or an
 /// unlink needs for its audit entry after it wrote its link row, so a locking read here could deadlock with it. The
@@ -184,12 +184,16 @@ pub async fn mark_team_items(db: &impl ConnectionTrait, team_id: TeamId, at: Tim
         };
         linked.push(HeapId::from_uuid(read.uuid(&id)?));
     }
-    mark_issue_items(db, &linked, at).await
+    mark_issue_or_open_items(db, &linked, at).await
 }
 
 /// Marks the items of `heaps` that have an issue or are open. The IDs are read into memory, which assumes a team's
 /// linked heaps hold thousands of such items, not millions.
-async fn mark_issue_items(db: &impl ConnectionTrait, heaps: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
+async fn mark_issue_or_open_items(
+    db: &impl ConnectionTrait,
+    heaps: &[HeapId],
+    at: Timestamp,
+) -> Result<(), StoreError> {
     let mut item_ids = Vec::new();
     for chunk in heaps.chunks(IN_LIST_CHUNK) {
         let found: Vec<String> = items::Entity::find()
