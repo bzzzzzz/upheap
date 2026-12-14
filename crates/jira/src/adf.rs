@@ -219,6 +219,16 @@ impl Converter {
         if !marks.is_empty() {
             node["marks"] = Value::Array(marks);
         }
+        // The parser splits a run of text at an escape or an entity: text next to text with the same marks is one
+        // node, so it reads back as one run (`**a\*b**` as `**a*b**`, not `**a****\*b**`).
+        if let Some(last) = self.top().content.last_mut()
+            && last["type"] == "text"
+            && last.get("marks") == node.get("marks")
+            && let Some(joined) = last["text"].as_str().map(|before| format!("{before}{text}"))
+        {
+            last["text"] = Value::String(joined);
+            return;
+        }
         self.push_inline(node);
     }
 

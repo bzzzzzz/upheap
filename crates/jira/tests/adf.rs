@@ -29,9 +29,7 @@ fn converts_each_supported_construct() {
             "a soft break is a space, a hard break a break",
             "one\ntwo  \nthree",
             doc(json!([paragraph(json!([
-                text("one"),
-                text(" "),
-                text("two"),
+                text("one two"),
                 { "type": "hardBreak" },
                 text("three"),
             ]))])),
@@ -110,23 +108,25 @@ fn converts_each_supported_construct() {
             ])),
         ),
         (
+            "text split at an escape is one node with its marks",
+            "**Ann \\*\\*x** and \\[b\\]",
+            doc(json!([paragraph(json!([
+                marked("Ann **x", json!([{ "type": "strong" }])),
+                text(" and [b]"),
+            ]))])),
+        ),
+        (
             "raw HTML is its source as text",
             "a <b>c</b>\n\n<div>x</div>",
             doc(json!([
-                paragraph(json!([text("a "), text("<b>"), text("c"), text("</b>")])),
+                paragraph(json!([text("a <b>c</b>")])),
                 paragraph(json!([text("<div>x</div>")])),
             ])),
         ),
         (
             "a table stays plain text",
             "| a | b |\n|---|---|\n| 1 | 2 |",
-            doc(json!([paragraph(json!([
-                text("| a | b |"),
-                text(" "),
-                text("|---|---|"),
-                text(" "),
-                text("| 1 | 2 |"),
-            ]))])),
+            doc(json!([paragraph(json!([text("| a | b | |---|---| | 1 | 2 |")]))])),
         ),
     ];
     for (name, markdown, expected) in cases {
