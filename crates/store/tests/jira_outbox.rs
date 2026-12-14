@@ -442,3 +442,20 @@ async fn a_tags_items_in_linked_heaps_are_marked_and_no_others() -> Result<()> {
     expect_that!(pending(&world).await?, eq(&vec![(carried.id, 10, 0)]));
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_linked_heaps_items_are_marked_and_an_unlinked_heaps_are_not() -> Result<()> {
+    // Arrange
+    let world = world().await?;
+    let one = insert_item(&world, &world.linked, "a1a1a").await?;
+    let two = insert_item(&world, &world.linked, "b2b2b").await?;
+    insert_item(&world, &world.unlinked, "c3c3c").await?;
+
+    // Act
+    store::jira_outbox::mark_heap_items(&world.db, &[world.linked.id, world.unlinked.id], at(10)?).await?;
+
+    // Assert
+    expect_that!(pending(&world).await?, eq(&vec![(one.id, 10, 0), (two.id, 10, 0)]));
+    Ok(())
+}

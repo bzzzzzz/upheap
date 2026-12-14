@@ -139,6 +139,36 @@ pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timest
     mark_items(db, &item_ids, at).await
 }
 
+/// Marks every item, whatever its state, in those of `heap_ids` that are linked, as changed at `at`, with no failed
+/// attempts.
+///
+/// Each issue's description links to its item by the team's and the heap's slugs, but a slug change writes an entry
+/// about the heap or the team, not about the items, so [`mark_for_entries`] doesn't see it: the change calls this in
+/// its transaction instead. Closed items are marked too, since their issues carry the link as well; one that has no
+/// issue is dropped by the push without a call to Jira. The item IDs are read into memory, which assumes the linked
+/// heaps of one team hold thousands of items, not millions.
+pub async fn mark_heap_items(db: &impl ConnectionTrait, heap_ids: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
+    let linked = linked_heaps(db, heap_ids).await?;
+    let mut item_ids = Vec::new();
+    for chunk in linked.chunks(IN_LIST_CHUNK) {
+        let found: Vec<String> = items::Entity::find()
+            .select_only()
+            .column(items::Column::Id)
+            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .into_tuple()
+            .all(db)
+            .await?;
+        for id in found {
+            let read = RowReader {
+                table: "items",
+                id: &id,
+            };
+            item_ids.push(ItemId::from_uuid(read.uuid(&id)?));
+        }
+    }
+    mark_items(db, &item_ids, at).await
+}
+
 /// Marks `item_id` as changed at `at`, with no failed attempts, and as having moved out of the linked heap
 /// `from_heap`. Any other mark of the item clears it.
 pub async fn mark_moved_out(
