@@ -1664,7 +1664,8 @@ async fn issues_updated_after_a_held_one_arrive_across_ticks_while_the_hold_last
     for (minutes, issue) in [10, 20].into_iter().zip(&slow_issues) {
         w.jira.add_comment_by(issue, "Colleague Jay", "Late")?;
         w.jira.set_updated(issue, &jira_time(later(t, minutes)))?;
-        // Under the client's 10 s timeout, and the two together past the budget.
+        // Under the client's 10 s timeout, and the two together past the 14 s budget for starting a call; the second
+        // still ends before the 18 s cut-off of a call already running, with about 3 s to spare for the tick's work.
         w.jira.comments_after(issue, Duration::from_millis(7_500))?;
     }
     w.jira.add_comment_by(&last_issue, "Colleague Jay", "Late")?;

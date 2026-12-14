@@ -3,7 +3,8 @@
 //! their heap's link, and clears it once their comments are copied, so the link's poll time can move past an issue
 //! that waits.
 //!
-//! The column is not null and old rows get `false`.
+//! The column is not null and old rows get `false`. It has an index, so finding a heap's waiting issues on every poll
+//! doesn't read every issue link of every heap: few rows are `true` at once.
 
 use sea_orm_migration::prelude::*;
 
@@ -29,6 +30,15 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .default(false),
                     )
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_jira_issue_links_comments_wait")
+                    .table(JiraIssueLinks::Table)
+                    .col(JiraIssueLinks::CommentsWait)
                     .to_owned(),
             )
             .await

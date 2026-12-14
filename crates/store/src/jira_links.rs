@@ -417,6 +417,8 @@ pub async fn set_jira_edit_seen(
 }
 
 /// Records whether the Jira comments of the issue of `item_id` wait to be copied: its item is held, or a copy failed.
+/// It leaves `updated_at` alone: the poll writes the flag each time it reads an issue's comments, and the row's
+/// content doesn't change.
 pub async fn set_comments_wait(db: &impl ConnectionTrait, item_id: ItemId, wait: bool) -> Result<(), StoreError> {
     jira_issue_links::Entity::update_many()
         .col_expr(jira_issue_links::Column::CommentsWait, wait.into())

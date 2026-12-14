@@ -12,7 +12,7 @@
 //! An issue whose comment has to wait (its item is held by another person's agent, or a copy failed) is flagged on its
 //! issue link. Each poll of a link starts by reading the comments of the flagged issues whose items are in the link's
 //! heap, and clears the flag once their comments are copied. So the link's poll time doesn't wait for them: it moves
-//! to the start of the search when the search and every issue it found were read, and when the poll stops early (out of
+//! to the start of this poll when the search and every issue it found were read, and when the poll stops early (out of
 //! time, a Jira error) to the latest update time of the issues it got through, waiting ones included, or stays when
 //! there is none (the search is oldest update first). Issues updated after a waiting one are worked off over several
 //! ticks while the hold lasts, and the next window starts where this one got to. Many waiting issues can use a poll's
