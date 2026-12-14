@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 use domain::audit::{AuditAction, EntityType};
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Item, Kind, Need, NewItem, Title};
+use domain::item::{Item, ItemState, Kind, Need, NewItem, Title};
 use domain::tag::{NewTag, Tag, TagColor, TagName, TagOwner};
 use domain::team::Team;
 use domain::text::Name;
@@ -455,40 +455,84 @@ async fn insert_issue(world: &World, item: &Item, key: &str) -> Result<()> {
     Ok(())
 }
 
+async fn insert_closed_item(world: &World, heap: &Heap, key: &str) -> Result<Item> {
+    let mut item = insert_item(world, heap, key).await?;
+    item.state = ItemState::Done {
+        closed_at: at(1)?,
+        closed_by: Some(world.user),
+    };
+    store::items::update_item(&world.db, &item, item.version, at(1)?)
+        .await?
+        .context("the item was written meanwhile")
+}
+
+/// In the linked heap: an open item with an issue, a closed one with an issue, an open one with none and a closed one
+/// with none. In the unlinked heap: an open item with an issue. Answers the items that a slug change marks.
+async fn slug_world(world: &World) -> Result<Vec<ItemId>> {
+    let open = insert_item(world, &world.linked, "a1a1a").await?;
+    insert_issue(world, &open, "PROJ-2").await?;
+    let closed = insert_closed_item(world, &world.linked, "b2b2b").await?;
+    insert_issue(world, &closed, "PROJ-3").await?;
+    let new = insert_item(world, &world.linked, "c3c3c").await?;
+    insert_closed_item(world, &world.linked, "d4d4d").await?;
+    let elsewhere = insert_item(world, &world.unlinked, "e5e5e").await?;
+    insert_issue(world, &elsewhere, "PROJ-4").await?;
+    Ok(vec![open.id, closed.id, new.id])
+}
+
+fn marked_at_10(items: &[ItemId]) -> Vec<(ItemId, i64, u32)> {
+    items.iter().map(|id| (*id, 10, 0)).collect()
+}
+
 #[gtest]
 #[tokio::test]
-async fn a_linked_heaps_items_with_issues_are_marked_and_no_others() -> Result<()> {
+async fn a_linked_heaps_items_with_issues_and_open_ones_are_marked_and_no_others() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let with_issue = insert_item(&world, &world.linked, "a1a1a").await?;
-    insert_issue(&world, &with_issue, "PROJ-2").await?;
-    insert_item(&world, &world.linked, "b2b2b").await?;
-    let elsewhere = insert_item(&world, &world.unlinked, "c3c3c").await?;
-    insert_issue(&world, &elsewhere, "PROJ-3").await?;
+    let marked = slug_world(&world).await?;
 
     // Act
     store::jira_outbox::mark_heap_items(&world.db, &[world.linked.id, world.unlinked.id], at(10)?).await?;
 
     // Assert
-    expect_that!(pending(&world).await?, eq(&vec![(with_issue.id, 10, 0)]));
+    expect_that!(pending(&world).await?, eq(&marked_at_10(&marked)));
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
-async fn a_teams_linked_heaps_items_with_issues_are_marked_and_no_others() -> Result<()> {
+async fn a_teams_linked_heaps_items_with_issues_and_open_ones_are_marked_and_no_other_teams() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let with_issue = insert_item(&world, &world.linked, "a1a1a").await?;
-    insert_issue(&world, &with_issue, "PROJ-2").await?;
-    insert_item(&world, &world.linked, "b2b2b").await?;
-    let elsewhere = insert_item(&world, &world.unlinked, "c3c3c").await?;
-    insert_issue(&world, &elsewhere, "PROJ-3").await?;
+    let marked = slug_world(&world).await?;
+    let other_team = Team {
+        id: TeamId::from_uuid(Uuid::now_v7()),
+        slug: Handle::parse("other", Field::Slug)?,
+        name: Name::parse("Other")?,
+        personal_user: None,
+        created_at: at(0)?,
+        version: Version::INITIAL,
+    };
+    store::teams::insert_team(&world.db, &other_team).await?;
+    let other_heap = insert_heap(&world.db, other_team.id, "theirs").await?;
+    let other_link = NewHeapLink {
+        heap_id: other_heap.id,
+        linked_by: world.user,
+        epic_key: "PROJ-9",
+        epic_id: "10009",
+        project_id: "10000",
+        issue_type: "Task",
+        priority_map: &BTreeMap::new(),
+        time_zone: None,
+    };
+    store::jira_links::upsert_heap_link(&world.db, &other_link, at(0)?).await?;
+    let theirs = insert_item(&world, &other_heap, "f6f6f").await?;
+    insert_issue(&world, &theirs, "PROJ-5").await?;
 
     // Act
     store::jira_outbox::mark_team_items(&world.db, world.team, at(10)?).await?;
 
     // Assert
-    expect_that!(pending(&world).await?, eq(&vec![(with_issue.id, 10, 0)]));
+    expect_that!(pending(&world).await?, eq(&marked_at_10(&marked)));
     Ok(())
 }

@@ -5,11 +5,12 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::EntityType;
+use domain::item::StateKind;
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, JoinType, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, ExprTrait, JoinType, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -139,13 +140,14 @@ pub async fn mark_tag_items(db: &impl ConnectionTrait, tag_id: TagId, at: Timest
     mark_items(db, &item_ids, at).await
 }
 
-/// Marks every item of those of `heap_ids` that are linked and that has an issue, whatever its state, as changed at
-/// `at`, with no failed attempts.
+/// Marks the items of those of `heap_ids` that are linked, as changed at `at`, with no failed attempts: every item
+/// that has an issue, whatever its state, and every open one.
 ///
 /// Each issue's description links to its item by the team's and the heap's slugs, but a slug change writes an entry
 /// about the heap or the team, not about the items, so [`mark_for_entries`] doesn't see it: the heap's slug change
-/// calls this in its transaction instead, holding the heap's lock. An item with no issue yet is left alone: its issue
-/// is made with the slugs of the push that makes it.
+/// calls this in its transaction instead, holding the heap's lock. Open items are marked even with no issue seen,
+/// since a push that read the old slugs may be making their issue right now; marking them again makes the push keep
+/// the row and send the new link. A closed item with no issue is never made in Jira, so it is left alone.
 pub async fn mark_heap_items(db: &impl ConnectionTrait, heap_ids: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
     let linked = linked_heaps(db, heap_ids).await?;
     mark_issue_items(db, &linked, at).await
@@ -185,8 +187,8 @@ pub async fn mark_team_items(db: &impl ConnectionTrait, team_id: TeamId, at: Tim
     mark_issue_items(db, &linked, at).await
 }
 
-/// Marks the items of `heaps` that have an issue. The IDs are read into memory, which assumes a team's linked heaps
-/// hold thousands of items with issues, not millions.
+/// Marks the items of `heaps` that have an issue or are open. The IDs are read into memory, which assumes a team's
+/// linked heaps hold thousands of such items, not millions.
 async fn mark_issue_items(db: &impl ConnectionTrait, heaps: &[HeapId], at: Timestamp) -> Result<(), StoreError> {
     let mut item_ids = Vec::new();
     for chunk in heaps.chunks(IN_LIST_CHUNK) {
@@ -194,13 +196,18 @@ async fn mark_issue_items(db: &impl ConnectionTrait, heaps: &[HeapId], at: Times
             .select_only()
             .column(items::Column::Id)
             .join(
-                JoinType::InnerJoin,
+                JoinType::LeftJoin,
                 items::Entity::belongs_to(jira_issue_links::Entity)
                     .from(items::Column::Id)
                     .to(jira_issue_links::Column::ItemId)
                     .into(),
             )
             .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
+            .filter(
+                Condition::any()
+                    .add(jira_issue_links::Column::ItemId.is_not_null())
+                    .add(items::Column::State.is_in(StateKind::OPEN.iter().map(|state| state.code()))),
+            )
             .into_tuple()
             .all(db)
             .await?;

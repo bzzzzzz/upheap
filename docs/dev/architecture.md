@@ -862,7 +862,7 @@ planned, so the rules below keep either side from silently overwriting the other
    never sent. A new use case can't forget it, because every change is audited. A tag's name is also its items' label,
    but a rename's entry is about the tag, so the rename marks the items that carry it, in its transaction. The same
    holds for the team's and the heap's slugs, which the issue's link to its item names: a slug change marks every
-   item with an issue, closed ones too, in the linked heaps it reaches. A move
+   item with an issue, closed ones too, and every open one, in the linked heaps it reaches. A move
    from a linked heap into one that isn't linked has its entry in the unlinked heap, so the move marks the item itself,
    with the heap it left, for the issue's last comment; any later mark clears that, so a move back says nothing. The
    push reads rows oldest first and deletes one only if its `changed_at` is unchanged, so a change made meanwhile stays

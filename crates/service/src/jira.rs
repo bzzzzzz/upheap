@@ -359,6 +359,11 @@ impl Services {
     /// [`ServiceError::JiraNotLinked`].
     pub async fn unlink_heap_from_jira_epic(&self, principal: Principal, heap_id: HeapId) -> Result<(), ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
+        // Locked first, as every write to the heap does, so this can't deadlock with one that holds the heap's row
+        // and reads the link (a slug change, an item write).
+        store::heaps::lock_heap(&txn, heap_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
         let (_, access) = self.authorize_jira_owner(&txn, principal, heap_id).await?;
         let link = store::jira_links::find_heap_link(&txn, heap_id)
             .await?
