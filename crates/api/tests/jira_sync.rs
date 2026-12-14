@@ -2280,3 +2280,85 @@ async fn jira_text_that_matches_the_context_is_not_taken_for_a_conflict() -> Res
     );
     Ok(())
 }
+
+#[gtest]
+#[tokio::test]
+async fn a_forced_description_overwrite_that_fails_is_sent_again_on_the_next_pass() -> Result<()> {
+    // Arrange: a done item, whose context a Jira edit can't become, so the edit is posted as a comment and Jira's
+    // description is overwritten, with nothing changed here for the item's own push to write.
+    let w = world().await?;
+    let key = w.add_item("Finished", Some("Original")).await?;
+    w.link().await?;
+    w.tick().await?;
+    w.edit_item(&key, json!({ "state": "done" })).await?;
+    w.tick().await?;
+    let issue_key = issue_of(&w, "Finished")?.key;
+    let before = description_markdown(&w, &issue_key)?;
+    w.jira
+        .edit_description_by_colleague(&issue_key, &before.replace("Original", "Jira's idea"))?;
+    w.jira.fail_writes_to(&issue_key)?;
+
+    // Act: the overwrite fails once, then Jira takes writes again.
+    w.tick().await?;
+    w.tick().await?;
+    let refused = w.jira.issue(&issue_key)?.refused;
+    w.jira.stop_failing_writes_to(&issue_key)?;
+    for _ in 0..2 {
+        w.tick().await?;
+    }
+
+    // Assert
+    expect_that!(refused, ge(1));
+    expect_that!(
+        description_markdown(&w, &issue_key)?,
+        starts_with("Original\n\n---\n\n## Synced from Upheap")
+    );
+    let item = w.item(&key).await?;
+    let conflicts: Vec<&str> = item["comments"]
+        .as_array()
+        .context("no comments")?
+        .iter()
+        .filter_map(|comment| comment["body"].as_str())
+        .filter(|body| body.starts_with("**Jira description edited**"))
+        .collect();
+    expect_that!(conflicts.len(), eq(1));
+    expect_that!(item["description"], eq(&json!("Original")));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_row_waiting_on_a_held_item_goes_behind_the_other_rows() -> Result<()> {
+    // Arrange: Ada's agent holds her item, whose description is edited in Jira, so its row waits. Another item's
+    // row, marked after it, fails with a `5xx` and stays: that ends the tick before the poll, which would mark the held
+    // item again (the fake's search ignores its window).
+    let w = world().await?;
+    let (_ada, held_key) = item_held_for_ada(&w, "Held").await?;
+    let (other_key, other_issue) = bad_item(&w, "Other").await?;
+    let held_issue = issue_of(&w, "Held")?.key;
+    let before = description_markdown(&w, &held_issue)?;
+    w.jira
+        .edit_description_by_colleague(&held_issue, &before.replace("Why", "Why, says Jira"))?;
+    w.tick().await?;
+    w.app.clock.advance(domain::Duration::from_minutes(1));
+    w.jira.fail_writes_to(&other_issue.key)?;
+    w.edit_item(&other_key, json!({ "title": "Other, renamed" })).await?;
+    w.app.clock.advance(domain::Duration::from_minutes(1));
+    let held_id = w.item(&held_key).await?["id"].as_str().context("no id")?.to_owned();
+    let other_id = w.item(&other_key).await?["id"].as_str().context("no id")?.to_owned();
+    let queued: Vec<String> = w.app.jira_outbox().await?.into_iter().map(|row| row.0).collect();
+
+    // Act
+    w.tick().await?;
+
+    // Assert: the held row headed the pass, and now waits behind the failed one, dated at the pass, with no attempt
+    // counted.
+    expect_that!(queued, eq(&vec![held_id.clone(), other_id.clone()]));
+    let now = w.app.clock.now().as_millis();
+    let renamed_at = now - 60_000;
+    expect_that!(
+        w.app.jira_outbox().await?,
+        eq(&vec![(other_id, renamed_at, 1), (held_id, now, 0)])
+    );
+    Ok(())
+}
