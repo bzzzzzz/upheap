@@ -104,7 +104,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # Takes the password out of `MAIL_URL` for the log; already in the tree through lettre and reqwest.
 url = "2"
-utoipa = { version = "5", features = ["uuid"] }
+utoipa = { version = "6", features = ["uuid"] }
 utoipa-axum = "0.2"
 uuid = { version = "1", features = ["v7", "serde"] }
 # Opens the browser for `upheap auth login`.
